@@ -1,0 +1,12 @@
+<div id="live" data-poll="5000" data-csrf="<%= locals.csrfToken || '' %>">
+<div class="tabs margin-bottom">
+<% tabs.forEach(t => { -%>
+<a href="<%= t.href %>"<% if (t.key === tab) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
+<% }) -%>
+<a href="/settings?tab=discovery-rules">Rules</a>
+</div>
+<% if (locals.only) { -%>
+<p class="help-text margin-bottom">Showing <%= only %> only · <a href="/discovered?tab=ignored">show all</a></p>
+<% } -%>
+<%- ui.table(tableOptions()) %>
+</div>

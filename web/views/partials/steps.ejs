@@ -1,0 +1,25 @@
+<%#
+  The steps of one result: locals.steps (StepResult JSON) and view.
+-%>
+<% const stepList = Array.isArray(locals.steps) ? locals.steps : []; -%>
+<div class="scroll-x">
+<table class="uptight-steps">
+<thead><tr><th>#</th><th>Step</th><th>Request</th><th>HTTP</th><th>Time</th><th>Result</th></tr></thead>
+<tbody>
+<% stepList.forEach(s => { -%>
+<tr>
+<td><%= s.index %></td>
+<td><%= s.name || '' %></td>
+<td><% if (s.method) { %><code><%= s.method %></code> <% } %><span class="word-break"><%= s.url || '' %></span></td>
+<td><%= s.http_status ? s.http_status : '–' %></td>
+<td><%= s.latency_ms !== undefined ? `${s.latency_ms} ms` : '–' %></td>
+<td><%- view.statusBadge(s.status) %> <%= s.message || '' %></td>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+<% stepList.filter(s => s.status === 'down' && s.body).forEach(s => { -%>
+<p class="help-text">Response body of the failing step (first 4 KB, secrets redacted):</p>
+<pre class="body"><%= s.body %></pre>
+<% }) -%>

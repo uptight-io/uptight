@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<link rel="icon" href="data:,">
+<title><%= title %></title>
+<link rel="stylesheet" href="/assets/status.css?v=<%= css.light %>" media="(prefers-color-scheme: no-preference), (prefers-color-scheme: light)">
+<link rel="stylesheet" href="/assets/status.dark.css?v=<%= css.dark %>" media="(prefers-color-scheme: dark)">
+</head>
+<body>
+<div class="status-wrap">
+<div class="status-head">
+<% if (logo) { -%>
+<img src="<%= logo %>" alt="">
+<% } -%>
+<h1><%= title %></h1>
+</div>
+<% if (stale) { -%>
+<div class="alert info"><span class="alert-content">Showing the last known status from <%= stale %></span></div>
+<% } -%>
+<div class="alert <%= banner[0] %>">
+<span class="alert-content"><strong><%= banner[1] %></strong>
+<% if (note) { -%>
+<span class="status-note"><%= note.message %></span>
+<span class="help-text">Posted <%= hhmm(note.posted_at) %></span>
+<% } -%>
+</span>
+</div>
+<% services.forEach(s => { -%>
+<div class="svc">
+<div class="svc-head"><%- view.publicBadge(s.status) %> <strong><%= s.display %></strong> <span class="svc-pct"><%= view.pct(s.uptime_pct) %></span></div>
+<%- view.dayBar(s.days) %>
+</div>
+<% }) -%>
+<p class="help-text status-updated">Updated <%= hhmm(generatedAt) %> · 90 days</p>
+</div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<%#
+  The audit log, newest first, filtered by target kind and target.
+-%>
+<h2 class="margin-bottom">Audit</h2>
+<form method="get" action="/settings" class="frame frame-section margin-bottom uptight-filters">
+<input type="hidden" name="tab" value="audit">
+<label for="f-target-kind">Target kind</label>
+<select id="f-target-kind" name="target_kind">
+<option value=""<% if (!filters.target_kind) { %> selected<% } %>>Any</option>
+<% targetKinds.forEach(k => { -%>
+<option value="<%= k %>"<% if (filters.target_kind === k) { %> selected<% } %>><%= k %></option>
+<% }) -%>
+</select>
+<label for="f-target">Target</label>
+<input id="f-target" type="text" name="target" value="<%= filters.target %>">
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/settings?tab=audit">Clear</a>
+</form>
+<%- ui.table(tableOptions()) %>
+<% if (older) { -%>
+<p class="margin-top"><a class="button" href="<%= older %>">Older</a></p>
+<% } -%>

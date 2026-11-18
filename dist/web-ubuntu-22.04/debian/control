@@ -1,0 +1,17 @@
+Source: uptight-web
+Maintainer: Brandon McCarthy <brandonmc21@users.noreply.github.com>
+Section: misc
+Priority: optional
+Standards-Version: 3.9.2
+Build-Depends: debhelper (>= 9)
+Homepage: https://github.com/brandonmc21/uptight
+
+Package: uptight-web
+Architecture: all
+Depends: nodejs (>= 18.19), adduser, ${misc:Depends}
+Description: Uptight web UI
+ Web UI for the Uptight monitoring server: dashboard, checks, discovery,
+ incidents, settings and public status pages. Talks to the Uptight API with
+ the shared API token and trusts an identity header set by the SSO console
+ in front of it. The first install creates /etc/uptight/web.env, with the API
+ token filled in when Uptight central runs on the same host.

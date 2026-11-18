@@ -1,0 +1,15 @@
+<%# The status bar of a check's History tab (locals bar, markers, range). bar is the plain-data model of src/history.js statusBar; every dynamic value is escaped output. Hover texts are SVG title elements and links are plain hrefs, so no script is needed. markers is the plain-data model of src/history.js incidentMarkers: a lane of incident links above the cells and an optional '+N more incidents' link in the legend. -%>
+<div class="scroll-x">
+<svg class="uptight-hbar" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 <%= bar.width %> <%= bar.height %>" width="100%" role="img" aria-labelledby="hbar-t">
+<title id="hbar-t">Status per <%= range === '30d' || range === '90d' ? 'day' : 'hour' %>, last <%= range %></title>
+<% markers.items.forEach(m => { -%>
+<a href="<%= m.href %>"><rect class="uptight-inc uptight-inc-<%= m.level %>" fill="currentColor" x="<%= m.x %>" y="<%= bar.laneY %>" width="<%= m.width %>" height="<%= bar.laneH %>"><title><%= m.title %></title></rect></a>
+<% }) -%>
+<% bar.cells.forEach(cell => { -%>
+<% if (cell.href) { %><a href="<%= cell.href %>"><% } %><rect class="uptight-hbar-<%= cell.state %>" x="<%= cell.x %>" y="<%= cell.y %>" width="<%= cell.width %>" height="<%= cell.height %>"<% if (cell.state === 'n') { %> fill="none" stroke="currentColor"<% } else { %> fill="currentColor"<% } %>><title><%= cell.title %></title></rect><% if (cell.href) { %></a><% } %>
+<% }) -%>
+<% bar.xTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>"><%= t.label %></text>
+<% }) -%>
+</svg></div>
+<p class="help-text uptight-hbar-legend"><i class="uptight-key uptight-key-o"></i> up <i class="uptight-key uptight-key-w"></i> degraded <i class="uptight-key uptight-key-d"></i> <%= bar.downWord || 'down' %> <i class="uptight-key uptight-key-u"></i> no data / unknown <i class="uptight-key uptight-key-n"></i> not monitored <i class="uptight-key uptight-key-inc"></i> incident<% if (bar.filterable) { %> · click a bar to see its results<% } %><% if (markers.more) { %> · <a href="<%= markers.more.href %>" data-incidents-more><%= markers.more.text %></a><% } %></p>

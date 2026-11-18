@@ -1,0 +1,15 @@
+<%# A disk check's latest measurement. Locals: view, disk. -%>
+<div class="scroll-x">
+<table class="uptight-disk">
+<tbody>
+<tr><th>Mount</th><td class="word-break"><%= disk.mount %></td></tr>
+<tr><th>Filesystem</th><td><%= disk.fstype %></td></tr>
+<tr><th>Device</th><td class="word-break"><%= disk.device %></td></tr>
+<tr><th>Size</th><td><%= view.bytes(disk.size_bytes) %></td></tr>
+<tr><th>Used</th><td><%= view.bytes(disk.used_bytes) %></td></tr>
+<tr><th>Available</th><td><%= view.bytes(disk.avail_bytes) %></td></tr>
+<tr><th>Used %</th><td><%= disk.used_pct %>%</td></tr>
+<tr><th>Inodes used %</th><td><% if (Number.isFinite(disk.inodes_used_pct)) { %><%= disk.inodes_used_pct %>%<% } else { %>not reported<% } %></td></tr>
+</tbody>
+</table>
+</div>

@@ -1,0 +1,28 @@
+[Unit]
+Description=Uptight monitoring agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Root reads /proc for every user and runs `pm2 jlist` as each pm2
+# daemon's own user; it runs no other commands and opens no port.
+User=root
+ExecStart=/usr/local/bin/uptight-agent run -c /etc/uptight/agent.yaml -log-file /var/log/uptight-agent/uptight-agent.log
+# Creates /var/log/uptight-agent. Rotate it with copytruncate.
+LogsDirectory=uptight-agent
+Restart=always
+RestartSec=5
+# Exit 78 (EX_CONFIG) means agent.yaml needs editing (the log names the key):
+# fix it, then systemctl restart uptight-agent.
+RestartPreventExitStatus=78
+# Creates /var/lib/uptight-agent (agent.key, assignment.json, buffer/).
+StateDirectory=uptight-agent
+StateDirectoryMode=0700
+ProtectSystem=full
+# Must stay off: the agent switches to the pm2 daemon's user for pm2 jlist.
+NoNewPrivileges=no
+# Optional: UPTIGHT_ENROLLMENT_TOKEN, UPTIGHT_SECRET_* variables.
+EnvironmentFile=-/etc/uptight/agent.env
+
+[Install]
+WantedBy=multi-user.target

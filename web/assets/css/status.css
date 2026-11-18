@@ -1,0 +1,65 @@
+/* The public status page. Appended to base.css. */
+
+.status-wrap {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+.status-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.status-head img {
+  max-height: 40px;
+  max-width: 160px;
+}
+
+.status-head h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.status-updated {
+  margin-bottom: 16px;
+}
+
+.status-note {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.svc {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.svc .svc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
+.svc .svc-pct {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* 90 day slots that shrink to fit a phone. */
+.svc .hist {
+  display: flex;
+  width: 100%;
+}
+
+.svc .hist i {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 1px;
+  max-width: 6px;
+}

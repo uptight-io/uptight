@@ -1,0 +1,23 @@
+/* Uptight dark theme: the colours every other rule reads. */
+:root {
+  color-scheme: dark;
+  --bg: #0D1117;
+  --panel: #161B22;
+  --header: #10151C;
+  --border: #262C36;
+  --border-strong: #30363D;
+  --text: #E6EDF3;
+  --text-strong: #FFFFFF;
+  --muted: #9BA3AE;
+  --link: #7EE08F;
+  --accent: #3FB950;
+  --accent-ink: #06140A;
+  --hover: #1C232D;
+  --input: #0D1117;
+  --up: #3FB950;
+  --warn: #F0883E;
+  --down: #F85149;
+  --unknown: #8B949E;
+  --info: #58A6FF;
+  --shadow: rgba(0, 0, 0, .5);
+}

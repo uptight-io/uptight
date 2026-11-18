@@ -1,0 +1,50 @@
+channels:
+  - name: slack-alerts
+    type: slack
+    webhook_url: ${secret:slack_alerts_url}
+  - name: slack-alerts-prod
+    type: slack
+    webhook_url: ${secret:slack_alerts_prod_url}
+  - name: email-ops
+    type: email
+    smtp_host: smtp.example.com
+    from: uptight@example.com
+    to: ops@example.com
+  - name: pushover-oncall
+    type: pushover
+    token: ${secret:pushover_token}
+    user_key: ${secret:pushover_user}
+
+alert_rules:
+  - name: default
+    match: {}
+    channels: [slack-alerts]
+  - name: prod-critical
+    match: { env: prod, severity: critical }
+    channels: [email-ops, slack-alerts-prod, pushover-oncall]
+    escalation: prod-critical
+
+escalations:
+  - name: prod-critical
+    levels: [warning, down]
+    steps:
+      - after: 0s
+        notify: [slack-alerts-prod, oncall:sre-primary]
+      - after: 15m
+        notify: [oncall:sre-secondary]
+      - after: 30m
+        notify: [email-ops]
+    repeat_last_every: 30m
+
+oncall:
+  - name: sre-primary
+    timezone: America/Los_Angeles
+    every: 1w
+    handoff: { day: monday, at: "10:00" }
+    start: 2026-11-16
+    rotation: [pushover-oncall, email-ops]
+  - name: sre-secondary
+    every: 1d
+    handoff: { at: "09:00" }
+    start: 2026-11-18
+    rotation: [email-ops, pushover-oncall]

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+# BEGIN upgrade_units_prerm
+# upgrade_units_prerm <action> <systemd-run-dir>: stops
+# uptight-agent-upgrade.path when the package is removed. Nothing on upgrade:
+# the upgrade service may be the very install upgrading this package, and
+# it is never stopped, started or restarted from here.
+upgrade_units_prerm() {
+	if [ "$1" = remove ] && [ -d "$2" ]; then
+		deb-systemd-invoke stop 'uptight-agent-upgrade.path' >/dev/null || true
+	fi
+}
+# END upgrade_units_prerm
+
+upgrade_units_prerm "$1" /run/systemd/system
+
+#DEBHELPER#
+
+exit 0

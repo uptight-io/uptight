@@ -1,0 +1,14 @@
+<%- include('partials/top') %>
+<h1 class="margin-bottom">Settings</h1>
+<div class="parent with-sidebar uptight-settings">
+<div class="tabs vertical margin-bottom">
+<% tabs.forEach(t => { -%>
+<a href="<%= t.href %>"<% if (t.key === tab) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
+<% }) -%>
+</div>
+<div class="uptight-settings-body">
+<%- include('partials/notices') %>
+<%- include('partials/' + partial) %>
+</div>
+</div>
+<%- include('partials/bottom') %>

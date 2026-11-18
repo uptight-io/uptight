@@ -1,0 +1,5 @@
+services:
+  - name: customer-portal
+    display: Customer portal
+    members:
+      checks: [portal-orders]

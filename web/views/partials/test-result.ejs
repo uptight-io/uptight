@@ -1,0 +1,21 @@
+<%#
+  The answer of a test now: locals.result (TestResultView JSON), or
+  locals.error when the API refused the test.
+-%>
+<% if (locals.error) { -%>
+<%- ui.alert({ level: 'warning', text: error }) %>
+<% } else if (locals.result) { const r = result; -%>
+<div class="frame frame-section margin-bottom uptight-test-result">
+<p class="no-margin-top"><strong>Test result</strong> <%- view.statusBadge(r.status) %> <%= `${Number(r.latency_ms) || 0} ms` %> · <%= r.message || '' %></p>
+<% if (Array.isArray(r.steps) && r.steps.length) { -%>
+<%- include('steps', { steps: r.steps }) %>
+<% } -%>
+<% if (Array.isArray(r.certs) && r.certs.length) { -%>
+<ul class="list compact">
+<% r.certs.forEach(c => { -%>
+<li>Certificate <%= c.host %>: <%= c.days_left %> days left (expires <%= String(c.not_after || '').slice(0, 10) %>)</li>
+<% }) -%>
+</ul>
+<% } -%>
+</div>
+<% } -%>

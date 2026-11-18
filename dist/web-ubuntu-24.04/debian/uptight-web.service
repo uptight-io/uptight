@@ -1,0 +1,25 @@
+[Unit]
+Description=Uptight web UI
+After=network-online.target uptight.service
+Wants=network-online.target
+# The package creates web.env; this only guards against its removal.
+ConditionPathExists=/etc/uptight/web.env
+
+[Service]
+User=uptight-web
+Group=uptight-web
+EnvironmentFile=/etc/uptight/web.env
+Environment=NODE_ENV=production UPTIGHT_WEB_LOG_FILE=/var/log/uptight-web/uptight-web.log
+UnsetEnvironment=NEW_RELIC_LICENSE SFL_USE_SYSLOG
+ExecStart=/usr/bin/node /usr/share/uptight-web/server.js
+LogsDirectory=uptight-web
+Restart=always
+RestartSec=5
+# Exit 78 (EX_CONFIG) means web.env needs editing (the log names the
+# variable): fix it, then systemctl restart uptight-web.
+RestartPreventExitStatus=78
+NoNewPrivileges=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

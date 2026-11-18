@@ -1,0 +1,3 @@
+<% if (locals.flash) { -%>
+<%- ui.alert({ level: locals.flash.level, text: locals.flash.text, dismissable: true }) %>
+<% } -%>

@@ -1,0 +1,10 @@
+/var/log/uptight-web/*.log {
+	su uptight-web uptight-web
+	daily
+	rotate 14
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+}

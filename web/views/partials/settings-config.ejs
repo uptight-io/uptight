@@ -1,0 +1,103 @@
+<%#
+  Config status (locals.st, last reload locals.lr and its outcome), reload
+  now and the recent revisions. Pending notices are shown above every tab.
+-%>
+<% const src = st.source || {}; const live = st.live || {}; const cc = st.uptight_config || {}; -%>
+<% const OUTCOME = { applied: 'positive', rejected: 'negative', unchanged: 'designation' }; -%>
+<div class="clearfix margin-bottom">
+<form method="post" action="/settings/config/reload" class="float-right">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button primary">Reload now</button>
+</form>
+<h2 class="no-margin">Config</h2>
+</div>
+<div class="frame frame-section margin-bottom">
+<dl class="uptight-dl">
+<dt>Source</dt>
+<dd><% if (src.type === 'git') { %>git <code><%= src.url %></code> branch <code><%= src.branch %></code><% } else { %>directory <code><%= src.dir %></code><% } %><% if (Number(src.poll_ms) > 0) { %> <span class="help-text">polled every <%= view.duration(src.poll_ms) %></span><% } %></dd>
+<dt>Live revision</dt>
+<dd><% if (live.revision) { %><code><%- view.shortRev(live.revision) %></code> <span class="help-text">applied <%= view.ago(live.applied_at, now) %></span><% } else { %><span class="help-text">none</span><% } %></dd>
+<dt>Last reload</dt>
+<dd>
+<% if (lr.at) { -%>
+<span class="badge <%= OUTCOME[outcome] %>"><%= outcome %></span>
+<% if (lr.revision) { %><code><%- view.shortRev(lr.revision) %></code><% } %>
+<span class="help-text"><%= view.ago(lr.at, now) %><% if (lr.trigger) { %> · <%= lr.trigger %><% } %></span>
+<% } else { -%>
+<span class="help-text">none yet</span>
+<% } -%>
+<% if (Array.isArray(lr.problems) && lr.problems.length) { -%>
+<ul class="no-margin">
+<% lr.problems.forEach(p => { -%>
+<li><%= p %></li>
+<% }) -%>
+</ul>
+<% } -%>
+<% if (Number(lr.fetch_failures) > 0) { -%>
+<div><strong class="uptight-failed"><%= lr.fetch_failures %> failed <%= Number(lr.fetch_failures) === 1 ? 'fetch' : 'fetches' %></strong><% if (lr.last_fetch_error) { %>: <%= lr.last_fetch_error %><% } %></div>
+<% } -%>
+</dd>
+<% if (Array.isArray(st.warnings) && st.warnings.length) { -%>
+<dt>Warnings</dt>
+<dd><ul class="no-margin">
+<% st.warnings.forEach(w => { -%>
+<li><%= w %></li>
+<% }) -%>
+</ul></dd>
+<% } -%>
+<dt>uptight-config</dt>
+<dd><%- view.statusBadge(cc.status) %><% if (cc.since) { %> <span class="help-text">since <%= view.ago(cc.since, now) %></span><% } %><% if (cc.message) { %> <%= cc.message %><% } %></dd>
+<dt>UI objects</dt>
+<dd><%= Object.keys(st.ui_objects || {}).map(k => `${k} ${Number(st.ui_objects[k]) || 0}`).join(' · ') %></dd>
+<dt>Pending notices</dt>
+<dd><%= Number(st.notices) || 0 %></dd>
+<% const cl = st.cluster || {}; const dm = st.deadman || {}; const nodes = Array.isArray(cl.nodes) ? cl.nodes : []; -%>
+<dt>Leader</dt>
+<dd><% if (cl.leader_node) { %><%= cl.leader_node %> <span class="help-text">since <%= view.ago(cl.leader_since, now) %> · epoch <%= cl.epoch %></span><% } else { %><span class="help-text">none</span><% } %></dd>
+<dt>Nodes</dt>
+<dd><% if (!nodes.length) { %><span class="help-text">none seen</span><% } else { -%>
+<ul class="no-margin">
+<% nodes.filter(n => n && typeof n === 'object').forEach(n => { -%>
+<li><%= n.node %> <span class="badge designation"><%= n.role %></span> <span class="help-text"><%= n.version %></span>
+<% if (n.config_ok === true) { %><span class="badge positive">config ok</span><% } else { %><span class="badge negative">config error</span><% if (n.config_error) { %> <%= n.config_error %><% } %><% } %>
+<span class="help-text">seen <%= view.ago(n.last_seen_at, now) %></span></li>
+<% }) -%>
+</ul>
+<% } %></dd>
+<dt>Dead-man switch</dt>
+<dd><% if (dm.configured !== true) { %><span class="help-text">off</span><% } else { -%>
+<span class="help-text">last OK <%= view.ago(dm.last_ok_at, now) %></span>
+<% if (Number(dm.consecutive_failures) > 0) { %><div><strong class="uptight-failed"><%= Number(dm.consecutive_failures) %> failed <%= Number(dm.consecutive_failures) === 1 ? 'ping' : 'pings' %></strong><% if (dm.last_error) { %>: <%= dm.last_error %><% } %></div><% } %>
+<% } %></dd>
+<% const mcp = (st.mcp && typeof st.mcp === 'object') ? st.mcp : null; -%>
+<% if (mcp) { const names = Array.isArray(mcp.tokens) ? mcp.tokens.filter(n => typeof n === 'string') : []; -%>
+<dt>MCP server</dt>
+<dd><% if (mcp.enabled !== true) { %><span class="help-text">off</span> <span class="help-text">add mcp.tokens to server.yaml (README: MCP server)</span><% } else { -%>
+<span class="badge positive">on</span> tokens <% names.forEach(n => { %><code><%= n %></code> <% }) %>
+<div class="help-text"><code><%= 'claude mcp add --transport http uptight https://<hub>/mcp --header "Authorization: Bearer <token>"' %></code></div>
+<div class="help-text"><%= "<hub> is central's own internal hostname (the one agents push to), not uptight-web's." %></div>
+<% } %></dd>
+<% } -%>
+</dl>
+</div>
+<h3>Revisions</h3>
+<div class="frame">
+<div class="frame-section no-padding scroll-x">
+<table class="table">
+<thead><tr><th>When</th><th>Revision</th><th>Result</th><th>Problems</th></tr></thead>
+<tbody>
+<% revisions.forEach(r => { -%>
+<tr>
+<td class="nowrap"><%= view.fmtTime(r.created_at) %></td>
+<td><code><%- view.shortRev(r.revision) %></code></td>
+<td><span class="badge <%= r.applied ? 'positive' : 'negative' %>"><%= r.applied ? 'applied' : 'rejected' %></span></td>
+<td><% if (Array.isArray(r.problems) && r.problems.length) { %><ul class="no-margin"><% r.problems.forEach(p => { %><li><%= p %></li><% }) %></ul><% } %></td>
+</tr>
+<% }) -%>
+<% if (!revisions.length) { -%>
+<tr><td colspan="4" class="help-text">No revisions recorded</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>

@@ -1,0 +1,119 @@
+# Minimal play installing uptight-agent with systemd.
+#
+# From your apt repo (the default; build the uptight-agent package with
+# make ubuntu):
+#   ansible-playbook -i inventory deploy/ansible/uptight-agent.yml \
+#     -e uptight_central_url=https://uptight.example.com \
+#     -e uptight_enrollment_token=... \
+#     -e '{"uptight_agent_tags": {"role": "web"}}'
+#
+# The apt repo has amd64 packages only, so arm64 hosts get the binary from
+# a local build: run make build-linux first. To use the binary everywhere, add
+#   -e uptight_agent_from_apt=false
+#
+# Keep the enrollment token in Ansible Vault.
+- name: Install uptight-agent
+  hosts: uptight_agents
+  become: true
+  vars:
+    uptight_central_url: https://uptight.example.com
+    uptight_enrollment_token: ""
+    uptight_agent_tags: {}
+    uptight_agent_from_apt: "{{ ansible_architecture in ['x86_64', 'amd64'] }}"
+    uptight_agent_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+    uptight_agent_binary: "{{ playbook_dir }}/../../bin/uptight-agent-linux-{{ uptight_agent_arch }}"
+  tasks:
+    - name: Check the enrollment token is set
+      ansible.builtin.assert:
+        that: uptight_enrollment_token | length >= 16
+        fail_msg: "set -e uptight_enrollment_token=… (at least 16 characters, as configured on central)"
+        quiet: true
+
+    # A unit in /etc/systemd/system (left by binary mode) would override the
+    # packaged unit and keep running the old /usr/local/bin binary.
+    - name: Look for a binary-mode install
+      ansible.builtin.stat:
+        path: /etc/systemd/system/uptight-agent.service
+      register: uptight_etc_unit
+      when: uptight_agent_from_apt | bool
+
+    - name: Disable the binary-mode unit
+      ansible.builtin.systemd:
+        name: uptight-agent
+        enabled: false
+      when: uptight_agent_from_apt | bool and uptight_etc_unit.stat.exists
+
+    - name: Remove the binary-mode install
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/uptight-agent.service
+        - /usr/local/bin/uptight-agent
+      when: uptight_agent_from_apt | bool and uptight_etc_unit.stat.exists
+      notify: Restart uptight-agent
+
+    - name: Install the uptight-agent package
+      ansible.builtin.apt:
+        name: uptight-agent
+        state: latest
+        update_cache: true
+      when: uptight_agent_from_apt | bool
+      notify: Restart uptight-agent
+
+    - name: Install the binary
+      when: not (uptight_agent_from_apt | bool)
+      ansible.builtin.copy:
+        src: "{{ uptight_agent_binary }}"
+        dest: /usr/local/bin/uptight-agent
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart uptight-agent
+
+    - name: Create /etc/uptight
+      ansible.builtin.file:
+        path: /etc/uptight
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write agent.yaml
+      ansible.builtin.copy:
+        dest: /etc/uptight/agent.yaml
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          central_url: {{ uptight_central_url | to_json }}
+          enrollment_token: {{ uptight_enrollment_token | to_json }}
+          {% if uptight_agent_tags %}
+          tags: {{ uptight_agent_tags | to_json }}
+          {% endif %}
+      no_log: true
+      notify: Restart uptight-agent
+
+    - name: Install the systemd unit
+      when: not (uptight_agent_from_apt | bool)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../uptight-agent.service"
+        dest: /etc/systemd/system/uptight-agent.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart uptight-agent
+
+    - name: Enable and start uptight-agent
+      ansible.builtin.systemd:
+        name: uptight-agent
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Restart uptight-agent
+      ansible.builtin.systemd:
+        name: uptight-agent
+        state: restarted
+        daemon_reload: true

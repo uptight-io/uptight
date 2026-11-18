@@ -1,0 +1,42 @@
+<%- include('partials/top') %>
+<%- ui.pageHeader(headerOptions()) %>
+<% if (errorText) { -%>
+<%- ui.alert({ level: 'danger', textSafe: true, text: errorText }) %>
+<% } -%>
+<% if (problems.length) { -%>
+<%- ui.alert({ level: 'danger', textSafe: true, title: 'Problems', text: '<ul class="no-margin">' + problems.map(p => `<li>${view.esc(p)}</li>`).join('') + '</ul>' }) %>
+<% } -%>
+<% if (warnings.length) { -%>
+<%- ui.alert({ level: 'warning', textSafe: true, title: 'Warnings', text: '<ul class="no-margin">' + warnings.map(w => `<li>${view.esc(w)}</li>`).join('') + '</ul>' }) %>
+<% } -%>
+<% if (valid && !problems.length) { -%>
+<%- ui.alert({ level: 'success', text: 'No problems found.' }) %>
+<% } -%>
+<% const types = Object.keys(kind.templates); if (mode === 'create' && types.length > 1) { -%>
+<p class="help-text">Start from:
+<% types.forEach((type, i) => { -%>
+<%= i ? ' · ' : '' %><a href="?type=<%= encodeURIComponent(type) %>"><%= type %></a>
+<% }) -%>
+</p>
+<% } -%>
+<form method="post" class="frame frame-section margin-bottom">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="version" value="<%= version %>">
+<label for="config-spec">YAML</label>
+<textarea id="config-spec" name="spec" class="block" rows="24" spellcheck="false">
+<%= spec %></textarea>
+<div class="margin-top">
+<button type="submit" name="op" value="validate" class="button">Validate</button>
+<% if (testable) { -%>
+<button type="submit" name="op" value="test" class="button">Test now</button>
+<% } -%>
+<button type="submit" name="op" value="save" class="button primary"><%= mode === 'edit' ? 'Save' : 'Create' %></button>
+<a class="button link" href="<%= cancelHref %>">Cancel</a>
+</div>
+</form>
+<% if (testResult) { -%>
+<div id="test-result">
+<%- include('partials/test-result', { result: testResult, error: '' }) %>
+</div>
+<% } -%>
+<%- include('partials/bottom') %>

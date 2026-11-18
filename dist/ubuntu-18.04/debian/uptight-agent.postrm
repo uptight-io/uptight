@@ -1,0 +1,43 @@
+#!/bin/sh
+set -e
+
+# BEGIN upgrade_units_postrm
+# upgrade_units_postrm <action> <systemd-run-dir> <upgrade-dir>: what
+# debhelper would do for uptight-agent-upgrade.path (never the .service),
+# and purge removes the request directory.
+upgrade_units_postrm() {
+	if [ -d "$2" ]; then
+		systemctl --system daemon-reload >/dev/null || true
+	fi
+	if command -v deb-systemd-helper >/dev/null; then
+		case "$1" in
+		remove)
+			deb-systemd-helper mask 'uptight-agent-upgrade.path' >/dev/null || true
+			;;
+		purge)
+			deb-systemd-helper purge 'uptight-agent-upgrade.path' >/dev/null || true
+			deb-systemd-helper unmask 'uptight-agent-upgrade.path' >/dev/null || true
+			;;
+		esac
+	fi
+	if [ "$1" = purge ]; then
+		rm -rf "$3"
+	fi
+}
+# END upgrade_units_postrm
+
+# Purge removes the agent.yaml uptight-agent.postinst creates.
+if [ "$1" = purge ]; then
+	rm -f /etc/uptight/agent.yaml
+	# agent.env only while every line is still a comment or blank.
+	f=/etc/uptight/agent.env
+	if [ -f "$f" ] && [ ! -L "$f" ] && ! grep -q -v -E '^[[:space:]]*(#|$)' "$f"; then
+		rm -f "$f"
+	fi
+fi
+
+upgrade_units_postrm "$1" /run/systemd/system /var/lib/uptight-agent/upgrade
+
+#DEBHELPER#
+
+exit 0

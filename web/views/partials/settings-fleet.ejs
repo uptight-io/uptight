@@ -1,0 +1,69 @@
+<%#
+  The agents: silent first, then revoked, then reporting. The filter input
+  filters on the text of the data-filterable cells (assets/js/ui.mjs).
+-%>
+<% const STATUS_CLASS = { silent: 'negative', revoked: 'designation', reporting: 'positive' }; -%>
+<%# The Vulns column is shown once central reports vulnerability counts (the Pro edition). -%>
+<% const showVulns = agents.some(a => a.vulnerabilities && typeof a.vulnerabilities === 'object'); -%>
+<h2 class="margin-bottom">Fleet</h2>
+<% if (locals.rollouts && rollouts.rings.length) { -%>
+<%- include('rollouts', { rollouts, upgrades, now }) %>
+<% } -%>
+<div class="margin-bottom">
+<input type="search" data-filter="#fleet-table tbody" data-filter-element="tr" placeholder="Filter by host, IP, tag or status" aria-label="Filter servers">
+</div>
+<div class="frame">
+<div class="frame-section no-padding scroll-x">
+<table id="fleet-table" class="table">
+<thead>
+<tr><th>Host</th><th>IP</th><th>OS</th><th>Platform</th><th>Tags</th><th>Version</th><th>Last seen</th><th>Status</th><th>Checks</th><% if (showVulns) { %><th>Vulns</th><% } %><th>Actions</th></tr>
+</thead>
+<tbody>
+<% agents.forEach(a => { const base = `/settings/fleet/${encodeURIComponent(a.id)}`; -%>
+<tr>
+<td data-filterable><strong><%= a.display_host %></strong><% if (a.hostname && a.hostname !== a.display_host) { %><div class="help-text"><%= a.hostname %></div><% } %></td>
+<% const ipTitle = view.ipsTitle(a.tags); const pub = view.publicIPLabel(a.tags); const others = view.otherIPsLabel(a.tags); -%>
+<td data-filterable<% if (ipTitle) { %> title="<%= ipTitle %>"<% } %>><%= view.ipLabel(a.tags) %><% if (pub) { %><div class="help-text"><%= `public ${pub}` %></div><% } %><% if (others) { %><div class="help-text"><%= `also ${others}` %></div><% } %></td>
+<% const tags = a.tags || {}; const sys = [tags.kernel, tags.arch].filter(Boolean).join(' · '); -%>
+<td data-filterable><%= view.osLabel(a.tags) %><% if (sys) { %><div class="help-text"><%= sys %></div><% } %></td><td data-filterable><%= view.platformLabel(a.tags) %></td>
+<td data-filterable><% Object.keys(tags).filter(k => !view.FACT_KEYS.includes(k)).sort().forEach(k => { %><span class="badge designation"><%= `${k}=${tags[k]}` %></span> <% }) %></td>
+<% const b = upgrades.badge(a.upgrade); -%>
+<td><%= a.version || '' %><% if (b) { %> <span class="badge <%= b.cls %>" title="<%= b.title %>"><%= b.text %></span><% } %></td>
+<td><%= view.ago(a.last_seen_at, now) %></td>
+<td data-filterable><span class="badge <%= STATUS_CLASS[a.status] %>"><%= a.status %></span></td>
+<td><%= Number(a.check_count) || 0 %></td>
+<% if (showVulns) { -%>
+<% const vc = a.vulnerabilities && typeof a.vulnerabilities === 'object' ? a.vulnerabilities : null; const vn = vc ? Number(vc.actionable) || 0 : 0; -%>
+<td><% if (!vc) { %>–<% } else { %><a href="/security?agent=<%= encodeURIComponent(a.id) %>" title="<%= `${vn} to act on now, ${Number(vc.total) || 0} open matches` %>"><% if (vn > 0) { %><span class="badge danger"><%= vn %></span><% } else { %>0<% } %></a><% } %></td>
+<% } -%>
+<td class="nowrap">
+<% if (!a.revoked && a.upgrade && a.upgrade.upgrade_now_version) { -%>
+<form method="post" action="<%= base %>/upgrade" class="inline-block" data-confirm="<%= `Upgrade ${a.display_host} to ${a.upgrade.upgrade_now_version} now? It installs on its next push, outside any window or gate.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Upgrade now</button>
+</form>
+<% } -%>
+<% if (!a.revoked) { -%>
+<form method="post" action="<%= base %>/revoke" class="inline-block" data-confirm="<%= `Revoke ${a.display_host}? Its pushes are refused and its incidents resolve.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Revoke</button>
+</form>
+<% } -%>
+<form method="post" action="<%= base %>/reset-key" class="inline-block" data-confirm="<%= `Reset the key of ${a.display_host}? It can enroll again.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Reset key</button>
+</form>
+<form method="post" action="<%= base %>/retire" class="inline-block" data-confirm="<%= `Retire ${a.display_host}? It and its checks are retired and their incidents resolve.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Retire</button>
+</form>
+</td>
+</tr>
+<% }) -%>
+<% if (!agents.length) { -%>
+<tr><td colspan="10" class="help-text">No agents have enrolled</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>

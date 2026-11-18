@@ -1,0 +1,20 @@
+<%# A cpu, memory or io check's latest measurement. Locals: view, host (the API's HostInfo), type (the check type; host.kind is never shown). Every value is escaped output. -%>
+<% const num = v => typeof v === 'number' && Number.isFinite(v); -%>
+<div class="scroll-x">
+<table class="uptight-host">
+<tbody>
+<tr><th>Measured on</th><td class="word-break"><% if (host.source === 'host') { %>this host<% } else if (host.source === 'cgroup v2' || host.source === 'cgroup v1') { %>container (<%= host.source %>)<% } else { %><%= host.source %><% } %></td></tr>
+<tr><th><%= type === 'memory' ? 'Used' : 'Busy' %></th><td><% if (num(host.pct)) { %><%= host.pct %>%<% } else { %>not measured<% } %></td></tr>
+<tr><th>Window</th><td><% if (host.warming_up) { %>collecting samples: <%= view.duration(host.covered_s * 1000) %> of <%= view.duration(host.window_s * 1000) %><% } else { %><%= view.duration(host.window_s * 1000) %> average<% } %></td></tr>
+<% if (type === 'cpu') { -%>
+<tr><th>CPUs</th><td><% if (num(host.cpus)) { %><%= host.cpus %><% if (host.limited) { %> (container limit)<% } %><% } else { %>not reported<% } %></td></tr>
+<% } else if (type === 'memory') { -%>
+<tr><th>Used / total</th><td><% if (num(host.used_bytes) && num(host.total_bytes)) { %><%= view.bytes(host.used_bytes) %> of <%= view.bytes(host.total_bytes) %><% if (host.limited) { %> limit<% } %><% } else { %>not reported<% } %></td></tr>
+<tr><th>OOM kills in window</th><td><% if (num(host.oom_kills)) { %><%= host.oom_kills %><% } else { %>not reported<% } %></td></tr>
+<% } else if (type === 'io') { -%>
+<tr><th>Busiest disk</th><td class="word-break"><% if (host.device) { %><%= host.device %><% if (host.host_device) { %> (host disk)<% } %><% } else { %>not visible<% } %></td></tr>
+<% } -%>
+<tr><th>Pressure</th><td><% if (num(host.pressure_pct)) { %><%= host.pressure_pct %>% of the window<% } else { %>not available on this kernel<% } %></td></tr>
+</tbody>
+</table>
+</div>

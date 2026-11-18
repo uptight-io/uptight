@@ -1,0 +1,87 @@
+# uptight-agent configuration: /etc/uptight/agent.yaml (root:root 0600).
+# The uptight-agent package creates it on first install with placeholder
+# values. Set central_url and enrollment_token below (or set
+# UPTIGHT_ENROLLMENT_TOKEN in /etc/uptight/agent.env), then:
+#   sudo systemctl restart uptight-agent
+# The package never replaces an existing file, so configuration management
+# can put this file in place before installing.
+# Unknown keys are errors. Durations use Go syntax (10s, 1m, 5m).
+# Commented-out settings are written "#key: value": remove only the "#" to
+# use one (nested lines keep their two-space indent after the "#").
+
+# Central's base URL (required): replace the placeholder. Must be https://
+# unless allow_insecure_http is true. For a plain-http central, delete the
+# https line and remove only the "#" from the two lines below (settings start at the beginning
+# of the line; a leading space makes the rest of this file be ignored):
+#central_url: http://uptight.qa.example.com
+#allow_insecure_http: true
+central_url: https://uptight.example.com
+
+# Enrollment token from central's server.yaml agents.enrollment_tokens:
+# replace the placeholder. Used only to obtain the agent key (stored in
+# <state_dir>/agent.key); required until then. UPTIGHT_ENROLLMENT_TOKEN
+# (/etc/uptight/agent.env) overrides it.
+enrollment_token: "REPLACE-WITH-ENROLLMENT-TOKEN"
+
+# Static tags. They override AWS tags and central tag_rules. "host" and
+# "agent" are reserved.
+#tags:
+#  role: web
+#  team: payments
+
+# State directory: agent.key, agent-id (when /etc/machine-id is missing),
+# assignment.json and the result buffer.
+#state_dir: /var/lib/uptight-agent
+
+# Local secrets for ${secret:name} in assigned checks. Defaults to
+# /etc/uptight/secrets.yaml when that file exists. UPTIGHT_SECRET_<NAME>
+# environment variables take precedence.
+#secrets_file: /etc/uptight/secrets.yaml
+
+# Extra CA certificate(s), PEM, trusted for central in addition to the
+# system roots.
+#ca_file: /etc/uptight/ca.pem
+
+# Allow an http:// central_url. For tests and labs only.
+#allow_insecure_http: false
+
+# Full discovery (processes, pm2 and systemd units, sent as inventory).
+#discovery_interval: 60s
+
+# Process and pm2 refresh feeding the local checks.
+#observe_interval: 10s
+
+# A Java or Node process enters the inventory only after running this long.
+#long_running: 5m
+
+# Read EC2 instance metadata (IMDSv2) for cloud, region, instance_id and
+# instance tags.
+#aws_metadata: true
+
+# Let central upgrade this agent (agent_upgrades rings in central's
+# config decide when). Only a .deb install can, through the
+# uptight-agent-upgrade unit; `apt-mark hold uptight-agent` also stops it.
+# (uptight-agent 0.8.0 or later; older agents reject this key.)
+#auto_upgrade: false
+
+# Report this host's installed OS packages (dpkg on Ubuntu and Debian, the
+# system closure via `nix-store --query --requisites` on NixOS) so central
+# can match them against vulnerability feeds. (uptight-agent 0.9.0 or later.)
+#report_packages: false
+
+# How often installed packages are read (at least 10m).
+#packages_interval: 1h
+
+# Limits on the tcp and http probes central assigns to this agent. The same
+# policy covers outside checks central runs from this agent (run_from, 0.5.0):
+# every connection they make, including each http-flow step, each redirect,
+# a dns resolver and ping and tcp targets.
+#probes:
+#  # Host globs a probe may connect to. Empty: any host except link-local.
+#  allow_hosts: ["*.internal.example.com", "127.0.0.1"]
+#  # Allow 169.254.0.0/16, fe80::/10 and fd00:ec2::254 (cloud metadata).
+#  allow_link_local: false
+#  # Host globs, besides loopback, a probe may send a ${secret:name} value
+#  # to. A probe whose secret would go anywhere else reports unknown.
+#  secret_hosts: ["api.partner.example.com"]
+#  allow_loopback: false  # run_from probes may not reach loopback or this host's own addresses unless true

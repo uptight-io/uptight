@@ -1,0 +1,31 @@
+<%#
+  The agent_upgrades rings from GET /api/v1/agent-upgrades, in config
+  order. Every value is plain text from the upgrades helpers, escaped here.
+-%>
+<h3>Rollouts</h3>
+<p class="help-text">Rings come from agent_upgrades in the config repository; central is <%= rollouts.central_version %>.</p>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table id="rollouts-table" class="table">
+<thead>
+<tr><th>Ring</th><th>Target</th><th>Window</th><th>Gate</th><th>Canary</th><th>State</th><th>Agents</th></tr>
+</thead>
+<tbody>
+<% rollouts.rings.forEach(r => { const st = upgrades.ringState(r); -%>
+<tr>
+<td><strong><%= r.name %></strong><% if (r.file) { %><div class="help-text"><%= r.file %></div><% } %></td>
+<td><%= r.target || '—' %><% if (r.version_setting === 'latest') { %><div class="help-text">latest</div><% } %></td>
+<td><%= upgrades.windowText(r.window, now) %></td>
+<td><%= upgrades.gateText(r) %></td>
+<td><%= upgrades.canaryText(r) %></td>
+<td><span class="badge <%= st.cls %>"<% if (st.title) { %> title="<%= st.title %>"<% } %>><%= st.text %></span></td>
+<td><%= upgrades.countsText(r.counts) %></td>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+</div>
+<% if (Number(rollouts.unmatched) > 0) { -%>
+<p class="help-text margin-bottom"><%= `${rollouts.unmatched} agents in no ring` %></p>
+<% } -%>

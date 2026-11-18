@@ -1,0 +1,31 @@
+#!/bin/sh
+set -e
+
+# BEGIN starter_header (packaging_test.go checks it is starter.yaml's first line)
+starter_header='# Starter Uptight config: /etc/uptight/config/uptight.yaml. The uptight package'
+# END starter_header
+
+# Purge removes the config files uptight.postinst creates (the README says
+# so): server.yaml and secrets.yaml, even when you wrote or edited them, and
+# config/uptight.yaml only when it is the starter (it still starts with the
+# starter's first line), so a uptight.yaml you wrote yourself is kept. Also
+# any temp file an interrupted configure left.
+if [ "$1" = purge ]; then
+	rm -f /etc/uptight/server.yaml /etc/uptight/secrets.yaml \
+		/etc/uptight/server.yaml.dpkg-tmp /etc/uptight/web.env.dpkg-tmp
+	f=/etc/uptight/config/uptight.yaml
+	if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(head -n 1 "$f")" = "$starter_header" ]; then
+		rm -f "$f"
+	fi
+	rmdir /etc/uptight/config 2>/dev/null || true
+	# /etc/uptight/env only while every line is still a comment or blank, so
+	# overrides you set (maybe a database password) are kept.
+	f=/etc/uptight/env
+	if [ -f "$f" ] && [ ! -L "$f" ] && ! grep -q -v -E '^[[:space:]]*(#|$)' "$f"; then
+		rm -f "$f"
+	fi
+fi
+
+#DEBHELPER#
+
+exit 0

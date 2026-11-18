@@ -1,0 +1,50 @@
+<%- include('partials/top') %>
+<% const href = view.checkHref(i.check); -%>
+<div class="margin-bottom">
+<div class="breadcrumb"><a href="/incidents">Incidents</a><span>#<%= i.id %></span></div>
+<h1 class="no-margin word-break"><%- view.statusBadge(view.statusLabel(i.level_label, i.type, i.level)) %> <a href="<%= href %>"><%= i.check %></a></h1>
+<p class="no-margin help-text">
+<% if (i.host) { %><%= i.host %> · <% } %><span class="badge designation"><%= i.env %></span> <span class="badge designation"><%= i.severity %></span><%- view.stateBadges(i) %>
+</p>
+<p class="no-margin word-break"><%= i.message %></p>
+<% if (i.kind === 'intermittent') { -%>
+<p class="no-margin help-text" data-intermittent>Intermittent failures: opened because some of the check's last runs failed although fail_threshold never confirmed it down. It resolves after a run of clean results.</p>
+<% } -%>
+<% if (i.group && i.group.kind === 'storm') { -%>
+<p class="no-margin help-text">Part of a storm: <%= i.group.key %>=<%= i.group.value %></p>
+<% } else if (i.group) { -%>
+<p class="no-margin help-text">Part of a flapping group</p>
+<% } -%>
+<p class="no-margin help-text">
+Opened <%= view.fmtTime(i.opened_at) %><% if (i.resolved_at) { %> · Resolved <%= view.fmtTime(i.resolved_at) %><% } %>
+· Duration <%= view.duration(i.duration_ms) %><% if (i.acked_by) { %> · Acknowledged by <%= i.acked_by %><% } %>
+</p>
+</div>
+<div class="margin-bottom uptight-actions">
+<% if (open && !i.acked_by) { -%>
+<form method="post" action="/incidents/<%= i.id %>/ack" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button primary">Acknowledge</button>
+</form>
+<% } -%>
+<% if (open) { -%>
+<button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="check" data-fill-target="<%= i.check %>" data-fill-label="<%= i.check %>">Mute check</button>
+<% } -%>
+<a class="button" href="<%= href %>">Open check</a>
+</div>
+<% if (escalation.chains.length) { -%>
+<%- include('partials/escalation') %>
+<% } -%>
+<h3>Timeline</h3>
+<% if (!timeline.length) { -%>
+<p class="help-text">No events.</p>
+<% } else { -%>
+<ol class="list">
+<% timeline.forEach(e => { -%>
+<li><time datetime="<%= e.at %>"><%= clock(e.at) %></time> <%= timelineText(e, i.type) %></li>
+<% }) -%>
+</ol>
+<% } -%>
+<%- include('partials/mute-panel') %>
+<%- include('partials/bottom') %>

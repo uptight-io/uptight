@@ -1,0 +1,6 @@
+uptight usr/bin/
+server.example.yaml usr/share/uptight/
+secrets.example.yaml usr/share/uptight/
+env.example usr/share/uptight/
+starter.yaml usr/share/uptight/
+examples/* usr/share/uptight/examples/config/

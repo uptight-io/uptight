@@ -1,0 +1,330 @@
+// Package agentproto defines the wire types shared by the Uptight agent and
+// central. No type here carries a command, script or argv field: nothing
+// central sends can make the agent run anything.
+package agentproto
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/brandonmc21/uptight/internal/check"
+)
+
+// ProtocolVersion is the wire protocol version.
+const ProtocolVersion = 1
+
+// MaxTagLen is the longest tag key or value central keeps, in bytes.
+const MaxTagLen = 256
+
+// FactKeys are the reported tag keys that carry host facts. Central
+// ranks them below every other tag, gating each key by the version of the
+// agent that reports it (agents.isReportedFact): ip, ips, ec2.local_ipv4 and
+// ec2.public_ipv4 are facts only from agents that report them.
+var FactKeys = []string{"os", "os_version", "os_name", "kernel", "arch", "virt", "instance_type", "availability_zone",
+	"ip", "ips", "ec2.local_ipv4", "ec2.public_ipv4"}
+
+// IsFactKey reports whether k is one of FactKeys.
+func IsFactKey(k string) bool {
+	return slices.Contains(FactKeys, k)
+}
+
+type EnrollRequest struct {
+	Token    string            `json:"token"`
+	AgentID  string            `json:"agent_id"`
+	Hostname string            `json:"hostname"`
+	Version  string            `json:"version"`
+	Tags     map[string]string `json:"tags,omitempty"`
+}
+
+type EnrollResponse struct {
+	AgentKey    string `json:"agent_key"`
+	DisplayHost string `json:"display_host"`
+}
+
+// InventoryItem is a discovered process, unit, disk or host resource. Kind
+// is pm2|java|node|systemd|disk|cpu|memory|io; a disk's Identity is its
+// mount point, and a host resource's Identity equals its Kind.
+type InventoryItem struct {
+	Kind        string `json:"kind"`
+	Identity    string `json:"identity"`
+	Display     string `json:"display"`
+	User        string `json:"user,omitempty"`
+	State       string `json:"state"`
+	Description string `json:"description,omitempty"`
+}
+
+// StateIgnoredBuiltin is the State of an inventory item the agent never
+// watches (a build-tool daemon or uptight-agent's own upgrade unit).
+// Central lists it as ignored.
+const StateIgnoredBuiltin = "ignored-builtin"
+
+// BuiltinIgnoredJava are the java identities (main classes) of build-tool
+// daemons: Gradle, Kotlin compile and Maven. The agent inventories them with
+// StateIgnoredBuiltin, and tag rule runs entries never count them.
+var BuiltinIgnoredJava = []string{
+	"org.gradle.launcher.daemon.bootstrap.GradleDaemon",
+	"org.jetbrains.kotlin.daemon.KotlinCompileDaemon",
+	"org.codehaus.plexus.classworlds.launcher.Launcher",
+}
+
+// IsBuiltinIgnoredJava reports whether a java identity is one of
+// BuiltinIgnoredJava.
+func IsBuiltinIgnoredJava(identity string) bool {
+	return slices.Contains(BuiltinIgnoredJava, identity)
+}
+
+type ResultMsg struct {
+	Check     string             `json:"check"`
+	Status    check.Status       `json:"status"`
+	Message   string             `json:"message"`
+	LatencyMS int                `json:"latency_ms"`
+	At        time.Time          `json:"at"`
+	Steps     []check.StepResult `json:"steps,omitempty"`
+	Disk      *check.DiskInfo    `json:"disk,omitempty"`
+	// Certs are the certificates a probe saw. Agents before 0.5.0 never
+	// set it.
+	Certs []check.CertInfo `json:"certs,omitempty"`
+	// Host is a cpu, memory or io measurement. Agents before 0.6.0 never
+	// set it.
+	Host *check.HostInfo `json:"host,omitempty"`
+}
+
+type PushRequest struct {
+	AgentID           string            `json:"agent_id"`
+	Hostname          string            `json:"hostname"`
+	Version           string            `json:"version"`
+	Tags              map[string]string `json:"tags,omitempty"`
+	AssignmentVersion string            `json:"assignment_version"`
+	InventoryHash     string            `json:"inventory_hash"`
+	Inventory         []InventoryItem   `json:"inventory,omitempty"`
+	Results           []ResultMsg       `json:"results"`
+	// SentAt is the agent's clock when the request is sent; central uses it
+	// to correct results for clock skew.
+	SentAt time.Time `json:"sent_at"`
+	// Upgrade is what the agent reports about upgrading itself. Agents
+	// before 0.8.0 never send it; centrals before 0.8.0 ignore it.
+	Upgrade *UpgradeReport `json:"upgrade,omitempty"`
+	// PackagesHash is PackagesHash of the agent's current package report,
+	// sent on every push; Packages carries the report only when the hash
+	// changed or central asked (PushResponse.NeedPackages). Agents before
+	// 0.9.0 never send them; centrals before 0.9.0 ignore them.
+	PackagesHash string         `json:"packages_hash,omitempty"`
+	Packages     *PackageReport `json:"packages,omitempty"`
+}
+
+type PushResponse struct {
+	AssignmentVersion string      `json:"assignment_version"`
+	Assignment        *Assignment `json:"assignment,omitempty"`
+	NeedInventory     bool        `json:"need_inventory,omitempty"`
+	PushIntervalMS    int         `json:"push_interval_ms"`
+	// RunNow names assigned checks central asks the agent to run at
+	// once, outside their schedule (Run now in the UI). Names only;
+	// unknown names are ignored. Agents before 0.3.8 ignore the field.
+	RunNow []string `json:"run_now,omitempty"`
+	// Upgrade asks the agent to install a version through the host's
+	// upgrade unit. Centrals before 0.8.0 never send it; agents before
+	// 0.8.0 ignore it (and central never sends it to them).
+	Upgrade *UpgradeOrder `json:"upgrade,omitempty"`
+	// NeedPackages asks the agent to send its full package report with the
+	// next push. Centrals before 0.9.0 never send it; agents before 0.9.0
+	// ignore it.
+	NeedPackages bool `json:"need_packages,omitempty"`
+}
+
+// Package is one installed OS package. Keys are short: a host reports
+// thousands.
+type Package struct {
+	Name          string `json:"n"`
+	Version       string `json:"v"`
+	Arch          string `json:"a,omitempty"`
+	Source        string `json:"s,omitempty"`  // dpkg source package; "" when it equals Name
+	SourceVersion string `json:"sv,omitempty"` // dpkg source version; "" when it equals Version
+}
+
+// PackageReport is what an agent (0.9.0+) reports about its OS packages.
+type PackageReport struct {
+	Format      string    `json:"format"`             // "dpkg" | "nix" | ""
+	OS          string    `json:"os"`                 // os-release ID
+	Release     string    `json:"release"`            // VERSION_ID
+	Codename    string    `json:"codename,omitempty"` // VERSION_CODENAME
+	Kernel      string    `json:"kernel"`             // /proc/sys/kernel/osrelease
+	Unsupported string    `json:"unsupported,omitempty"`
+	Truncated   bool      `json:"truncated,omitempty"`
+	Packages    []Package `json:"packages"`
+}
+
+// Package report limits, kept by both the agent and central: at most
+// MaxPackages packages; name, version, source and source version at most
+// MaxPackageField bytes, arch at most MaxPackageArch.
+const (
+	MaxPackages     = 20000
+	MaxPackageField = 256
+	MaxPackageArch  = 32
+)
+
+// UpgradeStates are the states the agent's upgrade script writes.
+var UpgradeStates = []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid"}
+
+// UpgradeOutcome is the last result of the host's upgrade script
+// (status.json). At is the agent's clock.
+type UpgradeOutcome struct {
+	Version string    `json:"version"`
+	State   string    `json:"state"`
+	Error   string    `json:"error,omitempty"` // the tail of the apt output, <= 2 KiB
+	At      time.Time `json:"at"`
+}
+
+// UpgradeReport is what an agent (0.8.0+) reports about upgrading itself.
+type UpgradeReport struct {
+	Auto      bool            `json:"auto"`      // agent.yaml auto_upgrade
+	Supported bool            `json:"supported"` // a deb install with the upgrade units
+	Reason    string          `json:"reason,omitempty"`
+	Last      *UpgradeOutcome `json:"last,omitempty"`
+}
+
+// UpgradeOrder asks the agent to install Version (strict x.y.z) through
+// the host's upgrade unit. The agent applies its own checks (including
+// its 1h backoff) to every order alike. Agents before 0.8.0 never
+// receive one.
+type UpgradeOrder struct {
+	Version string `json:"version"`
+}
+
+type Assignment struct {
+	Version string      `json:"version"`
+	Checks  []CheckSpec `json:"checks"`
+}
+
+// CheckSpec describes one check for the agent to run. Kind is
+// pm2|java|node|systemd|disk|cpu|memory|io|tcp|http|probe. Target is the pm2
+// app name, the java/node identity, the systemd unit, the mount point for
+// disk, the kind itself for cpu, memory and io, host:port for tcp, the URL
+// for http, or empty for probe (Probe carries the check).
+type CheckSpec struct {
+	Name       string    `json:"name"`
+	Kind       string    `json:"kind"`
+	Target     string    `json:"target"`
+	IntervalMS int       `json:"interval_ms"`
+	TimeoutMS  int       `json:"timeout_ms"`
+	HealthURL  string    `json:"health_url,omitempty"`
+	Expect     *Expect   `json:"expect,omitempty"`
+	Disk       *DiskSpec `json:"disk,omitempty"`
+	// CertWarnDays is central's effective certificate warn days for an http
+	// check or a health URL; 0 means the agent's built-in default. Agents
+	// <= 0.4.2 ignore it.
+	CertWarnDays int `json:"cert_warn_days,omitempty"`
+	// Probe is the outside check of a probe spec (Kind "probe"). Agents
+	// before 0.5.0 never receive one.
+	Probe *ProbeSpec `json:"probe,omitempty"`
+	// Host holds a cpu, memory or io check's settings. Agents before 0.6.0
+	// never receive one.
+	Host *HostSpec `json:"host,omitempty"`
+}
+
+// ProbeSpec is an outside check central runs from this agent (CheckSpec
+// Kind "probe"). Check is the config check's JSON (encoding/json of
+// config.Check with only type and target fields set), un-interpolated:
+// a ${secret:x} resolves on the agent. MaxRedirects and CertWarnDays are
+// central's effective settings.
+type ProbeSpec struct {
+	Check        json.RawMessage `json:"check"`
+	MaxRedirects int             `json:"max_redirects"`
+	CertWarnDays int             `json:"cert_warn_days"`
+}
+
+// DiskSpec holds a disk check's thresholds, in percent used: warning at
+// WarnPct, down at CritPct, and the same for inodes.
+type DiskSpec struct {
+	WarnPct      int `json:"warn_pct"`
+	CritPct      int `json:"crit_pct"`
+	InodeWarnPct int `json:"inode_warn_pct"`
+	InodeCritPct int `json:"inode_crit_pct"`
+}
+
+// DefaultDiskSpec are the built-in disk thresholds.
+var DefaultDiskSpec = DiskSpec{WarnPct: 85, CritPct: 95, InodeWarnPct: 85, InodeCritPct: 95}
+
+// HostKinds are the host resource check kinds; an item's Identity equals
+// its Kind.
+var HostKinds = []string{"cpu", "memory", "io"}
+
+// IsHostKind reports whether k is one of HostKinds.
+func IsHostKind(k string) bool {
+	return slices.Contains(HostKinds, k)
+}
+
+// HostSpec holds a cpu, memory or io check's settings: warning at WarnPct,
+// down at CritPct (both of the window average), the window in seconds, and
+// the PSI share that makes the check at least a warning (0: off).
+type HostSpec struct {
+	WarnPct         int `json:"warn_pct"`
+	CritPct         int `json:"crit_pct"`
+	WindowS         int `json:"window_s"`
+	PressureWarnPct int `json:"pressure_warn_pct"`
+}
+
+// DefaultHostSpec is the built-in spec of kind (cpu, memory and io all
+// {90,95,300,40}); the zero HostSpec for any other kind.
+func DefaultHostSpec(kind string) HostSpec {
+	switch kind {
+	case "cpu", "memory", "io":
+		return HostSpec{WarnPct: 90, CritPct: 95, WindowS: 300, PressureWarnPct: 40}
+	}
+	return HostSpec{}
+}
+
+type Expect struct {
+	Status       []string `json:"status,omitempty"`
+	BodyContains string   `json:"body_contains,omitempty"`
+	MaxMS        int      `json:"max_ms,omitempty"`
+}
+
+func hash16(v any) string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// InventoryHash is order independent. A nil or empty list hashes to "empty".
+func InventoryHash(items []InventoryItem) string {
+	if len(items) == 0 {
+		return "empty"
+	}
+	s := append([]InventoryItem(nil), items...)
+	sort.Slice(s, func(i, j int) bool {
+		if s[i].Kind != s[j].Kind {
+			return s[i].Kind < s[j].Kind
+		}
+		return s[i].Identity < s[j].Identity
+	})
+	return hash16(s)
+}
+
+// PackagesHash hashes the report with Packages sorted by (Name, Arch,
+// Version), so it is order independent. It is never "".
+func PackagesHash(r PackageReport) string {
+	pkgs := append([]Package{}, r.Packages...) // never nil: nil and empty hash alike
+	sort.Slice(pkgs, func(i, j int) bool {
+		a, b := pkgs[i], pkgs[j]
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if a.Arch != b.Arch {
+			return a.Arch < b.Arch
+		}
+		return a.Version < b.Version
+	})
+	r.Packages = pkgs
+	return hash16(r)
+}
+
+// ComputeVersion hashes the checks, ordered by Name.
+func (a Assignment) ComputeVersion() string {
+	s := append([]CheckSpec(nil), a.Checks...)
+	sort.Slice(s, func(i, j int) bool { return s[i].Name < s[j].Name })
+	return hash16(s)
+}

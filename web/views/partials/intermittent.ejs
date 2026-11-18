@@ -1,0 +1,19 @@
+<%#
+  The check page's banner for an open INTERMITTENT warning: im is the
+  check detail's intermittent object (Task 4's IntermittentView), with
+  view and now. Before the leader has evaluated a result (runs 0), or
+  while no failure is counted since the window restarted (a check that
+  opened while never confirmed, then confirmed up), it shows the incident
+  message instead of counts. Every value is escaped.
+-%>
+<div class="alert warning" data-intermittent>
+<i class="icon icon-warning"></i>
+<span class="alert-content">
+<% if (im.runs > 0 && im.failures > 0) { -%>
+Intermittent: <%= im.failures %> of the last <%= im.runs %> runs failed<% if (im.location) { %> at <%= im.location %><% } %>. Last failure<% if (im.last_failure_at) { %> <%= view.ago(im.last_failure_at, now) %><% } %>: <%= im.last_failure %>
+<% } else { -%>
+Intermittent: <%= im.message %>
+<% } -%>
+<% if (Number.isSafeInteger(im.incident_id)) { %> <a href="/incidents/<%= im.incident_id %>">Incident #<%= im.incident_id %></a><% } %>
+</span>
+</div>

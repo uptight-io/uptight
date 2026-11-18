@@ -1,0 +1,17 @@
+<%#
+  One UI-editable config kind (locals.kind): every object, git and UI.
+-%>
+<div class="clearfix margin-bottom">
+<a class="button primary float-right" href="/settings/<%= kind.slug %>/new">New <%= kind.singular %></a>
+<h2 class="no-margin"><%= kind.label %></h2>
+</div>
+<% if (kind.slug === 'maintenance') { -%>
+<p><a href="/incidents?state=muted">Ad-hoc mutes</a></p>
+<%- include('settings-windows') %>
+<h3>Configured windows</h3>
+<% } -%>
+<% if (kind.slug === 'oncall') { %><p><a href="/oncall">On-call schedule and overrides</a></p><% } %>
+<% if (kind.slug === 'discovery-rules') { -%>
+<p class="help-text">Listed in effective order: the first rule that matches a unit decides it. Git rules come before UI rules.</p>
+<% } -%>
+<%- ui.table(tableOptions()) %>

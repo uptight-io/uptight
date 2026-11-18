@@ -1,0 +1,14 @@
+<div id="live" data-poll="5000" data-csrf="<%= locals.csrfToken || '' %>">
+<div class="tabs margin-bottom">
+<% tabs.forEach(t => { -%>
+<a href="<%= t.href %>"<% if (t.key === state) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
+<% }) -%>
+</div>
+<% if (state === 'muted') { -%>
+<p><button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="tag" data-fill-target="" data-fill-label="tag selector">Mute by tag…</button></p>
+<% } -%>
+<%- ui.table(tableOptions()) %>
+<% if (older) { -%>
+<p><a href="<%= older %>">Older</a></p>
+<% } -%>
+</div>

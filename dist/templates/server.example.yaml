@@ -1,0 +1,115 @@
+# Uptight server configuration: /etc/uptight/server.yaml (root:uptight 0640).
+# The uptight package creates it on first install from
+# /usr/share/uptight/server.example.yaml, with a generated api_token,
+# enrollment token and MCP token. Set database_url, then:
+#   sudo uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
+#   sudo systemctl restart uptight
+# Until it is valid, uptight exits with status 78 and systemd leaves it stopped.
+# Unknown keys are errors. Durations use Go syntax (15s, 5m, 720h).
+# Every key is described in the README ("server.yaml reference").
+
+# HTTP listen address. Put a TLS reverse proxy (the SSO console) in front of
+# it: agents only talk to an https:// central_url.
+listen: 127.0.0.1:8090
+
+# PostgreSQL 16+. Create the role and database first:
+#   sudo -u postgres createuser -P uptight && sudo -u postgres createdb -O uptight uptight
+# Migrations run at startup. UPTIGHT_DATABASE_URL in /etc/uptight/env overrides it.
+database_url: ""   # postgres://uptight:<password>@localhost:5432/uptight?sslmode=disable
+
+# Bearer token for the /api/v1 admin API (required). UPTIGHT_API_TOKEN in
+# /etc/uptight/env overrides it. uptight-web uses the same value. Generate one
+# with: od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+api_token: ""
+
+# Base URL of uptight-web, used in alert links (<public_url>/checks/<name>).
+public_url: https://uptight.example.com
+
+# Checks, channels, rules and agent discovery settings: either a directory...
+config:
+  dir: /etc/uptight/config
+  # ...or a git repository (cloned into /var/lib/uptight/config):
+  # git:
+  #   url: git@github.com:example/uptight-config.git
+  #   branch: main
+  # poll: 60s
+# Samples: /usr/share/uptight/examples/config
+
+# YAML map of secret values for ${secret:name}. The file must exist when set
+# (the package creates it, with comments only). UPTIGHT_SECRET_<NAME>
+# environment variables take precedence.
+# secrets_file: /etc/uptight/secrets.yaml
+
+# retention:
+#   raw: 720h      # 30 days of raw results
+#   hourly: 9600h  # ~400 days of hourly roll-ups
+
+# Raw ICMP sockets. The packaged unit grants CAP_NET_RAW, and Ubuntu 18.04's
+# net.ipv4.ping_group_range allows no unprivileged ping, so keep this true.
+ping_privileged: true
+
+# Agents enroll with one of these tokens (at least 16 characters; generate
+# with od -An -N16 -tx1 /dev/urandom | tr -d ' \n'). The package adds one
+# named "default". UPTIGHT_ENROLLMENT_TOKEN adds one named "env".
+# Without any token, agents cannot enroll (the server logs a warning).
+agents:
+  enrollment_tokens: []
+  #  - name: prod
+  #    token: <32 hex characters>
+  #    tags: {env: prod}
+  # push_interval: 15s
+  # silent_after: 45s
+  # late_result_age: 5m
+
+# Read-only MCP server at /mcp on this listener, for AI assistants such as
+# Claude Code (README "MCP server"). Clients send
+# "Authorization: Bearer <token>". Each token is at least 16 characters,
+# unique, and differs from api_token and every enrollment token; its name
+# appears in the log. Generate one with: od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+# The package adds one named "default" to a new server.yaml.
+# UPTIGHT_MCP_TOKEN adds one named "env". With no tokens, /mcp answers 404.
+# Give every HA node the same tokens. Restart uptight after a change.
+mcp:
+  tokens: []
+  #  - name: alice
+  #    token: <32 hex characters>
+
+# Scoped tokens for deploy jobs (README "Deploy windows (Jenkins)"): they may
+# only open, change, end and list maintenance windows. Each is at least 32
+# characters. UPTIGHT_MAINTENANCE_TOKEN adds one named "env".
+# maintenance:
+#   tokens:
+#     - name: jenkins
+#       token: <48 hex characters>
+
+# High availability: run several nodes on one database. Each node needs a
+# unique node_id and an advertise_url the other nodes can reach (listen on
+# a routable address, not 127.0.0.1). All nodes share api_token.
+# ha:
+#   node_id: central-a              # default: the hostname (UPTIGHT_NODE_ID)
+#   advertise_url: http://10.0.0.11:8090   # UPTIGHT_ADVERTISE_URL
+#   lease_ttl: 10s
+#   renew_every: 2s
+
+# Dead-man's switch: the leader pings this URL; the outside service alerts
+# when pings stop. The URL is a secret: prefer UPTIGHT_DEADMAN_URL in /etc/uptight/env.
+# deadman:
+#   url: https://hc-ping.com/<uuid>
+#   method: GET          # GET | HEAD | POST
+#   interval: 1m         # at least 10s
+#   timeout: 10s         # less than interval
+
+# Vulnerability detection (README "Vulnerabilities"). Defaults shown; only
+# the HA leader fetches the feeds. The NVD API key is optional; prefer
+# UPTIGHT_NVD_API_KEY in /etc/uptight/env.
+# vulnerabilities:
+#   enabled: true
+#   refresh: 24h
+#   feeds:
+#     ubuntu: https://osv-vulnerabilities.storage.googleapis.com/Ubuntu/all.zip
+#     nvd: https://nvd.nist.gov/feeds/json/cve/2.0/
+#     kev: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+#     epss: https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+#   nixos:
+#     aliases: { mypkg: ["vendor:product"] }
+#     ignore: [man-db]

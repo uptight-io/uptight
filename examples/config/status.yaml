@@ -1,0 +1,10 @@
+# Status pages are public pages listing services. The name is the page's
+# public slug (/<name> on uptight-web's status listener). logo_url must be an
+# https URL; display overrides the service's display name.
+status_pages:
+  - name: acme
+    title: Example Status
+    services:
+      - service: customer-portal
+        display: Customer Portal
+      - service: order-processing

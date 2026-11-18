@@ -1,0 +1,10 @@
+25 1 259:1 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p1 rw
+30 25 259:16 / /var/lib/containerd rw,relatime shared:10 - xfs /dev/nvme1n1 rw
+31 25 0:24 / /run rw,nosuid,nodev shared:5 - tmpfs tmpfs rw
+100 31 0:60 / /run/containerd/io.containerd.runtime.v2.task/k8s.io/aaa/rootfs rw,relatime shared:50 - overlay overlay rw,lowerdir=/x
+101 31 0:61 / /run/containerd/io.containerd.runtime.v2.task/k8s.io/bbb/rootfs rw,relatime shared:51 - overlay overlay rw,lowerdir=/y
+110 25 0:70 / /var/lib/kubelet/pods/1111/volumes/kubernetes.io~projected/kube-api-access-x rw,relatime shared:60 - tmpfs tmpfs rw,size=3500000k
+120 25 259:32 / /var/lib/kubelet/plugins/kubernetes.io/csi/ebs.csi.aws.com/abc/globalmount rw,relatime shared:70 - ext4 /dev/nvme2n1 rw
+121 25 259:32 / /var/lib/kubelet/pods/2222/volumes/kubernetes.io~csi/pvc-1/mount rw,relatime shared:70 - ext4 /dev/nvme2n1 rw
+130 25 259:1 /var/lib/kubelet/pods/3333/etc-hosts /var/lib/kubelet/pods/3333/etc-hosts rw - ext4 /dev/nvme0n1p1 rw
+140 30 259:16 /io.containerd.snapshotter.v1.overlayfs/snapshots/5/fs /var/lib/containerd/tmpmounts/x rw - xfs /dev/nvme1n1 rw

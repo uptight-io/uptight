@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for a uptight-agent upgrade request from central
+
+[Path]
+PathExists=/var/lib/uptight-agent/upgrade/request
+Unit=uptight-agent-upgrade.service
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,30 @@
+<%- include('partials/top') %>
+<div class="clearfix margin-bottom">
+<a class="button primary float-right" href="/checks/new">New check</a>
+<h1 class="no-margin">Checks</h1>
+</div>
+<%- include('partials/notices') %>
+<form method="get" action="/checks" class="frame frame-section margin-bottom uptight-filters">
+<label for="f-owner">Owner</label>
+<select id="f-owner" name="owner">
+<% const owners = [['', 'Any'], ['git', 'git'], ['ui', 'UI'], ['agent', 'agent'], ['internal', 'internal']];
+   if (locals.summary && locals.summary.vulnerabilities && locals.summary.vulnerabilities.enabled === true) owners.push(['central', 'security']);
+   owners.forEach(([value, text]) => { -%>
+<option value="<%= value %>"<% if ((filters.owner || '') === value) { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
+<label for="f-type">Type</label>
+<input id="f-type" type="text" name="type" value="<%= filters.type || '' %>" placeholder="http, tcp, …">
+<label for="f-status">Status</label>
+<select id="f-status" name="status">
+<% [['', 'Any'], ['down', 'Down / Critical'], ['warning', 'Warning'], ['unknown', 'Unknown'], ['up', 'Up']].forEach(([value, text]) => { -%>
+<option value="<%= value %>"<% if ((filters.status || '') === value) { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
+<label for="f-q">Search</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q || '' %>" placeholder="name, host or message">
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/checks">Clear</a>
+</form>
+<%- ui.table(tableOptions()) %>
+<%- include('partials/bottom') %>

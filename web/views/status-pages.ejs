@@ -1,0 +1,8 @@
+<%- include('partials/top') %>
+<div class="clearfix margin-bottom">
+<a class="button primary float-right" href="/status-pages/new">New status page</a>
+<h1 class="no-margin">Status Pages</h1>
+</div>
+<p class="help-text">Public pages are served by uptight-web's status listener (UPTIGHT_WEB_STATUS_LISTEN) at /&lt;name&gt;.</p>
+<%- ui.table(tableOptions()) %>
+<%- include('partials/bottom') %>

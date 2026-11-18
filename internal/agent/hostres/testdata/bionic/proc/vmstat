@@ -1,0 +1,3 @@
+nr_free_pages 75000
+oom_kill 3
+pgfault 1000

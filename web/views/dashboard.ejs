@@ -1,0 +1,35 @@
+<%- include('partials/top') %>
+<div class="tabs margin-bottom">
+<% tabs.forEach(t => { -%>
+<a href="<%= t.href %>"<% if (t.key === filters.tab) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
+<% }) -%>
+</div>
+<form method="get" action="/" class="frame frame-section margin-bottom uptight-filters">
+<input type="hidden" name="tab" value="<%= filters.tab %>">
+<label for="f-sort">Sort</label>
+<select id="f-sort" name="sort">
+<%# Problems first is the API default; its empty value keeps it out of the URL. -%>
+<% [['', 'Problems first'], ['name', 'Name'], ['type', 'Type'], ['change', 'Last change']].forEach(([value, text]) => { -%>
+<option value="<%= value %>"<% if ((filters.sort === 'problems' ? '' : filters.sort || '') === value) { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
+<label for="f-status">Status</label>
+<select id="f-status" name="status">
+<% [['', 'Any'], ['down', 'Down / Critical'], ['warning', 'Warning'], ['unknown', 'Unknown'], ['up', 'Up']].forEach(([value, text]) => { -%>
+<option value="<%= value %>"<% if ((filters.status || '') === value) { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
+<label for="f-type">Type</label>
+<input id="f-type" type="text" name="type" value="<%= filters.type || '' %>" placeholder="http, pm2, …">
+<% (filters.tag.length ? filters.tag : ['']).forEach((tag, i) => { -%>
+<label for="f-tag-<%= i %>">Tag</label>
+<input id="f-tag-<%= i %>" type="text" name="tag" value="<%= tag %>" placeholder="key:value">
+<% }) -%>
+<label for="f-q">Search</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q || '' %>" placeholder="name, host or message">
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/?tab=<%= filters.tab %>">Clear</a>
+</form>
+<%- include('partials/dashboard-live') %>
+<%- include('partials/mute-panel') %>
+<%- include('partials/bottom') %>

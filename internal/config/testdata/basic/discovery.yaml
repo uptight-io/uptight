@@ -1,0 +1,13 @@
+discovery:
+  rules:
+    - name: watch-web-api
+      action: watch
+      kind: pm2
+      identity: [api-*]
+      on: {tags: {role: [web]}}
+      health_url: http://127.0.0.1:8080/health
+      expect: {status: [200], max_ms: 500}
+tag_rules:
+  - name: web-role
+    match: {host: [web-*]}
+    tags: {role: web}

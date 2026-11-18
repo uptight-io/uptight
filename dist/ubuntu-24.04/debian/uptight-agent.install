@@ -1,0 +1,4 @@
+uptight-agent usr/bin/
+agent.example.yaml usr/share/uptight-agent/
+agent.env.example usr/share/uptight-agent/
+debian/uptight-agent-upgrade usr/lib/uptight-agent/

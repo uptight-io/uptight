@@ -1,0 +1,10 @@
+.superpowers/
+bin/
+/uptight
+/uptight-agent
+/build/
+*.deb
+/result
+/result-*
+.devenv/
+.direnv/

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<% if (locals.refresh) { -%>
+<meta http-equiv="refresh" content="<%= refresh %>">
+<% } -%>
+<link rel="icon" href="data:,">
+<title><%= title %></title>
+<link rel="stylesheet" href="/assets/status.css?v=<%= css.light %>" media="(prefers-color-scheme: no-preference), (prefers-color-scheme: light)">
+<link rel="stylesheet" href="/assets/status.dark.css?v=<%= css.dark %>" media="(prefers-color-scheme: dark)">
+</head>
+<body>
+<div class="status-wrap">
+<h1><%= title %></h1>
+<p><%= message %></p>
+</div>
+</body>
+</html>

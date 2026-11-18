@@ -1,0 +1,11 @@
+<%#
+  The first result since Run now: locals.r (a ResultView), name, type (the
+  check's type, may be empty) and fmtTime.
+-%>
+<div class="frame frame-section margin-bottom uptight-test-result">
+<p class="no-margin-top"><strong>First result since Run now</strong> <%- view.statusBadge(view.statusLabel(r.status_label, locals.type || '', r.status)) %> <%= fmtTime(r.time) %> · <%= `${Number(r.latency_ms) || 0} ms` %><% if (r.message) { %> · <%= r.message %><% } %></p>
+<% if (Array.isArray(r.steps) && r.steps.length) { -%>
+<%- include('steps', { steps: r.steps }) %>
+<% } -%>
+<p class="help-text no-margin">Counts as one result toward the check&#39;s thresholds. <a href="<%= view.checkHref(name) %>">Reload</a> to see its status.</p>
+</div>

@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uptight · Know what's running. Know when it isn't.</title>
+<meta name="description" content="Uptight is open source system inventory and monitoring. An agent finds what runs on each host, proposes the checks, and pages the right person when something breaks.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<!-- Payment links: replace the two data-buy hrefs with Stripe Payment Links when they exist. -->
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="Uptight home">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>uptight</span>
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="https://github.com/brandonmc21/uptight">GitHub</a>
+    </nav>
+    <a class="btn btn-primary btn-sm" href="#start">Get started</a>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="dot"></span>Open source · self-hosted · AGPL-3.0</p>
+      <h1>Know what's running.<br><span class="accent">Know when it isn't.</span></h1>
+      <p class="lede">Uptight is system inventory and monitoring in one place. An agent on each host finds the services running there and proposes the checks. You approve them, and Uptight pages the right person when one breaks.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#start">Run it in five minutes</a>
+        <a class="btn btn-ghost" href="https://github.com/brandonmc21/uptight">View the source</a>
+      </div>
+      <ul class="hero-points">
+        <li>No per-host fees</li>
+        <li>One Postgres database</li>
+        <li>Checks live in git</li>
+      </ul>
+    </div>
+
+    <div class="shot" aria-label="Uptight dashboard preview" role="img">
+      <div class="shot-bar">
+        <span class="shot-logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>uptight</span>
+        <span class="shot-tab on">Dashboard</span><span class="shot-tab">Checks</span><span class="shot-tab">Discovered</span><span class="shot-tab">Incidents</span><span class="shot-tab">On-call</span>
+      </div>
+      <div class="shot-body">
+        <div class="tiles">
+          <div class="tile"><b class="ok">148</b><span>Up</span></div>
+          <div class="tile"><b class="bad">1</b><span>Down</span></div>
+          <div class="tile"><b class="warn">2</b><span>Warning</span></div>
+          <div class="tile"><b class="info">4</b><span>To approve</span></div>
+        </div>
+        <div class="rows">
+          <div class="row head"><span>Status</span><span>Check</span><span>Detail</span><span>Last 24 h</span></div>
+          <div class="row"><span class="pill bad">Down</span><span><b>portal-orders</b><i>http-flow · prod</i></span><span>step 2: status 502</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w"></i><i class="b"></i><i class="b"></i></span></div>
+          <div class="row"><span class="pill warn">Warning</span><span><b>app-02: /var</b><i>disk · agent</i></span><span>87% used, full in 3 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i></span></div>
+          <div class="row"><span class="pill ok">Up</span><span><b>www</b><i>http · prod</i></span><span>200 in 184 ms</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+          <div class="row"><span class="pill ok">Up</span><span><b>app-01: nginx.service</b><i>systemd · agent</i></span><span>active, 41 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+          <div class="row"><span class="pill ok">Up</span><span><b>shop.example.com</b><i>cert · prod</i></span><span>expires in 62 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="features">
+  <div class="wrap">
+    <p class="kicker">One tool, three jobs</p>
+    <h2>Inventory, monitoring and alerting that share one picture</h2>
+    <div class="pillars">
+      <article class="card">
+        <span class="num">01</span>
+        <h3>Inventory</h3>
+        <p>The agent reports each host's OS, kernel, addresses, disks and installed packages, and the systemd units and pm2 processes running on it. You see what you have without filling in a spreadsheet.</p>
+      </article>
+      <article class="card">
+        <span class="num">02</span>
+        <h3>Monitoring</h3>
+        <p>Outside checks cover HTTP, multi-step HTTP flows, TCP, ping, DNS and certificates. Agent checks cover services, disk, CPU, memory and IO. New services show up as proposed checks for you to approve.</p>
+      </article>
+      <article class="card">
+        <span class="num">03</span>
+        <h3>Alerting</h3>
+        <p>Rules route incidents to Slack, email, Pushover or a webhook, with escalation and an on-call rota. Storm grouping and flap detection keep one outage from becoming two hundred messages.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap">
+    <p class="kicker">What's in the box</p>
+    <h2>The parts you would otherwise bolt together</h2>
+    <div class="grid">
+      <div class="feat"><h3>Service discovery</h3><p>Finds long-running services on a host and proposes checks. Discovery rules decide what is watched automatically and what is ignored.</p></div>
+      <div class="feat"><h3>Checks as code</h3><p>Checks, channels and rules are YAML in a git repository, so every change has a review and a history. The UI can own the rest.</p></div>
+      <div class="feat"><h3>Checks from inside</h3><p>Run an outside check from an agent to reach things the central server can't, such as a private load balancer.</p></div>
+      <div class="feat"><h3>Vulnerabilities <em class="tag">Pro</em></h3><p>Matches installed packages against public CVE feeds and shows which hosts need a fix, including a kernel that needs a reboot.</p></div>
+      <div class="feat"><h3>Status pages</h3><p>Public pages on their own listener, so the internet never touches the admin interface.</p></div>
+      <div class="feat"><h3>Maintenance and mutes</h3><p>Planned windows and one-off mutes silence the alert while the check keeps recording.</p></div>
+      <div class="feat"><h3>Dead-man's switch</h3><p>Uptight pings an outside heartbeat, so you find out when the monitoring itself has stopped.</p></div>
+      <div class="feat"><h3>Works with AI assistants</h3><p>A read-only MCP server lets an assistant answer "what is down and who is on call" from live data.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="how">
+  <div class="wrap split">
+    <div>
+      <p class="kicker">How it works</p>
+      <h2>Three steps from nothing to paged</h2>
+      <ol class="steps">
+        <li><b>Start the server.</b> One Go binary and a Postgres database. Use Docker, the Ubuntu packages or the Nix flake.</li>
+        <li><b>Install the agent.</b> Put the agent on a Linux host with an enrollment token. It enrolls itself and starts reporting.</li>
+        <li><b>Approve what it found.</b> Review the proposed checks, point a rule at a channel, and you're covered.</li>
+      </ol>
+    </div>
+    <div class="code" id="start">
+      <div class="code-head"><span>Try it locally</span><button type="button" class="copy" data-copy="start-cmd">Copy</button></div>
+<pre id="start-cmd"><code>git clone https://github.com/brandonmc21/uptight
+cd uptight
+make up</code></pre>
+      <p class="code-note">Opens the web UI on <code>localhost:8091</code> with example checks. <code>make down</code> removes it.</p>
+      <div class="code-head second"><span>A check, in git</span></div>
+<pre><code><span class="k">checks</span>:
+  - <span class="k">name</span>: www
+    <span class="k">type</span>: http
+    <span class="k">env</span>: prod
+    <span class="k">severity</span>: critical
+    <span class="k">url</span>: https://www.example.com/</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="pricing">
+  <div class="wrap">
+    <p class="kicker">Pricing</p>
+    <h2>Free to run. Pay when a team depends on it.</h2>
+    <p class="sub">Flat price per installation. No per-host, per-check or per-user fees.</p>
+    <div class="plans">
+      <article class="plan">
+        <h3>Community</h3>
+        <p class="price"><b>$0</b><span>forever</span></p>
+        <p class="plan-for">For anyone who wants to run it themselves.</p>
+        <ul>
+          <li>Unlimited hosts and checks</li>
+          <li>Agent, inventory and discovery</li>
+          <li>Incidents, rules and all alert channels</li>
+          <li>Escalation and on-call</li>
+          <li>One public status page</li>
+          <li>MCP server for AI assistants</li>
+          <li>Community support on GitHub</li>
+        </ul>
+        <a class="btn btn-ghost" href="#start">Get started</a>
+      </article>
+      <article class="plan featured">
+        <span class="badge">Most teams</span>
+        <h3>Pro</h3>
+        <p class="price"><b>$49</b><span>per month, per installation</span></p>
+        <p class="plan-for">For teams that run production on it.</p>
+        <ul>
+          <li>Everything in Community</li>
+          <li>A drop-in Pro build: same config, same database</li>
+          <li>High availability across nodes</li>
+          <li>Audit log</li>
+          <li>Staged agent auto-upgrades</li>
+          <li>Vulnerability view</li>
+          <li>Unlimited status pages</li>
+        </ul>
+        <a class="btn btn-primary" href="#" data-buy="pro">Buy Pro</a>
+      </article>
+      <article class="plan">
+        <h3>Business</h3>
+        <p class="price"><b>$199</b><span>per month, per installation</span></p>
+        <p class="plan-for">For companies that need access control.</p>
+        <ul>
+          <li>Everything in Pro</li>
+          <li>Single sign-on <em>planned</em></li>
+          <li>Role-based access <em>planned</em></li>
+        </ul>
+        <span class="btn btn-ghost btn-off" aria-disabled="true">Coming soon</span>
+      </article>
+    </div>
+    <p class="roadmap"><b>On the roadmap:</b> Uptight Cloud, a hosted version for teams that would rather not run it.</p>
+  </div>
+</section>
+
+<section class="band" id="open">
+  <div class="wrap closing">
+    <h2>Open source, and staying that way</h2>
+    <p>The Community edition is licensed under the GNU AGPL v3. Read the code, run it on as many hosts as you like, and send a patch when you find something to fix.</p>
+    <div class="cta center">
+      <a class="btn btn-primary" href="https://github.com/brandonmc21/uptight">Star on GitHub</a>
+      <a class="btn btn-ghost" href="#start">Run it locally</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="https://github.com/brandonmc21/uptight">GitHub</a><a href="#pricing">Pricing</a><a href="#features">Features</a></nav>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll('.copy').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var t = document.getElementById(b.dataset.copy).innerText;
+    navigator.clipboard.writeText(t).then(function () {
+      b.textContent = 'Copied';
+      setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+    });
+  });
+});
+</script>
+</body>
+</html>

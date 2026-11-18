@@ -1,0 +1,73 @@
+defaults:
+  interval: 60s
+  cert_warn_days: 5              # built-in default; shown for the override below
+  by_type:
+    http:      { timeout: 30s, max_ms: 16000 }    # slower than 16 s is degraded (0.6.1)
+    http-flow: { timeout: 30s, max_ms: 16000 }
+  overrides:
+    - match: { env: prod }
+      cert_warn_days: 14
+  # Intermittent failures (0.9.1): built-in on for http-flow (3 of the last 10 runs failed).
+  # Needs uptight >= 0.9.1 on every central and in CI before you uncomment it
+  # (merge the keys into the by_type and overrides blocks above).
+  # by_type:
+  #   http: { intermittent: { enabled: true } }       # opt plain http checks in
+  # overrides:
+  #   - match: { env: prod }
+  #     intermittent: { failures: 2, of: 10 }
+
+checks:
+  - name: www
+    type: http
+    env: prod
+    severity: critical
+    url: https://www.example.com/
+
+  - name: status-api
+    type: http
+    env: prod
+    severity: warning
+    url: https://status.example.com/api/health
+    basic_auth: { username: monitor, password: "${secret:status_api_pass}" }
+
+  - name: portal-orders
+    type: http-flow
+    env: prod
+    severity: critical
+    services: [customer-portal]
+    steps:
+      - get: https://portal.example.com/login
+        extract: { csrf: "input[name=_csrf] @value" }   # CSS selector + attribute
+      - post: https://portal.example.com/login
+        form: { user: "${secret:portal_user}", pass: "${secret:portal_pass}", _csrf: "${csrf}" }
+        expect: { status: [200, 302] }
+      - get: https://portal.example.com/api/orders
+        expect:
+          status: 200
+          json: { "$.items": "not empty" }
+          max_ms: 1500
+      - get: https://portal.example.com/account/settings
+        expect: { status: 200, body_contains: "Account Settings" }
+    cert: { warn_days: 21 }                # the check's own warn_days wins over defaults
+
+  - name: legacy-cert
+    type: cert
+    env: prod
+    severity: warning
+    host: legacy.example.com
+    port: 443
+
+  - name: www-dns
+    type: dns
+    env: prod
+    severity: warning
+    host: www.example.com
+    record: A
+
+  - name: billing-internal         # reachable only inside the qa network
+    type: http
+    env: qa
+    severity: critical
+    url: http://billing.qa.internal:8080/health
+    run_from:                      # run from agents instead of central (0.5.0)
+      agents: { tags: { env: [qa] } }

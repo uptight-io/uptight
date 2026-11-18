@@ -1,0 +1,7 @@
+server.js usr/share/uptight-web/
+package.json usr/share/uptight-web/
+src usr/share/uptight-web/
+views usr/share/uptight-web/
+public usr/share/uptight-web/
+node_modules usr/share/uptight-web/
+web.env.example usr/share/uptight-web/

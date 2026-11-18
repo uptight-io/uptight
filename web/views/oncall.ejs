@@ -1,0 +1,82 @@
+<%- include('partials/top') %>
+<h1 class="margin-bottom">On-call</h1>
+<% if (unsupported) { -%>
+<div class="alert info"><span class="alert-content"><%= oldCentral %></span></div>
+<% } else if (!rotations.length) { -%>
+<p class="help-text">No on-call rotations. <a href="/settings?tab=oncall">Define a rotation in Settings</a>.</p>
+<% } -%>
+<% rotations.forEach((r, ri) => { -%>
+<section class="frame frame-section margin-bottom">
+<div class="clearfix">
+<% if (r.editable) { %><a class="button small float-right" href="<%= r.editHref %>">Edit rotation</a><% } %>
+<h2 class="no-margin word-break"><%= r.name %></h2>
+</div>
+<p class="no-margin help-text"><%= r.handoff %></p>
+<p class="word-break">Now: <% if (r.current) { %><span class="badge actionable"><%= r.current.channel %></span> until <%= r.current.end_local %><% if (r.current.override_id) { %> (override)<% } %><% } else { %><span class="help-text">nobody</span><% } %></p>
+<h4>Next 4 weeks</h4>
+<div class="scroll-x margin-bottom">
+<table class="table">
+<thead><tr><th>From</th><th>To</th><th>On call</th><th>Override</th></tr></thead>
+<tbody>
+<% r.shifts.forEach(s => { -%>
+<tr><td class="nowrap"><%= s.start_local %></td><td class="nowrap"><%= s.end_local %></td><td class="word-break"><%= s.channel %></td><td><% if (s.override_id) { %>#<%= s.override_id %><% } %></td></tr>
+<% }) -%>
+<% if (!r.shifts.length) { -%>
+<tr><td colspan="4" class="help-text">No shifts</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+<h4>Overrides</h4>
+<div class="scroll-x margin-bottom">
+<table class="table">
+<thead><tr><th>From</th><th>To</th><th>Channel</th><th>Reason</th><th>By</th><th>Delete</th></tr></thead>
+<tbody>
+<% r.overrides.forEach(o => { -%>
+<tr>
+<td class="nowrap"><%= view.fmtTime(o.starts_at) %></td>
+<td class="nowrap"><%= view.fmtTime(o.ends_at) %></td>
+<td class="word-break"><%= o.channel %><% if (o.active) { %> <span class="badge actionable">active</span><% } %><% if (o.stale) { %> <span class="badge designation">stale</span><% } %></td>
+<td class="word-break"><%= o.reason %></td>
+<td><%= o.created_by %></td>
+<td><form method="post" action="<%= r.action %>/<%= o.id %>/delete" data-confirm="Delete override <%= o.id %>?" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<button type="submit" class="button small">Delete</button>
+</form></td>
+</tr>
+<% }) -%>
+<% if (!r.overrides.length) { -%>
+<tr><td colspan="6" class="help-text">No overrides</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+<h4>Add override</h4>
+<form method="post" action="<%= r.action %>" class="uptight-filters">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<label for="ov-channel-<%= ri %>">Channel</label>
+<select id="ov-channel-<%= ri %>" name="channel" required>
+<optgroup label="Rotation">
+<% r.members.forEach(m => { -%>
+<option value="<%= m %>"><%= m %></option>
+<% }) -%>
+</optgroup>
+<% if (r.others.length) { -%>
+<optgroup label="Other channels">
+<% r.others.forEach(m => { -%>
+<option value="<%= m %>"><%= m %></option>
+<% }) -%>
+</optgroup>
+<% } -%>
+</select>
+<label for="ov-start-<%= ri %>">From (<%= r.timezone %>)</label>
+<input id="ov-start-<%= ri %>" type="datetime-local" name="starts_at" required>
+<label for="ov-end-<%= ri %>">To (<%= r.timezone %>)</label>
+<input id="ov-end-<%= ri %>" type="datetime-local" name="ends_at" required>
+<label for="ov-reason-<%= ri %>">Reason</label>
+<input id="ov-reason-<%= ri %>" type="text" name="reason" maxlength="500">
+<button type="submit" class="button primary">Add override</button>
+</form>
+</section>
+<% }) -%>
+<%- include('partials/bottom') %>

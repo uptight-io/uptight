@@ -1,0 +1,284 @@
+<%- include('partials/top') %>
+<% const href = view.checkHref(c.name); -%>
+<div class="margin-bottom">
+<div class="breadcrumb"><a href="/checks">Checks</a><span><%= c.name %></span></div>
+<h1 class="no-margin word-break"><%= c.name %> <%- view.statusBadge(statusLabel) %></h1>
+<p class="no-margin help-text"><span class="badge designation"><%= c.type %></span> <span class="badge designation"><%= c.env %></span> <span class="badge designation"><%= c.severity %></span><% if (statusFor) { %> · <%= statusFor %><% } %><% if (incidentId) { %> · <a href="/incidents/<%= incidentId %>">Incident #<%= incidentId %></a><% } %></p>
+<p class="no-margin word-break"><%= c.message %><%- view.stateBadges(c) %></p>
+<% const retired = !!d.retired_at; -%>
+<% if (retired) { -%>
+<p class="no-margin help-text">Retired <%= view.ago(d.retired_at, now) %></p>
+<% } -%>
+<%# An older central sends only the deprecated `discovered` field: keep the Stop buttons with no reason line. -%>
+<% const disc = retired ? null : (d.discovery || (d.discovered ? { ...d.discovered, reason: 'unknown', watched_on: null } : null)); -%>
+<% if (disc && ['decision', 'rule', 'default', 'kept'].includes(disc.reason)) { -%>
+<p class="no-margin help-text" data-watch-reason><% if (disc.reason === 'decision') { %>Approved on <%= disc.decision_scope === 'all' ? 'all servers' : 'this server' %><% if (disc.decided_by) { %> by <%= disc.decided_by %><% } %><% if (disc.decided_at) { %> <%= view.ago(disc.decided_at, now) %><% } %><% } else if (disc.reason === 'rule') { %>Watched by discovery rule <% if (disc.rule_file === 'ui') { %><a href="/settings/discovery-rules/<%= encodeURIComponent(disc.rule) %>/edit"><%= disc.rule %></a><% } else { %><%= disc.rule %><% if (disc.rule_file) { %> (<%= disc.rule_file %>)<% } %><% } %><% } else if (disc.reason === 'default') { %>Watched by default (pm2, java, node, disk, cpu, memory and io are watched automatically)<% } else { %>Still watched because it was watched before; no rule or decision decides it now<% } %></p>
+<% } -%>
+</div>
+<% mutes.forEach(m => { -%>
+<div class="alert info">
+<i class="icon icon-info"></i>
+<span class="alert-content">
+Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %>
+<form method="post" action="/mutes/<%= m.id %>/end" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="return_to" value="<%= href %>">
+<button type="submit" class="button small">End</button>
+</form>
+</span>
+</div>
+<% }) -%>
+<% maintenance.forEach(m => { -%>
+<div class="alert info">
+<i class="icon icon-info"></i>
+<% if (Number.isSafeInteger(m.id)) { -%>
+<span class="alert-content">In maintenance window #<%= m.id %> (started by <%= m.created_by %>) until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %></span>
+<% } else { -%>
+<span class="alert-content">In maintenance window <%= m.name %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %></span>
+<% } -%>
+</div>
+<% }) -%>
+<% if (d.intermittent) { %><%- include('partials/intermittent', { view, im: d.intermittent, now }) %><% } -%>
+<% const probe = Array.isArray(d.locations); -%>
+<% if (probe) { const nLoc = d.locations.length; -%>
+<section class="margin-bottom" data-locations>
+<h2>Locations</h2>
+<% if (nLoc === 0) { -%>
+<p class="help-text">No location: no live agent matches run_from.agents.</p>
+<% } else { -%>
+<p class="help-text">Down or warning when <%= d.quorum %> of <%= nLoc %> locations agree; stale locations count as neither.</p>
+<% } -%>
+<% if (d.locations_note) { -%>
+<p class="help-text" data-locations-note><%= d.locations_note %></p>
+<% } -%>
+<% if (nLoc > 0) { -%>
+<%- include('partials/locations', { view, fmtTime, locations: d.locations, now }) %>
+<% } -%>
+</section>
+<% } -%>
+<div class="margin-bottom uptight-actions">
+<% if (retired) { -%>
+<span class="help-text">This check was deleted or retired; its history is kept.</span>
+<% } else { -%>
+<% if (testable) { -%>
+<button type="button" class="button primary" data-fetch-partial="<%= href %>/test" data-target="test-result">Test now</button>
+<% } else if (runNow) { -%>
+<button type="button" class="button primary" data-fetch-partial="<%= href %>/test?type=<%= encodeURIComponent(c.type || '') %>" data-target="test-result">Run now on <%= c.host || c.agent_id %></button>
+<% } else if (c.type === 'vulnerability') { -%>
+<span class="help-text">Central's vulnerability check; it is evaluated every 5 minutes.</span>
+<% if (locals.vulnCVE) { %><a class="button" href="/security/<%= locals.vulnCVE %>">See <%= locals.vulnCVE %></a><% } %>
+<% } else if (c.type === 'internal') { -%>
+<span class="help-text">Uptight's own check; it updates on every config reload.</span>
+<% } else { -%>
+<span class="help-text">Runs on the agent<%= c.host ? ' on ' + c.host : '' %><%= interval ? ' every ' + interval : '' %>; each result appears below as it arrives.</span>
+<% } -%>
+<% if (canAck) { -%>
+<form method="post" action="/incidents/<%= c.open_incident_id %>/ack" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="return_to" value="<%= href %>">
+<button type="submit" class="button">Acknowledge</button>
+</form>
+<% } -%>
+<button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="check" data-fill-target="<%= c.name %>" data-fill-label="<%= c.name %>">Mute</button>
+<% if (own.owner === 'ui' && own.editable !== false) { -%>
+<a class="button" href="<%= href %>/edit">Edit</a>
+<a class="button" href="<%= href %>/export">Export</a>
+<form method="post" action="<%= href %>/delete" data-confirm="Delete the check <%= c.name %>? This cannot be undone." class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<button type="submit" class="button">Delete</button>
+</form>
+<% } -%>
+<% if (disc) { -%>
+<% const stopHost = c.host || disc.agent_id;
+   const serverConfirm = `Stop monitoring ${disc.identity} on ${stopHost}? Its check is removed and any open incident resolves (a resolve notification is sent). It moves to Discovered > Ignored, where you can watch it again.`; -%>
+<form method="post" action="/discovered/decide" data-confirm="<%= serverConfirm %>" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="agent_id" value="<%= disc.agent_id %>">
+<input type="hidden" name="kind" value="<%= disc.kind %>">
+<input type="hidden" name="identity" value="<%= disc.identity %>">
+<input type="hidden" name="action" value="ignore">
+<input type="hidden" name="tab" value="ignored">
+<button type="submit" class="button">Stop monitoring on <%= stopHost %></button>
+</form>
+<% } -%>
+<% } -%>
+<span class="help-text">
+<% if (retired) { -%>
+<% } else if (own.owner === 'git') { -%>
+Managed in git · <%= own.file %> · rev <%- view.shortRev(own.revision) %>
+<% } else if (own.owner === 'ui') { -%>
+UI-owned · version <%= own.version %> · updated by <%= own.updated_by %> <%= view.ago(own.updated_at, now) %>
+<% } else if (own.owner === 'agent') { -%>
+Agent check · <%= c.host || c.agent_id %><% const agentIP = view.ipLabel(c.tags); if (agentIP) { %> · <%= agentIP %><% } %><% if (c.source === 'agent_check' && own.file) { %> · Defined in config <%= own.file %><% } %>
+<% } else if (own.owner === 'internal') { -%>
+Internal check
+<% } else if (c.owner === 'central' || own.owner === 'central') { -%>
+Vulnerability alert · owned by central
+<% } -%>
+</span>
+</div>
+<div id="test-result"></div>
+<div class="tabs" data-tabs>
+<% [['latest', probe ? 'Latest run per location' : 'Latest run'], ['history', 'History'], ['results', 'Recent results'], ['incidents', 'Incidents'], ['config', 'Config']].forEach(([key, text]) => { -%>
+<a href="#tab-<%= key %>"<% if (activeTab === key) { %> class="active"<% } %>><%= text %></a>
+<% }) -%>
+</div>
+<div id="tab-latest" class="frame frame-section">
+<% if (probe) { -%>
+<%# A run_from check: each location's latest run. The newest results row may come from any location, and up rows carry no location. -%>
+<% if (!d.locations.length) { -%>
+<p>No location.</p>
+<% } -%>
+<% d.locations.filter(l => l && typeof l === 'object').forEach(l => { -%>
+<h3><%= l.name %></h3>
+<p><%- view.statusBadge(l.status) %> <%= l.last_result_at ? fmtTime(l.last_result_at) || '—' : '—' %> · <%= l.message %></p>
+<% if (Array.isArray(l.steps) && l.steps.length) { -%>
+<%- include('partials/steps', { steps: l.steps }) %>
+<% } -%>
+<% }) -%>
+<% } else if (!latest) { -%>
+<p>No results yet.</p>
+<% } else if (latest.status === 'up') { -%>
+<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type)) { %><%= c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
+<% } else { -%>
+<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms · <%= latest.message %></p>
+<% if (Array.isArray(latest.steps) && latest.steps.length) { -%>
+<%- include('partials/steps', { steps: latest.steps }) %>
+<% } -%>
+<% } -%>
+<% if (d.disk) { -%>
+<%- include('partials/disk', { view, disk: d.disk }) %>
+<% } -%>
+<% if (d.host) { -%>
+<%- include('partials/host', { view, host: d.host, type: c.type }) %>
+<% } -%>
+</div>
+<div id="tab-history" class="frame frame-section">
+<% if (probe) { -%>
+<p class="help-text">Results from every location; up results do not record their location.</p>
+<% } -%>
+<p class="help-text">
+<% rangeLinks.forEach((l, i) => { -%>
+<%= i ? ' · ' : '' %><% if (l.range === range) { %><strong><%= l.range %></strong><% } else { %><a href="<%= l.href %>"><%= l.range %></a><% } %>
+<% }) -%>
+</p>
+<% if (usage) { -%>
+<%- include('partials/disk-usage', { usage, subject: usageSubject, range }) %>
+<% } -%>
+<% if (latencyChart) { -%>
+<%- include('partials/latency-chart', { chart: latencyChart }) %>
+<% } -%>
+<%- include('partials/history-bar', { bar, markers, range }) %>
+<p data-history-summary><%= historySummary %> · last <%= range %></p>
+</div>
+<div id="tab-results" class="frame frame-section">
+<% if (resultsWindow) { -%>
+<p class="help-text" data-results-window>Showing results <%= resultsWindow.label %> · <a href="<%= clearWindowHref %>">clear</a></p>
+<% } else if (windowUnsupported) { -%>
+<p class="help-text" data-results-window-unsupported>This central cannot filter results by time; showing the newest results.</p>
+<% } -%>
+<% if (probe) { -%>
+<p class="help-text">Results from every location; up results do not record their location.</p>
+<% } -%>
+<% if (!recent.length) { -%>
+<p><%= resultsWindow ? 'No results in this window.' : 'No results.' %></p>
+<% } else { -%>
+<div class="scroll-x">
+<table>
+<thead><tr><th>Time</th><th>Status</th><th>Latency</th><th>Message</th><th></th></tr></thead>
+<tbody>
+<% recent.forEach((r, i) => { const hasSteps = Array.isArray(r.steps) && r.steps.length > 0; -%>
+<tr>
+<td class="nowrap"><%= fmtTime(r.time) %></td>
+<td><%- view.statusBadge(view.statusLabel(r.status_label, c.type, r.status)) %></td>
+<td class="nowrap"><%= r.latency_ms %> ms</td>
+<td class="word-break"><%= r.message %></td>
+<td><% if (hasSteps) { %><button type="button" class="button link small" data-collapse="result-steps-<%= i %>" data-default="hide" data-show="Steps" data-show-icon="icon-expand-down" data-hide="Hide steps" data-hide-icon="icon-expand-up">Steps</button><% } %></td>
+</tr>
+<% if (hasSteps) { -%>
+<tr class="result-steps-<%= i %>"><td colspan="5"><%- include('partials/steps', { steps: r.steps }) %></td></tr>
+<% } -%>
+<% }) -%>
+</tbody>
+</table>
+</div>
+<% } -%>
+<% if (olderHref) { -%>
+<p><a href="<%= olderHref %>">Older results</a></p>
+<% } -%>
+</div>
+<div id="tab-incidents" class="frame frame-section">
+<% if (!incidents.length) { -%>
+<p>No incidents.</p>
+<% } else { -%>
+<div class="scroll-x">
+<table>
+<thead><tr><th>Incident</th><th>Opened</th><th>Level</th><th>Duration</th><th>Message</th><th>State</th></tr></thead>
+<tbody>
+<% incidents.filter(i => Number.isSafeInteger(i.id)).forEach(i => { -%>
+<tr>
+<td><a href="/incidents/<%= i.id %>">#<%= i.id %></a></td>
+<td class="nowrap"><%= fmtTime(i.opened_at) %></td>
+<td><%- view.statusBadge(view.statusLabel(i.level_label, c.type, i.level)) %><% if (i.kind === 'intermittent') { %> <span class="badge actionable">INTERMITTENT</span><% } %></td>
+<td class="nowrap"><%= view.duration(i.duration_ms) %></td>
+<td class="word-break"><%= i.message %></td>
+<td><%= i.resolved_at ? 'resolved' : 'open' %><% if (i.acked_by) { %> · acked by <%= i.acked_by %><% } %></td>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+<% } -%>
+</div>
+<div id="tab-config" class="frame frame-section">
+<h3>Definition</h3>
+<% if (retired) { -%>
+<p class="help-text">This check was deleted or retired; it has no live definition. Its history is kept.</p>
+<% } else if (d.definition_yaml) { -%>
+<pre><%= d.definition_yaml %></pre>
+<% } else { -%>
+<p class="help-text">This check has no definition here: it comes from an agent or from Uptight itself.</p>
+<% } -%>
+<% if (!retired) { -%>
+<h3>Settings</h3>
+<% const st = d.settings || {}; -%>
+<ul class="list compact">
+<li>Interval: <%= view.duration(st.interval_ms) %></li>
+<li>Timeout: <%= view.duration(st.timeout_ms) %></li>
+<li>Fails before alert: <%= st.fail_threshold %></li>
+<li>Recoveries to clear: <%= st.recovery_threshold %></li>
+<% if (Number.isInteger(st.cert_warn_days) && st.cert_warn_days > 0) { -%>
+<li>Certificate warning: <%= st.cert_warn_days %> days before expiry</li>
+<% } -%>
+<% if (degradedAfter !== '') { -%>
+<% if (c.type === 'http-flow') { -%>
+<li>Degraded when a step is slower than: <%= degradedAfter %> (steps without their own expect.max_ms)</li>
+<% } else { -%>
+<li>Degraded when slower than: <%= degradedAfter %></li>
+<% } -%>
+<% } -%>
+<% Object.entries(c.tags || {}).forEach(([k, v]) => { -%>
+<li>Tag: <%= k %>=<%= v %></li>
+<% }) -%>
+</ul>
+<h3>Routing</h3>
+<% const rt = d.routing || {}; -%>
+<ul class="list compact">
+<li>Rules: <%= (rt.rules || []).join(', ') || 'none' %></li>
+<li>Channels: <%= (rt.channels || []).join(', ') || 'none' %></li>
+<li>Remind every: <%= rt.remind_every_ms > 0 ? view.duration(rt.remind_every_ms) : 'never' %></li>
+</ul>
+<% } -%>
+<h3>Services</h3>
+<% if (!(d.services || []).length) { -%>
+<p class="help-text">None.</p>
+<% } else { -%>
+<ul class="list compact">
+<% d.services.forEach(s => { -%>
+<li><%- view.statusBadge(s.status) %> <%= s.display || s.name %></li>
+<% }) -%>
+</ul>
+<% } -%>
+</div>
+<%- include('partials/mute-panel') %>
+<%- include('partials/bottom') %>

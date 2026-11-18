@@ -1,0 +1,33 @@
+# Starter Uptight config: /etc/uptight/config/uptight.yaml. The uptight package
+# creates it on first install when /etc/uptight/config has no *.yaml or *.yml
+# file anywhere under it; every such file under the directory is loaded (and
+# apt purge removes this file while this first line is unchanged). More
+# samples: /usr/share/uptight/examples/config. Check edits with
+#   sudo uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
+# Uptight picks up changes within config.poll (60s), or use Reload now in
+# Settings -> Config.
+
+defaults: { interval: 60s }
+
+checks:
+  # Uptight's own health endpoint (listen in /etc/uptight/server.yaml).
+  - name: uptight-self
+    type: http
+    env: prod
+    severity: warning
+    url: http://127.0.0.1:8090/healthz
+
+# Slack alerts. To turn them on:
+#   1. In Slack, create an incoming webhook for your channel.
+#   2. Add it to /etc/uptight/secrets.yaml as one line:
+#        slack_alerts_url: https://hooks.slack.com/services/...
+#   3. Uncomment the channels and alert_rules below and validate.
+# channels:
+#   - name: slack-alerts
+#     type: slack
+#     webhook_url: ${secret:slack_alerts_url}
+#
+# alert_rules:
+#   - name: default
+#     match: {}
+#     channels: [slack-alerts]

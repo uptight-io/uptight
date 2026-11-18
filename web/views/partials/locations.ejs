@@ -1,0 +1,21 @@
+<%#
+  A run_from check's locations: locals.locations (LocationView JSON), view,
+  fmtTime and now. Every value is escaped.
+-%>
+<div class="scroll-x">
+<table class="uptight-locations">
+<thead><tr><th>Location</th><th>Status</th><th>Since</th><th>Last result</th><th>Latency</th><th>Message</th></tr></thead>
+<tbody>
+<% (Array.isArray(locals.locations) ? locations : []).filter(l => l && typeof l === 'object').forEach(l => { -%>
+<tr>
+<td><%= l.name %></td>
+<td><%- view.statusBadge(l.status) %><% if (l.stale) { %> <span class="badge designation">stale</span><% } %></td>
+<td><%= l.since ? view.ago(l.since, now) : '—' %></td>
+<td><%= l.last_result_at ? fmtTime(l.last_result_at) || '—' : '—' %></td>
+<td><%= Number(l.latency_ms) > 0 ? `${Number(l.latency_ms)} ms` : '—' %></td>
+<td class="word-break"><%= l.message %></td>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>

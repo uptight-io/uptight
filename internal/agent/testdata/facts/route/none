@@ -1,0 +1,2 @@
+Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
+eth0	001E140A	00000000	0001	0	0	100	00FFFFFF	0	0	0

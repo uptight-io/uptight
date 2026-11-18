@@ -1,0 +1,138 @@
+# checks.<linux system>.nixos: hub (with a local PostgreSQL), web and agent on
+# one VM, and an agent with no enrollment token on another. Needs KVM:
+#   nix build -L .#checks.x86_64-linux.nixos
+{ self, pkgs, version }:
+let
+  # Test-only tokens (16+ characters, as internal/config/server.go requires).
+  # A test may put them in the store; the modules never do.
+  apiToken = "test-api-token-0123456789";
+  enrollToken = "test-enroll-0123456789abcdef";
+  apiTokenFile = pkgs.writeText "uptight-api-token" apiToken;
+  enrollFile = pkgs.writeText "uptight-enrollment-token" enrollToken;
+
+  # a pm2 app the agent should discover
+  helloJs = pkgs.writeText "hello.js" "setInterval(() => {}, 1000);";
+
+  api = "http://127.0.0.1:8090/api/v1";
+  auth = "-H 'Authorization: Bearer ${apiToken}'";
+in
+pkgs.testers.runNixOSTest {
+  name = "uptight";
+
+  nodes.central = { pkgs, ... }: {
+    imports = [ self.nixosModules.default ];
+    networking.hostName = "central";
+    environment.systemPackages = [ pkgs.curl pkgs.jq pkgs.pm2 pkgs.nodejs_22 ];
+    users.users.app = { isNormalUser = true; };
+    virtualisation.memorySize = 2048;
+
+    services.uptight = {
+      enable = true;
+      database.createLocally = true;
+      apiTokenFile = "${apiTokenFile}";
+      enrollmentTokenFile = "${enrollFile}";
+      # a Nix path, so the build runs `uptight validate` on it
+      configDir = ./fixtures/uptight-config;
+    };
+
+    # the API token and apiUrl come from the hub on the same host
+    services.uptight-web = {
+      enable = true;
+      statusListen = "127.0.0.1:8092";
+    };
+
+    services.uptight-agent = {
+      enable = true;
+      centralUrl = "http://localhost:8090";
+      enrollmentTokenFile = "${enrollFile}";
+      settings = {
+        allow_insecure_http = true;
+        aws_metadata = false;
+        # keeps the pm2 step fast without KVM
+        discovery_interval = "15s";
+      };
+    };
+  };
+
+  # no token and no agent.key: exit 78, not restarted
+  nodes.bare = { ... }: {
+    imports = [ self.nixosModules.uptight-agent ];
+    services.uptight-agent = {
+      enable = true;
+      centralUrl = "http://central:8090";
+      settings = {
+        allow_insecure_http = true;
+        aws_metadata = false;
+      };
+    };
+  };
+
+  testScript = ''
+    import json
+
+    start_all()
+
+    with subtest("hub answers /healthz with its local database"):
+        central.wait_for_unit("postgresql.target")
+        central.wait_for_unit("uptight.service")
+        central.wait_until_succeeds("curl -fsS http://127.0.0.1:8090/healthz")
+        user = central.succeed("systemctl show -P User uptight.service").strip()
+        assert user == "uptight", user
+
+    with subtest("agent.yaml is root 0600 and holds no token"):
+        central.wait_for_unit("uptight-agent.service")
+        mode = central.succeed("stat -c '%u %g %a' /etc/uptight/agent.yaml").strip()
+        assert mode == "0 0 600", mode
+        central.fail("grep -F ${enrollToken} /etc/uptight/agent.yaml")
+        central.fail("grep -rF ${enrollToken} /etc/systemd/system/uptight-agent.service")
+
+    with subtest("agent enrols as central"):
+        central.wait_until_succeeds(
+            "curl -fsS ${auth} ${api}/agents | jq -e 'length == 1'", timeout=120
+        )
+        agents = json.loads(central.succeed("curl -fsS ${auth} ${api}/agents"))
+        host = agents[0]["display_host"]
+        assert host == "central", host
+        assert agents[0]["version"] == "${version}", agents[0]["version"]
+        central.wait_until_succeeds(f"curl -fsS ${auth} ${api}/checks/{host}:agent", timeout=120)
+
+    with subtest("agent state, PATH and journal identifier"):
+        central.succeed("test -s /var/lib/uptight-agent/agent.key")
+        state_mode = central.succeed("stat -c %a /var/lib/uptight-agent").strip()
+        assert state_mode == "700", state_mode
+        central.fail("journalctl -u uptight-agent --no-pager | grep -F 'executable file not found'")
+        central.succeed("journalctl -t uptight-agent --no-pager | grep -F 'uptight-agent starting'")
+
+    with subtest("agent discovers a pm2 app via the system-wide pm2"):
+        central.succeed("su - app -c 'pm2 start ${helloJs} --name hello'")
+        # pm2 apps are watched automatically, so the app becomes a check
+        # (not a /discovered item); without KVM, pm2 jlist can hit the
+        # agent's 15s command timeout a few times first
+        central.wait_until_succeeds(f"curl -fsS ${auth} ${api}/checks/{host}:pm2:hello", timeout=300)
+        central.fail("journalctl -u uptight-agent --no-pager | grep -F 'no pm2 binary found'")
+
+    with subtest("web answers with the identity header; status page listens"):
+        central.wait_for_unit("uptight-web.service")
+        central.wait_until_succeeds(
+            "curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-User: alice' http://127.0.0.1:8091/ | grep -x 200"
+        )
+        central.wait_for_open_port(8092)
+        dynamic = central.succeed("systemctl show -P DynamicUser uptight-web.service").strip()
+        assert dynamic == "yes", dynamic
+
+    with subtest("operators' tools"):
+        out = central.succeed("uptight-agent version").strip()
+        assert out == "uptight-agent ${version}", out
+        out = central.succeed("uptight version").strip()
+        assert out == "uptight ${version}", out
+        # root, default -c /etc/uptight/agent.yaml
+        central.succeed("uptight-agent test")
+
+    with subtest("an agent with no token exits 78 and is not restarted"):
+        bare.wait_until_succeeds("systemctl show -P ExecMainStatus uptight-agent.service | grep -x 78")
+        bare.sleep(12)
+        restarts = bare.succeed("systemctl show -P NRestarts uptight-agent.service").strip()
+        assert restarts == "0", restarts
+        bare.succeed("journalctl -u uptight-agent --no-pager | grep -F 'enrollment_token is required'")
+  '';
+}

@@ -1,0 +1,44 @@
+<%#
+  The shared mute side panel. Pages include it once, outside #live. A
+  trigger [data-open-panel="mute-panel"] fills kind, target and the label
+  (fillFromTrigger), which also shows the tag selector for kind tag only. Durations are Go durations: the API uses
+  time.ParseDuration, which has no "d" unit.
+-%>
+<%
+  const durations = [['15m', '15 min'], ['1h', '1 hour'], ['4h', '4 hours'], ['24h', '1 day'], ['168h', '7 days']];
+-%>
+<div id="mute-panel" class="frame hide" tabindex="-1" role="dialog" aria-labelledby="mute-panel-title">
+<form method="post" action="/mutes">
+<header>
+<button type="button" class="button close" data-close-panel><i class="icon icon-close"></i></button>
+<h3 class="no-margin" id="mute-panel-title">Mute <span data-fill-label></span></h3>
+</header>
+<div class="frame-section">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="kind" value="">
+<input type="hidden" name="target" value="">
+<input type="hidden" name="return_to" value="<%= locals.returnTo || '/' %>">
+<p class="help-text no-margin-top">Checks keep running and incidents still open; their notifications are held while the mute lasts.</p>
+<div class="margin-bottom" data-only-kind="tag" hidden>
+<label for="mute-tags">Tag selector (one key=value per line)</label>
+<textarea id="mute-tags" name="tags" rows="3" placeholder="env=prod"></textarea>
+</div>
+<div class="margin-bottom">
+<label for="mute-duration">Duration</label>
+<select id="mute-duration" name="duration">
+<% durations.forEach(([value, text]) => { -%>
+<option value="<%= value %>"<% if (value === '1h') { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="mute-reason">Reason</label>
+<input id="mute-reason" type="text" name="reason" maxlength="500" autocomplete="off">
+</div>
+</div>
+<footer class="text-right">
+<button type="button" class="button link" data-close-panel="mute-panel">Cancel</button>
+<button type="submit" class="button primary">Mute</button>
+</footer>
+</form>
+</div>

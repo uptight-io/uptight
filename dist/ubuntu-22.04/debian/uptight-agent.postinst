@@ -1,0 +1,44 @@
+#!/bin/sh
+set -e
+
+# BEGIN upgrade_units_postinst
+# upgrade_units_postinst <systemd-run-dir> <upgrade-dir>: creates the
+# request directory, then enables (unless an admin disabled it) and starts
+# uptight-agent-upgrade.path. By hand, not by debhelper: debhelper never sees
+# the upgrade units (debian/rules), so it never restarts the upgrade
+# service, which may be running this very install.
+upgrade_units_postinst() {
+	[ -d "${2%/*}" ] || install -d -m 0700 "${2%/*}"
+	install -d -m 0700 "$2"
+	deb-systemd-helper unmask 'uptight-agent-upgrade.path' >/dev/null || true
+	if deb-systemd-helper --quiet was-enabled 'uptight-agent-upgrade.path'; then
+		deb-systemd-helper enable 'uptight-agent-upgrade.path' >/dev/null || true
+	else
+		deb-systemd-helper update-state 'uptight-agent-upgrade.path' >/dev/null || true
+	fi
+	if [ -d "$1" ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		deb-systemd-invoke start 'uptight-agent-upgrade.path' >/dev/null || true
+	fi
+}
+# END upgrade_units_postinst
+
+case "$1" in
+configure)
+	# Create agent.yaml and agent.env when missing; existing ones (or
+	# symlinks, even dangling) are never touched. agent.yaml ships with
+	# placeholder values for central_url and enrollment_token.
+	if [ ! -e /etc/uptight/agent.yaml ] && [ ! -L /etc/uptight/agent.yaml ]; then
+		install -m 0600 -o root -g root /usr/share/uptight-agent/agent.example.yaml /etc/uptight/agent.yaml
+		echo "uptight-agent: set central_url and enrollment_token in /etc/uptight/agent.yaml, then: systemctl restart uptight-agent"
+	fi
+	if [ ! -e /etc/uptight/agent.env ] && [ ! -L /etc/uptight/agent.env ]; then
+		install -m 0600 -o root -g root /usr/share/uptight-agent/agent.env.example /etc/uptight/agent.env
+	fi
+	upgrade_units_postinst /run/systemd/system /var/lib/uptight-agent/upgrade
+	;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# Purge removes the web.env uptight-web.postinst creates, and any temp file an
+# interrupted configure left.
+if [ "$1" = purge ]; then
+	rm -f /etc/uptight/web.env /etc/uptight/web.env.dpkg-tmp
+fi
+
+#DEBHELPER#
+
+exit 0

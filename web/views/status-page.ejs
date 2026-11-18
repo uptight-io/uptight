@@ -1,0 +1,85 @@
+<%- include('partials/top') %>
+<div class="margin-bottom">
+<div class="breadcrumb"><a href="/status-pages">Status Pages</a><span><%= name %></span></div>
+<h1 class="no-margin word-break"><%= page.title || name %> <%- view.publicBadge(page.overall) %></h1>
+<p class="no-margin help-text"><% if (page.owner === 'ui') { %>UI-owned<% } else { %>Managed in git · <%= page.file %><% } %></p>
+</div>
+<% if (editable) { -%>
+<div class="margin-bottom uptight-actions">
+<a class="button" href="<%= href %>/edit">Edit</a>
+<a class="button" href="<%= href %>/export">Export</a>
+<form method="post" action="<%= href %>/delete" data-confirm="Delete status page <%= name %>?" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<button type="submit" class="button">Delete</button>
+</form>
+</div>
+<% } -%>
+<h3>Preview</h3>
+<div class="frame frame-section margin-bottom">
+<% if (note) { -%>
+<div class="alert <%= noteAlert(note.level) %>">
+<span class="alert-content word-break"><%- noteBadge(note.level) %> <%= note.message %></span>
+</div>
+<% } -%>
+<% if (!services.length) { -%>
+<p class="help-text">No services.</p>
+<% } else { -%>
+<ul class="list">
+<% services.forEach(s => { -%>
+<li>
+<div><%- view.publicBadge(s.status) %> <strong><%= s.display %></strong><% if (s.internal) { %> <span class="help-text">(<%= s.internal %>)</span><% } %></div>
+<div class="scroll-x"><%- view.dayBar(s.days) %></div>
+<div class="help-text"><%= view.pct(s.uptime_pct) %> uptime · 90 days</div>
+</li>
+<% }) -%>
+</ul>
+<% } -%>
+</div>
+<h3>Incident note</h3>
+<% if (activeNote) { -%>
+<div class="frame frame-section margin-bottom">
+<p class="word-break"><%- noteBadge(activeNote.level) %> <%= activeNote.message %> <span class="help-text">posted by <%= activeNote.created_by %> <%= view.ago(activeNote.created_at, now) %></span></p>
+<form method="post" action="<%= href %>/notes/<%= activeNote.id %>/clear" data-confirm="Clear the incident note?" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<button type="submit" class="button">Clear</button>
+</form>
+</div>
+<% } -%>
+<form method="post" action="<%= href %>/notes" class="frame frame-section margin-bottom">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<label for="note-message">Message</label>
+<textarea id="note-message" name="message" class="block" rows="3" maxlength="1000" required></textarea>
+<label for="note-level">Level</label>
+<select id="note-level" name="level">
+<% levels.forEach(l => { -%>
+<option value="<%= l %>"><%= l %></option>
+<% }) -%>
+</select>
+<div class="margin-top">
+<button type="submit" class="button primary">Post note</button>
+<% if (activeNote) { %><span class="help-text">Posting replaces the current note.</span><% } %>
+</div>
+</form>
+<h3>Notes</h3>
+<div class="frame">
+<div class="frame-section no-padding scroll-x">
+<table class="table">
+<thead><tr><th>When</th><th>Level</th><th>Message</th><th>Posted by</th><th>Cleared</th></tr></thead>
+<tbody>
+<% notes.forEach(n => { -%>
+<tr>
+<td class="nowrap"><%= view.fmtTime(n.created_at) %></td>
+<td><%- noteBadge(n.level) %></td>
+<td class="word-break"><%= n.message %></td>
+<td><%= n.created_by %></td>
+<td><% if (n.cleared_at) { %><%= view.fmtTime(n.cleared_at) %><% if (n.cleared_by) { %> by <%= n.cleared_by %><% } %><% } else { %><span class="badge actionable">active</span><% } %></td>
+</tr>
+<% }) -%>
+<% if (!notes.length) { -%>
+<tr><td colspan="5" class="help-text">No notes</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<%- include('partials/bottom') %>

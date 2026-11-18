@@ -1,0 +1,17 @@
+# Maintenance windows mute matching checks while they are open. A one-off
+# window sets start and end (RFC 3339); a repeating one sets repeat. Targets
+# select checks by name glob (check), host glob (server), service or tags.
+maintenance:
+  - name: db-patching
+    reason: Weekly patching
+    targets:
+      - service: order-processing
+    repeat:
+      days: [sun]
+      at: "02:00"
+      duration: 2h
+      timezone: Europe/London
+
+# Default announce channels of ad-hoc and deploy windows (README "Deploy
+# windows (Jenkins)"); a request's announce list replaces it. Git only.
+maintenance_announce: [slack-alerts]

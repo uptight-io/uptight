@@ -1,0 +1,165 @@
+#!/bin/sh
+# uptight-agent-upgrade: installs the uptight-agent version central asked for.
+#
+# Run as root by uptight-agent-upgrade.service, which uptight-agent-upgrade.path
+# starts when uptight-agent writes a version string to the request file. The
+# request is only ever a version x.y.z: this script installs exactly
+# uptight-agent=<that version's Debian revision> from this host's own
+# (signed) apt sources, never downgrades or re-installs, and writes the
+# outcome to status.json, which uptight-agent reports to central.
+#
+# States: ok, failed, held, not_in_repo, locked, invalid. It exits 0 once
+# status.json is written (the outcome channel); 1 only when it cannot be.
+set -u
+umask 077
+export LC_ALL=C
+
+# The request directory. UPTIGHT_UPGRADE_DIR exists for tests only; the
+# unit sets nothing.
+dir=${UPTIGHT_UPGRADE_DIR:-/var/lib/uptight-agent/upgrade}
+req=$dir/request
+
+# No request: a spurious start. Write nothing.
+[ -e "$req" ] || exit 0
+
+# Read at most 64 bytes of the request, keep its first line without a CR,
+# then delete it before anything else runs, so the path unit cannot start
+# this service again for the same request when it ends.
+version=$(dd if="$req" bs=64 count=1 2>/dev/null | head -n 1 | tr -d '\r')
+rm -f "$req"
+
+# Scratch files for command output, removed on exit.
+upd=$dir/.update.$$
+out=$dir/.install.$$
+mad=$dir/.madison.$$
+errf=$dir/.error.$$
+trap 'rm -f "$upd" "$out" "$mad" "$errf"' EXIT
+
+# json_string: prints stdin as a JSON string. Quote, backslash, tab and
+# newline are escaped; the caller has removed the other control bytes.
+json_string() {
+	awk '
+	function esc(s,    o, i, c) {
+		o = ""
+		for (i = 1; i <= length(s); i++) {
+			c = substr(s, i, 1)
+			if (c == "\\") o = o "\\\\"
+			else if (c == "\"") o = o "\\\""
+			else if (c == "\t") o = o "\\t"
+			else o = o c
+		}
+		return o
+	}
+	{ s = s (NR > 1 ? "\\n" : "") esc($0) }
+	END { printf "\"%s\"", s }'
+}
+
+# finish STATE VERSION: writes status.json atomically from the last 2048
+# bytes of $errf (C0 controls other than tab and newline removed) and exits.
+finish() {
+	tmp=$dir/.status.json.$$
+	at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	[ -e "$errf" ] || : >"$errf"
+	if {
+		printf '{"version":"%s","state":"%s","error":' "$2" "$1"
+		tail -c 2048 "$errf" | tr -d '\000-\010\013-\037' | json_string
+		printf ',"at":"%s"}\n' "$at"
+	} >"$tmp" && mv -f "$tmp" "$dir/status.json"; then
+		exit 0
+	fi
+	rm -f "$tmp"
+	echo "uptight-agent-upgrade: cannot write $dir/status.json" >&2
+	exit 1
+}
+
+# finish_msg STATE VERSION MESSAGE: finish with a one-line error.
+finish_msg() {
+	printf '%s' "$3" >"$errf"
+	finish "$1" "$2"
+}
+
+# Only a release version x.y.z (the agent writes nothing else).
+if ! printf '%s\n' "$version" | grep -Eqx '(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'; then
+	finish_msg invalid "" "request is not x.y.z"
+fi
+
+# vercmp A B: prints -1, 0 or 1 as x.y.z A is lower than, equal to or
+# higher than B (numerically, field by field).
+vercmp() {
+	a=$1 b=$2
+	for _ in 1 2 3; do
+		x=${a%%.*} y=${b%%.*}
+		if [ "$x" -lt "$y" ]; then echo -1; return; fi
+		if [ "$x" -gt "$y" ]; then echo 1; return; fi
+		a=${a#*.} b=${b#*.}
+	done
+	echo 0
+}
+
+# The installed version's upstream part (before the first '-'): equal is
+# done, higher would be a downgrade. Never re-install, never downgrade.
+# shellcheck disable=SC2016 # ${Version} is a dpkg-query format, not a shell expansion
+installed=$(dpkg-query -W -f='${Version}' uptight-agent 2>/dev/null) || installed=
+inst=${installed%%-*}
+if printf '%s\n' "$inst" | grep -Eqx '(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'; then
+	case $(vercmp "$inst" "$version") in
+	0) finish_msg ok "$version" "already installed" ;;
+	1) finish_msg invalid "$version" "would downgrade from $inst" ;;
+	esac
+fi
+
+# apt-mark hold stops it (the operator's per-host brake).
+if apt-mark showhold 2>/dev/null | grep -Eqx 'uptight-agent(:[a-z0-9]+)?'; then
+	finish_msg held "$version" "apt-mark hold is set for uptight-agent"
+fi
+
+# Refresh the package lists. Its status is kept, not acted on here: one
+# unreachable third-party repo must not stop the upgrade. Bounded, so a
+# hung mirror cannot hold the unit until its timeout.
+timeout 300 apt-get update -q -o DPkg::Lock::Timeout=120 >"$upd" 2>&1
+update_rc=$?
+
+# The Debian versions of uptight-agent whose upstream part is exactly the
+# request (0.8.10-1 is not 0.8.1); the highest revision wins.
+apt-cache madison uptight-agent 2>/dev/null | awk -F'|' 'NF >= 2 { gsub(/[ \t]/, "", $2); print $2 }' >"$mad"
+debver=
+while IFS= read -r d; do
+	printf '%s\n' "$d" | grep -Eqx '[0-9][0-9A-Za-z.+~-]*' || continue
+	[ "${d%%-*}" = "$version" ] || continue
+	if [ -z "$debver" ] || dpkg --compare-versions "$d" gt "$debver"; then
+		debver=$d
+	fi
+done <"$mad"
+
+# Not there: stale lists (a locked or hung update) are "locked", not a
+# missing version.
+if [ -z "$debver" ]; then
+	state=not_in_repo
+	if [ "$update_rc" -eq 124 ] || grep -Eq 'Could not get lock|Unable to lock directory' "$upd"; then
+		state=locked
+	fi
+	{
+		cat "$upd"
+		printf 'no uptight-agent %s in the apt sources' "$version"
+	} >"$errf"
+	finish "$state" "$version"
+fi
+
+# Install exactly that version of uptight-agent and nothing else, keeping
+# changed conffiles. Never wrapped in timeout, and the unit has
+# KillMode=process, so its TimeoutStartSec stops only this script:
+# apt-get and dpkg are never killed mid-install.
+# The package's postinst restarts uptight-agent; this unit is not tied to
+# it, so the restart does not stop this install.
+DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND
+if apt-get install -y -q --no-install-recommends --no-remove \
+	-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+	-o DPkg::Lock::Timeout=240 "uptight-agent=$debver" >"$out" 2>&1; then
+	finish ok "$version"
+fi
+cp "$out" "$errf"
+if grep -Eq 'Could not get lock|Unable to acquire the dpkg frontend lock|is another process using it' "$out"; then
+	finish locked "$version"
+fi
+finish failed "$version"

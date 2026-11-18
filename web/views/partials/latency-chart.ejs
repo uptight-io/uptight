@@ -1,0 +1,46 @@
+<%# The Response time chart of a check's History tab (local chart). chart is the plain-data model of src/latency.js latencyChart; every dynamic value is escaped output. Hover texts are SVG title elements and incident markers are plain links, so no script is needed. -%>
+<section class="uptight-latency" aria-labelledby="latency-h"><h3 id="latency-h">Response time</h3>
+<% if (chart.empty) { -%>
+<p class="help-text">No response times in this range</p>
+<% } else { -%>
+<% const p = chart.plot; -%>
+<div class="scroll-x">
+<svg class="uptight-latency-chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 <%= chart.width %> <%= chart.height %>" width="100%" role="img" aria-labelledby="latency-t">
+<title id="latency-t"><%= chart.title %></title>
+<% chart.yTicks.forEach(t => { -%>
+<line class="uptight-usage-grid" stroke="currentColor" x1="<%= p.left %>" x2="<%= p.right %>" y1="<%= t.y %>" y2="<%= t.y %>"></line>
+<% }) -%>
+<% chart.yTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>" dominant-baseline="middle"><%= t.label %></text>
+<% }) -%>
+<% chart.xTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>"><%= t.label %></text>
+<% }) -%>
+<% chart.spans.forEach(s => { -%>
+<rect class="uptight-inc-span-<%= s.level %>" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"></rect>
+<% }) -%>
+<% chart.bands.forEach(d => { -%>
+<path class="uptight-lat-band" fill="currentColor" fill-opacity=".15" d="<%= d %>"></path>
+<% }) -%>
+<% chart.avgPaths.forEach(d => { -%>
+<path class="uptight-lat-avg" fill="none" stroke="currentColor" d="<%= d %>"></path>
+<% }) -%>
+<% chart.whiskers.forEach(w => { -%>
+<line class="uptight-lat-whisker" stroke="currentColor" x1="<%= w.x %>" x2="<%= w.x %>" y1="<%= w.y1 %>" y2="<%= w.y2 %>"></line>
+<% }) -%>
+<% chart.dots.forEach(dot => { -%>
+<circle class="uptight-lat-dot" fill="currentColor" r="2.5" cx="<%= dot.x %>" cy="<%= dot.y %>"></circle>
+<% }) -%>
+<% chart.clips.forEach(c => { -%>
+<path class="uptight-lat-clip" fill="currentColor" d="<%= c.d %>"></path>
+<% }) -%>
+<% chart.slots.forEach(s => { -%>
+<rect class="uptight-usage-hit" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"><title><%= s.title %></title></rect>
+<% }) -%>
+<% chart.lane.forEach(m => { -%>
+<a href="<%= m.href %>"><rect class="uptight-inc uptight-inc-<%= m.level %>" fill="currentColor" x="<%= m.x %>" y="<%= m.y %>" width="<%= m.width %>" height="<%= m.h %>"><title><%= m.title %></title></rect></a>
+<% }) -%>
+</svg></div>
+<p class="help-text"><%= chart.legend %></p>
+<% } -%>
+</section>

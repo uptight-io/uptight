@@ -1,0 +1,76 @@
+Package: openssh-server
+Status: install ok installed
+Priority: optional
+Section: net
+Architecture: amd64
+Multi-Arch: foreign
+Source: openssh
+Version: 1:8.9p1-3ubuntu0.6
+Depends: libc6 (>= 2.34), openssh-client (= 1:8.9p1-3ubuntu0.6)
+Description: secure shell (SSH) server, for secure access from remote machines
+ This is the portable version of OpenSSH, a free implementation of
+ the Secure Shell protocol as specified by the IETF secsh working group.
+
+Package: libc6
+Status: install ok installed
+Architecture: amd64
+Multi-Arch: same
+Source: glibc
+Version: 2.35-0ubuntu3.1
+Description: GNU C Library: Shared libraries
+
+Package: libc6
+Status: install ok installed
+Architecture: i386
+Multi-Arch: same
+Source: glibc
+Version: 2.35-0ubuntu3.1
+Description: GNU C Library: Shared libraries
+
+Package: linux-image-5.15.0-1050-aws
+Status: install ok installed
+Architecture: amd64
+Source: linux-signed-aws (5.15.0-1050.55)
+Version: 5.15.0-1050.55
+
+Package: linux-modules-5.15.0-1050-aws
+Status: install ok installed
+Architecture: amd64
+Source: linux-aws
+Version: 5.15.0-1050.55
+
+Package: linux-modules-5.15.0-1066-aws
+Status: install ok installed
+Architecture: amd64
+Source: linux-aws
+Version: 5.15.0-1066.72
+
+Package: linux-aws
+Status: install ok installed
+Architecture: amd64
+Source: linux-meta-aws
+Version: 5.15.0.1066.66
+
+Package: linux-libc-dev
+Status: install ok installed
+Architecture: amd64
+Source: linux
+Version: 5.15.0-130.140
+
+Package: libjs-bootstrap4
+Status: install ok installed
+Architecture: all
+Source: twitter-bootstrap4
+Version: 4.6.0+dfsg1-4
+
+Package: vim-tiny
+Status: deinstall ok config-files
+Architecture: amd64
+Source: vim
+Version: 2:8.2.3995-1ubuntu2.15
+
+Package: bash
+Status: hold ok installed
+Architecture: amd64
+Version: 5.1-6ubuntu1.1
+Description: GNU Bourne Again SHell

@@ -1,0 +1,16 @@
+22 28 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 28 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:13 - proc proc rw
+24 28 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=8126148k,nr_inodes=2031537,mode=755
+26 28 0:24 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=1631412k,mode=755
+28 1 253:0 / / rw,relatime shared:1 - ext4 /dev/mapper/vg0-root rw
+30 22 0:26 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw
+45 28 7:0 / /snap/core22/1234 ro,nodev,relatime shared:25 - squashfs /dev/loop0 ro
+50 28 259:2 / /boot rw,relatime shared:28 - ext4 /dev/nvme0n1p2 rw
+52 50 259:1 / /boot/efi rw,relatime shared:30 - vfat /dev/nvme0n1p1 rw,fmask=0077
+54 28 253:1 / /var rw,relatime shared:32 - xfs /dev/mapper/vg0-var rw,attr2,inode64
+56 28 253:1 /lib/foo /srv/foo rw,relatime shared:32 - xfs /dev/mapper/vg0-var rw
+58 28 253:2 / /mnt/My\040Data rw,relatime shared:34 - ext4 /dev/mapper/vg0-data rw
+60 28 0:50 / /home/shared rw,relatime shared:36 - nfs4 fs1:/export/home rw,vers=4.2
+62 28 11:0 / /media/cdrom ro,relatime shared:38 - iso9660 /dev/sr0 ro
+64 26 0:51 / /run/user/1000 rw,nosuid,nodev,relatime shared:40 - tmpfs tmpfs rw
+66 28 0:52 / /mnt/fuse rw,nosuid,nodev,relatime shared:42 - fuse.sshfs user@h:/ rw

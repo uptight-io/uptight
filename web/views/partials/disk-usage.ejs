@@ -1,0 +1,40 @@
+<%# The usage panel of a disk, cpu, memory or io check (locals usage, subject, range). usage is the plain-data model of src/diskusage.js, which also gives the labels, and every dynamic value is escaped output. Hover texts are SVG title elements, so no script is needed. -%>
+<section class="uptight-usage" aria-labelledby="disk-usage-h">
+<h3 id="disk-usage-h"><%= usage.heading %></h3>
+<% if (usage.empty) { -%>
+<p class="help-text">No usage history yet</p>
+<% } else { -%>
+<% const p = usage.plot; -%>
+<p class="help-text" data-usage-summary><%= usage.summary %></p>
+<div class="scroll-x">
+<svg class="uptight-usage-chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 <%= usage.width %> <%= usage.height %>" width="100%" role="img" aria-labelledby="disk-usage-t disk-usage-d">
+<title id="disk-usage-t"><%= usage.heading %> of <%= subject %>, last <%= range %></title>
+<desc id="disk-usage-d"><%= usage.summary %></desc>
+<% usage.yTicks.forEach(t => { -%>
+<line class="uptight-usage-grid" stroke="currentColor" x1="<%= p.left %>" x2="<%= p.right %>" y1="<%= t.y %>" y2="<%= t.y %>"></line>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>" dominant-baseline="middle"><%= t.label %></text>
+<% }) -%>
+<% usage.xTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>"><%= t.label %></text>
+<% }) -%>
+<% usage.lines.forEach(l => { -%>
+<line class="uptight-usage-<%= l.kind %>" stroke="currentColor" stroke-dasharray="4 3" x1="<%= p.left %>" x2="<%= p.right %>" y1="<%= l.y %>" y2="<%= l.y %>"></line>
+<text class="uptight-usage-axis" x="<%= l.labelX %>" y="<%= l.labelY %>" text-anchor="end"><%= l.label %></text>
+<% }) -%>
+<% usage.inodePaths.forEach(d => { -%>
+<path class="uptight-usage-inodes" fill="none" stroke="currentColor" d="<%= d %>"></path>
+<% }) -%>
+<% usage.usedPaths.forEach(d => { -%>
+<path class="uptight-usage-used" fill="none" stroke="currentColor" d="<%= d %>"></path>
+<% }) -%>
+<% usage.dots.forEach(dot => { -%>
+<circle class="uptight-usage-<%= dot.series %>-dot" fill="currentColor" r="2.5" cx="<%= dot.x %>" cy="<%= dot.y %>"></circle>
+<% }) -%>
+<% usage.slots.forEach(s => { -%>
+<rect class="uptight-usage-hit" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"><title><%= s.title %></title></rect>
+<% }) -%>
+</svg>
+</div>
+<p class="help-text"><%= usage.seriesText %> per <%= range === '30d' || range === '90d' ? 'day' : 'hour' %><% if (usage.hasInodes) { %> · lighter line: <%= usage.value2Text %><% } %><% if (usage.lines.length) { %> · dashed: current warn and crit thresholds<% } %></p>
+<% } -%>
+</section>

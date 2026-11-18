@@ -1,0 +1,24 @@
+<%#
+  The 202 answer of a Test now of a run_from check: locals.run
+  (ProbeRunView JSON), view and fmtTime. Each agent location is queued (Run
+  now) or refused; central's inline result is shown when run_from.central
+  is set. Nothing is polled: the results arrive per location.
+-%>
+<% const DEFAULT_MS = 60000; -%>
+<div class="uptight-probe-run">
+<% (Array.isArray(run.locations) ? run.locations : []).filter(l => l && typeof l === 'object').forEach(l => { -%>
+<% if (l.queued) { const ms = Number(l.expected_within_ms) > 0 ? Number(l.expected_within_ms) : DEFAULT_MS; -%>
+<%- ui.alert({ level: 'info', text: `Queued on ${l.name}; result in about ${Math.ceil(ms / 1000)}s` }) %>
+<% } else { -%>
+<%- ui.alert({ level: 'warning', text: `${l.name}: ${l.message || ''}` }) %>
+<% } -%>
+<% }) -%>
+<% if (run.central_error) { -%>
+<%- ui.alert({ level: 'warning', text: `central: ${run.central_error}` }) %>
+<% } -%>
+<% if (run.central && typeof run.central === 'object') { -%>
+<h3>central</h3>
+<%- include('test-result', { view, result: run.central, error: '' }) %>
+<% } -%>
+<p class="help-text">Results arrive per location; they appear in the Locations table and the results list as each agent reports.</p>
+</div>

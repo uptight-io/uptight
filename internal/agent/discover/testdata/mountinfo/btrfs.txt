@@ -1,0 +1,6 @@
+28 1 0:31 /@ / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,ssd,space_cache=v2,subvolid=256,subvol=/@
+40 28 0:31 /@home /home rw,relatime shared:20 - btrfs /dev/nvme0n1p2 rw,ssd,subvolid=257,subvol=/@home
+41 28 0:31 /@log /var/log rw,relatime shared:21 - btrfs /dev/nvme0n1p2 rw,ssd,subvolid=258,subvol=/@log
+42 28 0:31 /@snapshots /.snapshots rw,relatime shared:22 - btrfs /dev/nvme0n1p2 rw,subvolid=259,subvol=/@snapshots
+45 28 259:1 / /boot/efi rw,relatime shared:30 - vfat /dev/nvme0n1p1 rw
+60 28 0:45 / /data rw,relatime shared:40 - btrfs /dev/sdb rw,subvolid=5,subvol=/

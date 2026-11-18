@@ -1,0 +1,71 @@
+<%#
+  Ad-hoc and deploy maintenance windows (locals.deployWindows): windows the
+  hub keeps in its database, opened by a deploy job's maintenance token or
+  from the form below. Active ones can be ended now; the hub ends the rest
+  at their end time.
+-%>
+<section id="deploy-windows" class="margin-bottom">
+<h3>Ad-hoc and deploy windows</h3>
+<div class="frame">
+<div class="frame-section no-padding scroll-x">
+<table id="deploy-windows-table" class="table">
+<thead>
+<tr><th>State</th><th>Targets</th><th>Source</th><th>Actions</th></tr>
+</thead>
+<tbody>
+<% deployWindows.forEach(w => { -%>
+<tr>
+<td><% if (w.active === true) { %><span class="badge actionable"><%= w.state %></span><% } else { %><span class="help-text"><%= w.state %></span><% } %></td>
+<td class="word-break"><%= w.targets_summary || '' %></td>
+<td><span class="badge designation"><%= w.source || '' %></span></td>
+<td class="nowrap">
+<% if (w.active === true) { -%>
+<form method="post" action="/maintenance-windows/<%= w.id %>/end" class="inline-block" data-confirm="<%= `End maintenance window #${w.id} now?` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">End now</button>
+</form>
+<% } -%>
+</td>
+</tr>
+<% }) -%>
+<% if (!deployWindows.length) { -%>
+<tr><td colspan="4" class="help-text">No ad-hoc windows in the last 7 days</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<form method="post" action="/maintenance-windows" class="frame margin-top">
+<header><h4 class="no-margin">Start maintenance window</h4></header>
+<div class="frame-section">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<p class="help-text no-margin-top">Checks keep running and incidents still open; their notifications are held until the window ends.</p>
+<div class="margin-bottom">
+<label for="window-targets">Targets (one per line: check: &lt;glob&gt;, server: &lt;glob&gt;, service: &lt;name&gt; or tags: k=v[,v2])</label>
+<textarea id="window-targets" name="targets" rows="3" placeholder="service: shop"></textarea>
+</div>
+<div class="margin-bottom">
+<label for="window-duration">Duration</label>
+<select id="window-duration" name="duration">
+<% durations.forEach(d => { -%>
+<option value="<%= d %>"<% if (d === '30m') { %> selected<% } %>><%= d %></option>
+<% }) -%>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="window-reason">Reason</label>
+<input id="window-reason" type="text" name="reason" maxlength="500" autocomplete="off">
+</div>
+<div class="margin-bottom">
+<label>Announce to</label>
+<% channelNames.forEach(c => { -%>
+<label class="no-padding-left inline-block margin-right"><input type="checkbox" name="announce" value="<%= c %>"> <%= c %></label>
+<% }) -%>
+<p class="help-text no-margin">None checked: the server default (maintenance_announce)</p>
+</div>
+</div>
+<footer class="text-right">
+<button type="submit" class="button primary">Start</button>
+</footer>
+</form>
+</section>

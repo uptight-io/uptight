@@ -1,0 +1,33 @@
+# Example server.yaml for the docker-compose setup.
+# api_token is supplied by the UPTIGHT_API_TOKEN environment variable.
+database_url: postgres://postgres:postgres@db:5432/uptight?sslmode=disable
+config:
+  dir: /etc/uptight/config
+secrets_file: /etc/uptight/secrets.yaml
+public_url: http://localhost:8091
+# Docker's default ping_group_range allows unprivileged ICMP.
+ping_privileged: false
+# Agents enroll with one of these tokens (32 dummy chars below; generate your own).
+# The UPTIGHT_ENROLLMENT_TOKEN environment variable adds one more, named "env".
+# With no tokens, agents cannot enroll and the server logs a warning at startup.
+# agents:
+#   enrollment_tokens:
+#     - name: prod
+#       token: 0123456789abcdef0123456789abcdef
+#       tags: {env: prod}
+#   push_interval: 15s
+#   silent_after: 45s
+#   late_result_age: 5m
+# Vulnerability detection (0.9.0). Defaults shown; only the leader fetches.
+# vulnerabilities:
+#   enabled: true
+#   refresh: 24h
+#   nvd_api_key: ${secret:nvd_api_key}   # optional
+#   feeds:
+#     ubuntu: https://osv-vulnerabilities.storage.googleapis.com/Ubuntu/all.zip
+#     nvd: https://nvd.nist.gov/feeds/json/cve/2.0/
+#     kev: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+#     epss: https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+#   nixos:
+#     aliases: { mypkg: ["vendor:product"] }
+#     ignore: [man-db]

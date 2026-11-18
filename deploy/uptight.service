@@ -1,0 +1,28 @@
+[Unit]
+Description=Uptight monitoring server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=uptight
+# Creates /var/lib/uptight (owned by uptight) for the git config workdir.
+StateDirectory=uptight
+ExecStart=/usr/local/bin/uptight server -c /etc/uptight/server.yaml -log-file /var/log/uptight/uptight.log
+# Creates /var/log/uptight (owned by uptight). Rotate it with copytruncate.
+LogsDirectory=uptight
+Restart=always
+RestartSec=5
+# Exit 78 (EX_CONFIG) means server.yaml needs editing (the log names the key):
+# fix it, then systemctl restart uptight. Database errors exit 1 and retry.
+RestartPreventExitStatus=78
+# Needed for raw ICMP sockets.
+# Set `ping_privileged: true` in server.yaml on hosts whose
+# net.ipv4.ping_group_range excludes the uptight group (e.g. RHEL/Rocky 8).
+AmbientCapabilities=CAP_NET_RAW
+# Optional: UPTIGHT_API_TOKEN, UPTIGHT_DATABASE_URL, UPTIGHT_ENROLLMENT_TOKEN
+# (one more agent enrollment token, named "env"), UPTIGHT_NODE_ID,
+# UPTIGHT_ADVERTISE_URL, UPTIGHT_DEADMAN_URL and UPTIGHT_SECRET_* variables.
+EnvironmentFile=-/etc/uptight/env
+
+[Install]
+WantedBy=multi-user.target

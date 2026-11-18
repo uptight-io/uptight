@@ -1,0 +1,24 @@
+<%
+  const vulns = locals.summary && locals.summary.vulnerabilities;
+  const nav = [
+    { key: 'dashboard', href: '/', text: 'Dashboard' },
+    { key: 'checks', href: '/checks', text: 'Checks' },
+    { key: 'discovered', href: '/discovered', text: 'Discovered', badge: locals.summary && locals.summary.waiting > 0 ? locals.summary.waiting : 0 },
+    // Security is a page of the Pro edition (src/routes/pro.js).
+    locals.hasSecurity && { key: 'security', href: '/security', text: 'Security', badge: vulns && vulns.enabled === true && Number(vulns.actionable) > 0 ? vulns.actionable : 0, badgeClass: 'danger' },
+    { key: 'incidents', href: '/incidents', text: 'Incidents' },
+    { key: 'oncall', href: '/oncall', text: 'On-call' },
+    { key: 'status-pages', href: '/status-pages', text: 'Status Pages' },
+    { key: 'settings', href: '/settings', text: 'Settings' },
+  ].filter(Boolean);
+-%>
+<header id="header" class="app-header">
+<a class="uptight-logo" href="/"><span class="uptight-logo-mark" aria-hidden="true"></span><strong>Uptight</strong></a>
+<button type="button" class="button menu-button" data-dropdown aria-expanded="false">Menu</button>
+<nav class="app-nav" aria-label="Main">
+<% nav.forEach(item => { const active = locals.active === item.key; -%>
+<a href="<%= item.href %>"<% if (active) { %> class="active" aria-current="page"<% } %>><%= item.text %><% if (item.badge) { %> <span class="badge <%= item.badgeClass || 'actionable' %>"><%= item.badge %></span><% } %></a>
+<% }) -%>
+</nav>
+<span class="app-user"><span class="help-text"><%= locals.actorDisplay || locals.actor || '' %></span></span>
+</header>

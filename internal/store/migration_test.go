@@ -1,0 +1,490 @@
+package store_test
+
+import (
+	"context"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
+
+	"github.com/brandonmc21/uptight/internal/check"
+	"github.com/brandonmc21/uptight/internal/store"
+	"github.com/brandonmc21/uptight/internal/testutil"
+)
+
+// partitionsOf lists the partitions of parent, sorted by name.
+func partitionsOf(t *testing.T, s *store.Store, parent string) []string {
+	t.Helper()
+	rows, err := s.Pool().Query(context.Background(),
+		`SELECT c.relname FROM pg_inherits i
+		   JOIN pg_class c ON c.oid = i.inhrelid
+		   JOIN pg_class p ON p.oid = i.inhparent
+		  WHERE p.relname = $1 ORDER BY c.relname`, parent)
+	require.NoError(t, err)
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return names
+}
+
+// columnsOf returns, for parent and each of its partitions, the subset of
+// cols that exist there as nullable smallints, in the order of cols.
+func columnsOf(t *testing.T, s *store.Store, parent string, cols ...string) map[string][]string {
+	t.Helper()
+	ctx := context.Background()
+	tables := append([]string{parent}, partitionsOf(t, s, parent)...)
+	out := make(map[string][]string, len(tables))
+	for _, tbl := range tables {
+		rows, err := s.Pool().Query(ctx,
+			`SELECT column_name FROM information_schema.columns
+			  WHERE table_schema = current_schema() AND table_name = $1
+			    AND column_name = ANY($2) AND data_type = 'smallint' AND is_nullable = 'YES'`,
+			tbl, cols)
+		require.NoError(t, err)
+		found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		order := make(map[string]int, len(cols))
+		for i, c := range cols {
+			order[c] = i
+		}
+		sort.Slice(found, func(i, j int) bool { return order[found[i]] < order[found[j]] })
+		if found == nil {
+			found = []string{}
+		}
+		out[tbl] = found
+	}
+	return out
+}
+
+func requireAllHave(t *testing.T, got map[string][]string, want []string) {
+	t.Helper()
+	require.NotEmpty(t, got)
+	for tbl, cols := range got {
+		require.Equal(t, want, cols, "table %s", tbl)
+	}
+}
+
+// latestMigration is the version of the newest migration.
+const latestMigration = 13
+
+func appliedVersion(t *testing.T, s *store.Store) int64 {
+	t.Helper()
+	var v int64
+	require.NoError(t, s.Pool().QueryRow(context.Background(),
+		`SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&v))
+	return v
+}
+
+func TestMigration00009AddsColumnsToEveryPartition(t *testing.T) {
+	for _, img := range []string{"postgres:16-alpine", "postgres:17-alpine"} {
+		t.Run(img, func(t *testing.T) {
+			ctx := context.Background()
+			s := openStore(t, testutil.NewDBImage(t, img))
+			require.NoError(t, store.MigrateTo(ctx, s, 8))
+
+			now := time.Date(2026, 11, 10, 12, 30, 0, 0, time.UTC)
+			require.NoError(t, store.EnsurePartitions(ctx, s, now))
+			ret := store.Retention{Raw: 720 * time.Hour, Hourly: 9600 * time.Hour}
+			before := partitionsOf(t, s, "results")
+			require.Subset(t, before, []string{"results_p20261109", "results_p20261110", "results_p20261111", "results_p20261112"})
+			hourlyBefore := partitionsOf(t, s, "results_hourly")
+			require.Subset(t, hourlyBefore, []string{"results_hourly_p202611", "results_hourly_p202612"})
+
+			// The pre-upgrade insert shape.
+			_, err := s.Pool().Exec(ctx, `INSERT INTO results (time, check_id, status, latency_ms) VALUES ($1, 1, 1, 5)`, now)
+			require.NoError(t, err)
+
+			require.NoError(t, store.MigrateTo(ctx, s, 9))
+			require.EqualValues(t, 9, appliedVersion(t, s))
+
+			got := columnsOf(t, s, "results", "value", "value2")
+			requireAllHave(t, got, []string{"value", "value2"})
+			for _, p := range before {
+				require.Contains(t, got, p)
+			}
+			gotHourly := columnsOf(t, s, "results_hourly", "max_value", "max_value2")
+			requireAllHave(t, gotHourly, []string{"max_value", "max_value2"})
+			for _, p := range hourlyBefore {
+				require.Contains(t, gotHourly, p)
+			}
+
+			// Partitions created after the upgrade get the columns too.
+			require.NoError(t, s.Maintain(ctx, now.AddDate(0, 0, 5), ret))
+			got = columnsOf(t, s, "results", "value", "value2")
+			requireAllHave(t, got, []string{"value", "value2"})
+			require.Contains(t, got, "results_p20261117")
+			requireAllHave(t, columnsOf(t, s, "results_hourly", "max_value", "max_value2"), []string{"max_value", "max_value2"})
+
+			// The pre-upgrade row has no values.
+			var v, v2 *int16
+			require.NoError(t, s.Pool().QueryRow(ctx, `SELECT value, value2 FROM results WHERE time = $1`, now).Scan(&v, &v2))
+			require.Nil(t, v)
+			require.Nil(t, v2)
+
+			// Down removes the columns everywhere.
+			require.NoError(t, store.MigrateDownTo(ctx, s, 8))
+			require.EqualValues(t, 8, appliedVersion(t, s))
+			requireAllHave(t, columnsOf(t, s, "results", "value", "value2"), []string{})
+			requireAllHave(t, columnsOf(t, s, "results_hourly", "max_value", "max_value2"), []string{})
+
+			// And Up again restores them (round trip).
+			require.NoError(t, store.MigrateTo(ctx, s, 9))
+			require.EqualValues(t, 9, appliedVersion(t, s))
+			requireAllHave(t, columnsOf(t, s, "results", "value", "value2"), []string{"value", "value2"})
+			requireAllHave(t, columnsOf(t, s, "results_hourly", "max_value", "max_value2"), []string{"max_value", "max_value2"})
+		})
+	}
+}
+
+func TestMigration00009LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 8))
+	require.NoError(t, store.EnsurePartitions(ctx, s, time.Now()))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE results IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.ErrorContains(t, err, "another session holds it")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 8, appliedVersion(t, s))
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, store.MigrateTo(ctx, s, 9))
+	require.EqualValues(t, 9, appliedVersion(t, s))
+}
+
+func TestMigration00009OldInsertStillWorks(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, s.Maintain(ctx, now, store.Retention{Raw: 720 * time.Hour, Hourly: 9600 * time.Hour}))
+
+	// The insert of a binary from before this migration.
+	_, err := s.Pool().Exec(ctx,
+		`INSERT INTO results (time, check_id, status, latency_ms, message, detail) VALUES ($1, 1, 3, 5, 'boom', NULL)`, now)
+	require.NoError(t, err)
+	var v, v2 *int16
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT value, value2 FROM results WHERE time = $1`, now).Scan(&v, &v2))
+	require.Nil(t, v)
+	require.Nil(t, v2)
+}
+
+// requireConstraint asserts that err is a check violation of constraint name.
+func requireConstraint(t *testing.T, err error, name string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "23514", pgErr.Code, pgErr.Message)
+	require.Equal(t, name, pgErr.ConstraintName)
+}
+
+func TestMigration00010(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a"))
+	var gid int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `INSERT INTO alert_groups (kind, check_type, level, channels, opened_at,
+		last_member_at) VALUES ('storm', 'http', 3, '{}', $1, $1) RETURNING id`, t0).Scan(&gid))
+
+	insertChain := func(incident, group *int64, pausedAt *time.Time, reason *string) error {
+		_, err := s.Pool().Exec(ctx, `INSERT INTO escalation_chains (incident_id, group_id, escalation, started_at,
+			next_due_at, paused_at, pause_reason) VALUES ($1, $2, 'e', $3, $3, $4, $5)`, incident, group, t0, pausedAt, reason)
+		return err
+	}
+	requireConstraint(t, insertChain(&inc.ID, &gid, nil, nil), "escalation_chains_one_owner")
+	requireConstraint(t, insertChain(nil, nil, nil, nil), "escalation_chains_one_owner")
+	requireConstraint(t, insertChain(&inc.ID, nil, new(t0), nil), "escalation_chains_paused")
+	require.NoError(t, insertChain(&inc.ID, nil, new(t0), new("level")))
+	require.NoError(t, insertChain(nil, &gid, nil, nil))
+
+	_, err := s.Pool().Exec(ctx, `INSERT INTO incident_events (incident_id, at, kind, level, message, actor)
+		VALUES ($1, $2, 'escalation', 3, 'step 1 of e: pager', '')`, inc.ID, t0)
+	require.NoError(t, err)
+	for _, kind := range []string{"escalation", "oncall"} {
+		_, err := s.CreateUIObject(ctx, store.UIObject{Kind: kind, Name: "x", Spec: "name: x", CreatedBy: "alice", CreatedAt: t0}, nil)
+		require.NoError(t, err, kind)
+	}
+	_, err = s.Pool().Exec(ctx, `INSERT INTO oncall_overrides (rotation, channel, starts_at, ends_at, created_by, created_at)
+		VALUES ('sre', 'pager', $1, $1, 'alice', $1)`, t0)
+	requireConstraint(t, err, "oncall_overrides_check")
+	var esc []string
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT escalations FROM incidents WHERE id = $1`, inc.ID).Scan(&esc))
+	require.Empty(t, esc)
+}
+
+func TestMigration00010DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a")) // a pending "opened" row
+	cancelled := insertOutboxRow(t, s, inc.ID, 0, "pager-a", "escalation", "cancelled")
+	pendingEsc := insertOutboxRow(t, s, inc.ID, 0, "pager-b", "escalation", "pending")
+	var opened int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT id FROM outbox WHERE event = 'opened'`).Scan(&opened))
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 9))
+	require.EqualValues(t, 9, appliedVersion(t, s))
+	st, _ := outboxRowState(t, s, cancelled)
+	require.Equal(t, "failed", st)
+	st, lastErr := outboxRowState(t, s, pendingEsc)
+	require.Equal(t, "failed", st)
+	require.Equal(t, "downgraded", lastErr)
+	st, _ = outboxRowState(t, s, opened)
+	require.Equal(t, "pending", st)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+func TestMigration00010LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 9))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE incidents IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 9, appliedVersion(t, s))
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+// requireFK asserts that err is a foreign key violation of constraint name.
+func requireFK(t *testing.T, err error, name string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "23503", pgErr.Code, pgErr.Message)
+	require.Equal(t, name, pgErr.ConstraintName)
+}
+
+func TestMigration00011(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a"))
+	w := createWindow(t, s, w0(), nil)
+
+	insert := func(incident, window *int64) error {
+		_, err := s.Pool().Exec(ctx, `INSERT INTO outbox (incident_id, maintenance_window_id, channel, event, payload,
+			next_attempt_at, created_at) VALUES ($1, $2, 'c', 'maintenance', '{}', $3, $3)`, incident, window, t0)
+		return err
+	}
+	requireConstraint(t, insert(&inc.ID, &w.ID), "outbox_one_owner")
+	requireConstraint(t, insert(nil, nil), "outbox_one_owner")
+	require.NoError(t, insert(nil, &w.ID))
+	requireFK(t, insert(nil, new(int64(w.ID+1000))), "outbox_maintenance_window_fk")
+
+	insertWindow := func(ends time.Time, source string, expired bool) error {
+		_, err := s.Pool().Exec(ctx, `INSERT INTO maintenance_windows (targets, starts_at, ends_at, created_by, source,
+			created_at, expired) VALUES ('[]', $1, $2, 'x', $3, $1, $4)`, t0, ends, source, expired)
+		return err
+	}
+	requireConstraint(t, insertWindow(t0, "api", false), "maintenance_windows_check")
+	requireConstraint(t, insertWindow(t0.Add(time.Minute), "x", false), "maintenance_windows_source_check")
+	requireConstraint(t, insertWindow(t0.Add(time.Minute), "ui", true), "maintenance_windows_expired")
+	require.NoError(t, insertWindow(t0.Add(time.Minute), "ui", false))
+}
+
+func TestMigration00011DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a"))
+	createWindow(t, s, w0(), ann("deploys"))
+	var incRow int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT id FROM outbox WHERE incident_id = $1`, inc.ID).Scan(&incRow))
+	require.Len(t, windowOutbox(t, s), 1)
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 10))
+	require.EqualValues(t, 10, appliedVersion(t, s))
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n))
+	require.Equal(t, 1, n)
+	st, _ := outboxRowState(t, s, incRow)
+	require.Equal(t, "pending", st)
+	var reg *string
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT to_regclass('maintenance_windows')::text`).Scan(&reg))
+	require.Nil(t, reg)
+	// The restored owner constraint holds for new rows.
+	_, err := s.Pool().Exec(ctx, `INSERT INTO outbox (channel, event, payload, next_attempt_at, created_at)
+		VALUES ('c', 'opened', '{}', $1, $1)`, t0)
+	requireConstraint(t, err, "outbox_one_owner")
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+func TestMigration00011LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 10))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE outbox IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 10, appliedVersion(t, s))
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+func TestMigration00012(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, testutil.NewDB(t))
+	require.NoError(t, store.MigrateTo(ctx, s, 11))
+	_, err := s.Pool().Exec(ctx, `INSERT INTO agents (id, hostname, display_host, token_name, enrolled_at)
+		VALUES ('aaaaaa1', 'a', 'a', 'tok', $1)`, t0)
+	require.NoError(t, err)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	var since, now time.Time
+	var upgrade, requested []byte
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT version_since, upgrade, upgrade_requested, now() FROM agents WHERE id = 'aaaaaa1'`).
+		Scan(&since, &upgrade, &requested, &now))
+	require.WithinDuration(t, now, since, time.Minute)
+	require.Nil(t, upgrade)
+	require.Nil(t, requested)
+	a, err := s.AgentByID(ctx, "aaaaaa1")
+	require.NoError(t, err)
+	require.Nil(t, a.Upgrade)
+	require.Nil(t, a.UpgradeRequested)
+}
+
+func TestMigration00012DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	enroll(t, s, "aaaaaa1", "a", "ka")
+	require.NoError(t, s.SetUpgradeRequest(ctx, "aaaaaa1", store.UpgradeRequest{Version: "0.8.1", At: t0, Attempt: 1}))
+	cols := func() []string {
+		t.Helper()
+		rows, err := s.Pool().Query(ctx, `SELECT column_name FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'agents'
+			  AND column_name IN ('version_since', 'upgrade', 'upgrade_requested') ORDER BY column_name`)
+		require.NoError(t, err)
+		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return out
+	}
+	require.Equal(t, []string{"upgrade", "upgrade_requested", "version_since"}, cols())
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 11))
+	require.EqualValues(t, 11, appliedVersion(t, s))
+	require.Empty(t, cols())
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM agents WHERE id = 'aaaaaa1'`).Scan(&n))
+	require.Equal(t, 1, n)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	require.Equal(t, []string{"upgrade", "upgrade_requested", "version_since"}, cols())
+	a, err := s.AgentByID(ctx, "aaaaaa1")
+	require.NoError(t, err)
+	require.Nil(t, a.UpgradeRequested)
+}
+
+// vulnTables are the tables migration 00013 creates.
+var vulnTables = []string{"agent_packages", "vuln_feeds", "vuln_osv_entries", "vuln_ubuntu", "vuln_cves",
+	"vuln_nvd_cpes", "vuln_kev", "vuln_epss", "vuln_matches", "vuln_agent_scope", "vuln_accepts",
+	"vuln_match_accepts", "vuln_alerts"}
+
+// existingTables returns which of names exist.
+func existingTables(t *testing.T, s *store.Store, names []string) []string {
+	t.Helper()
+	var out []string
+	for _, n := range names {
+		var reg *string
+		require.NoError(t, s.Pool().QueryRow(context.Background(), `SELECT to_regclass($1)::text`, n).Scan(&reg))
+		if reg != nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func packagesHashColumn(t *testing.T, s *store.Store) bool {
+	t.Helper()
+	var n int
+	require.NoError(t, s.Pool().QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'agents' AND column_name = 'packages_hash'`).Scan(&n))
+	return n == 1
+}
+
+func TestMigration00013(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, testutil.NewDB(t))
+	require.NoError(t, store.MigrateTo(ctx, s, 12))
+	_, err := s.Pool().Exec(ctx, `INSERT INTO agents (id, hostname, display_host, token_name, enrolled_at)
+		VALUES ('aaaaaa1', 'a', 'a', 'tok', $1)`, t0)
+	require.NoError(t, err)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, 13, appliedVersion(t, s))
+	var hash string
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT packages_hash FROM agents WHERE id = 'aaaaaa1'`).Scan(&hash))
+	require.Empty(t, hash)
+	a, err := s.AgentByID(ctx, "aaaaaa1")
+	require.NoError(t, err)
+	require.Empty(t, a.PackagesHash)
+	require.Equal(t, vulnTables, existingTables(t, s, vulnTables))
+}
+
+func TestMigration00013DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	enroll(t, s, "aaaaaa1", "a", "ka")
+	require.Equal(t, vulnTables, existingTables(t, s, vulnTables))
+	require.True(t, packagesHashColumn(t, s))
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 12))
+	require.EqualValues(t, 12, appliedVersion(t, s))
+	require.Empty(t, existingTables(t, s, vulnTables))
+	require.False(t, packagesHashColumn(t, s))
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM agents WHERE id = 'aaaaaa1'`).Scan(&n))
+	require.Equal(t, 1, n)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, 13, appliedVersion(t, s))
+	require.Equal(t, vulnTables, existingTables(t, s, vulnTables))
+	require.True(t, packagesHashColumn(t, s))
+}

@@ -1,0 +1,17 @@
+<div id="live" data-poll="5000" data-csrf="<%= locals.csrfToken || '' %>">
+<% if (deliveryBanner) { -%>
+<%- ui.alert({ level: deliveryBanner.level, textSafe: true, text: deliveryBanner.html }) %>
+<% } -%>
+<% if (locals.summary) { -%>
+<div class="tiles">
+<div class="frame frame-section tile up"><b><%= summary.up %></b> Up</div>
+<div class="frame frame-section tile down"><b><%= summary.down %></b> Down / Critical</div>
+<div class="frame frame-section tile warning"><b><%= summary.warning %></b> Warning</div>
+<a class="frame frame-section tile waiting" href="/discovered"><b><%= summary.waiting %></b> Waiting for approval</a>
+</div>
+<% } -%>
+<% if (systemdBanner) { -%>
+<%- ui.alert({ level: 'warning', textSafe: true, text: systemdBanner }) %>
+<% } -%>
+<%- ui.table(tableOptions()) %>
+</div>

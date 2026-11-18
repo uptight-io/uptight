@@ -1,0 +1,8 @@
+<%#
+  The answer of a channel send test: locals.ok, or locals.error (escaped).
+-%>
+<% if (ok) { -%>
+<%- ui.alert({ level: 'success', text: 'Test sent' }) %>
+<% } else { -%>
+<%- ui.alert({ level: 'danger', text: error }) %>
+<% } -%>

@@ -1,0 +1,18 @@
+<%#
+  Pending "retired by git" notices: locals.notices (NoticeView JSON) and
+  locals.returnTo. Each is dismissed server-side (audited) by a form.
+-%>
+<% (locals.notices || []).filter(n => Number.isSafeInteger(n.id) && n.id > 0).forEach(n => { -%>
+<div class="alert warning">
+<i class="icon icon-circle-warning"></i>
+<span class="alert-content">
+<code><%= n.name %></code> is now managed in git (<code><%= n.file %></code>); the UI copy was retired.
+<a href="/settings?tab=config">Config status</a>
+<form method="post" action="/settings/notices/<%= n.id %>/dismiss" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="return_to" value="<%= locals.returnTo || '/' %>">
+<button type="submit" class="button small">Dismiss</button>
+</form>
+</span>
+</div>
+<% }) -%>

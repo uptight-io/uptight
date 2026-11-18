@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# zst is not supported in aptly on Ubuntu 18.04
+override_dh_builddeb:
+	dh_builddeb -- -Zgzip
+
+# Pure JavaScript, nothing to strip or link.
+override_dh_strip:
+override_dh_shlibdeps:

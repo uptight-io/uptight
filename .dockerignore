@@ -1,0 +1,8 @@
+.git
+bin
+.superpowers
+*.test
+web/node_modules
+web/public/dist
+build
+*.deb

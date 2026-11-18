@@ -1,0 +1,123 @@
+# Services group checks; agent_checks, tag_rules and discovery drive uptight-agent.
+services:
+  - name: customer-portal
+    display: Customer portal
+    members:
+      checks: [portal-orders]
+
+  - name: order-processing
+    display: Order processing
+    members:
+      match:
+        - type: [pm2]
+          check: ["*:pm2:worker-queue"]
+
+tag_rules:
+  - name: app-prod-hosts
+    match: { host: "app-prod-*" }
+    tags: { env: prod }
+  # Tag hosts by what they run (the raw inventory, whatever is watched). The
+  # README's example sets role: app; here role scopes the agent checks below,
+  # and a tag set from java/node entries vanishes while the process is down,
+  # so this sets a key nothing selects on (uptight validate warns otherwise).
+  - name: app-servers
+    match: { runs: [pm2, node, java] }
+    tags: { workload: app }
+
+discovery:
+  # cpu and io running hot should not page; memory risks the OOM killer.
+  severity: { systemd: warning, cpu: critical, memory: critical, io: critical }
+  # Disk thresholds for every discovered disk; rules and agent checks below
+  # can tighten them per mount.
+  disk: { warn_pct: 85, crit_pct: 95 }
+  # Every 0.6.0+ agent watches its box's cpu, memory and io: the rolling
+  # average over window crossing a line alerts, so short spikes never do.
+  # Kernel pressure (PSI) at pressure_warn_pct gives a warning (0 turns it off).
+  cpu:    { warn_pct: 90, crit_pct: 95, window: 5m, pressure_warn_pct: 40 }
+  memory: { warn_pct: 90, crit_pct: 95, window: 5m, pressure_warn_pct: 40 }
+  io:     { warn_pct: 90, crit_pct: 95, window: 5m, pressure_warn_pct: 40 }
+  rules:
+    - name: web-units
+      action: watch
+      kind: systemd
+      identity: [nginx.service, "app-*.service"]
+      on: { tags: { role: web } }
+    - name: ignore-fluent-bit
+      action: ignore
+      kind: systemd
+      identity: fluent-bit.service
+    # CI and build hosts (agent.yaml tags: { role: ci }): their java and node
+    # processes are builds, not services, so they are never auto-watched.
+    - name: ci-hosts-java
+      action: ignore
+      kind: java
+      on: { tags: { role: ci } }
+    - name: ci-hosts-node
+      action: ignore
+      kind: node
+      on: { tags: { role: ci } }
+    # Disks are watched automatically; skip the EFI partition and set
+    # tighter thresholds for /boot and for big data volumes.
+    - name: ignore-efi
+      action: ignore
+      kind: disk
+      identity: /boot/efi
+    - name: boot-tight
+      action: watch
+      kind: disk
+      identity: /boot
+      disk: { warn_pct: 90, crit_pct: 97 }
+    - name: data-volumes
+      action: watch
+      kind: disk
+      identity: ["/data*", "/data*/*"]   # * does not cross /
+      disk: { warn_pct: 75, crit_pct: 90 }
+    # Build boxes run hot by design: no cpu check there.
+    - name: build-boxes-no-cpu
+      action: ignore
+      kind: cpu
+      on: { host: ["build-*"] }
+    # PostgreSQL hosts: tighter memory lines.
+    - name: db-memory
+      action: watch
+      kind: memory
+      on: { tags: { postgres: ["yes"] } }
+      memory: { warn_pct: 85, crit_pct: 92 }
+
+agent_checks:
+  - name: redis-port
+    kind: tcp
+    target: 127.0.0.1:6379
+    severity: critical
+    on: { tags: { role: cache } }
+
+  # An expected mount: down on db hosts from the start if /data is not mounted.
+  - name: db-data-disk
+    kind: disk
+    target: /data
+    severity: critical
+    on: { tags: { role: db } }
+    disk: { warn_pct: 80, crit_pct: 90, inode_warn_pct: 80, inode_crit_pct: 90 }
+
+# Agent upgrades (uptight-agent 0.8.0+ installed from the .deb): central tells
+# each server when to install a newer uptight-agent from its own apt sources.
+# The first ring whose `on` matches holds a server; a server in no ring is
+# never upgraded automatically. Windows are UTC unless `timezone` is set.
+agent_upgrades:
+  - name: qa
+    on: { tags: { env: [qa] } }
+    version: latest                       # central's own version
+    window: { days: [tue], at: "14:00", duration: 2h }
+  - name: staging
+    on: { tags: { env: [stage, staging] } }
+    version: latest
+    after: { ring: qa, soak: 24h }        # every qa server on the target for 24h
+  - name: prod
+    on: { tags: { env: [prod] } }
+    version: 0.8.0                        # pinned; never beyond central
+    after: { ring: staging, soak: 24h }
+    window: { days: [wed], at: "15:00", duration: 2h }
+    canary: 1                             # first server by host goes alone
+    canary_soak: 15m
+    max_parallel: 5
+    paused: false

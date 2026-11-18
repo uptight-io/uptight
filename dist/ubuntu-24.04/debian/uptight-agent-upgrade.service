@@ -1,0 +1,17 @@
+[Unit]
+Description=Uptight agent upgrade (installs the version central asked for)
+Documentation=https://github.com/brandonmc21/uptight
+# Started only by uptight-agent-upgrade.path. Deliberately not PartOf=,
+# BindsTo= or Requires= uptight-agent.service: the package's postinst
+# restarts uptight-agent during the install this unit runs.
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/lib/uptight-agent/uptight-agent-upgrade
+TimeoutStartSec=15min
+# On timeout stop only the script: apt-get and dpkg run to completion, so
+# uptight-agent is never left half-installed. Central sees no_report until
+# the agent reports the new version.
+KillMode=process
+Environment=DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C

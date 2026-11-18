@@ -1,0 +1,2093 @@
+# Uptight
+
+Uptight is a monitoring server. It runs outside checks (HTTP, multi-step HTTP flows with login, TCP, ping, TLS certificate and DNS), turns results into incidents using failure and recovery thresholds, and sends opened, escalated, reminder and resolved alerts to Slack, email, Pushover and webhooks. Checks, channels and alert rules live in YAML, in a directory or a git repository. History is stored in plain PostgreSQL 16+ (no extensions).
+
+Design: [docs/superpowers/specs/2026-11-06-uptight-design.md](docs/superpowers/specs/2026-11-06-uptight-design.md)
+
+## Quick start
+
+```sh
+make up        # builds the image, starts Postgres and Uptight with examples/config
+sleep 15
+curl -s localhost:8090/healthz                                              # ok
+curl -s -H 'Authorization: Bearer dev-token' localhost:8090/api/v1/checks   # JSON array of checks
+claude mcp add --transport http uptight-dev http://localhost:8090/mcp --header "Authorization: Bearer dev-mcp-token-0123"   # read-only MCP tools
+make down      # stops and removes containers and volumes
+```
+
+The compose file mounts `examples/config` (checks, channels and rules), `deploy/server.example.yaml` and `deploy/secrets.example.yaml` (dummy secrets). The example targets are not real, so most checks will report `unknown` or `down`.
+
+An optional `agent` profile adds a `uptight-agent` built from this checkout and enrolled with the dev token `dev-enrollment-token`: `docker compose -f deploy/docker-compose.yaml --profile agent up --build -d`, then `curl -s -H 'Authorization: Bearer dev-token' localhost:8090/api/v1/agents`. It sees only its own container (no systemd, almost no processes) and talks to central over plain HTTP (`allow_insecure_http: true`), so it shows enrollment and the `<host>:agent` heartbeat; stop it (`docker compose -f deploy/docker-compose.yaml stop agent`) to see the silent-agent alert, and remove everything with `--profile agent down -v`. The full agent lifecycle (discovery, alerts, silence, buffered results, retire) is covered by `go test ./internal/e2e/`.
+
+`make up-ha` adds the `ha` profile: a second node `uptight-b` on the same database, an nginx load balancer in front of both nodes on `:8088`, and a second uptight-web (`web-ha`) that talks to central through the load balancer on `:8093`. `curl -s -H 'Authorization: Bearer dev-token' localhost:8088/api/v1/cluster` shows which node leads (`uptight-a`, the `uptight` service, normally wins). Stop it with `docker compose -f deploy/docker-compose.yaml stop uptight` and the same curl shows `uptight-b` as leader within 15s (if nginx answers 502 while it marks `uptight` down, run the curl again). `make down` removes every profile. The default stack also starts uptight-web's public status listener on `:8092` (see [Status pages](#status-pages)).
+
+Other targets: `make build` (`bin/uptight` and `bin/uptight-agent`), `make build-linux` (amd64 and arm64 binaries of both in `bin/`), `make docker`, `make test`, `make validate-examples`. A systemd unit is in `deploy/uptight.service`.
+
+## Packages and deployment
+
+To build the Ubuntu packages for 24.04, 22.04, 20.04 or 18.04, run `make clean`, `make uptight`, `make distclean` and `make ubuntu SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`. For 24.04 and 22.04, build the web package with `make web`, `make web-test` and `make ubuntu-web SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`.
+
+The web build needs Node 20.9+ or 22 (npm 10 or later) and HTTPS access to registry.npmjs.org (`npm ci` runs twice). `make ubuntu-web` runs `scripts/check-web-deb.sh` on the package before copying it out, so a package that breaks its invariants is never published. go.mod needs Go 1.27, so `scripts/build.sh` downloads a pinned, checksum-verified Go 1.27.1 into `~/.cache/uptight` on first use. It also runs `go vet` and the unit tests; the database tests need Docker and are skipped with `-short`.
+
+The build makes two packages for every release, `uptight_<VERSION>-0uptight<PKGVER>~<release>_<arch>.deb` and `uptight-agent_…`, plus `uptight-web_<VERSION>-0uptight<PKGVER>~<release>_all.deb` for 24.04 (noble) and 22.04 (jammy) only. `VERSION` is set in the Makefile; bump it or `PKGVER` for each release. The debian files live in `dist/ubuntu-<release>/debian` and `dist/web-ubuntu-<release>/debian` (keep the copies identical; `go test ./cmd/uptight` checks it, and runs the postinst's server.yaml generation on `dist/templates/server.example.yaml`, so a template edit it no longer matches fails the build) and the packaged config templates in `dist/templates`.
+
+- **uptight** installs `/usr/bin/uptight`, creates the `uptight` system user and installs `uptight.service`. Templates are in `/usr/share/uptight/`: `server.example.yaml`, `secrets.example.yaml`, `env.example`, `starter.yaml` and `examples/config/`.
+- **uptight-agent** installs `/usr/bin/uptight-agent` and `uptight-agent.service`. The templates are `/usr/share/uptight-agent/agent.example.yaml` and `agent.env.example`. From 0.8.0 it also ships `/usr/lib/uptight-agent/uptight-agent-upgrade` and the units `uptight-agent-upgrade.service` and `uptight-agent-upgrade.path` (enabled on install, see [Agent upgrades](#agent-upgrades)).
+
+Each package creates its config files on first install, so you only fill in values. It never overwrites a file that exists (a symlink counts, even a broken one), so upgrades keep your edits.
+
+| File | Package | Owner, mode | Created with |
+|---|---|---|---|
+| `/etc/uptight/server.yaml` | uptight | root:uptight 0640 | a generated `api_token`, one enrollment token named `default` and `secrets_file` set; `database_url` is empty |
+| `/etc/uptight/secrets.yaml` | uptight | root:uptight 0640 | comments only |
+| `/etc/uptight/env` | uptight | root:uptight 0640 | comments only: optional overrides (`UPTIGHT_DATABASE_URL`, `UPTIGHT_API_TOKEN`, `UPTIGHT_SECRET_*`) that win over server.yaml |
+| `/etc/uptight/config/uptight.yaml` | uptight | root:uptight 0640 | a starter config: an http check `uptight-self` of `http://127.0.0.1:8090/healthz` and a commented Slack channel and default rule. Only together with a new server.yaml, and only when `/etc/uptight/config` has no `*.yaml` or `*.yml` file anywhere under it |
+| `/etc/uptight/agent.yaml` | uptight-agent | root:root 0600 | placeholder `central_url` and `enrollment_token` to replace |
+| `/etc/uptight/agent.env` | uptight-agent | root:root 0600 | comments only: optional `UPTIGHT_ENROLLMENT_TOKEN` and `UPTIGHT_SECRET_*` |
+| `/etc/uptight/web.env` | uptight-web | root:uptight-web 0640 | `UPTIGHT_API_TOKEN` filled in when central's token is on this host |
+
+The services are enabled and started on install and restarted on upgrade. Until its file is valid, a service exits with status 78 (EX_CONFIG) and one log line naming the file and the key to set. The units set `RestartPreventExitStatus=78`, so systemd leaves the service stopped instead of restarting it every 5 seconds. Database errors exit 1 and are retried. After an edit, run `systemctl restart <service>`. The postinst prints one next-step line when it created server.yaml, agent.yaml or web.env.
+
+`apt purge` deletes these files, as Debian policy says: `apt purge uptight` deletes server.yaml and secrets.yaml even if you wrote or edited them, `apt purge uptight-agent` deletes agent.yaml and `apt purge uptight-web` deletes web.env. It deletes config/uptight.yaml only when it is the starter (its first line is unchanged), so a uptight.yaml you wrote yourself is kept, and `env` and `agent.env` only while every line is still a comment. Back the files up first. `apt remove` keeps them.
+
+First install of central, as root:
+
+```sh
+apt install postgresql                  # or use a database on another host
+sudo -u postgres createuser -P uptight && sudo -u postgres createdb -O uptight uptight
+apt install uptight
+#   uptight: set database_url in /etc/uptight/server.yaml, then: systemctl restart uptight
+editor /etc/uptight/server.yaml          # database_url: postgres://uptight:<password>@localhost:5432/uptight?sslmode=disable
+uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
+systemctl restart uptight
+timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # ok (migrations run before it listens)
+```
+
+To get Slack alerts, create an incoming webhook in Slack, add it to `/etc/uptight/secrets.yaml` as one line, `slack_alerts_url: https://hooks.slack.com/services/...`, and uncomment the channel and rule in `/etc/uptight/config/uptight.yaml`. More samples are in `/usr/share/uptight/examples/config/`; or use `config.git` in server.yaml. The generated enrollment token for agents is `agents.enrollment_tokens` in server.yaml.
+
+**Ports.** From 0.3.2 the defaults are **8090** for central (`listen` in server.yaml: the API and agent pushes) and **8091** for uptight-web (`UPTIGHT_WEB_LISTEN`). Upgrades keep the ports you have: the packaged server.yaml and web.env set them explicitly, and an upgrade never rewrites those files. Only a server.yaml with no `listen` key moves from 8080 to 8090. To change ports on an existing install, set `listen` in server.yaml, and `UPTIGHT_API_URL` and `UPTIGHT_WEB_LISTEN` in web.env to match, then restart uptight and uptight-web. Agents' `central_url` and any proxy in front need the new port too.
+
+Moving a host from the manual install (`/usr/local/bin`, a unit in `/etc/systemd/system`) to the packages: a unit file in `/etc/systemd/system` overrides the packaged one, so remove it. Run `systemctl disable uptight-agent`, then `rm /etc/systemd/system/uptight-agent.service /usr/local/bin/uptight-agent`, then `systemctl daemon-reload && systemctl enable --now uptight-agent`. Do the same for `uptight` on central. The Ansible play does this for agents.
+
+Packages are built for the build host's architecture. On arm64 hosts, install the binary from `make build-linux`.
+
+
+### Logs
+
+Both programs write JSON lines to stdout (the journal: `journalctl -u uptight`, `journalctl -u uptight-agent`). With `-log-file`, which the packaged units set, they also append to `/var/log/uptight/uptight.log` and `/var/log/uptight-agent/uptight-agent.log`. logrotate rotates these daily and keeps 14 (copytruncate). If the log file can't be opened, the program logs to stdout only and says so; it does not refuse to start.
+
+When an agent can't reach central (network, DNS, TLS, proxy or central down), it logs the following on its own host:
+- one WARN when the outage starts, `cannot reach central; results are buffered on disk until it is back`, with the error, `central_url` and buffer limits;
+- `central still unreachable; results stay buffered` at most once a minute while the error is unchanged, and at once when it changes, with `down_for`, `failed_pushes` and `buffered`;
+- one INFO on recovery, `connection to central restored; sending buffered results`, with `down_for`;
+- a WARN, `result buffer limit reached; dropped the oldest unsent results`, if the outage outlasts the buffer (24h or 50 MiB).
+
+Central sees the same outage as the `<host>:agent` heartbeat check going down ("agent silent"), which alerts through the normal rules.
+
+### Upgrading to 0.9.2
+
+0.9.2 adds a [**Refresh feeds now**](#refresh-feeds-now) button on the Security page and `POST /api/v1/vulnerability-feeds/refresh`, so a big CVE does not have to wait for the next scheduled feed refresh.
+
+- **Central and uptight-web only.** No agent change; agents stay on any 0.9.x.
+- **No migration.** The database stays at 00013. Who refreshed last is read from the audit log.
+- **Upgrade central before uptight-web.** A 0.9.2 uptight-web in front of an older central shows the button, but clicking it only flashes `upgrade central to 0.9.2 to refresh feeds`.
+- **Consider `vulnerabilities.refresh: 1h`** in server.yaml (see [Feeds](#feeds-and-why-these)). It is cheap, and the button then matters less.
+- A feed is now shown stale only after 3 x max(`refresh`, 24h) without new data, so a 1h refresh does not mark a feed whose upstream has not changed for a few hours as stale. With the 24h default nothing changes.
+
+### Upgrading to 0.9.1
+
+0.9.1 adds [intermittent-failure warnings](#intermittent-failures): a check that keeps failing some of its runs without ever reaching `fail_threshold` in a row opens one INTERMITTENT warning incident. It is on by default for `http-flow` checks only.
+
+- **No migration.** The database stays at 00013.
+- **http-flow checks that already fail intermittently open INTERMITTENT warnings right after the upgrade.** Review them, or opt out with `defaults.by_type.http-flow.intermittent: {enabled: false}`.
+- **Commit `intermittent` keys only after every central node and the `uptight` binary your CI uses for `uptight validate` run 0.9.1.** Older ones reject the key. The built-in http-flow default needs no config.
+- **The same applies to checks created or edited in the web UI:** do not add `intermittent` to a UI check until every central runs 0.9.1. A 0.9.0 node rejects the whole config revision while one UI object has it.
+- **run_from up results now store their location** (a few bytes of detail per row) so a new leader can rebuild each location's window. The results API is unchanged.
+- **Upgrade central before uptight-web.** An older uptight-web shows the warning status without the banner or the INTERMITTENT badge.
+- **Keep a mixed 0.9.0/0.9.1 cluster short.** A 0.9.0 leader never opens INTERMITTENT incidents and does not count runs. It resolves an open one on any confirmed change to up (for example a never-confirmed check confirming up after `recovery_threshold` runs, or a confirmed warning recovering) without waiting for `of` clean runs, with a plain resolved notification (no `intermittent: true`). While it leads, a confirmed warning or a no-data condition on a check with an open INTERMITTENT incident raises nothing new. (A confirmed down still escalates it.)
+- **Rolling back,** in this order:
+  1. on 0.9.1, commit `defaults.by_type.http-flow.intermittent: {enabled: false}`, and `enabled: false` on every by_type, override or check that opted in;
+  2. still on 0.9.1, remove `intermittent` from every UI-owned check in Config > Checks (the MCP `list_config` tool with `kind=checks` lists every check with its owner and spec; MCP is read-only, so edit in the UI). The by_type disables from step 1 keep detection off for these checks;
+  3. wait until `GET /api/v1/incidents?state=open` lists no `kind: intermittent`;
+  4. stop every 0.9.1 central;
+  5. commit the removal of every `intermittent` key from the config repository;
+  6. start 0.9.0.
+
+  Removing the git keys while 0.9.1 still runs turns detection back on and reopens the incidents. If 0.9.0 does not start with `no valid config: … ui: check "<name>": …` because a UI check still has the key, start a 0.9.1 central again and remove it there, or retire that check with the SQL in [Recovery: central will not start because of a UI object](#recovery-central-will-not-start-because-of-a-ui-object).
+
+### Upgrading to 0.9
+
+0.9.0 adds [vulnerability detection](#vulnerabilities): agents report their installed OS packages, central matches them daily against Canonical's Ubuntu security data, NVD, CISA KEV and EPSS, and uptight-web gets a **Security** tab with CVE alerts and Accept.
+
+- **⚠ Migration 00013** runs automatically when the new `uptight` starts. It adds new tables (`agent_packages`, the `vuln_*` feed, match, accept and alert tables) and one defaulted column on `agents` (`packages_hash`, catalog-only). It rewrites nothing and is quick.
+- **Upgrade central and uptight-web to 0.9.0 first, then agents.** Only uptight-agent 0.9.0 reports packages; older agents count as `no data` under Servers scanned on the Security page. An older central ignores what a 0.9.0 agent sends, and a 0.9.0 agent that meets a 0.8 central (10 MiB body limit) drops its package list and retries, then sends it again within 6 hours of central's upgrade.
+- **`vulnerabilities:` in server.yaml is optional**: scanning is on by default with the official feeds. Add the key to a node's server.yaml only after that node runs 0.9.0: an older central refuses to start with an unknown key.
+- **Alerts stay off until you commit `vulnerability_alerts`.** The first scan of a fleet can list many actionable CVEs at once. Review the Security page, accept what you tolerate, then commit `vulnerability_alerts: {}` (or `enabled: true`), and only after every central node **and the `uptight` binary your CI uses for `uptight validate`** run 0.9.0 (older ones reject the key). Committing `enabled: false` is the same as leaving it out.
+- **Allow the egress hosts** (central leader only): `osv-vulnerabilities.storage.googleapis.com`, `www.cisa.gov`, `epss.empiricalsecurity.com`, and `nvd.nist.gov` when you run NixOS servers. See [Vulnerabilities](#vulnerabilities) for the proxy settings and the first download's size.
+- **A proxy in front of `/agent/v1/`** should allow 14 MiB request bodies (see [Behind a proxy](#behind-a-proxy-and-autoscaling)).
+- **New logo:** uptight-web shows the Uptight mark in the header and as the browser tab icon (`/static/favicon.svg`; `/favicon.ico` redirects to it). Nothing to configure.
+- **Rolling back:** remove `vulnerability_alerts` from the config repository and `vulnerabilities:` from server.yaml first; then roll the database back to 12 only with the migration tool used for earlier upgrades (the down migration drops the new tables and the column).
+
+### Upgrading to 0.8
+
+0.8.0 adds [agent upgrades](#agent-upgrades) controlled by central: rings in the config repository decide when each uptight-agent installs a newer version, and Fleet shows where every server stands.
+
+- **⚠ Migration 00012** runs automatically when the new `uptight` starts. It adds three columns to `agents` (`version_since`, `upgrade`, `upgrade_requested`): catalog-only, no table rewrite; the lock is waited for at most 5s.
+- **Agents need 0.8.0 installed once by hand** (apt or the Ansible play). After that they keep themselves current. Older agents show `manual: install 0.8.0 once by hand`.
+- **`auto_upgrade` in agent.yaml needs uptight-agent 0.8.0**: an older agent refuses to start with it (strict config, exit 78, and systemd does not restart it). Add it only after the agent runs 0.8.0 (until then keep servers out with `paused` or `on:` of their ring), and remove it before downgrading an agent below 0.8.0.
+- **Central and uptight-web 0.8.0** drive and show it. uptight-web 0.8.0 on an older central shows no badges and no Rollouts panel.
+- **Commit `agent_upgrades` only once every central node runs 0.8.0**: an older node rejects that revision (strict config decoding), as does an older `uptight validate` in CI.
+- **pm2 and systemd crash loops** (agent-only): a pm2 app or systemd unit that keeps restarting now raises a warning, and from 6 restarting runs in 10 minutes it goes down (see Restarts and crash loops under [Auto-watch and approval](#auto-watch-and-approval)). Agents report it once they run 0.8.0; nothing to configure.
+- **Rolling back:** remove `agent_upgrades` first; then roll the database back to 11 only with the migration tool used for earlier upgrades (the down migration drops the three columns).
+
+### Upgrading to 0.7
+
+0.7.0 adds [deploy windows](#deploy-windows-jenkins): maintenance windows opened through the API by a deploy job, with scoped tokens and announcements. Upgrade **central (the hub) and uptight-web**; **agents are unaffected** and need no upgrade.
+
+- **⚠ Migration 00011** runs automatically when the new `uptight` starts. It adds the table `maintenance_windows`, the column `outbox.maintenance_window_id` with a `NOT VALID` foreign key, swaps the `outbox_one_owner` constraint (also `NOT VALID`) and adds a partial index on `outbox`. The constraints do not scan the outbox, but the index reads it once (about a second per million rows) while the lock is held, and notifications wait for it; `SELECT count(*) FROM outbox;` estimates the pause. Each lock is waited for at most 5s; a node that times out exits and is restarted.
+- Upgrade central first, then uptight-web: a 0.7 uptight-web on a 0.6 hub says `central does not support deploy windows yet (needs 0.7.0)` when a window is started.
+- **Upgrade every central node together** (stop all, upgrade, start), as for 0.5; at the least, open no deploy window until every node runs 0.7.0. A mixed 0.6/0.7 cluster is unsupported: a 0.6 node that leads after migration 00011 ignores deploy windows (their held alerts fire), never expires them, and sends their announcements without Slack escaping or the Pushover low priority.
+- New keys: `maintenance.tokens` in server.yaml (and `UPTIGHT_MAINTENANCE_TOKEN`), and `maintenance_announce` in the config repository. Both are optional. Webhook receivers may now get `"event":"maintenance"` with `"incident_id":0` and empty check fields; the details are in the `"maintenance"` object.
+- **Rolling back:**
+  - First end every active deploy window (**End now**, or `DELETE`) and wait until `GET /api/v1/maintenance` shows none active and Settings shows no pending deliveries.
+  - Remove `maintenance:` from server.yaml (an older central refuses to start with it, since server.yaml is decoded strictly).
+  - Remove `maintenance_announce` from the config repository (an older central rejects the revision).
+  - Roll the database back to 10 only with the migration tool used for earlier upgrades. Its down migration deletes the window announcements still in the outbox.
+
+**0.7.1** makes disk, cpu, memory and io checks read **CRITICAL** instead of DOWN. Upgrade **central (the hub) and uptight-web only**; agents are unaffected and there is no migration.
+
+- Alerts read `CRITICAL: app-01:disk:var [prod/critical]`, `STILL CRITICAL (12m): …`, `WARNING → CRITICAL: …` and `STORM: 12 disk checks CRITICAL in dc=east`; other check types keep `DOWN (was WARNING): …`. The web UI shows a `Critical` badge, `critical` in history, and group headers such as `1 of 5 critical, 1 of 5 down`.
+- The status is still `down`, so `alert_rules` `level: [down]`, escalation `levels`, `fail_threshold`, history, uptime, status filters (`status=down`) and status pages are unchanged. Mail filters or Slack keyword alerts that match `DOWN:` should also match `CRITICAL:`.
+- Webhook payloads keep `"level":"down"` and add `"level_label":"critical"` (also on each `group.members[]`; maintenance and channel-test payloads carry a `level_label` equal to their `level`). The API adds `status_label` (checks, dashboard rows, results), `level_label` (incidents, incident timeline entries, history incidents, plus `peak_level_label`), the group `status_label` and `counts.critical`; `status=critical` is rejected with a hint to use `status=down`.
+- Upgrade in either order: an older uptight-web shows Down until it is upgraded, and a 0.7.1 uptight-web on a 0.7.0 hub derives Critical from the check type for check, Run now, incident and history badges; group headers keep `Down` and `1 of 3 down` until the hub is upgraded, since they need `counts.critical`. Central nodes can be upgraded one at a time: until every node runs 0.7.1, alerts sent while a 0.7.0 node leads still read DOWN and webhooks carry no `level_label`, so receivers should treat `level_label` as optional and fall back to `level`. Incidents already open switch to the new wording at their next reminder, escalation or resolve. Rolling back needs no database step.
+
+**0.7.4** makes agents report the server's IP address as [host facts](#agent-facts): `ip`, `ips`, and on EC2 `ec2.local_ipv4` and `ec2.public_ipv4`. No migration and no new endpoint; rolling back needs no database step.
+
+- **Agents must be 0.7.4** to report them. uptight-web 0.7.4 shows the Fleet IP column (with any central). **Central 0.7.4** is needed for the group-header ip and to rank them as facts.
+- **Upgrade central first.** On an older central a 0.7.4 agent's `ip`/`ips` rank as agent.yaml tags (above token tags and tag rules), `ec2.*` as AWS tags, and an older uptight-web shows them as badges in the Tags column.
+- Tag rules that match `ip`/`ips` only work on central 0.7.4+. On an older central, or after a rollback, they stop matching and checks scoped by the tags they set are retired (closing their incidents).
+- uptight-web 0.7.4 shows any tag named `ip`, `ips`, `ec2.local_ipv4` or `ec2.public_ipv4` in the IP column (and the group header) instead of as a Tags badge, whatever the agent version.
+- Rename agent.yaml tags named `ip` or `ips` before upgrading an agent, or set them with a tag rule instead.
+
+### Upgrading to 0.6
+
+0.6.0 adds [CPU, memory and IO](#cpu-memory-and-io) checks. It has **no database migration**: host results reuse the result history columns disk results already use.
+
+- Upgrade central and uptight-web first. An older central logs `invalid kind "cpu"` (and `memory`, `io`) and ignores those inventory items. Agents upgraded before central are asked for their inventory after the central upgrade (again every 10 minutes until it arrives), so they still get their checks.
+- Agents must be 0.6.0 or later to get these checks; older agents get none. An agent downgraded below 0.6.0 has its cpu, memory and io checks retired.
+- Every upgraded agent adds three checks. They alert only after a full window (5 minutes by default).
+- Expect `memory` incidents with severity `critical` on hosts already at 90% or more (warning) or 95% (down), and on hosts with recent OOM kills or memory pressure of 40% or more. Add `discovery.memory` or rules before upgrading the agents, or start with `discovery.severity: { memory: warning }`.
+- Rolling central back below 0.6.0: first delete UI discovery rules and discovery decisions of kind cpu, memory or io, and remove the `discovery.cpu|memory|io` blocks, host-kind rules and host-kind agent checks from the config repository (an older central decodes config strictly). After the rollback, expect `<host>:cpu:cpu`-style checks until those agents are downgraded or their inventory changes.
+- **0.6.1** adds a default `max_ms` (slower is degraded) to `defaults`, `defaults.by_type` and `defaults.overrides` ([Default max_ms](#http)), and a validation warning when a `max_ms` is not below its timeout. No migration. Upgrade central and uptight-web only: no agent upgrade is needed, because agents and `run_from` probes receive the effective value in fields they already understand. Commit `max_ms` under `defaults` only once every central node runs 0.6.1 (a 0.6.0 node rejects that revision, as does an older `uptight validate` in the config repository's CI), and remove it before rolling back. An older uptight-web just shows no "Degraded when slower than" line.
+
+### Upgrading to 0.5
+
+- **Migration 00010** runs automatically when the new `uptight` starts. It adds the column `incidents.escalations` (catalog-only, nothing is rewritten) and three tables (`escalation_chains`, `escalation_sends`, `oncall_overrides`), and widens two CHECK constraints (`incident_events.kind` gains `escalation`, `ui_objects.kind` gains `escalation` and `oncall`). The constraint swaps scan `incident_events` and `ui_objects`; each lock is waited for at most 5s, and a node that times out exits and is restarted.
+- A mixed 0.4/0.5 cluster is **unsupported**: stop every node, upgrade them all, then start them. Commit `escalations:`, `oncall:` and `escalation:` only once every node runs 0.5, because a 0.4 node rejects the revision.
+- Incidents already open at the upgrade have no escalation names; they start escalating only if they later change level (for example warning to down), when they pick up their rules' escalations, as described under Edge cases. No agent upgrade is needed.
+- **Downgrading to 0.4:** delete every UI escalation and on-call rotation and remove `escalation:` from UI alert rules (Settings), and remove `escalations:`, `oncall:` and `escalation:` from the config repository. Otherwise central does not start; recover with the SQL in [Recovery: central will not start because of a UI object](#recovery-central-will-not-start-because-of-a-ui-object), using `kind = 'escalation'` / `kind = 'oncall'`. The database stays at migration 10 (there is no operator down migration); pending escalation messages are sent once by 0.4 without the `ESCALATION` prefix.
+
+### Upgrading from 0.3
+
+- Migrations 00005 to 00009 run automatically when the new `uptight` starts. A migration lock makes nodes that start together wait for each other.
+- **Migration 00009** adds four nullable columns (`results.value`, `results.value2`, `results_hourly.max_value`, `results_hourly.max_value2`). They are catalog-only, so nothing is rewritten. It waits at most 5s for each table lock. While a `pg_dump`, a long query or an anti-wraparound vacuum holds `results`, every node exits with `lock timeout` and restarts every ~10s until that holder finishes, and only the dead-man switch alerts during that time. Do not upgrade during a backup window. Check first with `SELECT pid, now() - xact_start AS age, left(query, 60) FROM pg_stat_activity WHERE pid IN (SELECT pid FROM pg_locks WHERE relation IN ('results'::regclass, 'results_hourly'::regclass));` and `SELECT * FROM pg_stat_progress_vacuum;`. Disk usage history starts at the upgrade, and earlier hours show no usage. No agent upgrade is needed: agents 0.3.5 and later already send the disk measurement, and older agents have no disk checks. Agents may be upgraded before or after central.
+- The new server.yaml keys (`ha.*`, `deadman.*`) are optional. Without them a node uses its hostname as `node_id` and `http://<hostname>:<listen port>` as `advertise_url`, and a single node works as before (it simply always leads).
+- A 0.3 binary rejects a 0.4 `server.yaml` that uses the new keys (server.yaml is decoded strictly). To roll back, delete those keys first.
+- Upgrade all nodes of a cluster together: a mixed 0.3/0.4 cluster is unsupported.
+- The MCP server (`/mcp`) is off after an upgrade: server.yaml is never rewritten. Add an `mcp.tokens` entry to turn it on ([MCP server](#mcp-server)).
+- Downgrading to 0.3.x: delete the `mcp:` block from /etc/uptight/server.yaml first; 0.3 rejects unknown keys.
+- **0.4.2** makes certificate-expiry warnings sticky for 1 hour ([cert](#cert)); a renewed certificate's incident now resolves about an hour after the last warning. No migration and no agent upgrade; agents of any 0.4 version work, before or after central. During a rolling upgrade each leader change forgets the sticky warnings (at most one resolve and reopen per affected check), and a 0.4.1 leader does not keep them.
+- **0.4.3** lowers the built-in certificate warning from 21 to 5 days and adds `cert_warn_days` to `defaults`, `by_type` and `overrides` ([Certificate warning days](#http)). No migration. `basic_auth` is new on http and http-flow checks.
+  - Each warning with 5 to 20 days left resolves once after the upgrade, with one resolved notification per check. To keep 21 days with no resolve burst, commit `defaults: { cert_warn_days: 21 }` just before upgrading: the 0.4.2 leader rejects that revision (uptight-config goes down and the previous revision keeps running), and the first 0.4.3 leader applies it at startup.
+  - Upgrade every node together, and use `cert_warn_days` and `basic_auth` only once every node runs 0.4.3: a 0.4.2 node cannot load them.
+  - `uptight validate` and config apply now warn about match values that can never match (an unknown `type`, `severity` or alert `level`, such as `type: [any]`). They are warnings only: a config that applied before still applies.
+  - A `cert.warn_days` of 0, a negative value or more than 3650 was accepted before (0 and negative meant 21) and now stops central from loading any config, even the last applied revision. Before upgrading, run the 0.4.3 binary's `uptight validate --secrets-file … <config checkout>`, and find UI checks with a negative value with `SELECT name, spec FROM ui_objects WHERE kind = 'check' AND retired_at IS NULL AND spec ~ 'warn_days:\s*-';` and fix them in the UI (UI rows never hold 0). If central already does not start, see [Recovery: central will not start because of a UI object](#recovery-central-will-not-start-because-of-a-ui-object).
+  - Agents up to 0.4.2 keep 21 days for agent http and health-URL checks until they are upgraded; their warnings stay sticky as in 0.4.2 and the check page shows 21. Agents with such checks receive one new assignment after central is upgraded. Agents may be upgraded before or after central: a 0.4.3 agent under a 0.4.2 central uses 5 days for these checks until central is upgraded, and the 0.4.2 central still holds those warnings.
+- Downgrading from 0.4.3: first delete every UI check that uses `basic_auth` (a 0.4.2 central cannot load them and would show their stored text, password included), and remove `cert_warn_days` and `basic_auth` from the config repository; otherwise central does not start.
+
+### Upgrading to 0.5
+
+0.5.0 adds [run_from](#running-outside-checks-from-agents-run_from). It has no database migration.
+
+1. Upgrade every central node (in a cluster, all of them) and uptight-web to 0.5.0 before any check uses `run_from`. Config decoding is strict: an older central rejects the key and cannot load the config, and an older uptight-web shows a run_from Test now wrongly.
+2. Then upgrade the agents that will probe. Agents that are not probing locations are unaffected and need no upgrade. An older agent that matches `run_from.agents` receives nothing new and shows as an unknown location (`agent <host> runs <v>; run_from needs 0.5.0`).
+3. To roll central back below 0.5.0, first remove every `run_from` from the config repository and from UI checks: an older central rejects the key and will not load the config.
+
+## Nix and NixOS
+
+`flake.nix` builds the three programs and has NixOS modules that run them the way the .debs do: same ports (central 8090, uptight-web 8091, status page 8092 when set), same config keys, same state directories, exit 78 with `RestartPreventExitStatus=78`, and the same hardening. It is laid out like the team's other flakes (cyclopsd, flumed, haproxy-debugger): `nixpkgs`, `systems` and `devenv` inputs, `packages`, `devShells` and `nixosModules`. The Jenkins/deb path above is unchanged.
+
+### Packages
+
+```sh
+nix build github:brandonmc21/uptight#uptight-agent      # also #uptight (default) and #uptight-web
+nix run github:brandonmc21/uptight#uptight-agent -- version
+```
+
+The version is the Makefile's `VERSION`. go.mod needs Go 1.27, which only nixos-unstable has, so the flake's `nixpkgs` is unstable: do not set `inputs.uptight.inputs.nixpkgs.follows` to an older nixpkgs (the build fails without `go_1_27`). The modules always use the flake's own packages, so a host on stable NixOS still gets them.
+
+### Adding the flake
+
+```nix
+{
+  inputs.uptight.url = "github:brandonmc21/uptight/<rev>";   # a release commit, see Upgrading
+  # private repo: nix.settings.access-tokens = [ "github.com=<token>" ], or
+  # inputs.uptight.url = "git+ssh://git@github.com/brandonmc21/uptight?rev=<rev>";
+
+  outputs = { nixpkgs, uptight, ... } @ inputs: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      specialArgs = { inherit inputs; };
+      modules = [ ./configuration.nix ];
+    };
+  };
+}
+```
+
+Then `imports = [ inputs.uptight.nixosModules.uptight-agent ];` in the host's configuration, the same way the team's other flakes are consumed (`.uptight` and `.uptight-web` for central, `.default` for all three; importing `.default` and a single module together is harmless). Build once and push to the team's binary cache, or build on the deploy host, rather than compiling Go on every agent host.
+
+### Upgrading
+
+1. Pin the input to a release commit, the "Version X.Y.Z" commit (`github:brandonmc21/uptight/<rev>`), not the moving branch: a build from any other commit reports the last release's `VERSION`.
+2. Follow the same order as the debs: bump `uptight` in the central and web hosts' lock (`nix flake update uptight`) and switch, then bump the agent hosts. Read the release's "Upgrading to" notes above first.
+3. `nix flake update` with no argument also bumps `uptight`, so on agent hosts update other inputs by name.
+4. [Agent upgrades](#agent-upgrades) from central are for the .deb only: the NixOS module ships no upgrade unit, so its agents show *manual* in Fleet. Upgrade them with flake bumps as above, or with `system.autoUpgrade`.
+
+### Agent host (main use case)
+
+```nix
+{
+  imports = [ inputs.uptight.nixosModules.uptight-agent ];
+  services.uptight-agent = {
+    enable = true;                       # central_url: https://uptight.example.com
+    enrollmentTokenFile = config.sops.secrets.uptight-enrollment-token.path;
+    settings.tags.role = "web";
+  };
+}
+```
+
+| Option | agent.yaml / .deb file |
+|---|---|
+| `centralUrl` | `central_url` |
+| `enrollmentTokenFile` | `enrollment_token` (as `UPTIGHT_ENROLLMENT_TOKEN`, never in agent.yaml) |
+| `secretsFile` | `secrets_file` (named as `/run/credentials/uptight-agent.service/secrets`) |
+| `settings.tags`, `settings.probes.{allow_hosts,secret_hosts,allow_loopback,allow_link_local}`, `settings.discovery_interval`, `observe_interval`, `long_running`, `aws_metadata`, `allow_insecure_http`, `ca_file`, `state_dir` | the same keys; any other agent.yaml key may be set too |
+| `environmentFile` | `/etc/uptight/agent.env` (`UPTIGHT_SECRET_*`); unlike the deb's, the file must exist |
+
+- `/etc/uptight/agent.yaml` is rendered from these options as a root-owned 0600 file, as on Ubuntu, so `sudo uptight-agent test` works with no `-c`. Unset settings are left out and the agent's own defaults apply.
+- pm2 apps are found when pm2 is installed system-wide (`environment.systemPackages = [ pkgs.pm2 ];`) or sits next to the node that runs it, as `/usr/bin` on Ubuntu. Per-user profiles (`/etc/profiles/per-user/<user>`) are not searched.
+- QA: `centralUrl = "http://uptight.qa.example.com"; settings.allow_insecure_http = true;`.
+- State is in `/var/lib/uptight-agent` (`agent.key`, `assignment.json`, `buffer/`), so a host moved from the .deb keeps its identity. The token is only needed until the agent has `agent.key`.
+- Logs: `journalctl -u uptight-agent` (tagged `uptight-agent`, as on Ubuntu). There is no `-log-file` or logrotate.
+- Exit 78 means the same as on Ubuntu: `systemctl status uptight-agent` names the problem; fix the configuration and `nixos-rebuild switch`.
+
+### Central and web on one host
+
+```nix
+{
+  imports = [ inputs.uptight.nixosModules.default ];
+  services.uptight = {
+    enable = true;
+    database.createLocally = true;       # PostgreSQL 16+, peer auth over the Unix socket
+    apiTokenFile = config.sops.secrets.uptight-api-token.path;
+    enrollmentTokenFile = config.sops.secrets.uptight-enrollment-token.path;
+    configDir = ./uptight-config;         # or settings.config.git = { url = ...; }
+  };
+  services.uptight-web = {
+    enable = true;
+    publicUrl = "https://uptight.example.com";  # also central's public_url (alert links)
+  };
+}
+```
+
+- Central's `settings.public_url` (the base of alert links, `<public_url>/checks/<name>`) defaults to uptight-web's `publicUrl` when uptight-web is enabled on the same host; set it yourself otherwise, as in the deb's server.yaml.
+- Central needs a database: `database.createLocally`, `databaseUrlFile`, `settings.database_url` (no password) or `UPTIGHT_DATABASE_URL` in `environmentFile`. With none, `nixos-rebuild` fails instead of central exiting 78.
+- Ports: central `settings.listen` (127.0.0.1:8090), uptight-web `listen` (127.0.0.1:8091), and `statusListen` (off unless set, e.g. 127.0.0.1:8092).
+- `services.uptight.settings` is server.yaml. The config comes from exactly one of `configDir` and `settings.config.git`. A `configDir` given as a Nix path is copied into the store and checked with `uptight validate` at build time (`validateConfig`), so a config error fails `nixos-rebuild` instead of central; a string path (for example `"/etc/uptight/config"`) is used in place. With neither, central gets the deb's starter config.
+- `openFirewall` only makes sense with a non-loopback `listen`.
+- uptight-web has no authentication of its own (it trusts `identityHeader` and acts with central's API token): keep its `listen` on 127.0.0.1 behind the SSO console, which still sits in front. A non-loopback `listen` warns. Only `statusListen` is meant to be public.
+- On the same host, uptight-web's `apiTokenFile` and `apiUrl` default to central's token file and port.
+- Central runs as the static user `uptight` (home `/var/lib/uptight`, git workdir `/var/lib/uptight/config`); uptight-web runs with a dynamic user.
+
+### Secrets
+
+Every `*File` option takes a runtime path, for example from sops-nix (`config.sops.secrets.<name>.path`) or agenix (`config.age.secrets.<name>.path`). Never use a Nix path literal such as `./token`, which would copy the secret into the world-readable store; the modules refuse relative paths. The files are passed with systemd `LoadCredential=`, so they may be root-owned 0400. Restart the service after rotating a secret (for example sops-nix `restartUnits`). Tokens put in `settings` land in the store: `settings.api_token` is an error, `settings.mcp.tokens` and token entries in `settings.agents.enrollment_tokens` warn.
+
+| Option | Variable |
+|---|---|
+| `services.uptight.apiTokenFile` | `UPTIGHT_API_TOKEN` |
+| `services.uptight.enrollmentTokenFile` | `UPTIGHT_ENROLLMENT_TOKEN` (an enrollment token named `env`) |
+| `services.uptight.mcpTokenFile` | `UPTIGHT_MCP_TOKEN` |
+| `services.uptight.databaseUrlFile` | `UPTIGHT_DATABASE_URL` |
+| `services.uptight.deadmanUrlFile` | `UPTIGHT_DEADMAN_URL` |
+| `services.uptight.secretsFile`, `services.uptight-agent.secretsFile` | `secrets_file` |
+| `services.uptight-agent.enrollmentTokenFile` | `UPTIGHT_ENROLLMENT_TOKEN` |
+| `services.uptight-web.apiTokenFile` | `UPTIGHT_API_TOKEN` |
+| `environmentFile` (each module) | anything else, e.g. `UPTIGHT_SECRET_*`, `UPTIGHT_NODE_ID`, `UPTIGHT_ADVERTISE_URL` |
+
+### Development
+
+`nix develop --no-pure-eval` opens the devenv shell (Go 1.27, gopls, Node 22, PostgreSQL, jq, make; `CGO_ENABLED=0`, `GOTOOLCHAIN=local`). devenv needs `--no-pure-eval`, also for `nix flake check --no-pure-eval`.
+
+### Checks and the VM test
+
+`nix flake check --no-pure-eval` builds the three packages, runs the `cmd/uptight` and `cmd/uptight-agent` Go tests with `-short` (`checks.<system>.go-tests`; the packages hosts build skip them; `make test` covers `internal/`), checks that the Makefile and `web/package.json` versions agree (`version-sync`) and evaluates the modules (`module-eval`, works on macOS). On Linux it also has `checks.<system>.nixos`, a two-VM NixOS test (central with a local PostgreSQL, uptight-web and an agent that enrols and discovers a pm2 app; and an agent with no token that exits 78 and stays stopped). It needs a Linux builder with KVM: `nix build -L .#checks.x86_64-linux.nixos`.
+
+### Updating hashes
+
+After `go.sum` or `web/package-lock.json` changes, run `make nix-hashes` (it refreshes `vendorHash` and `npmDepsHash`) and commit `flake.nix`. Bump the version only in the Makefile and `web/package.json`/`package-lock.json`, as for the debs; `checks.*.version-sync` fails when they disagree.
+
+## High availability
+
+> **Pro edition.** The open source build runs one node per database. A second node started against the same database waits two lease TTLs for the lease (long enough to take over from a node that just stopped), then exits with status 78 and `another Uptight node holds the leader lease`. Nothing is forwarded between nodes. The rest of this section, `make up-ha` and the `ha` compose profile describe the Pro build.
+
+Run N identical nodes behind a load balancer, each running `uptight` (and, if you like, `uptight-web`), all on one PostgreSQL database. Every node accepts API requests, agent pushes and UI traffic.
+
+**Leader election.** One node at a time is the leader. It holds a lease row in the database, on the database clock, with an `epoch` that grows with every new leader. The leader renews the lease every `ha.renew_every` (2s) for `ha.lease_ttl` (10s), and demotes itself before the lease can expire if renewals fail. After a crash another node takes over in about 12s. After a clean stop (`systemctl stop uptight`), the leader releases its lease before it drains HTTP, so a takeover takes about one `renew_every` plus the time needed to finish the notifications in flight. Uptight's database connections set `idle_in_transaction_session_timeout=5s`, so a leader that dies inside a transaction cannot block a takeover for longer than that.
+
+**What only the leader does:** the scheduler (outside checks), evaluation, the dispatcher and reminders, the sweep (silent agents, mute reload, hold release, orphan resolve), partition maintenance, the dead-man heartbeat, and config apply and recording (`config_revisions`, the `config.reload` audit entry, `uptight-config`). Every write that creates or changes notification state re-checks the lease epoch in the same transaction, so a deposed leader cannot send or record an alert. **Every node** runs migrations (under a lock), the startup partition maintenance (under an advisory lock), HTTP, the election, its `cluster_nodes` heartbeat and the config poll (the leader reloads; a follower dry-runs).
+
+**Followers forward.** A follower holds no runtime: it reverse-proxies every `/api/`, `/agent/v1/` and `/mcp` request to the leader's `advertise_url`, adding `X-Uptight-Forwarded: <node_id>`, `X-Uptight-Cluster` (an HMAC of the shared `api_token`) and `X-Forwarded-For`. Errors from this path:
+
+- 503 `{"error":"not leader"}`: no leader is known yet, or a forwarded request reached a node that is not the leader;
+- 503 `{"error":"not ready"}`: this node holds the lease but is still loading its state;
+- 502 `{"error":"leader unreachable"}`: the leader's `advertise_url` did not answer.
+
+`GET /healthz` does not depend on leadership, so every node is a valid load-balancer target. `GET /api/v1/cluster` is answered by each node itself: its role, the leader as it knows it, every node seen in the last 24 hours, and the dead-man status.
+
+**Requirements:**
+
+- every node shares the same `api_token`;
+- every node has the same `mcp.tokens` and `maintenance.tokens`;
+- every node runs the same version;
+- every node has an `advertise_url` the other nodes can reach (listen on a routable address, not `127.0.0.1`), and a unique `node_id`;
+- a `config.dir` source must be identical on every node; use `config.git` instead.
+
+**Follower dry-run.** On each poll tick a follower validates the last applied config revision with its own secrets, without applying it. The result is in `cluster_nodes` and on Settings → Config's node list. A node that could not take over (for example, its secrets file lacks a secret) shows `config_ok: false` before a failover needs it.
+
+**Database failover.** Use a multi-host DSN with `target_session_attrs=read-write&connect_timeout=5`, for example `postgres://uptight:pw@db-a,db-b/uptight?target_session_attrs=read-write&connect_timeout=5`. If the database is unavailable for longer than about 7s, evaluation and the dead-man pings stop. This is correct behavior, because Uptight cannot see anything while the database is down. Delivery is at-least-once across a failover: a notification the old leader sent but could not mark as sent is sent again by the new leader. With asynchronous replication, a database failover can also lose recent sends, which are then sent again; use Patroni `synchronous_mode` to avoid that.
+
+**Network.** Node-to-node traffic is plain HTTP and carries agent keys and the API token. Keep it on a private network.
+
+**Load balancer.** Agents need `client_max_body_size 16m` and `proxy_read_timeout 60s` (nginx), as in the compose `lb` service.
+
+## Writing checks
+
+Every check needs `name`, `type`, `env` and `severity` (`critical`, `warning` or `info`). Names match `^[a-z0-9][a-z0-9._-]{0,62}$`. Decoding is strict: an unknown key anywhere is an error. Optional per-check keys: `interval`, `timeout`, `fail_threshold`, `recovery_threshold`, `intermittent` ([Intermittent failures](#intermittent-failures)), `tags`, `services`, `extra_channels`. Every `services:` entry on a check and every `match.service` in an alert rule must name a service defined under `services:` (single-file `uptight test` skips this check).
+
+**Unknown results.** A check reports `unknown` when it could not look: a hung mount, a stale process observation, a failed `systemctl show`, a missing secret. While the check has no open incident (an INTERMITTENT warning does not count), an unknown result counts as a warning, so `fail_threshold` unknown results in a row open a warning incident whose message starts with `no data:`; it resolves when the check is up again. A check with an open incident is left as it is: unknown results never lower or resolve it. An open INTERMITTENT warning is the exception: the `no data:` warning then supersedes it. History keeps the raw `unknown`. The checks of a silent agent are shown as unknown without any result, so they open nothing; the agent's heartbeat alerts instead.
+
+Defaults: interval 60s, timeout 10s, fail threshold 2, recovery threshold 2, max redirects 10, certificate warning 5 days before expiry (`cert_warn_days`), no response-time limit (`max_ms`). Any non-up result counts toward the fail threshold, and when that many non-up results in a row are reached the check is confirmed at the worst status among them (down if any was down, otherwise warning). Override order, most specific last: built-in, `defaults`, `defaults.by_type[type]`, `defaults.overrides[]` (in order), the check itself. `cert_warn_days` can be set in `defaults`, `defaults.by_type` and `defaults.overrides`, but not on a check: there, use `cert.warn_days`, which always wins. `max_ms` can be set in `defaults`, `defaults.by_type` and `defaults.overrides`, but not on a check: there, use `expect.max_ms` (in a flow, each step's), which always wins ([Default max_ms](#http)). `uptight test` and the web UI's Test now run a check for at most 30s, so a check whose interval or timeout is longer is cut off at 30s there (see [Test now and Run now](#test-now-and-run-now)).
+
+### http
+
+```yaml
+- name: www
+  type: http
+  env: prod
+  severity: critical
+  url: https://www.example.com/
+  method: GET                  # default
+  basic_auth: { username: monitor, password: "${secret:www_basic_pass}" }
+  expect:
+    status: [200, 301]
+    body_contains: "Welcome"
+    body_regex: 'build \d+'
+    headers: { content-type: "text/html" }
+    json: { "$.status": "ok", "$.items": "not empty" }
+    max_ms: 1500
+  follow_redirects: true
+  max_redirects: 10
+  insecure_skip_verify: false
+  cert: { warn_days: 14 }      # optional; default from defaults.cert_warn_days, else 5; every TLS host touched, redirects included
+```
+
+**Certificate warning days.** An `http`, `http-flow` or `cert` check warns when a certificate expires within its effective warn days. Set them per environment with `cert_warn_days`:
+
+```yaml
+defaults:
+  cert_warn_days: 5
+  overrides:
+    - match: { env: prod }
+      cert_warn_days: 14
+```
+
+The value is a whole number of days from 1 to 3650. Precedence: the built-in 5, then `defaults.cert_warn_days`, then `defaults.by_type[type]`, then each matching `defaults.overrides` entry in order; a check's own `cert.warn_days` always wins. Check types without certificates (`tcp`, `ping`, `dns`, disk and process checks without a health URL) ignore it, with no warning. Agent http and health-URL checks get the value from central. Agents up to 0.4.2 keep 21 days until they are upgraded, and the check page then shows 21. In `by_type` and `match.type`, agent http checks are `agent-http`, and health-URL checks use their process type (`pm2`, `java`, `node`, `systemd`). The check page's Settings list shows the effective value (`Certificate warning: N days before expiry`), so you can see which override applied.
+
+**Basic authentication.** `basic_auth: { username, password }` logs in with HTTP Basic authentication. Uptight builds the `Authorization: Basic` header from `username` and `password`, so never base64 anything yourself.
+
+- Migrating: replace a hand-written `headers: { Authorization: "Basic …" }` with `basic_auth`. Validation warns about hand-encoded Basic headers.
+- Put the password in a secret (`password: "${secret:name}"`). A literal password works, but validation warns, and it is stored as written in the database.
+- `password: ""` is a username-only login. The username may not contain `:`.
+- `basic_auth` and an `Authorization` header on the same request is an error. This applies on the same check or step, and also to a flow's check-level `basic_auth` with a step's `Authorization` header: put `basic_auth` on the individual steps instead.
+- In `http-flow`, a check-level `basic_auth` is sent by every step, and a step's own `basic_auth` wins. Flow variables (`${name}`) work only in a step's own `basic_auth`.
+- The credentials go only to the URL's host. They are dropped when a redirect goes to another host (subdomains of the first host keep them, as Go's HTTP client does), and on a redirect from `https` to `http`.
+- `basic_auth` on an `http://` URL, or with `insecure_skip_verify`, sends the password unprotected. Prefer `https` with a verified certificate.
+- The password and its base64 form are scrubbed from results and alerts, and shown as `'[redacted]'` in the web UI, the API, exports and MCP. When you edit a UI check, leave `password: '[redacted]'` (with the quotes) to keep the stored password (same username, same place, same URL host, port and scheme), or type a new one.
+- Agent checks cannot use `basic_auth` yet.
+
+**Slow is degraded, not down.** Each request (each step of a flow) has the check's `timeout`. What happens when it runs out depends on how far the server got:
+
+| The server… | Result |
+|---|---|
+| never answered (no connection, no status line and headers, or headers and then not a byte of the page within `timeout`) | **down**: `timed out after 16s` |
+| answered with an expected status and started sending the page, but did not finish within `timeout` | **warning** (degraded): `is slow: it answered 200 but did not finish loading within 16s` |
+| answered with an unexpected status (say 502), finished or not | **down** |
+| finished, but slower than its max_ms (`expect.max_ms`, else the `max_ms` default) | **warning**: `took 17.2s (limit 10s)` |
+
+A half-loaded page is not checked for `body_contains`, `json`, `headers` or `extract`, and a flow stops at that step, since later steps would act on it. Debouncing and flap protection apply to warnings as to downs: `fail_threshold` warnings in a row open a warning incident, a later down escalates it (and starts escalation chains whose levels include down), and a check that keeps switching between up and warning (more than 4 confirmed changes in 30 minutes) is [flapping](#storm-grouping-and-flapping): one FLAPPING alert, then nothing for it until it has been stable for 30 minutes. To keep degraded checks off the pager, route with `level: [down]` on the paging rule.
+
+**Default max_ms.** To make every http check degraded when it is slower than a limit, set `max_ms` once instead of `expect: { max_ms: … }` on every check:
+
+```yaml
+defaults:
+  by_type:
+    http:      { timeout: 30s, max_ms: 16000 }
+    http-flow: { timeout: 30s, max_ms: 16000 }
+```
+
+- The value is whole milliseconds from 1 to 3600000. There is no built-in limit.
+- Precedence: `defaults.max_ms`, then `defaults.by_type[type]`, then each matching `defaults.overrides` entry in order. A check's own `expect.max_ms` always wins. In an `http-flow`, each step without its own `expect.max_ms` inherits the default, and a step with one keeps it.
+- **max_ms must be below the timeout.** A request is cut at `timeout` and reported down (`timed out after 16s`), so a `max_ms` equal to or above the timeout can never fire: with `max_ms: 16000` keep `timeout` above 16s (the example uses 30s). Validation warns about this for checks, flow steps, agent http and tcp checks, and agent checks and discovery rules with a `health_url`, whether the value is the check's own or inherited. Each object gets at most one line; when a default causes it for several git objects you get one `defaults:` line naming the first few, and when more than 5 git checks set the same `expect.max_ms` one `checks:` line. A check or discovery rule edited in the web UI always gets its own line, so the editor's Validate shows it. Agent checks and discovery rules whose timeout or max_ms depends on an `env`, `tags` or `check` override get no warning, because their value depends on the host.
+- It applies to `http`, `http-flow`, `tcp`, `ping`, [run_from](#running-outside-checks-from-agents-run_from) probes, agent http and tcp checks, and checks with a `health_url` (in `by_type` and `match.type`: `agent-http`, `agent-tcp`, and the process types `pm2`, `java`, `node`, `systemd`). Agents receive the effective value from central. `cert`, `dns`, disk, cpu, memory and io checks, the agent heartbeat and process checks without a health URL ignore it, with no warning.
+- Prefer `by_type`: a top-level `defaults.max_ms` also reaches tcp, ping and agent checks, whose built-in timeout is 10s.
+- **Rollout.** Once a default is set, every check slower than it becomes a warning incident at once, and services and status pages that include those checks show degraded. Route warnings with `level` (`level: [down]` on the paging rule keeps them off the pager), and review the services on your status pages before enabling a broad default.
+- **Exempting a check.** There is no "off" value, and an override can raise or lower `max_ms` but not clear it. Give the check its own `expect.max_ms` (it always wins), for example a value just below its timeout, or apply the default only through overrides that match the checks you want (`env`, `tags`, `type`, `check`). A negative `expect.max_ms` (which meant no limit before 0.6.1) does not exempt a check: it counts as unset, so the default applies, and validation warns about it (`0` is the same as leaving it out).
+- The check page's Settings list shows the effective value exactly, for example `Degraded when slower than: 16 s` (`15999 ms` stays `15999 ms`). For an `http-flow` it reads `Degraded when a step is slower than: …` and applies to the steps without their own `expect.max_ms`.
+
+### http-flow
+
+Steps share a cookie jar and variables. `extract` fills variables (`${name}`) from CSS (`selector @attr`), JSON paths, regexes or headers. A failure names the step and its failing body is included, truncated, in the alert.
+
+```yaml
+- name: portal-orders
+  type: http-flow
+  env: prod
+  severity: critical
+  steps:
+    - get: https://portal.example.com/login
+      extract: { csrf: "input[name=_csrf] @value" }
+    - post: https://portal.example.com/login
+      form: { user: "${secret:portal_user}", pass: "${secret:portal_pass}", _csrf: "${csrf}" }
+      expect: { status: [200, 302] }
+    - post: https://portal.example.com/api/login        # JSON login
+      json: { user: "${secret:portal_user}", pass: "${secret:portal_pass}" }
+    - get: https://portal.example.com/api/orders
+      expect: { status: 200, json: { "$.items": "not empty" }, max_ms: 1500 }
+    - get: https://portal.example.com/reports/daily   # behind HTTP Basic authentication
+      basic_auth: { username: "${secret:portal_user}", password: "${secret:portal_pass}" }
+```
+
+### tcp
+
+```yaml
+- name: smtp
+  type: tcp
+  env: prod
+  severity: warning
+  host: mail.example.com
+  port: 25
+  send: "EHLO uptight\r\n"        # optional
+  expect_banner: "220"           # optional
+```
+
+### ping
+
+```yaml
+- name: gateway
+  type: ping
+  env: prod
+  severity: warning
+  host: 10.0.0.1
+  count: 3
+```
+
+### cert
+
+```yaml
+- name: legacy-cert
+  type: cert
+  env: prod
+  severity: warning
+  host: legacy.example.com
+  port: 443
+  server_name: legacy.example.com   # optional SNI
+  cert: { warn_days: 14 }
+```
+
+**Certificate warnings are sticky.** This applies to `http`, `http-flow` and `cert` checks, and to agent http and health-URL checks. Agent checks are covered when the warning message names the certificate: an agent result that is both slow and cert-expiring reports the slow step and is not sticky. When a result warns that a certificate expires within the effective warn days (`cert.warn_days`, else `cert_warn_days` from defaults, else 5), the warning stays for 1 hour (longer for checks with a long interval: twice the interval plus the timeout, when that is over an hour). Up results during that time count as that warning. The check page header shows the message with `(last seen 14:02 UTC; another connection served a newer certificate)`, while Latest run, Recent results and the history chart show the raw up results. Why: a name that resolves to several load balancers, one still serving an old certificate, would otherwise open and resolve an incident every few checks. Recovery: after the stale certificate is renewed, the incident resolves about 1 hour after the last warning, then through `recovery_threshold`. This delay is intended. During that time the check counts as warning in service rollups and on status pages (degraded, or down when the service sets `min_up`), including the hour after renewal. The window bridges gaps of up to an hour (or about two check intervals for checks that run less often than every 30 minutes). If DNS caching, weighted pools or sticky sessions send the check to the stale load balancer less often than that, the warning can still resolve and reopen; fix or drain the stale load balancer. One stray warning followed by up results can still open a warning incident when `fail_threshold` is above 1. Slow-response and other warnings are not sticky. An expired certificate is down and is not sticky: while up results still count as the earlier warning, the incident escalates and de-escalates each cycle until the hour ends, then alternates down and up as before (flap detection applies). The sticky warning is kept in memory on the leader, so a restart or failover forgets it (worst case one extra resolve and reopen). This is unrelated to the `held` flag of muted incidents.
+
+### dns
+
+```yaml
+- name: www-dns
+  type: dns
+  env: prod
+  severity: warning
+  host: www.example.com
+  record: A
+  resolver: 1.1.1.1:53              # optional
+```
+
+### Running outside checks from agents (run_from)
+
+**Why.** Sometimes only the network an agent is in can reach a site: an internal health page, a QA environment, a database port behind a VPC. `run_from` runs an ordinary outside check (`http`, `http-flow`, `tcp`, `ping`, `dns` or `cert`, with all its options: `expect`, `headers`, `basic_auth`, flow steps and `extract`, cert warn days) from one or more agents instead of central. The agent builds the check with the same code central uses, so it behaves the same.
+
+```yaml
+checks:
+  - name: billing-internal
+    type: http
+    env: qa
+    severity: critical
+    url: http://billing.qa.internal:8080/health
+    headers: { X-Token: "${secret:billing_token}" }   # resolved on the agent
+    run_from:
+      agents: { host: ["app-qa-01*"], tags: { env: [qa] } }
+      central: false   # default whenever run_from is present
+      quorum: 1        # default: half the locations, rounded up
+```
+
+**Syntax.**
+- `agents` is the same selector as a discovery rule's `on`: `host` globs and `tags` (a list of values per tag). With both set, an agent must match both. An empty selector selects no agent.
+- `central: true` also runs the check from central, as a location named `central`. With `central: true` and no `agents`, the check runs from central only.
+- `quorum` (an integer, at least 1) is how many locations must agree on a failure; see below. A quorum above the number of locations is lowered to it.
+- `run_from` is accepted only on `http`, `http-flow`, `tcp`, `ping`, `dns` and `cert` checks. Without it nothing changes: the check runs on central.
+
+**Locations.**
+- A location is a matching agent (named by its display host) and, with `central: true`, central. At most 10 agents are used, sorted by host; when more match, the check page says so and central logs it once. Central does not count toward the 10.
+- The locations are recomputed when an agent enrolls, is retired or revoked, or changes its tags, and when a config is applied. An agent picks the check up with its next push.
+- Retired and revoked agents stop being locations. Silent agents and agents older than 0.5.0 stay locations, shown as unknown.
+- The check stays with the outside checks on the dashboard (not under the agent's server), with a `from <host>` or `from N locations` hint. Its page has a **Locations** table (location, status, since, last result, latency, message) and a **Latest run per location** tab.
+
+**The quorum rule.**
+- Each location is debounced on its own with the check's `fail_threshold` and `recovery_threshold`, and has its own sticky certificate warning.
+- The default quorum is half the locations, rounded up: 1 location → 1, 2 → 1, 3 → 2, 4 → 2.
+- The check's status is the worst of down and warning that at least `quorum` locations reach (down counts as warning or worse). Otherwise it is up if any location is up, and unknown if none is.
+- Stale locations count as neither failing nor up: a location with no result for 3 × interval + timeout, a silent agent, or an agent older than 0.5.0. Agent locations get two push intervals of extra slack before they count as stale, since an agent sends its results with its next push.
+- **A silent probing agent never makes the check down.** Its `<host>:agent` heartbeat check already alerts. A check whose only location goes silent turns unknown with `<host>: agent <host> is silent`, and an open incident stays open until the location reports again.
+- After a central restart (or a leader change), or when an agent newly matches, the check's status waits only while the locations that have not reported yet could change the outcome. A status the other locations already decide is not delayed, and a restart does not turn a down check unknown and back.
+- A change of the check's status to or from unknown (for example, its only location going silent) does not count toward [flapping](#storm-grouping-and-flapping). With several locations, a silent location that was the failing one can resolve the incident, which reopens when it reports down again.
+- When the last location goes away (retired, revoked, or no longer matching, with `central: false`), an open incident is resolved.
+- The message names the failing locations, for example `down from 2 of 3 locations: app-qa-01: connect timeout; app-qa-02: 503`; with one location it is that location's message, prefixed with its name (`app-qa-01: …`). Alert routing, mutes, maintenance, flapping and storm grouping work as for any other check.
+
+**Secrets.** Central never sends a secret value to an agent. `${secret:name}` in a `run_from` check is resolved on each probing agent from its `secrets_file` or `UPTIGHT_SECRET_<NAME>`, so the secret must exist on every probing host, and the target host must be in that agent's `probes.secret_hosts`:
+
+```yaml
+# /etc/uptight/agent.yaml on app-qa-01
+probes:
+  secret_hosts: ["billing.qa.internal"]
+# /etc/uptight/secrets.yaml on app-qa-01: billing_token: <value>
+```
+
+- Restart `uptight-agent` after adding or changing a secret: the agent reads its secrets file at startup and rebuilds a probe only when its spec changes.
+- A missing secret makes that location unknown with `secret <name> not set on this agent`.
+- With `central: false`, central neither needs nor checks the secret. With `central: true`, central runs the check as usual, so the secret must exist on central too.
+- Literal credentials (a `basic_auth` password, an `Authorization`, `Proxy-Authorization` or `Cookie` header, URL userinfo, password-like `form` or `json` fields) are sent to the probing agents as written; `uptight validate` and config apply warn about each one. Use `${secret:name}`.
+
+**The probes policy.** The agent's `probes:` block in `agent.yaml` applies to every connection a probe makes, including each http-flow step, each redirect, a dns `resolver`, and ping and tcp targets:
+- `allow_hosts`, when set, lists the host globs a probe may connect to;
+- link-local addresses (169.254.0.0/16, fe80::/10, the EC2 metadata service) are refused unless `allow_link_local: true`;
+- loopback and the agent host's own addresses are refused unless `allow_loopback: true` (this applies only to `run_from` probes; the agent's own tcp and http checks are unchanged);
+- a probe that carries a secret connects only to `secret_hosts` (or loopback, when `allow_loopback` is set).
+
+A refusal makes the location unknown with `probes policy: …`: the target was not measured, so it does not page. Probes ignore `HTTP_PROXY` and `HTTPS_PROXY`. A dns check without `resolver` uses the agent's system resolver. Ping uses raw ICMP when the agent runs as root (it does by default). The agent still runs no commands.
+
+**Security.** `run_from` makes every matching agent an HTTP and TCP client (any method, headers, body, tcp `send`) for whoever can edit the config (the config repository or the admin API). Set `probes.allow_hosts` on agents in sensitive networks. Loopback and the agent host's own addresses are refused by default, so a probe cannot reach a local Docker API or Redis.
+
+**Results and history.** Each location's results are stored under the check. A non-up result's message starts with `[<host>] ` and its detail names the `location`. Since 0.9.1 an up result's detail holds only its `location` (no message or steps; before 0.9.1 up results had none), so a new leader can rebuild each location's [intermittent](#intermittent-failures) window. The Locations table and **Latest run per location** show each location's latest state. The history bars show the worst result of any location, and uptime counts every location's results, unknown included, so one failing location out of three shows as about a third down. Per-location state lives in the leader's memory: a restart or failover rebuilds the debounce state from the next results, and the intermittent window from the stored results.
+
+**Operating notes.**
+- Retire dead agents: silent and too-old agents still count toward the number of locations, and the check page warns `quorum <q> cannot be reached: only <k> of <n> locations are reporting`.
+- For a single internal target checked from one agent, set `quorum: 1`.
+- Narrow broad selectors: every check with the same selector uses the same first 10 agents by host. The hub logs `agent runs many probes` when an agent is a location of more than 100 checks.
+
+**Test now** on a `run_from` check queues a Run now on each agent location and runs the central location (when `central: true`) inline; the results arrive per location ([Test now and Run now](#test-now-and-run-now)).
+
+**Version.** Central (every node) and the probing agents must run 0.5.0 or newer; see [Upgrading to 0.5](#upgrading-to-05). An older matching agent receives nothing new and is shown as an unknown location: `agent <host> runs <v>; run_from needs 0.5.0`.
+
+### Test now and Run now
+
+A check's page in the web UI has one button to try the check at once.
+
+**Test now (outside checks).** Central runs the check once, for at most 30s, and shows the result with its steps. The result is not stored and does not count toward thresholds. It is audited as `check.test`.
+
+**Run now (agent checks of type pm2, java, node, systemd, disk, agent-tcp and agent-http).** The button reads **Run now on `<host>`**:
+- Central asks the check's agent to run it at once, on that host. The request goes out with the agent's next push response (within `push_interval`); the agent runs the check and pushes again at once, without waiting for `push_interval`.
+- The page shows `Queued; waiting for <host> (usually under <n>s)`, where n = 2 × `push_interval` + the check's timeout, then the result.
+- The page shows the first result stored after the click, labelled **First result since Run now**. A scheduled run that started after the click can land first (in the same push), and is then the one shown; the Run now result follows seconds later and appears on reload.
+- The result is an ordinary result: it is stored, counts toward the fail and recovery thresholds, and can open or resolve an incident like any other. So with `recovery_threshold` above 1, one Up result does not yet resolve an incident; reload the page to see the check's status.
+- pm2, java, node and disk checks first refresh the agent's view of processes and mounts, so the result reflects the host at the click. systemd, agent-tcp and agent-http checks read live state anyway.
+- Requests for the same check are merged, a check that is already running is not run twice, a request waits at most 2 minutes for its agent, and an agent pushes early at most about once a second.
+- It is audited as `check.run_now`, with the user, the check, the host and the agent id.
+
+**run_from checks** ([Running outside checks from agents](#running-outside-checks-from-agents-run_from)). The button reads **Test now** and runs the check from every location: central queues a Run now on each agent location (the same request, rules and refusals as above; an agent older than 0.5.0 is refused with `agent <host> runs <v>; run_from needs 0.5.0`) and, with `central: true`, runs the central location inline (shown, not stored). The page lists each location as queued or refused; the agents' results arrive per location, are stored and count like scheduled results, and show in the Locations table and **Latest run per location**. It is audited as `check.run_now` with the queued and refused locations. When no location could run, the answer is 409 with the reasons. A check being drafted with `run_from` cannot be tested from the editor (409): save it, then use Test now on its page.
+
+**When it says no** (409, shown on the page):
+- the heartbeat check (`<host>:agent`, updated by every push);
+- Uptight's internal checks;
+- a silent agent (`agent <host> is silent (last seen …); it cannot run checks now`);
+- a revoked or retired agent (`agent <host> is revoked; it cannot run checks now`, or `… is retired …`);
+- an agent older than 0.3.8 (`agent <host> runs <v>; Run now needs 0.3.8 or newer`).
+
+**When no result comes.** After n + 30s the page says `No result yet from <host>. Its agent may be busy or older than 0.3.8; the next scheduled result will appear on this page.` The page then keeps checking every 10s for up to 10 minutes and shows that result when it comes. This happens when:
+- central restarted or, in a cluster, the leader changed, because requests are kept in the leader's memory only;
+- the check was already running when the request arrived;
+- the agent is backing off after failed pushes;
+- the agent is still sending results it buffered while central was unreachable (Run now results queue behind them).
+
+**HA.** Followers [forward](#high-availability) `/api/` and `/agent/v1/` to the leader, so a Run now sent through any node and the agent's pushes through any node both reach the leader, which holds the request in its memory. A failover drops the queued requests: a node that stops leading clears its queue, and the new leader starts with an empty one, so the page then says no result yet (above) and the next scheduled result appears.
+
+**Upgrade order.** Upgrade central and the agents to this release; both are needed for Run now. uptight-web (its own package, possibly on another host) can go before or after central:
+- an older central answers the new button with its old 409 (`agent checks run on their agent…`), shown on the page;
+- an older uptight-web shows no Run now button;
+- agents older than 0.3.8 are refused by their reported version, so central never sends a request they would ignore; agents can be upgraded before or after central.
+
+## Secrets
+
+Write `${secret:name}` anywhere in checks and channels. A secret is resolved from the environment variable `UPTIGHT_SECRET_<NAME>` (name uppercased, every character outside `[A-Z0-9]` replaced by `_`), then from the YAML map in `secrets_file`. Secrets are never stored in the database (`checks.spec` holds the un-interpolated check), and known secret values are replaced with `[redacted]` in stored, logged and sent text, including sender error messages. See `deploy/secrets.example.yaml`. A literal (not `${secret:…}`) `basic_auth.password` is stored as written; it is still scrubbed and redacted in views.
+
+## Alert rules
+
+Channels (`slack`, `email`, `pushover`, `webhook`) and `alert_rules` are defined in the config directory, see `examples/config/alerting.yaml`.
+
+```yaml
+alert_rules:
+  - name: default
+    match: {}                              # matches every check
+    channels: [slack-alerts]
+  - name: prod-critical
+    match: { env: prod, severity: critical }
+    channels: [email-ops, slack-alerts-prod, pushover-oncall]
+  - name: staging-quiet
+    match: { env: staging }
+    channels: [slack-staging]
+    replace: true                          # replaces channels from other matching rules
+```
+
+A check's channels are the union of all matching rules plus its `extra_channels`, unless a matching rule sets `replace: true`. `match` keys: `env`, `severity`, `type`, `check`, `tags`, `level` (`warning` or `down`). Every key lists exact values (only `check` takes globs) and there is no wildcard: leave a key out to match everything, as in `match: { env: prod }` for every type. A value that can never match, such as `type: [any]`, `severity: [high]` or `level: [critical]`, is reported as a validation warning; the same applies to `type` and `severity` in `defaults.overrides`, `defaults.by_type` keys and `services` `members.match`. `type: internal` (the `uptight-config` check) also draws a warning in alert rules and defaults, since that check is routed only by rules with an empty `match` and takes no defaults; it is a valid service member. `remind_every` sets the reminder interval. Pushover priority follows severity. Warning and down results route separately.
+
+**Resource checks read CRITICAL.** Disk, cpu, memory and io checks name their down level CRITICAL in alert titles and the UI; route and escalate them with `level: [down]` as before (`level: [critical]` matches nothing and draws a validation warning that says so). Webhook `level` stays `down`; `level_label` is `critical`. CRITICAL is the level, not the severity: the `[env/severity]` tail is unchanged, so a disk with severity warning reads `CRITICAL: … [prod/warning]` and Pushover sends it at normal priority. Route full disks with `level: [down]`; `severity: [critical]` selects checks by their configured severity, not by this word.
+
+### Email
+
+An `email` channel takes `smtp_host` (required), `smtp_port`, `username`, `password`, `from` (required), `to` (required, one address or a list), `starttls` and `tls`. `starttls` (default `true`) upgrades a plain connection with STARTTLS and fails if the server does not offer it. `tls` connects with TLS from the first byte (SMTPS); it defaults to `true` when `smtp_port` is 465. `smtp_port` defaults to 465 when `tls` is true, else 587. `tls` and `starttls` cannot both be `true`. Login (`username` and `password`) is sent only when `username` is set and the connection is encrypted (or to localhost). Write the password as `${secret:smtp_password}`, never as a literal.
+
+```yaml
+channels:
+  - name: email-587                        # submission port, STARTTLS, login
+    type: email
+    smtp_host: smtp.example.com
+    smtp_port: 587
+    username: uptight@example.com
+    password: ${secret:smtp_password}
+    from: uptight@example.com
+    to: [ops@example.com]
+  - name: email-465                        # TLS from the start, login
+    type: email
+    smtp_host: smtp.example.com
+    smtp_port: 465
+    tls: true
+    username: uptight@example.com
+    password: ${secret:smtp_password}
+    from: uptight@example.com
+    to: [ops@example.com]
+  - name: email-relay                      # internal relay on port 25, no login
+    type: email
+    smtp_host: relay.internal
+    smtp_port: 25
+    starttls: false
+    from: uptight@example.com
+    to: [ops@example.com]
+```
+
+### Storm grouping and flapping
+
+The thresholds are fixed constants (not configurable): `noise.StormThreshold = 10`, `noise.StormWindow = 2m`, `noise.StormSettle = 30s`, `eval.FlapChanges = 4`, `eval.FlapWindow = 30m`, `eval.FlapQuiet = 30m`.
+
+**Storms.** When 10 incidents of one check type that share a tag value open within 2 minutes, they form one storm group, and one grouped alert is sent 30s later (the settle delay), listing every member that has joined by then:
+
+```
+STORM: 23 agent checks DOWN in dc=east
+- web-1:agent [prod/critical] DOWN since 14:02 UTC
+- …
++3 more
+```
+
+How the storm key is chosen: the tags `agent` and `host` are never the key, and `env` is the key only when no other tag reaches the threshold. Otherwise, the tag shared by the most incidents wins, and a tie goes to the alphabetically first tag. The first nine members were already sent individually. Later incidents of the same type and tag value join the group while new ones keep arriving within 2 minutes of the last. Members stay quiet until the group ends: their level changes (warning to down) are held and their resolves send nothing. When the last member resolves, one alert is sent: `RESOLVED after 14m: storm of 23 agent checks, dc=east`. The grouped alert is sent once per channel, so members that join after it are not announced again. A joiner whose rules add a channel the group did not have gets a grouped alert on that channel. Groups have no reminders, and acks stay per incident (but acknowledging any member stops the storm's escalation, see [Escalation and on-call](#escalation-and-on-call)). Webhook payloads carry `group` with each member's `incident_id` and `level_label`, so a bridge that tracks incidents by id can close the members a group alert covers. A muted incident never joins or forms a storm while it is muted, but when a mute or maintenance window ends, the held opens it releases count as opens at that moment: 15 agent checks of one dc still down when a window on that dc ends send the first nine individually and one grouped alert for the rest, not 15 pages. A storm's grouped alert reports the level at the time it was sent; if members later escalate (for example from WARNING to DOWN) or worse joiners arrive, no new grouped alert is sent, so check the incidents page for a storm's current state. On each channel, a group's alerts are never sent before its members' earlier alerts (and the other way round), even while one of them is being retried.
+
+**Flapping.** A check with more than 4 confirmed state changes within 30 minutes is flapping. One `FLAPPING: <check> [<env>/<severity>]` alert is sent, then nothing for that check (its opens are held and its resolves send nothing) until it has gone 30 minutes without a change. Then one `STABLE (UP|WARNING|DOWN|CRITICAL): <check> [<env>/<severity>]` alert reports its current state, and an incident that is still open goes on as a normal incident. A check that starts flapping while muted (or in a maintenance window) sends nothing then; its `FLAPPING` alert goes out once the mute is over, at the first new open or level change, or at the next sweep if the check is still down. If it was quiet again before then, nothing is sent. A `STABLE (UP)` for a flap that was announced is sent even while the check is muted, as resolves are. The UI shows a `flapping` badge on the check and notes it on the incident page; `/api/v1/checks` has `flapping: true` and `/api/v1/summary` counts flapping checks.
+
+### Intermittent failures
+
+**What it catches.** A check that fails some of its runs but never `fail_threshold` of them in a row. `fail_threshold` needs non-up results **in a row**, so such a check never alerts and only shows up in the history. The case that prompted it: an http-flow check whose step 3 returned 502 on every other run (a proxy dechunking HTTP/1.1 for an HTTP/1.0 backend); with `fail_threshold: 4` it never confirmed down.
+
+**What counts.** Only `down` results fail a run (an error, a timeout, a wrong status, a failed assertion or flow step). Degraded (slow) runs, certificate warnings and unknown results do not fail it, and count as clean: they already have their own handling (`max_ms`, `cert_warn_days`, `no data:`).
+
+**Rule.** Uptight opens one WARNING incident when `failures` of the check's last `of` runs failed (default 3 of 10). It does that only while the check is confirmed up (or has never confirmed a status), has no other incident, is not flapping, and is not in the middle of a run of failures still on its way to `fail_threshold`. So a hard outage pages once, as DOWN, never as INTERMITTENT first. In the every-other-run case this moves the open to the next passing run. Only the leader evaluates.
+
+```
+INTERMITTENT: designsense [prod] 5 of the last 10 runs failed (step 3 checkout: status 502, expected 200)
+```
+
+The parenthesis holds the newest failed run's message (at most 200 characters). Fewer runs than `of` since the window started give a smaller second number (`3 of the last 5 runs failed`). A run_from check is counted per location, as `fail_threshold` is, and opens when at least `quorum` reporting locations are tripped: `… failed at 2 of 3 locations (eu-1: status 502, expected 200)`. Alert titles read `INTERMITTENT: <check> [<env>/<severity>]`, reminders `STILL INTERMITTENT (<dur>): …`, and the resolve `RESOLVED after <dur>: …` with an `INTERMITTENT: … cleared: the last 10 runs passed` body.
+
+**Default: on for `http-flow` only.** A plain up/down check that fails now and then is usually the network or a restart, and alerting on every such check would be spam. A multi-step flow failing one run in three almost always means something is wrong (a bad backend behind a load balancer, a proxy bug, a race in the application). Any type can opt in and any check can opt out.
+
+**Config.** `intermittent: {enabled: true|false, failures: 3, of: 10}` is accepted in `defaults`, `defaults.by_type.<type>`, `defaults.overrides[]`, on a check and on an `agent_checks` entry, with the usual precedence: built-in < `defaults` < `by_type` < each matching override in order < the check. The merge is field by field, and an omitted `enabled` inherits, so `by_type: {http: {intermittent: {failures: 4}}}` changes the count for checks that opted in without turning http on. `uptight validate` requires `of` between 4 and 50 and `failures` between 2 and `of - 1` (also for the effective pair of every check after all levels); unknown keys are errors. Editing `intermittent` never restarts a check.
+
+```yaml
+defaults:
+  by_type:
+    http: { intermittent: { enabled: true } }     # opt plain http checks in
+  overrides:
+    - match: { env: [prod] }
+      intermittent: { failures: 2 }               # stricter in prod: 2 of 10
+checks:
+  - name: checkout-flow
+    type: http-flow
+    intermittent: { enabled: false }              # opt one flow out
+    # …
+```
+
+**Resolve.** After `of` clean runs in a row (10 by default), with a normal `resolved` alert. Turning detection off for the check (`enabled: false`) resolves an open one at its next result (`… cleared: intermittent detection is off for this check`).
+
+**Cycling.** A check that fails a steady 10–30% of its runs can open and resolve again and again: at 20% and a 1-minute interval, `TestIntermittentCycleRate` measures about 18 open/resolve cycles a day. Tune it with `of: 20` (a resolve needs 20 clean runs in a row), a higher `failures`, or opt the check out.
+
+**Interaction with `fail_threshold`.** Failures still building toward `fail_threshold` never open it (see Rule). When the check confirms down or warning, the intermittent incident is ended quietly (`… superseded by a down incident`) and the normal incident opens as usual; its alert says `Replaces INTERMITTENT incident #<id>.` and its webhook carries `supersedes: <id>`. If that normal alert is held (muted, part of a storm, flapping), the intermittent incident sends its normal `resolved` instead, so no INTERMITTENT alert is left without a close. After the normal incident recovers, only runs since the recovery count: old failures never reopen it.
+
+**Interaction with flapping.** Flapping covers confirmed changes; this covers failures that never confirm. A flapping check gets no intermittent incident, and flap detection is unchanged.
+
+**Routing.** The level is `warning`, so `level: [down]` rules and escalations that only take `[down]` skip it. Mutes, maintenance windows, storms, reminders, escalation and ack apply as for any incident.
+
+**API and webhooks.** Webhook payloads carry `intermittent: true` (and `supersedes` on the normal incident that replaced one). `/api/v1/incidents` has `kind: intermittent` (otherwise `status`). Check rows (`/api/v1/checks`, the dashboard, `/api/v1/summary`) show the check as `warning` with `intermittent: true` and the incident's message; `GET /api/v1/checks/{name}` adds `intermittent` (failures, runs, `of`, the newest failure and the incident) and `settings.intermittent`. uptight-web shows a banner on the check page and an INTERMITTENT badge on incidents. Services and status pages keep the confirmed status: an intermittent warning is an internal signal, not a public outage.
+
+**HA.** The window is rebuilt from stored results on a new leader, for plain and run_from checks (per location, with the check's quorum), so a failover counts the same runs. A run_from location that leaves the location set and comes back in the same term keeps its window. A check that never confirmed a status is counted from at most the last `2 × of` intervals. A window that is not full yet never counts as clean, so a failover can delay a resolve but never resolve early. A run_from incident resolves only when at least `quorum` reporting locations are clean, so locations going silent never clear it.
+
+### Escalation and on-call
+
+An alert rule can name an escalation: when nobody acknowledges the incident in time, Uptight pages the next person. Escalations and on-call rotations live in the config directory (see `examples/config/alerting.yaml`), or are created in the UI under Settings like channels and rules.
+
+```yaml
+alert_rules:
+  - name: prod-critical
+    match: { env: prod, severity: critical }
+    channels: [slack-prod]                 # notified at open, as always
+    escalation: prod-critical
+
+escalations:
+  - name: prod-critical
+    levels: [down]                         # default; [warning, down] to include warnings
+    steps:
+      - after: 0m
+        notify: [slack-prod, oncall:sre-primary]
+      - after: 15m
+        notify: [oncall:sre-secondary]
+      - after: 30m
+        notify: [email-managers]
+    repeat_last_every: 30m                 # optional: re-send the last step until ack or resolve
+
+oncall:
+  - name: sre-primary
+    timezone: America/Los_Angeles
+    every: 1w                              # 1d or 1w (default 1w)
+    handoff: { day: monday, at: "10:00" }  # day is ignored for 1d
+    start: 2026-11-16                      # rotation[0]'s first shift starts on this date
+    rotation: [pushover-alice, pushover-bob, pushover-carol]
+  - name: sre-secondary
+    timezone: America/Los_Angeles
+    every: 1w
+    handoff: { day: monday, at: "10:00" }
+    start: 2026-11-16
+    rotation: [pushover-bob, pushover-carol, pushover-alice]
+```
+
+With this config, a prod critical check that goes down:
+
+- notifies `slack-prod` at once (the rule's `channels`, exactly as without an escalation);
+- pages whoever is on call in `sre-primary` at 0m. A step at `after: 0m` skips channels the open already reached, so `slack-prod` is not notified twice;
+- pages whoever is on call in `sre-secondary` after 15m if nobody has acknowledged;
+- emails `email-managers` after 30m, and again every 30m (`repeat_last_every`, at least `1m`) until someone acknowledges or the incident resolves.
+
+Steps are **additional** notifications: they never replace the rule's channels. A notify entry is a channel name or `oncall:<rotation>`. `oncall:` is resolved when each step is sent, not when the incident opens, so a handoff or override in the middle of an incident pages the person on call at that moment. `after` offsets count from when the incident first reached the escalation's `levels`. `levels` is a threshold: a chain runs while the incident is at or above its lowest level, so a `[warning, down]` chain keeps running when warning becomes down, and a `[down]` chain of an incident that opened at warning starts when it reaches down. When several matching rules name escalations, each chain runs, and two chains that send to one channel in the same sweep send once. A matching rule with `replace: true` drops the other rules' escalations as it drops their channels.
+
+**The ack rule.** Acknowledging the incident in the UI or with `POST /api/v1/incidents/<id>/ack` stops every chain of the incident for good (repeats included) and cancels its escalation messages that are still queued. Resolving stops the chains too. The "resolved" message goes to every channel the incident reached, escalation and on-call channels included (the concrete channel that was paged, not `oncall:…`). A channel whose escalation message was cancelled before it went out gets no "resolved"; one whose message was already being sent when the incident was acknowledged or resolved may have been paged, so it gets the "resolved" (its timeline entry says "may have been sent"). An incident acknowledged at warning never starts its `[down]` chain later.
+
+**Mutes and maintenance.** Nothing is sent while the check is muted or in a maintenance window. When the hold ends, the chain's clock restarts at that moment from the first unsent step: the next step is due one step-gap later (the time between its `after` and the previous step's), so nobody is paged before they have had that gap to acknowledge, and there is no burst of missed steps. A dip below the chain's `levels` pauses it and keeps the remaining time; going back up resumes it without re-sending done steps.
+
+**The storm rule.** A storm is escalated once, as a group: one message per channel per step, never one per member. The group's first step goes out with the storm's grouped alert (30s after the storm forms) at the earliest, and links to the incidents page. Acknowledging any member after the storm formed stops the storm's escalation (an ack from before the storm does not). A member's own chain is paused while it is in a storm. Flapping incidents are not escalated until they are stable, and a flapping group's `STABLE` alert reaches the incident's escalation channels. To give a storm the chance to form first, the first escalation step of a tagged check waits 30s after the open (the rule's `channels` still get the open at once).
+
+- **Exception:** members that opened more than 30s before the storm formed may already have been paged individually (at most the first few of a slow burst); the storm then continues from the next step.
+- Only incidents grouped into a storm are escalated once. Incidents that open more slowly than 10 in 2 minutes, and checks without tags, escalate one by one, so tag your checks (`dc`, `role`) so storms can form.
+
+**Rotations.** `every` is `1d` or `1w` (default `1w`). Shifts change at `handoff.at` (HH:MM, default `09:00`) in `timezone` (default `UTC`), on `handoff.day` for `1w` (`monday`..`sunday` or `mon`..`sun`, default `monday`; ignored for `1d`). Handoffs follow daylight saving time: they stay at local wall-clock time, so a shift that spans a DST change is an hour shorter or longer. `start` (required) is the date `rotation[0]`'s first shift starts, at `handoff.at`; for `1w` it must fall on `handoff.day`. Members take turns in `rotation` order, which repeats. Before `start` the rotation runs backwards, so someone is always on call. Every `rotation` entry is a channel name, typically one Pushover or email channel per person.
+
+**Overrides.** "Bob covers Friday": add an override on the On-call page, or with `POST /api/v1/oncall/<name>/overrides` and `{"channel": "pushover-bob", "starts_at": "…", "ends_at": "…", "reason": "…"}`, and delete it with `DELETE /api/v1/oncall/<name>/overrides/<id>`. Times are RFC 3339, or local `YYYY-MM-DDTHH:MM` read in the rotation's timezone. The channel can be any configured channel, not only a rotation member. An override must end in the future and span at most 90 days. When overrides overlap, the latest-created one wins. Creating and deleting overrides is audited with the user. `GET /api/v1/oncall` lists each rotation's current channel and until when, the shifts of the next 4 weeks and the active and upcoming overrides; `GET /api/v1/escalations` lists the escalations and `GET /api/v1/incidents/<id>/escalation` one incident's chains.
+
+**Messages.** An escalation step is sent as the new event `escalation` (webhook payloads carry `escalation` with `name`, `step`, `steps` and `unacked_ms`), titled for example:
+
+```
+ESCALATION (step 2, not acknowledged after 15m): DOWN: api [prod/critical]
+ESCALATION (step 3 again, not acknowledged after 1h30m): STORM: 12 http checks DOWN in dc=ams
+```
+
+Its body starts with `Escalation prod-critical, step 2 of 3.`, followed by the open (or storm) message. Its link opens the incident page, where the **Acknowledge** button is. Pushover priority follows severity as for every alert. The incident page shows the escalation timeline: the steps sent with their time and channels, the next step due, or why the chain stopped ("acknowledged by X"). The MCP tools `who_is_on_call` and `incident_escalation` answer the same questions.
+
+**Edge cases.** Rules or escalations edited during an incident do not change the incident's escalation names: they are fixed at open and added to at a level change (like its channels). Edited steps apply by step number at the next sweep. Renaming or removing an escalation stops its running chains (`removed`). The leader advances chains every 10s, so a step can be sent up to 10s after it is due; a leader change neither loses nor repeats a step, and steps that came due while no node led go out in order, one per sweep.
+
+### Uptight's own alerts
+
+The synthetic check `uptight-config` (type `internal`, env `uptight`, severity `critical`, thresholds 1/1) reports config load failures: a bad config pushed to git is rejected, the previous config stays active and an alert is sent. Its alerts go to the channels of all rules with an empty `match`. If there are none, they go to every configured channel. A rejected config alerts at once, but a failure to fetch the config (for example an unreachable git host) alerts only after 3 consecutive failed fetches, counting a failed fetch at startup.
+
+### Dead-man's switch
+
+Uptight cannot alert about itself being down, so the leader sends a heartbeat to an outside service (Healthchecks.io, Dead Man's Snitch, Cronitor, …), which alerts when heartbeats stop:
+
+```yaml
+deadman:
+  url: https://hc-ping.com/<uuid>   # empty = off (override: UPTIGHT_DEADMAN_URL)
+  method: GET                       # GET (default), HEAD or POST
+  interval: 1m                      # default 1m, at least 10s
+  timeout: 10s                      # default 10s, less than interval
+```
+
+Only the leader pings, at once when it takes over and then every `interval`; a POST carries `{"node","epoch","version","at"}`. Any 2xx answer is success; redirects are not followed. A failed ping is only logged (WARN, then ERROR from the third failure in a row) and shown in `GET /api/v1/cluster` (`deadman`); it never opens a Uptight incident. The URL is treated as a secret: it is never logged (only `scheme://host`), never echoed in errors, and is redacted from sent and stored text. Prefer `UPTIGHT_DEADMAN_URL` in `/etc/uptight/env`.
+
+## CLI
+
+```sh
+uptight validate [--secrets-file F] [--strict-secrets] <dir>
+uptight test [--secrets-file F] [--ping-privileged] --config <dir> <check-name>
+uptight test [--secrets-file F] [--ping-privileged] <file.yaml>
+uptight server [-c /etc/uptight/server.yaml]
+uptight version
+```
+
+`validate` checks a config directory and prints warnings and errors to stderr; with `--strict-secrets` an unresolvable secret is an error. `test` runs one check (or every check in one file) once and prints the result with per-step status and timing. Exit codes: 0 up, 1 warning, 2 down, 3 config or usage error. `server` exits 78 when server.yaml (or its `secrets_file`) cannot be loaded or is invalid, and 1 on other failures such as an unreachable database.
+
+## Agent
+
+`uptight-agent` runs on each Linux host (x86_64 or arm64). It finds the host's long-running services, runs the checks central assigns to it and pushes the results to central over HTTPS. Central turns them into incidents like any other check.
+
+### Install
+
+1. On central, pick an enrollment token from `server.yaml` (`agents.enrollment_tokens`). The package created one named `default`; add more as needed. Tags on a token (for example `env: prod`) apply to every agent enrolled with it.
+2. On the host, `apt install uptight-agent`. It creates `/etc/uptight/agent.yaml` (root, mode 0600) with every key described, `central_url` and `enrollment_token` as placeholders. Set `central_url` and `enrollment_token`, or set `UPTIGHT_ENROLLMENT_TOKEN` in `/etc/uptight/agent.env` (a plain-http central such as `http://uptight.qa.example.com` also needs `allow_insecure_http: true`). The package never replaces an existing agent.yaml or agent.env, so configuration management can put them in place before installing. Without the package, install the binary as `/usr/local/bin/uptight-agent` with `deploy/uptight-agent.service`, and `deploy/agent.example.yaml` as agent.yaml.
+3. After changing agent.yaml, `systemctl restart uptight-agent`. With no token (and until any `ca_file` or `secrets_file` it names loads), the agent exits with status 78 and stays stopped; `journalctl -u uptight-agent` names the key. Once enrolled (`/var/lib/uptight-agent/agent.key` exists) it no longer needs the token.
+
+On CI and build hosts, set `tags: { role: ci }` in agent.yaml and add the `ci-hosts-java` and `ci-hosts-node` ignore rules from `examples/config/agents.yaml` before the first deploy, so build processes are never auto-watched.
+
+`deploy/ansible/uptight-agent.yml` is a minimal play doing the same. It installs the apt package by default; with `-e uptight_agent_from_apt=false` it copies a binary from `bin/` instead (`make build-linux` first).
+
+### Enrollment and identity
+
+The agent id is derived from `/etc/machine-id` (a random id is saved in the state directory when it is missing, blank or systemd's `uninitialized` placeholder). On its first push the agent exchanges the enrollment token for its own key, saved as `/var/lib/uptight-agent/agent.key` (mode 0600); central stores only a hash of it. Central refuses to enroll an id that is already active (`409 agent already enrolled`), so nobody can take over an agent by knowing its id. `agent.key` also records the agent id it was issued to, and a key saved for another id is ignored (with a warning), so a copied state directory never makes a host push as another one.
+
+Cloned machines and images:
+
+- Do not bake `/var/lib/uptight-agent` into images, and truncate `/etc/machine-id` in image builds (`truncate -s 0 /etc/machine-id`) so each instance gets its own id at first boot.
+- A clone that kept its `/etc/machine-id` but not the state directory gets `409 agent already enrolled`: give it a fresh machine id (`rm /etc/machine-id && systemd-machine-id-setup`).
+- A clone that kept **both** the machine id and the state directory pushes as the same agent and is not detected by a 409. Central only logs a WARN `agent hostname changed` (with the old and new hostname and the remote address) when one agent's hostname changes; watch for it.
+
+A re-imaged host that kept its machine id but lost its key also gets the 409. Reset the agent on central so the next enroll succeeds:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" https://uptight.example.com/api/v1/agents/<agent_id>/reset-key
+```
+
+`POST /api/v1/agents/<id>/revoke` blocks an agent (its pushes are refused and it does not re-enroll by itself) and `DELETE /api/v1/agents/<id>` retires it with its checks. `reset-key` reactivates either.
+
+### What is discovered
+
+- **pm2** apps, one item per app name (all instances together). `pm2 jlist` runs as the pm2 daemon's own user.
+- **java** processes, named by jar (a trailing version is dropped: `billing-svc-2.3.1.jar` becomes `billing-svc.jar`) or main class.
+- **node** processes not run by pm2, named by script path (`/releases/<x>/` becomes `/current/`).
+- **systemd** service units.
+- **disk**: local filesystems from `/proc/self/mountinfo`, one item per device, identified by mount point (see [Disk space](#disk-space)).
+- **cpu, memory, io**: one item of each per agent (agents 0.6.0 and later), identified by the kind itself, measuring the box the agent runs on: a VM, bare metal or a container (see [CPU, memory and IO](#cpu-memory-and-io)).
+
+Java and node processes enter the inventory once they have run for 5 minutes (`long_running`), and never when they have a terminal or run anywhere below cron, anacron, atd, a CI runner (`gitlab-runner`, GitHub Actions `Runner.Worker`/`Runner.Listener`, `buildkite-agent`) or a Jenkins agent (`agent.jar`, `remoting.jar`). Gradle, Kotlin compile and Maven daemons are listed with state `ignored-builtin` and never watched. Discovery runs every 60s (`discovery_interval`); the process and pm2 view used by the checks is refreshed every 10s (`observe_interval`).
+
+### Agent facts
+
+The agent reports facts about its host as tags, so you can filter, group and route by OS and platform without setting anything on the host:
+
+| Tag | Source |
+|---|---|
+| `os`, `os_version`, `os_name` | `ID`, `VERSION_ID` and `PRETTY_NAME` of `/etc/os-release` (or `/usr/lib/os-release` when it is missing), for example `ubuntu`, `24.04`, `Ubuntu 24.04.1 LTS` |
+| `kernel` | the kernel release from the `uname(2)` system call (not the `uname` command), for example `6.8.0-45-generic` |
+| `arch` | the agent's architecture: `amd64` or `arm64` |
+| `virt` | one of `ec2`, `kvm`, `vmware`, `hyperv`, `azure`, `xen`, `gce`, `container`, `physical` |
+| `instance_type`, `availability_zone` | EC2 instance metadata (`instance-type`, `placement/availability-zone`), for example `t3.large`, `us-east-1b` |
+| `ip`, `ips` | the server's primary private IPv4 and all its IPv4 addresses (comma-separated, sorted, at most 16), from `/proc/net/route` and the network interfaces, for example `10.20.30.106` and `10.20.30.106,192.168.50.10` |
+| `ec2.local_ipv4`, `ec2.public_ipv4` | EC2 instance metadata (`local-ipv4`, `public-ipv4`); `ec2.public_ipv4` is absent on an instance with no public address |
+
+How `virt` is decided, first match wins:
+
+1. **Container markers:** `/.dockerenv`, `/run/.containerenv`, `/run/systemd/container`, or a `container=` entry in `/proc/1/environ` (only that entry is read; nothing else from that file is kept or logged). Any marker gives `container`, even on EC2.
+2. **EC2:** the instance metadata lookup succeeded (`aws_metadata`), or DMI names Amazon EC2. Old Xen-based instances (`product_version` like `4.11.amazon`) are `ec2`, not `xen`.
+3. **DMI:** `/sys/class/dmi/id/{sys_vendor,product_name,product_version,bios_vendor,board_vendor,chassis_asset_tag}`. VMware, QEMU/KVM (Proxmox's "Standard PC (Q35 + ICH9, 2009)" included), Xen and Google Compute Engine are recognised by their vendor strings. "Microsoft Corporation" "Virtual Machine" is `azure` when the chassis asset tag is Azure's (`7783-7084-3265-9085-8269-3286-77`), otherwise `hyperv`. Nutanix AHV, Alibaba Cloud, KubeVirt, Bochs and Oracle Cloud are KVM-based and give `kvm`.
+4. **Physical:** at least one DMI file is readable and names no known hypervisor. So a hypervisor that is not listed here also shows as `physical`; VirtualBox, Parallels and bhyve, which are recognised but not in the list, get no `virt` tag.
+
+A host where nothing can be decided (no readable DMI file, as on some arm64 boards or a locked-down sysfs, no container marker, no metadata) gets no `virt` tag rather than `physical`.
+
+The agent runs no command for facts (no `lsb_release`, `systemd-detect-virt`, `hostnamectl`, `dmidecode`, `ip`, `ifconfig` or `hostname`); `ip` and `ips` come from `/proc/net/route` and the kernel's interface list (Go's `net` package, over netlink). A missing or unreadable file omits its tag. Values are cleaned to valid tag values: control characters become spaces, whitespace is collapsed and trimmed, and values are cut to 256 bytes. Facts are read at startup and again on every discovery pass, and go out with the tags on the next push.
+
+**How `ip` is chosen.**
+
+- The up IPv4 default route with the lowest metric (the lower interface index among equal metrics) whose interface is up, has a carrier and has an IPv4.
+- On that interface, the address whose subnet holds the route's gateway, so a keepalived VIP or other secondary address is not picked.
+- With no such route, the first address of an up interface, by interface index, skipping loopback and container bridges.
+- Link-local (169.254/16) and loopback addresses are never reported.
+- IPv6 is not reported.
+
+**`ips` and container bridges.**
+
+- Addresses on interfaces whose names start with `docker`, `br-`, `veth`, `virbr`, `cni`, `flannel`, `cali`, `lxc`, `lxdbr`, `podman`, `cilium_`, `tunl`, `weave`, `vxlan.calico`, `kube-ipvs0`, `kube-bridge`, `nodelocaldns`, `cbr0`, `nomad`, `incusbr`, `vboxnet`, `vmnet`, `antrea-`, `ovn-k8s-`, `genev_sys` or `vxlan_sys` are left out, so a Docker, Kubernetes or Nomad host's list stays meaningful.
+- `br0`, bonds, VLANs, WireGuard, Tailscale and ZeroTier are kept.
+- `ip` is always in `ips`.
+- The list is capped at 16 addresses: the lowest 16 are kept, and when `ip` is not among them it replaces the 16th.
+
+**Containers.** An agent in a container reports the container's own network namespace (its `eth0` address, for example `172.17.0.3`), not the host's, unless it runs with host networking (`--network host` / `hostNetwork: true`). Every Docker-bridged agent tends to report the same 172.17.0.x, so the Fleet hover says "(container network)". With IMDS hop limit 1 a containerized agent gets no instance metadata; with hop limit 2 (the AL2023 default) it does, so `ec2.local_ipv4` is the instance's address while `ip` is the container's. Run the agent with host networking to report the host's addresses.
+
+**Refresh.** `ip` and `ips` are re-read on every discovery pass (60s). A changed address is reported on the second discovery pass that sees it (within about 2 minutes), so a brief flap during `netplan apply` or a DHCP rebind does not change the tag. A pass with no usable IPv4, or a failing interface list, keeps the previous value (so a host that loses its last IPv4 keeps reporting the old one until the agent restarts). The EC2 keys are refreshed hourly with the other AWS tags. A changed ip updates the agent's tags and its checks' tags; the agent's assignment is re-sent only when a check selected on ip (directly or through a tag rule) is added or retired.
+
+> **⚠ Selecting on `ip`.** Checks selected on `ip` (`on: { tags: { ip: [...] } }`, or through a tag rule that matches `ip`) are retired when the address changes, which closes their open incidents. Prefer host globs.
+
+**Precedence.** Facts are the lowest-precedence tags, below the enrollment token's tags (see [Discovery rules](#discovery-rules)), so every tag you set overrides them. An agent.yaml tag with a fact key (for example `os: centos`) replaces the fact on the host, but central still ranks that key lowest, so a token tag or tag rule with the same key wins over it. (Agents older than 0.3.6 report no facts, so central keeps their agent.yaml tags at agent.yaml precedence, whatever their key.) Central ranks `ip`, `ips`, `ec2.local_ipv4` and `ec2.public_ipv4` as facts only for agents of 0.7.4 or later; an older agent's agent.yaml tag with one of those keys keeps agent.yaml precedence. To override a fact fleet-wide, use a tag rule.
+
+**Using them.** Facts work everywhere tags do: the dashboard tag filter (`tag=os_version:24.04`), alert rules (`match: { tags: { os: [ubuntu] } }`), discovery rules and agent checks (`on: { tags: { virt: [ec2] } }`), tag rules and mutes. Settings → Fleet shows **OS** (`os_name`, else `os` and `os_version`, with `kernel` and `arch` beneath it) and **Platform** (for example `AWS EC2 t3.large · us-east-1b`, `KVM`, `Container` or `Physical`); fact tags are not repeated as badges in the Tags column. The dashboard's By server group header shows the same after the host name. Agents older than 0.3.6 report no facts and show blanks.
+
+- Selectors match tag values exactly, so `on: { tags: { ip: ["10.20.30.106"] } }` and `tag=ip:10.20.30.106` work, but `ips` is one comma-joined string and is not useful in selectors.
+- Addresses change (DHCP, rebuilds), so host globs are usually the better selector.
+- Settings → Fleet shows an **IP** column: `ip`, with `public <ec2.public_ipv4>` and `also <other addresses>` beneath it, all matched by the filter; hover for the full `IPv4:` list.
+- For the [MCP server](#mcp-server): `dashboard` with `tag=ip:<address>` finds the server with an address.
+- The By server group header shows the ip after OS and platform, and an agent check's page shows it next to the host.
+
+**Upgrade order: upgrade central first.**
+
+- A new agent on an old central: facts rank as agent.yaml tags there, so they override token tags and tag rules with the same key, and above 64 tags the old central drops keys from the end of the alphabet (`role`, `team`, `tier`), which breaks routing. Tag rules that match `ip`/`ips` only work on central 0.7.4+; on an older central, or after a rollback, they stop matching and checks scoped by the tags they set are retired.
+- Agents older than 0.3.6 compute the same tags as before on the new central: central ranks reported tags as facts only for agents of 0.3.6 or later (by the version the agent reports), so an old agent's agent.yaml tags named `os`, `os_version`, `os_name`, `kernel`, `arch`, `virt`, `instance_type` or `availability_zone` keep agent.yaml precedence. Once an agent is upgraded, those keys are facts: an agent.yaml tag with such a key still replaces the agent's own value, but a token tag or tag rule with the same key now wins over it. Rename such agent.yaml tags before upgrading the agent, or set them with a tag rule instead.
+- Tag rules with `runs` work with agents of any version: they read only the inventory central already stores.
+- Before downgrading central below 0.3.6, delete every tag rule that uses `runs` (Settings → Tag rules). Otherwise the older central does not start (`no valid config: … unknown key "runs"`); recover with the SQL in [Recovery: central will not start because of a UI object](#recovery-central-will-not-start-because-of-a-ui-object), using `kind = 'tag_rule'`.
+
+### Auto-watch and approval
+
+Discovered pm2, java and node items, disks, and cpu/memory/io are watched automatically. systemd units wait for approval. A watched item gets a check named `<host>:<kind>:<identity>` (interval 30s, fail threshold 3, severity `critical` unless `discovery.severity` says otherwise; disks differ, see [Disk space](#disk-space)). Host checks are named `<host>:cpu`, `<host>:memory` and `<host>:io`, and have their own defaults (see [CPU, memory and IO](#cpu-memory-and-io)). A watched process that disappears goes down and alerts; it stays assigned. Every agent also has a heartbeat check `<host>:agent` that opens an incident when the agent goes silent.
+
+**Restarts and crash loops.** A pm2 app or systemd unit whose restart counter went up since the last run reports one warning, `restarted (7 restarts)`. One warning between up results does not reach the fail threshold, so a single restart (a deploy, say) never alerts. A service that keeps restarting does: the agent remembers the runs at which the counter went up, and while 3 of them fall within the last 10 minutes the check stays at warning, `crash loop: 4 restarts in the last 10m (online now)`, so it reaches the fail threshold and opens an incident. From 6 such runs within 10 minutes the check is down, which lets a rule with `level: [down]` page for it. It counts runs, not restarts: a deploy that restarts every instance at once is one run. The incident resolves once fewer than 3 of those runs remain in the window, about 10 minutes after the restarts stop. The limits are fixed (3 and 6 runs, 10 minutes) and the memory is the agent's own: restarting the agent starts the count again. A systemd unit waiting in `auto-restart` is down at once, as before; an app with no instance online is down, as before.
+
+Decide one item by hand with `POST /api/v1/discovery/decisions` (`{"agent_id": "<id or empty for all agents>", "kind": "systemd", "identity": "nginx.service", "action": "watch"}`, or `"ignore"`). `GET /api/v1/discovered` lists only the items that are waiting for approval (`?status=waiting`, the default) or ignored (`?status=ignored`), grouped across agents; watched items are checks and appear under `/api/v1/checks` (`owner: agent`, `source: discovered`).
+
+- A decision upserts on its scope (one server, or all servers when `agent_id` is empty): posting `ignore` for a scope that has a `watch` changes that decision and keeps its id. A per-server decision beats an all-servers one, and decisions beat discovery rules.
+- `"clear_server_watches": true` (all-servers ignores only) also removes every per-server watch decision of the item in the same transaction, so it stops everywhere; the response then lists them in `cleared`. Per-server ignores are kept.
+- `GET /api/v1/discovery/decisions` gives each all-servers decision `reporting`: how many live servers report its item now (absent until agents are loaded).
+- `DELETE /api/v1/discovery/decisions/{id}?action=ignore` removes a decision only while it is still an ignore: 404 when it is gone, 409 when it has since become a watch. Without `?action` any action is removed.
+- `GET /api/v1/discovered?status=ignored` groups list their ignore decisions (`decisions`, all servers first, each with `display_host`), the rules that ignore them (`rules`, with host counts) and the count of build-tool daemons (`builtin`). An ignore decision for an item no server reports now (a gone disk, say) has its own group with `count: 0`.
+- `GET /api/v1/checks/{name}` of a discovered check has `discovery`: its `agent_id`, `kind` and `identity`, the `reason` it is watched (`decision`, `rule`, `default`, `kept` for a systemd unit still watched because it was watched before, or `unknown` while its agent has no computed assignment), the deciding `rule`/`rule_file` or `decision_id`/`decision_scope`/`decided_by`/`decided_at`, and `watched_on` (how many servers watch the item now). Every other check has `discovery: null`. The older `discovered` field (its `agent_id`, `kind` and `identity`) is deprecated and will be removed in the next minor release.
+- Every decision create, change and delete is audited with its user: `discovery.decide` (with `previous_action`, empty for a new decision) and `discovery.undecide`.
+
+**Upgrade order:** upgrade central before uptight-web. An older central does not list decisions in ignored groups (the Ignored tab then has no Watch again or Un-ignore buttons, and says central may be older). Check pages then show no reason line, and their Stop monitoring button works from the older `discovered` field.
+
+### Disk space
+
+Every agent watches the space and inode use of its host's local filesystems with no setup. Each one is a discovered item of kind `disk`, identified by its mount point, and a check of type `disk` under its server on the dashboard.
+
+**What is watched**
+
+- Every mounted filesystem of type ext2, ext3, ext4, xfs, btrfs, zfs, f2fs, jfs or vfat whose superblock is not read-only, one check per device. When a device is mounted several times, the mount point already watched wins, then a mount of the filesystem's root `/`, then the shortest path. Bind mounts and btrfs subvolumes therefore count once (btrfs subvolumes give one check, usually at `/`).
+- Skipped:
+  - mounts under `/run/`, `/snap/`, `/proc/`, `/sys/` and `/dev/`;
+  - mounts whose path contains a container-runtime, Kubernetes, LXD/Incus/LXC or snapshot directory: `/var/lib/kubelet/`, `/var/lib/docker/`, `/var/lib/containers/`, `/var/lib/containerd/`, `/var/lib/lxd/`, `/var/lib/incus/`, `/var/lib/lxc/`, `/var/lib/k0s/`, `/var/lib/rancher/`, `/var/snap/lxd/`, `/var/snap/microk8s/`, `/kubelet/pods/`, `/kubelet/plugins/`, `/plugins/kubernetes.io/`, `/volumes/kubernetes.io~`, `/docker/overlay2/`, `/docker/zfs/graph/`, `/docker/btrfs/subvolumes/`, `/docker/devicemapper/mnt/`, `/containers/storage/`, `/io.containerd.` and `/.zfs/snapshot/`. They match anywhere in the path, so relocated roots (`/data/docker/…`, `/host/var/lib/kubelet/…`) are covered too. A volume mounted exactly at a runtime root, such as a dedicated `/var/lib/docker` or `/var/lib/containerd`, is still watched;
+  - automount points (statfs would trigger the mount), ZFS snapshots, mount points that are not directories (containers bind-mount files such as `/etc/hosts`), and every network, FUSE, pseudo and read-only image filesystem (tmpfs, overlay, squashfs, iso9660, nfs, cifs, ceph, …).
+- Disks present when the agent starts are reported at once. A mount that appears while the agent runs is watched once it has stayed mounted for `long_running` (5 minutes), so short-lived backup or snapshot mounts do not become checks.
+
+**Naming:** `<host>:disk:<mount slug>`. `/` is `root`, `/root` is `root-dir`, and any other mount point is slugged like other discovered identities: `/var` becomes `app-01:disk:var` and `/var/lib/docker` becomes `app-01:disk:var-lib-docker`. The real mount point is in the message, on the check page and on the Discovered page. Names contain no `/`, so `app-01:disk:*` style globs in alert rules, mutes and services match every disk of a host.
+
+**Defaults:** interval 60s, timeout 10s, fail threshold 2, recovery threshold 2 (change them with `defaults.by_type.disk` and `defaults.overrides`), severity `critical` unless `discovery.severity.disk` (or the rule) says otherwise. At or above `crit_pct` (or `inode_crit_pct`), or when the mount is gone (`/var not mounted`), a disk is down, which alerts and the UI show as CRITICAL (see [Alert rules](#alert-rules)); route it with `level: [down]`.
+
+**Status:** percentages are df's: used = blocks in use, avail = blocks free for unprivileged users, and used % = used / (used + avail), rounded up like `df` (84.2% shows as 85% and is a warning). Root-reserved blocks therefore count as used, as in `df`. Inode % is used inodes / all inodes; it is not reported when the filesystem has no fixed inode count (btrfs, vfat) or for zfs.
+
+| Status | When |
+|---|---|
+| up | space below `warn_pct` and inodes below `inode_warn_pct` |
+| warning | space ≥ `warn_pct` (85) or inodes ≥ `inode_warn_pct` (85) |
+| down | space ≥ `crit_pct` (95) or inodes ≥ `inode_crit_pct` (95), or the mount point is not mounted |
+| unknown | statfs failed or timed out (5s), the filesystem reports no capacity, the mount table is unreadable or stale, the target is an automount point, the mount is hidden by a mount above it, or the mount changed since the table was read |
+
+The worse of space and inodes wins. Messages look like `/var 91% used (45.2 of 50.0 GiB, 4.8 GiB free)`, with `, inodes 97% used` added when the inodes drive the status. The check page shows mount point, filesystem type, device, size, used, free, used % and inode %, and a usage history chart.
+
+**Threshold levels**, lowest precedence first, merged field by field: the built-in 85/95/85/95, `discovery.disk`, then the matching watch rule's `disk:` block or the `agent_checks` entry's `disk:` block. Each value is 1–100, and at every level the effective `warn_pct` must be below `crit_pct` (and `inode_warn_pct` below `inode_crit_pct`). A rule's `disk:` block is checked against `discovery.disk`, so changing `discovery.disk` in git can make a UI rule invalid: central then rejects that config revision (and keeps running the previous one) until the rule is fixed.
+
+Rule identities are globs where `*` does not cross `/`: `/tank/*` matches /tank/app but not /tank/app/logs; list each depth, for example `identity: ["/tank/*", "/tank/*/*"]`.
+
+```yaml
+discovery:
+  disk: { warn_pct: 85, crit_pct: 95 }      # per-kind defaults
+  severity: { disk: critical }
+  rules:
+    - name: ignore-efi
+      action: ignore
+      kind: disk
+      identity: /boot/efi
+    - name: boot-tight
+      action: watch
+      kind: disk
+      identity: /boot
+      disk: { warn_pct: 90, crit_pct: 97 }
+    - name: data-volumes
+      action: watch
+      kind: disk
+      identity: ["/data*", "/data*/*"]
+      disk: { warn_pct: 75, crit_pct: 90 }
+
+agent_checks:
+  - name: db-data-disk          # expected mount: down from the start if /data is not mounted
+    kind: disk
+    target: /data
+    severity: critical
+    on: { tags: { role: db } }
+    disk: { warn_pct: 80, crit_pct: 90, inode_warn_pct: 80, inode_crit_pct: 90 }
+```
+
+`disk:` blocks are allowed only on `kind: disk` watch rules and `kind: disk` agent checks. An `agent_checks` disk entry can also watch a mount the built-in filters skip, such as an NFS share (named `<host>:<name>` like every agent check).
+
+**Failure modes**
+
+- A watched mount that is unmounted goes down with `/data not mounted`; the check stays. If the disk is gone for good, click **Stop monitoring on `<host>`** on its check page (a per-server ignore decision that retires the check) or add an ignore rule. To undo it, use **Watch again** or **Un-ignore** in Discovered > Ignored, which lists mounts no server reports any more too.
+- A hung mount (dead iSCSI/EBS device, stuck NFS share) reports unknown with `statfs /data: timed out after 5s`, then `statfs /data: still blocked by an earlier call` until the call returns. The agent never waits on it, and keeps at most one blocked call per mount point.
+- An `agent_checks` target that is an automount point reports unknown, without touching it.
+
+**Disk usage history**
+
+- Every disk result stores its used % and inode %, up results included. The hourly roll-ups keep each hour's peak, for 400 days by default (`retention.hourly`).
+- The check page's History tab shows a **Disk usage** chart of peak used % per bucket for the selected range: 24h and 7d per hour, 30d and 90d per UTC day.
+  - Dashed lines mark the current effective `warn_pct` and `crit_pct` (earlier points may have been judged against other thresholds), and a lighter line shows inode %, when known.
+  - Hovering a point shows its value.
+  - A summary line reads like `Peak 91% on 2026-11-10 14:00 UTC; now 62%`.
+- Right after the upgrade, the chart says `No usage history yet`, and it fills from then on.
+- `GET /api/v1/checks/{name}/history` buckets carry `max_value` (peak used %) and `max_value2` (peak inode %). They are `null` for other checks, for hours without a disk result, and for inode-less filesystems. `GET /api/v1/checks/{name}` carries `disk_spec`, the effective thresholds.
+- Limit: results an agent sends more than 3 hours late (after an outage; it buffers up to 24h) are stored and listed under Recent results, but the history bar and the usage chart show those hours empty, because hourly roll-ups cover the last 3 hours only. This includes the hours of a central outage longer than about 2 hours.
+
+**ZFS**
+
+- One check per mounted dataset. Its percentage counts the dataset's own data against what it can still use, and leaves out snapshots and child datasets, like `df`.
+- When the pool fills up, every dataset on it goes down at once. Pool capacity needs `zpool list`, which the agent will not run.
+- Inodes are not reported for zfs (its inode counts follow free space).
+- Examples: a tighter rule for data datasets, and an ignore rule for Proxmox container datasets:
+
+```yaml
+discovery:
+  rules:
+    - name: zfs-data-tight
+      action: watch
+      kind: disk
+      identity: ["/tank/*", "/tank/*/*"]
+      disk: { warn_pct: 80, crit_pct: 90 }
+    - name: ignore-proxmox-ct
+      action: ignore
+      kind: disk
+      identity: ["/rpool/data/subvol-*"]
+```
+
+**Tuning and limitations**
+
+- Before a fleet rollout, run `uptight-agent test` on a few hosts to see which disks will be watched, or start with `discovery.severity.disk: warning`.
+- Against disks that hover around `warn_pct`, set `defaults.by_type.disk.recovery_threshold: 5`.
+- Percentages are lax on huge volumes (5% of 20 TiB is 1 TiB) and tight on tiny ones (`/boot`): use rules like `boot-tight` and `data-volumes` above.
+- statfs cannot see LVM thin-pool or VDO fullness, or btrfs metadata exhaustion (ENOSPC with free space).
+- NFS and other network mounts are never discovered; add an `agent_checks` disk entry for one.
+
+**Upgrade order:** upgrade central first. An older central drops disk inventory items (it logs `invalid kind "disk"`), and an older agent assigned a disk agent check logs `unknown check kind "disk"` and sends no results for it. Disk check pages show no Disk usage chart until central is upgraded.
+
+### CPU, memory and IO
+
+Every agent from 0.6.0 on watches how hot the box it runs on is, with no setup. That box can be a VM, bare metal or a container (LXC, Docker, Kubernetes). Each agent gets three discovered, automatically watched checks under its server on the dashboard: `<host>:cpu` (type `cpu`), `<host>:memory` (type `memory`) and `<host>:io` (type `io`). They alert when a line is crossed; graphs stay in Grafana.
+
+**What is measured**
+
+- **cpu**: busy % = 100 − idle − iowait, over all CPUs, from `/proc/stat` deltas.
+- **memory**: used % = 1 − MemAvailable / MemTotal, from `/proc/meminfo`, plus OOM kills, from the `oom_kill` counter in `/proc/vmstat`.
+- **io**: the busy % (`%util`, the share of time the device had IO in flight) of the busiest whole disk, from the `io_ticks` deltas of `/proc/diskstats`. Partitions and `loop*`, `ram*`, `zram*`, `sr*` and `fd*` devices are skipped; whole `dm-*` and `md*` devices count. The message names the device.
+- **pressure** (PSI), where the kernel has it: the `some` share of `/proc/pressure/cpu`, `memory` or `io` (the time at least one task was stalled on that resource) over the same window.
+
+The agent only reads files under `/proc` and `/sys/fs/cgroup`; it runs no command and keeps the readings in memory only. It takes one sample every observe interval (`observe_interval`, 10s), and each check result (every 60s) is the **rolling average over `window`** (5 minutes by default), so a short spike never alerts. The reads are bounded (2s): a hung read (lxcfs is a FUSE filesystem) adds no sample, and the checks report unknown `samples stale since …` once the newest sample is older than three observe intervals.
+
+**Warm-up.** After an agent starts (and after a counter reset), the checks collect samples for one window before judging. Until then a result reads like `collecting samples: 2m of the 5m window; cpu 34% busy so far`: it is shown on the check page as the latest measurement but is not stored (so an agent restart never lowers the check's up %), and it never opens, resolves or changes an incident or becomes a `no data` warning. An OOM kill during warm-up still gives a normal warning. An incident open across an agent restart neither resolves nor changes level (warning to down) for that one window; its escalation chain carries on as usual.
+
+**In a container** the agent measures the container, not the host it shares a kernel with:
+
+- **cgroup v2** (preferred): when `/sys/fs/cgroup` holds `memory.max` or `cpu.max`, the agent sees its container's own cgroup namespace (Docker, Kubernetes, LXC/LXD, Proxmox) and reads `cpu.stat`, `cpu.max`, `cpuset.cpus.effective`, `memory.current`, `memory.max`, `memory.stat`, `memory.events` and `{cpu,memory,io}.pressure` there. In Docker with `--cgroupns=host` it follows the `0::` path of `/proc/self/cgroup`. In a system container (LXC) the container's root cgroup is used, never the agent's own service cgroup.
+- **cgroup v1** (fallback, only when a container marker is found): `cpuacct.usage`, `cpu.cfs_quota_us`/`cpu.cfs_period_us`, `memory.usage_in_bytes`, `memory.limit_in_bytes`, `memory.stat`, `memory.oom_control`. v1 has no pressure.
+- cpu % = the container's CPU time / (its quota in CPUs, or its CPUs when unlimited). memory % = (usage − inactive file cache) / limit, which is what `docker stats` and the OOM killer use; when the limit is `max` or above the host's memory, `MemTotal` (lxcfs-aware) is used instead. OOM kills come from the cgroup's `oom_kill`.
+- io: `/proc/diskstats` in a container shows the host's disks. Their busy % is reported, stored and charted as `host disk sda 96% busy (5m avg)`, but in a container **only io pressure sets the io status** (warning at `pressure_warn_pct`), so a neighbour's IO never pages a quiet container. A quiet lxcfs container whose diskstats lists no active disk reports `io: no disk activity visible` (up).
+- The item's description on the Discovered page says `host`, `container (cgroup v2)` or `container (cgroup v1)`, and the check page's **Measured on** row says `this host` or the container's cgroup version.
+
+**Limits**
+
+- **Proxmox** sets an LXC container's limits on the parent of the cgroup the container sees, so the agent reads `max` and falls back to `/proc/meminfo` and the CPU count, which lxcfs (always on in Proxmox) already scopes to the container. Proxmox `cpulimit` is invisible to the container: a container capped at 2 of 8 cores reads 25% when saturated, so its cpu check never alerts.
+- An agent run as a **Kubernetes DaemonSet** measures its own pod, not the node. Run the agent on the node (systemd) to watch the node.
+
+**Container hosts.** On a host that runs Kubernetes, Docker or LXC, the host's OOM kills and memory pressure include kills and stalls inside its containers, so the message says `(including inside containers)`. A pod hitting its own memory limit makes the host's memory check a warning for one window. Quiet such hosts with a watch rule for memory with `severity: info` and `memory: { pressure_warn_pct: 0 }`, or ignore memory on them.
+
+**Memory accounting.** On ZFS hosts (host mode), the ARC above its minimum size counts as available, since the kernel leaves it out of MemAvailable. Reserved hugepages count as used.
+
+**False alarms to know about**
+
+- On NVMe, SSD and RAID devices, `%util` (io busy %) reaches 100% long before the device is saturated, because it counts time with any request in flight. On busy database servers prefer raising `io.crit_pct` or relying on io pressure.
+- cpu busy % includes steal time on cloud VMs.
+
+**Status**
+
+| Status | When |
+|---|---|
+| up | below `warn_pct`, pressure below `pressure_warn_pct`, no OOM kill in the window |
+| warning | ≥ `warn_pct`, or pressure ≥ `pressure_warn_pct`, or an OOM kill in the window (memory) |
+| down | ≥ `crit_pct`; never from pressure or an OOM kill |
+| unknown | the source is unreadable, the samples are stale, or a read hung |
+
+Percentages are rounded to whole numbers before they are compared (89.5% shows as 90% and is a warning). An OOM kill keeps the memory check at warning (or worse) for as long as it is inside the window: with the defaults it alerts after two results and resolves about seven minutes after the last kill. The message says `OOM killer ran N times since <time> UTC`.
+
+**Thresholds and defaults**
+
+| Kind | `warn_pct` | `crit_pct` | `window` | `pressure_warn_pct` | Severity |
+|---|---|---|---|---|---|
+| cpu | 90 | 95 | 5m | 40 | `critical` |
+| memory | 90 | 95 | 5m | 40 | `critical` |
+| io | 90 | 95 | 5m | 40 | `critical` |
+
+- Interval 60s, timeout 10s, fail threshold 2, recovery threshold 2: change them with `defaults.by_type.cpu` (or `memory`, `io`) and `defaults.overrides`.
+- Levels, lowest precedence first, merged field by field: the built-ins, `discovery.cpu|memory|io`, the matching watch rule's `cpu:`/`memory:`/`io:` block, then the `agent_checks` entry's block.
+- `warn_pct` and `crit_pct` are 1–100 and the effective `warn_pct` must be below `crit_pct` at every level; `window` is 1m–30m; `pressure_warn_pct` is 0–100, and 0 turns pressure off. As for disks, a rule's block is checked against `discovery.<kind>`.
+- Severity: the rule's, else `discovery.severity.<kind>`, else the table above. CPU or IO running hot should not page by default; memory risks the OOM killer.
+- **Routing.** All three are severity `critical` by default: 90% (and pressure stalls or an OOM kill) is a warning, 95% is down. With a paging route like `match: { severity: critical, level: [down] }`, only 95% pages and the warnings go to the routes without `level`. Set `discovery.severity.<kind>` (or a rule's `severity`) to change it. 95% reads CRITICAL in alerts and the UI; `level: [down]` still routes it.
+
+**Pressure (PSI)** needs kernel 4.20 or later. It is absent on Ubuntu 18.04's 4.15 kernel and on kernels booted with `psi=0`; there it is silently skipped, never unknown. Pressure can raise a check to warning but never makes it down. The message adds `; memory pressure: tasks stalled 47% of the last 5 minutes`.
+
+**Tuning and ignoring**
+
+```yaml
+defaults:
+  by_type:
+    cpu: { recovery_threshold: 3 }
+
+discovery:
+  cpu:    { warn_pct: 90, crit_pct: 95, window: 5m, pressure_warn_pct: 40 }
+  memory: { warn_pct: 90, crit_pct: 95, window: 5m, pressure_warn_pct: 40 }
+  io:     { warn_pct: 90, crit_pct: 95, window: 5m, pressure_warn_pct: 40 }
+  severity: { cpu: critical, memory: critical, io: critical }
+  rules:
+    - name: build-boxes-no-cpu
+      action: ignore
+      kind: cpu
+      on: { host: ["build-*"] }
+    - name: db-memory
+      action: watch
+      kind: memory
+      on: { tags: { postgres: ["yes"] } }
+      memory: { warn_pct: 85, crit_pct: 92 }
+
+agent_checks:
+  - name: db-mem-tight          # replaces the discovered memory check on db hosts
+    kind: memory
+    severity: critical
+    on: { tags: { role: db } }
+    memory: { window: 1m }
+```
+
+An `agent_checks` entry of kind `cpu`, `memory` or `io` takes no target; it replaces the discovered item of its kind on the hosts it matches and is named `<host>:<name>`. To stop watching one host's check, click **Stop monitoring on `<host>`** on its check page, or post a decision (`{"agent_id": "<id>", "kind": "cpu", "identity": "cpu", "action": "ignore"}`).
+
+**Storage.** No separate time series is kept. Each result stores one number (the busy or used %) and, when known, the pressure % in the existing result history, the same two columns disk results use: about 4,300 rows per agent per day (3 checks × 1,440), kept for `retention.raw` (30 days by default; about 130M rows for 1,000 agents), with each hour's peaks kept for `retention.hourly`. Warm-up results store no number. The check page shows the same small usage chart as a disk (**CPU busy %**, **Memory used %**, **Disk busy %**, with pressure as the second series), and under Latest run where it was measured, the value, the window, the CPUs or limit, the OOM kills, the busiest disk and the pressure.
+
+**Messages**
+
+- `cpu 93% busy (5m avg, 4 CPUs)`; in a container `cpu 93% busy (5m avg, of container limit 2 CPUs)`
+- `memory 91% used (7.3 of 8.0 GiB, 5m avg)`; in a container `memory 91% used (466.0 of 512.0 MiB limit, 5m avg)`
+- `disk sda 96% busy (5m avg)`; in a container `host disk sda 96% busy (5m avg)`
+- `memory 62% used (5.0 of 8.0 GiB, 5m avg); memory pressure: tasks stalled 47% of the last 5 minutes`
+- `memory 71% used (5.7 of 8.0 GiB, 5m avg); OOM killer ran 2 times since 14:00:00 UTC`
+- `io pressure: tasks stalled 12% of the last 5 minutes (host disks not visible)`, `io: no disk activity visible`
+- `collecting samples: 2m of the 5m window; cpu 34% busy so far`
+- unknown: `cpu: read /proc/stat: …`, `samples stale since 2026-11-10T14:00:00Z`
+
+**Upgrade order:** upgrade central and uptight-web first; see [Upgrading to 0.6](#upgrading-to-06).
+
+### Discovery rules
+
+Rules in the config directory decide many items at once; the first matching rule wins, after per-item decisions. See `examples/config/agents.yaml`.
+
+```yaml
+discovery:
+  severity: { systemd: warning }
+  rules:
+    - name: web-units
+      action: watch                       # or ignore
+      kind: systemd
+      identity: [nginx.service, "app-*.service"]
+      on: { tags: { role: web } }         # optional: host and tags selectors
+      health_url: http://127.0.0.1:8080/healthz   # optional, probed by the agent
+```
+
+A watch rule of kind `disk` may carry a `disk:` block, and one of kind `cpu`, `memory` or `io` a block of the same name (`cpu:`, `memory:`, `io:`) with `warn_pct`, `crit_pct`, `window` and `pressure_warn_pct`; `agent_checks` entries of those kinds take the same blocks. See [Disk space](#disk-space) and [CPU, memory and IO](#cpu-memory-and-io).
+
+`agent_checks` add checks (`tcp`, `http`, `disk`, `cpu`, `memory`, `io`, or a pm2/java/node/systemd target) to every agent matching `on`, and `tag_rules` add tags to matching hosts. Agent tags, lowest precedence first: [host facts](#agent-facts), the tags of the enrollment token the agent enrolled with, AWS (`cloud`, `region`, `instance_id`, EC2 instance tags), `tag_rules`, then `tags` in agent.yaml. `host` (the display host) and `agent` (the agent id) are always set and cannot be overridden.
+
+Every agent check takes its `env` from the agent's effective `env` tag; an agent with no `env` tag gets `env: unknown`, which `match: { env: prod }` alert rules do not match. EC2 instance tags arrive as `ec2.<key lowercased>` (an `Env` tag becomes `ec2.env`), so they never set `env` by themselves. Map them with one tag rule per value:
+
+```yaml
+tag_rules:
+  - name: ec2-env-prod
+    match: { tags: { ec2.env: [prod, production] } }
+    tags: { env: prod }
+  - name: ec2-env-staging
+    match: { tags: { ec2.env: [staging] } }
+    tags: { env: staging }
+```
+
+Tag rules can also match on what a server runs, with `runs`:
+
+```yaml
+tag_rules:
+  - name: app-servers
+    match: { runs: [pm2, node, java] }
+    tags: { role: app }
+  - name: billing-hosts
+    match: { host: "app-*", runs: ["java:billing*", "systemd:billing.service"] }
+    tags: { team: billing }
+```
+
+- Each entry is a kind (`pm2`, `java`, `node` or `systemd`), or `kind:glob`, where the glob is matched against the item's identity: the pm2 app name, the jar or main class, the node script path, or the systemd unit name. `disk`, `cpu`, `memory` and `io` are not allowed, since every host has them. An unknown kind, an empty pattern, a malformed glob and an empty list are config errors.
+- `runs` is ANDed with `host` and `tags`; within `runs`, one entry matching one inventory item is enough.
+- It reads the agent's raw inventory (what it last reported, whether watched, ignored or waiting), never the watch/ignore decisions. So a discovery rule scoped by a tag that a `runs` rule sets is not circular. When the inventory changes so that the rule no longer matches, the tag goes away at the next push, and checks, assignments and their tags are recomputed as for any other tag change.
+- Do not scope watch/ignore rules, `agent_checks`, alert routing or mutes by a tag set from `java` or `node` entries. Java and node processes count only after 5 minutes (`long_running`) and stop counting when they exit, so the tag disappears at the next push while the process is down or restarting: the down incident opens without the tag, and a tag-scoped watch with a fallback ignore, or a tag-scoped agent check, retires the check. Use `pm2` or `systemd:` entries for that. The same holds for a tag set by a later tag rule that matches such a tag (`match: { tags: { tier: [app] } }` after a `runs: [java]` rule that sets `tier`), and so on down the chain. `uptight validate` warns when a tag rule, discovery rule, agent check or alert rule selects on such a tag; it does not see mutes, which live in the database.
+- A failed or inactive systemd unit that systemd still lists counts, and so does a stopped pm2 app; build-tool daemons (`ignored-builtin`) never count, and a `java:` glob that matches one of them (for example `java:*GradleDaemon*`) draws a warning. A unit counts while systemd has it loaded, including inactive units loaded on demand (for example by `systemctl status`). Bare `systemd` (or `systemd:*`) matches every host that runs systemd and draws a warning; name a unit.
+- `*` does not cross `/`, so match node scripts with `node:/srv/app/*` (or `node:/srv/*/server.js`), not `node:*`.
+- The glob uses Go's `path.Match`, where a backslash escapes the next character, so a literal backslash in a unit name is written `\\` in the glob (for example `'systemd:systemd-fsck@dev-disk-by\\x2duuid-*.service'`, single-quoted in YAML).
+- A central older than this release rejects a config with `runs` (`unknown key "runs"`).
+
+### `uptight-agent test`
+
+```sh
+uptight-agent test [-c /etc/uptight/agent.yaml]   # discovery once: inventory table, then AWS tags and facts
+uptight-agent run [-c /etc/uptight/agent.yaml]
+uptight-agent version
+```
+
+`test` prints the agent id (the one central lists under `/api/v1/agents`), runs one discovery pass and prints what the agent would report (`KIND  IDENTITY  STATE  DESCRIPTION`, disks included, with no settle delay, and the `cpu`, `memory` and `io` items with state `measured` and their source, `host`, `container (cgroup v2)` or `container (cgroup v1)`, as description; it shows no live figures), the AWS tags it read, then `Facts:`, the [host facts](#agent-facts) it would report (`Facts:` now includes `ip` and `ips`). `run` logs the agent id at start and when it enrolls. It contacts no central server and writes no state.
+
+### Security
+
+- The agent runs as root so it can read every process in `/proc` and run `pm2 jlist` as each pm2 daemon's user. A pm2 daemon running as root is used only when its `pm2`, that directory and `PM2_HOME` are root-owned and not group- or world-writable.
+- It runs only fixed commands: `pm2 jlist`, `systemctl list-units` and `systemctl show`, and on NixOS `nix-store --query --requisites /run/current-system` (0.9.0, for [vulnerabilities](#vulnerabilities); resolved only from `/run/current-system/sw/bin` or the default Nix profile, 60s timeout). Nothing in the protocol carries a command, so central cannot make it run anything else. It also makes the tcp and http probes it is assigned.
+- [Agent upgrades](#agent-upgrades): the agent's only new action is writing a validated version string to `/var/lib/uptight-agent/upgrade/request`; it runs no new command (the deb's separate root unit does the install).
+- [run_from](#running-outside-checks-from-agents-run_from) probes use the same checker code as central, run no commands, and are bound by `probes:` on every connection (each flow step and redirect included); loopback and the host's own addresses are refused unless `probes.allow_loopback: true`.
+- [Run now](#test-now-and-run-now) only names checks the agent already has: the agent runs nothing new, still runs only `pm2 jlist`, `systemctl list-units` and `systemctl show`, ignores names it does not know, and pushes early at most about once a second.
+- For disks it reads `/proc/self/mountinfo` and calls `stat(2)` and `statfs(2)`, each with a timeout, only on mount points that table lists and never on automount points. It runs no `df` and reads no file below a mount point.
+- For [vulnerabilities](#vulnerabilities) it reads `/var/lib/dpkg/status`, `/etc/os-release` and `/proc/sys/kernel/osrelease` as files, each size-capped; it runs no `dpkg`, `apt` or `uname`.
+- For [facts](#agent-facts) it reads `/etc/os-release` (or `/usr/lib/os-release`), `/sys/class/dmi/id/*`, the container marker files and `/proc/1/environ` (only its `container=` entry), each size-capped, and calls `uname(2)`. For `ip`/`ips` it reads `/proc/net/route` and lists the network interfaces through the kernel's netlink interface (Go's `net` package). It runs no `lsb_release`, `systemd-detect-virt`, `dmidecode`, `ip`, `ifconfig` or `hostname`.
+- Probes cannot reach link-local addresses (169.254.0.0/16, fe80::/10, the EC2 metadata service) unless agent.yaml sets `probes.allow_link_local: true`. `probes.allow_hosts` limits probes to listed hosts, and a `${secret:name}` is only sent to loopback or a host in `probes.secret_hosts` (otherwise the check reports unknown).
+- It opens no listening port. It only pushes to central over HTTPS (`http://` needs `allow_insecure_http: true`, meant for labs).
+- `${secret:name}` in agent checks is resolved on the host from `/etc/uptight/secrets.yaml` or `UPTIGHT_SECRET_<NAME>`; central never sees the value.
+- When central is unreachable, results are kept in `/var/lib/uptight-agent/buffer` (up to 24h or 50 MiB, oldest dropped first) and sent later.
+
+### Agent upgrades
+
+> **Pro edition.** The `agent_upgrades` rings (staged rollout with canaries, windows and gates) are planned only by the Pro build. The open source build reads the rings but ignores them: every agent is in no ring, and **Upgrade now** on one agent still works.
+
+From 0.8.0 central decides when each uptight-agent upgrades itself, ring by ring: QA first, prod later, on a schedule you set, all visible in Settings → Fleet.
+
+**How it works.** Central decides; the agent only writes a version string. When an agent may upgrade, central puts `upgrade: {"version": "0.8.1"}` in its push response. The agent writes `0.8.1` to `/var/lib/uptight-agent/upgrade/request` (root-only). The deb's `uptight-agent-upgrade.path` sees the file and starts `uptight-agent-upgrade.service` (root, oneshot, at most 15 minutes), which installs exactly that version from the host's own apt sources and writes `status.json`, which the agent reports on its next push. Fleet shows each server's state: a badge in the Version column (`→ 0.8.1` waiting, `upgrading to 0.8.1`, `upgrade failed`, `manual`, with the reason on hover), and a **Rollouts** panel above the table with one row per ring.
+
+**Rings.** `agent_upgrades` lives in the config repository: defined in one file, git only (read-only in uptight-web), checked by `uptight validate`. It is an ordered list; a server belongs to the **first** ring whose `on:` matches (tags and host globs, as in `agent_checks` and discovery rules; `on:` is required, a catch-all is `on: { host: ["*"] }`). A server in no ring is never upgraded automatically.
+
+```yaml
+agent_upgrades:
+  - name: qa                                  # [a-z0-9_-], unique
+    on: { tags: { env: [qa] } }
+    version: latest                           # required: latest or an exact x.y.z
+    window: { days: [tue], at: "14:00", duration: 2h }   # optional; omitted = any time
+  - name: staging
+    on: { tags: { env: [stage, staging] } }
+    version: latest
+    after: { ring: qa, soak: 24h }            # an earlier ring; soak 0..720h
+  - name: prod
+    on: { tags: { env: [prod] } }
+    version: 0.8.0
+    after: { ring: staging, soak: 24h }
+    window: { days: [wed], at: "15:00", duration: 2h, timezone: Europe/Berlin }
+    canary: 1                                 # default 1; 0 = no canary
+    canary_soak: 15m                          # default 15m; 0..24h
+    max_parallel: 5                           # default 5; at least 1
+    paused: false                             # default false
+```
+
+- **Version.** `latest` is central's own version: agents never go beyond central, and a dev-build central upgrades nobody through `latest` (the ring is inactive, `central is a dev build`). An exact `x.y.z` newer than central makes the ring inactive too (`0.9.0 is newer than central (0.8.1)`). Nothing is ever downgraded or re-installed: a server at or above the target is `current`.
+- **Window.** The same shape as a maintenance `repeat` (`days`, `at`, `duration`, `timezone`; UTC by default). Requests start only inside it; an upgrade already started may finish after it closes. Fleet shows `open until 16:00 UTC`, `opens Tue 14:00 UTC` or `any time`.
+- **after / soak.** Every reporting server of the earlier ring must run this ring's target (or newer) and have run it for `soak` (central's clock, from when the server first reported that version). Offline servers are skipped and listed as not counted. So are servers of the earlier ring that never upgrade by themselves (*manual*: `auto_upgrade: false`, `apt-mark hold`, a nix or docker install, an agent below 0.8.0): they are an operator's choice, not a failure, and Fleet lists them as `not counted, opted out`. A manual server that already runs the target counts like any other. With no reporting server left at all the gate stays closed (`waiting for ring qa: no agents online`, or `no agent online that upgrades itself` when every reporting one opted out). A server whose upgrade *failed* (failed, gave up, no report) still keeps the gate closed, and the reason names it (`waiting for ring qa (3 of 4 ready; not ready: qa-web-3 (gave_up))`): fix it and use Upgrade now, or retire it. An earlier ring pinned below this ring's target never opens the gate (`it targets 0.8.0, below 0.8.1`; `uptight validate` warns when both versions are exact).
+- **Canary, canary_soak, max_parallel.** The first `canary` reporting servers of the ring by host (then agent ID) that can upgrade go first (servers shown *manual* are never canaries); the rest wait until every canary runs the target for `canary_soak`. A canary that is upgrading keeps its place while its agent restarts and is silent, so no second host starts in its stead. A failed canary halts the ring (`halted: canary web-01 failed: not_in_repo`) until **Upgrade now** on it or a new target. At most `max_parallel` servers of a ring are upgrading at once (`queued: max_parallel 5`).
+- **Sizing.** Hosts per window ≈ `max_parallel` × window length ÷ ~2 minutes per host: a 2h window at 5 upgrades roughly 300 hosts. Raise `max_parallel` or widen the window for large rings.
+- **Heartbeats.** The package restarts the agent. While its upgrade is pending it may be silent up to 2 minutes longer than `silent_after` before its `<host>:agent` heartbeat goes down.
+- **Failures.** The outcome states are `not_in_repo` (the version is not in the host's apt sources), `locked` (dpkg busy, or `apt-get update` locked or timed out), `failed` (apt failed; Fleet shows the tail of its output), `invalid` (a bad request, or one that would downgrade) and `no_report` (no outcome within 15 minutes). A failed server is retried after 1h, at most 3 attempts per target, then it is `gave_up` until the target changes or someone uses **Upgrade now**. `held` (a hold set just before the order) is not a failure: the server waits and retries hourly without using up attempts. A canary that ends `locked` (another apt or dpkg run held the lock; apt on 18.04 does not wait for it) does the same instead of halting its ring (`dpkg was locked; retry after 15:50 UTC`). The unit's 15 minute limit stops only the script, never a running apt-get or dpkg (`KillMode=process`): a slow install still finishes, and the server counts as upgraded (even after `no_report`) once it reports the new version.
+- **Upgrade now.** The Fleet button, or `POST /api/v1/agents/{id}/upgrade` with the admin token, upgrades one server to central's version on its next push, bypassing ring, window, gate, canary and `max_parallel`, and resets the attempt count. It is refused (409 with the reason) for a server below 0.8.0, with `auto_upgrade: false`, unsupported, held, already current, or whose last attempt at that version failed less than an hour ago (the agent itself never retries a failed version sooner). On a server that is not reporting it is accepted with a note, and fails as `no_report` if the server does not push within 15 minutes. It is audited as `agent.upgrade`.
+- **Stopping it.** Per server: `auto_upgrade: false` in agent.yaml, `apt-mark hold uptight-agent`, or `systemctl disable --now uptight-agent-upgrade.path` (Fleet then shows *manual* with the reason, and the server is skipped). Per ring: `paused: true`. Everywhere: remove `agent_upgrades`.
+- **Requirements.** Servers need the uptight apt source (a `dpkg -i` install without it ends in `not_in_repo`). When rings use `latest`, publish the uptight-agent debs for every Ubuntu release before upgrading central, or the first canary fails `not_in_repo` and halts its ring. During a rolling central upgrade `latest` follows whichever node leads, so pause rings or pin a version until every node is upgraded.
+- **Discovery.** The agent never reports its own upgrade unit for discovery (it is a builtin ignore), so it is never waiting for approval or watched.
+- **Supported installs.** Only the .deb. NixOS hosts upgrade by bumping the flake input (see [Nix and NixOS](#nix-and-nixos)) or with `system.autoUpgrade`; Docker images are rebuilt; plain binaries are replaced by hand. Those servers show `manual: not installed from the deb (nix/docker/binary)`.
+- **The API.** `GET /api/v1/agents` gives each agent `upgrade` (`ring`, `target`, `state`: `current|waiting|upgrading|failed|gave_up|disabled|unmanaged|too_old|none`, `reason`, `last`, `requested`). `GET /api/v1/agent-upgrades` gives `central_version` and per ring its target, window, gate, canaries, halt and counts by state. The MCP tool `get_agent_upgrades` returns the same.
+
+**What runs as root, and why it is safe.** The agent itself runs no new command and never runs apt: it writes only a validated `x.y.z` string, newer than its own version, to a root-only file (directory 0700, file 0600, written atomically). The root unit reads and deletes that file first, then installs only `uptight-agent=<that version>` from the host's configured apt sources with apt's own signature checks (a source marked `[trusted=yes]` is not verified), with `--no-remove` so it never removes another package. Central never sends a URL, a binary, a path or a command, and never connects to agents. The unit never downgrades or re-installs, honours `apt-mark hold`, does not restart other services (`NEEDRESTART_SUSPEND=1`), and is not part of uptight-agent's lifecycle, so the package's restart of the agent cannot stop the install.
+
+### Behind a proxy, and autoscaling
+
+- Central accepts agent request bodies up to 10 MiB (after gzip decompression), or 14 MiB for a push that carries the package list (0.9.0), and answers within 30s; the agent waits 45s. A reverse proxy or load balancer in front of `/agent/v1/` must allow request bodies of at least 14 MiB (nginx: `client_max_body_size 14m;`, the default is 1m) and a read timeout above 45s. A 413 on a push with packages makes the agent retry without them (and try again 6 hours later). A proxy's own 400, 401 or 413 is treated as a temporary error: the agent keeps its results and its key and retries.
+- On autoscaling scale-in, retire the instance's agent (`DELETE /api/v1/agents/<agent_id>`, for example from a termination lifecycle hook, with the id from `uptight-agent test` or `/api/v1/agents`). Retiring resolves its incidents and drops its checks. An agent that just disappears goes silent and its `<host>:agent` heartbeat pages after `silent_after`.
+
+## Vulnerabilities
+
+> **Pro edition.** Vulnerability detection is not part of the open source build: there the API below answers 404, the Security page and the two vulnerability MCP tools are absent, and the `vulnerabilities` block of server.yaml is read but does nothing. Agents report their installed packages in both editions. The rest of this section describes the Pro build.
+
+From 0.9.0 Uptight tells you which known vulnerabilities (CVEs) are in the OS packages of your servers, and which of them to act on now. The **Security** tab in uptight-web lists them, with a red badge counting the CVEs to act on; those can also alert.
+
+### What is collected
+
+uptight-agent 0.9.0 reads the host's installed packages at start and every `packages_interval` (default `1h`, at least `10m`):
+
+- **Ubuntu and Debian:** `/var/lib/dpkg/status`, read as a file (no command): package, version, architecture and source package. Every package whose files are on disk counts: held packages (`apt-mark hold`), packages marked for removal but not yet removed, and packages left half-installed, unpacked or half-configured by an interrupted or failed apt run. Removed packages that left only config files do not.
+- **NixOS:** the system closure from `nix-store --query --requisites /run/current-system`, the one command the agent runs for this (60s timeout, a fixed argv). Store paths are split into name and version.
+- **Every OS:** the running kernel (`/proc/sys/kernel/osrelease`) and the release (`/etc/os-release`). Other systems report `unsupported` with the reason.
+
+Each push carries a hash of the list; the list itself is sent only when it changed or central asks for it. `report_packages: false` in agent.yaml turns it off. Central stores one report per server.
+
+### Feeds, and why these
+
+Only the HA leader fetches, and everything is stored in the database, so followers, restarts and failovers share it. Each feed is refreshed every `refresh` (default `24h`) with conditional GETs (ETag / Last-Modified). A failed refresh keeps the previous data, records the error, shows it on the Security page and is retried after an hour.
+
+**We recommend `vulnerabilities.refresh: 1h`.** It is cheap: an unchanged feed costs one conditional request answered `304 Not Modified`, and a changed Ubuntu zip costs its central directory (a few MB) plus the changed records only (the incremental sync below), not a new download. New CVEs then show up within the hour, and [Refresh feeds now](#refresh-feeds-now) is only needed when that is too long.
+
+```yaml
+# server.yaml
+vulnerabilities:
+  refresh: 1h
+```
+
+| Feed | Default URL | Used for |
+|---|---|---|
+| `ubuntu` | `https://osv-vulnerabilities.storage.googleapis.com/Ubuntu/all.zip` | Canonical's Ubuntu security data, in OSV form (OSV.dev's export of Canonical's records) |
+| `nvd` | `https://nvd.nist.gov/feeds/json/cve/2.0/` | NVD's JSON 2.0 data feeds, for NixOS |
+| `kev` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | CISA's Known Exploited Vulnerabilities catalog |
+| `epss` | `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` | FIRST EPSS: the probability of exploitation in the next 30 days, shown only |
+
+- **Ubuntu uses Canonical's data**, never NVD's version ranges: Ubuntu backports fixes into its own package versions (`1:8.9p1-3ubuntu0.10` fixes a bug NVD lists as fixed upstream in 9.8), so only Canonical's per-release fixed versions are right. They also say whether a fix needs Ubuntu Pro (ESM), and carry Ubuntu's priority (`critical`, `high`, `medium`, `low`, `negligible`). Matching uses the **source** package and the server's release; versions are compared exactly as dpkg does. Only the releases present in the fleet are stored. Central reads the zip's directory at each refresh where the zip changed and range-fetches only the changed records, so the proxy must pass HTTP range requests.
+- **NixOS uses NVD**: a nix package matches a CVE when its name is the CPE product of exactly one vendor among NVD's records (or an alias names the `vendor:product`), and its version is inside a vulnerable CPE range. That is less precise than Canonical's data, so these rows are marked **NVD match**. Add aliases or ignores in server.yaml (`vulnerabilities.nixos`). NVD is fetched only while some server reports NixOS packages: all yearly files once, then the `modified` file at each refresh (a conditional GET) (a full reload when the last one is more than 7 days old).
+- **KEV** marks a CVE as known exploited (with the date CISA added it and whether ransomware campaigns use it). **EPSS** is shown for context and changes nothing.
+- Severity is Ubuntu's priority for Ubuntu rows, and NVD's CVSS base severity (v3.1, else v4.0) for NixOS rows.
+
+### Refresh feeds now
+
+After a big CVE drops you need not wait for the next scheduled refresh. On the **Security** page, the **Refresh feeds now** button next to the feed status (bottom of the page) asks the leader to refresh every feed at once. The page comes back with `Refreshing feeds. New matches appear within a few minutes.`; while a feed refreshes the footer says `Refreshing…`, and it shows `Last refreshed manually by <user> <ago>`. The button is not shown when scanning is off.
+
+A manual refresh is the scheduled one, run early: the same conditional GETs, incremental Ubuntu sync and per-feed timeouts, NVD only while NixOS servers exist (otherwise it stays `idle`), and a changed feed recomputes the matches, the badge and the alerts exactly as a scheduled refresh does. The next scheduled refresh is counted from it, as from any refresh.
+
+- **Coalescing.** Only one refresh runs at a time. Clicking (or calling the API) while one runs starts nothing new, however many times you click, and the page says `Feeds are already refreshing.` The feed being downloaded at that moment runs once more right after the refresh; the feeds it has not reached yet are not queued again, since it is about to fetch them.
+- **Cooldown.** A feed checked less than 5 minutes ago (fetched, answered 304, or failed) is skipped, to spare upstream; if that leaves nothing to run the page says `Feeds were refreshed less than 5 minutes ago.`
+- A feed no server needs (Ubuntu without Ubuntu servers, NVD without NixOS servers) stays `idle` and is skipped too; it starts nothing and is not counted as a manual refresh. When every feed is off or idle the page says `No feeds to refresh.`
+- Each request is audited as `vulnerability.refresh` (target `vulnerability` / `feeds`) with the user and the feeds it queued.
+
+From a Jenkins job, or anything else that holds the admin `api_token` (maintenance tokens get 403), call central's API directly (see [Deploy windows](#deploy-windows-jenkins) for how to reach it):
+
+```sh
+curl -sS -X POST -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded-User: jenkins" \
+  -H 'Content-Type: application/json' -d '{"feeds":["ubuntu","kev"]}' \
+  https://uptight.example.com/api/v1/vulnerability-feeds/refresh
+# 202 {"started":true,"refreshing":["ubuntu","kev"],"skipped":[],"next_allowed_at":null}
+```
+
+- The body is optional: no body or `{"feeds":[]}` means every feed with a URL. Feed names are `ubuntu`, `nvd`, `kev` and `epss`; an unknown name is a 400.
+- It answers `202 Accepted` at once and never waits for the download. `started` is false when a refresh was already running or queued (the feeds were coalesced into it) or when nothing was left to run. `refreshing` lists every feed running or queued now. A request reaching a node that just lost the leadership is dropped with that node's term (call again; the new leader serves it). `skipped` lists the feeds left out, each with `reason` `cooldown` (and its `next_allowed_at`), `off` (no URL) or `idle` (no server needs it); the top-level `next_allowed_at` is when none of them would be skipped for the cooldown.
+- `X-Forwarded-User` names the user in the audit log (`api` without it). A follower forwards the call to the leader, which alone fetches.
+- Follow the progress with `GET /api/v1/vulnerability-feeds` (each feed's `refresh`: `running`, `queued` or empty).
+
+### Fix states and the running kernel
+
+Each match (server, CVE, package) has one fix state:
+
+- `fix_available`: a fixed version is in the normal Ubuntu archive (or, for NixOS, NVD names the version that fixes it); upgrade the package.
+- `reboot_needed`: the running kernel is vulnerable, but an installed newer kernel fixes it; reboot. That kernel is either of the same kernel source at or above the fixed version, or a newer kernel of another source (a newer HWE series such as `linux-hwe-6.8` on a host running `linux-hwe-6.5`, or another flavour) whose own Canonical record for the CVE is fixed at or below its installed version. When the other source has no record for the CVE, the state stays `fix_available` (or `pro_only`, `no_fix`).
+- `pro_only`: the fix is only in Ubuntu Pro (ESM).
+- `no_fix`: no fix is published yet (needed, deferred or needs-triage).
+
+**Only the running kernel counts.** An Ubuntu host keeps old kernels installed: kernel packages that are not the running kernel (other `linux-image-*`/`linux-modules-*`, `linux-headers-*`, `linux-libc-dev`, `linux-tools-*` and the `linux-meta` packages) are skipped, and the running kernel is matched with its own package version. FIPS, realtime and other variant kernels are not matched.
+
+### What counts (actionable)
+
+A CVE is **actionable** when it is in KEV (whatever its fix state), or when its severity is critical or high and a fix can be applied now (`fix_available` or `reboot_needed`). Everything else is listed but silent. The Security badge counts the distinct actionable CVEs present on at least one live (not retired, not revoked) server that has not accepted them. Settings → Fleet shows each server's actionable count, linking to its rows.
+
+### Alerts
+
+Alerts are off until the config repository has `vulnerability_alerts` (one file, git only, checked by `uptight validate`):
+
+```yaml
+vulnerability_alerts:
+  enabled: true        # the default once the key is present; false = off
+  severity: warning    # warning (default) or critical
+  envs: []             # empty = every environment
+```
+
+- Central keeps one check per actionable CVE and environment, named `vuln:<env>:<CVE>` (servers without an `env` tag are env `none`), of type `vulnerability`, owner `central`, tagged `env`. Its message names the CVE, the package, the fix and the first hosts, such as `CVE-2023-4911 (high, known exploited) in libc6: fix 2.35-0ubuntu3.4 available on 3 servers: web-1, web-2, web-3`.
+- It is bad while some live server in that env matches and has not accepted it, and up once none does (the package was upgraded, the risk accepted, or the server retired). `severity: warning` makes it a warning check; `critical` makes it a critical check that goes down. It is evaluated every 5 minutes and after every accept.
+- The alerts go through `alert_rules`, routing, mutes, maintenance windows and [storm grouping](#storm-grouping-and-flapping) like any other check. The checks are hidden from the checks list and the dashboard (Checks → owner `security` shows them) and are never members of a service or a status page.
+- A check is retired 7 days after it last matched.
+
+Rules are additive (a check goes to every matching rule's channels), so the `default` rule and, with `severity: critical`, a pager rule such as `prod-critical` still match these checks. To keep them off the pager, route them to their own channel with `replace: true`:
+
+```yaml
+alert_rules:
+  - name: vulnerabilities
+    match: {type: [vulnerability]}
+    channels: [security-slack]
+    replace: true
+```
+
+Planned reboot windows (`reboot_needed` kernel CVEs) can be covered by an env or host-glob Accept with a short expiry.
+
+### Accept
+
+Accept records that a CVE is a known, accepted risk for a scope. It is a decision record, not a fix: **nothing on any server is patched or changed**.
+
+- **Scope:** every server (`all`), one environment (`env`), or a host glob (`host`, such as `web-*`). Env and glob scopes also cover servers that join later.
+- **Reason** (required, at most 500 characters) and **expiry** (required; 90 days by default, at most 365). The user who accepted it is recorded, and it is audited (`vulnerability.accept`, and `vulnerability.unaccept` on removal).
+- Accepted servers leave the badge and stop holding the CVE's alert open; once no un-accepted server in an env matches, its alert resolves. They stay listed under the **Accepted** filter with who, why and until when.
+- When an acceptance expires or is removed, its servers count and alert again at the next evaluation (within 5 minutes).
+
+In the web UI the **Accept…** link of a Security row opens the CVE page's form. Through the API (admin token; the user is taken from `X-Forwarded-User`):
+
+```sh
+curl -sS -X POST -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded-User: alice" \
+  -H 'Content-Type: application/json' \
+  -d '{"scope":"env","value":"prod","reason":"glibc tunables disabled by policy","expires_at":"2027-02-01T23:59:59Z"}' \
+  https://uptight.example.com/api/v1/vulnerabilities/CVE-2023-4911/accepts
+# 201 with the accept, including its id; remove it with:
+curl -sS -X DELETE -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded-User: alice" \
+  https://uptight.example.com/api/v1/vulnerabilities/CVE-2023-4911/accepts/<id>
+```
+
+**Retire terminated hosts** (for example scaled-in EC2 instances, `DELETE /api/v1/agents/<id>`): a server that only went silent still counts and keeps its alerts open (its rows read `last seen <ago>`).
+
+### The API
+
+- `GET /api/v1/vulnerabilities`: one item per CVE (title, severity, KEV, EPSS, packages, fix states, fixed versions, servers by env, accepted servers, the first server rows), with filters `kev`, `severity`, `fix`, `env`, `agent`, `accepted` (`0` default, `1` accepted only, `all`), `actionable`, `q`, `limit`, `offset`, plus `summary` (the four card counts and servers scanned by OS) and `feeds`.
+- `GET /api/v1/vulnerabilities/{cve}`: the description, Ubuntu priority and NVD severity, sources, every server row (installed, fixed, fix state, running kernel), the accepts and the alert checks.
+- `POST /api/v1/vulnerabilities/{cve}/accepts`, `DELETE /api/v1/vulnerabilities/{cve}/accepts/{id}`.
+- `GET /api/v1/agents/{id}/vulnerabilities`; `GET /api/v1/vulnerability-feeds` (per feed: status, error, fetched and checked times, record count, next refresh, `refresh` (`running`, `queued` or empty) and `last_manual`, the newest manual refresh that queued it: `at`, `by`, `feeds`). The list's top level also has `refreshing` and the newest `last_manual`.
+- `POST /api/v1/vulnerability-feeds/refresh` (optional `{"feeds":[...]}`; 202; see [Refresh feeds now](#refresh-feeds-now)).
+- `GET /api/v1/summary` and `GET /api/v1/agents` carry the counts (`vulnerabilities`). The MCP tools `list_vulnerabilities` and `get_vulnerability` are read-only.
+
+### Egress, proxy and storage
+
+- Central's leader connects to `osv-vulnerabilities.storage.googleapis.com` (HTTP range requests must pass the proxy), `www.cisa.gov`, `epss.empiricalsecurity.com` (it redirects to the dated file), and `nvd.nist.gov` only when NixOS servers exist. It honours `HTTPS_PROXY` and `NO_PROXY`, and follows nothing a feed's content names.
+- The first Ubuntu sync downloads about 750 MB in resumable batches; later days a few MB to about 150 MB. NVD's first load is about 250 MB.
+- **A new Ubuntu release in the fleet costs one full Ubuntu re-download** (about 750 MB again, the whole zip, not just that release's records): the first server to report a release no other server runs, such as one upgraded with `do-release-upgrade` or a new interim release, makes the next refresh clear the stored record checksums and fetch every record again. Plan large upgrades accordingly; a release that leaves the fleet only deletes its rows.
+- `nvd_api_key` is optional and brings nothing with the default (data feed) URLs; when set it is sent only to the host of `vulnerabilities.feeds.nvd` (nvd.nist.gov by default), and dropped on a redirect to another host (`${secret:name}` or `UPTIGHT_NVD_API_KEY`).
+- Storage: about 130 MB per Ubuntu release in the fleet; 1 to 2 million NVD rows when NixOS servers exist; roughly 3,000 match rows per Ubuntu server (mostly kernel `no_fix`). Resolved matches are kept 30 days.
+
+### Limits
+
+- OS packages only: application dependencies (npm, pip, jars) and Docker images are not scanned.
+- FIPS, realtime and other Ubuntu variant kernels are not matched; Debian packages are collected but there is no Debian feed; Livepatch is not taken into account.
+- NixOS matching is by name and may miss or over-match. NVD has a large backlog of CVEs without CPE configurations, which never match, and nixpkgs often patches a CVE without changing the version, so the NVD match stays open: accept it, scoped to the NixOS env, once you know it is patched.
+- On hosts attached to Ubuntu Pro, `pro_only` fixes are installable with apt, but they are never actionable, so they do not alert; check the **Pro only** chip.
+
+## Web UI (uptight-web)
+
+`uptight-web` (in `web/`) is a Node/Express app with its own stylesheet and no front-end framework. It has no database and no login of its own: it calls central's API with the shared `api_token` and trusts the identity header set by the SSO console in front of it. Locally, `make up` also starts it at `http://localhost:8091`; `make web` builds it and `make web-test` runs its tests. Building needs Node 20.9+ or 22. Running the package needs only `nodejs (>= 18.19)`.
+
+### Install
+
+`apt install uptight-web` on Ubuntu 22.04 or 24.04 only. The package is `Architecture: all` and depends on `nodejs (>= 18.19)`. Ubuntu 24.04 ships a new enough Node; on 22.04 install Node 18.19 or later from NodeSource first (22.04's own `nodejs` is 12). Central hosts on 18.04 or 20.04 are unsupported for uptight-web: run it on a 22.04/24.04 host that can reach central's API (see "uptight-web on another host" below). The package installs the app in `/usr/share/uptight-web/`, creates the `uptight-web` user, installs `uptight-web.service` and creates `/etc/uptight/web.env` (root:uptight-web 0640).
+
+When central runs on the same host, the token is filled in for you: an empty `UPTIGHT_API_TOKEN` in web.env gets central's token (`UPTIGHT_API_TOKEN` in /etc/uptight/env if set, otherwise `api_token` in server.yaml). Both packages do this, so the install order does not matter. Otherwise uptight-web exits with status 78 and stays stopped until you set it. As root:
+
+```sh
+apt install uptight-web
+#   only on another host: set UPTIGHT_API_URL and UPTIGHT_API_TOKEN in /etc/uptight/web.env
+#   behind the SSO console: set UPTIGHT_WEB_PUBLIC_URL
+systemctl restart uptight-web
+timeout 30 sh -c 'until curl -sf localhost:8091/healthz; do sleep 1; done'    # ok (uptight-web is up; does not call central)
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-User: install-check' localhost:8091/   # 200: the dashboard rendered through the API (502 means a wrong UPTIGHT_API_URL or token; see the journal)
+journalctl -u uptight-web | grep -i 'refused UPTIGHT_API_TOKEN\|summary unavailable'     # empty when the URL and token are right
+```
+
+At startup uptight-web calls the API once and logs an ERROR naming `UPTIGHT_API_TOKEN` if central refuses the token; every page then says so too.
+
+**Upgrading from 0.2.** Upgrade `uptight` on central first: its restart applies the new database migrations automatically. Then set `public_url` in server.yaml to uptight-web's URL (below), restart central, and install uptight-web. uptight-web against an older central gets 404s from the new API endpoints on every page.
+
+**Upgrade order:** upgrade central before uptight-web. An older central does not list decisions in ignored groups (the Ignored tab then has no Watch again or Un-ignore buttons, and says central may be older). Check pages then show no reason line, and their Stop monitoring button works from the older `discovered` field.
+
+**uptight-web on another host.** The packaged server.yaml listens on `127.0.0.1:8090`, so change `listen` to an address the uptight-web host can reach, and protect that hop: the bearer token travels on it, so use a private network or put TLS in front of central's API. If the SSO console runs on another host, uptight-web must listen off loopback (`UPTIGHT_WEB_LISTEN`); then firewall its port so only the SSO console host can reach it, because anyone who can reach uptight-web directly can send any `X-Forwarded-User` and act as any user.
+
+`/etc/uptight/web.env` keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `UPTIGHT_API_URL` | required | Central's API, for example `http://127.0.0.1:8090` |
+| `UPTIGHT_API_TOKEN` | required | Central's API token: `UPTIGHT_API_TOKEN` in central's /etc/uptight/env if set, otherwise `api_token` in server.yaml (there is no separate web token) |
+| `UPTIGHT_WEB_LISTEN` | `127.0.0.1:8091` | Listen address |
+| `UPTIGHT_WEB_IDENTITY_HEADER` | `X-Forwarded-User` | Request header that carries the SSO user |
+| `UPTIGHT_WEB_DEFAULT_USER` | `web` | User recorded for a request without the identity header (trimmed, control characters removed, capped at 256 bytes; empty means `web`) |
+| `UPTIGHT_WEB_LOG_FILE` | (stdout only) | Also append log lines here; the packaged unit sets `/var/log/uptight-web/uptight-web.log` |
+| `UPTIGHT_WEB_PUBLIC_URL` | | uptight-web's browser-facing URL behind the SSO console, for example `https://uptight.example.com`; enables the Origin check |
+| `UPTIGHT_WEB_STATUS_LISTEN` | (off) | Listen address of the public status pages, for example `127.0.0.1:8092`; must differ from `UPTIGHT_WEB_LISTEN`. The only listener meant for the internet: put a TLS reverse proxy on its own hostname in front of it |
+
+Set `public_url` in central's server.yaml to **uptight-web's** URL (the same browser-facing URL), because alert links point at `<public_url>/checks/<name>`, which is a uptight-web page.
+
+### SSO console in front
+
+uptight-web must only be reachable through the SSO console, which authenticates the user and sets the identity header (`X-Forwarded-User` unless `UPTIGHT_WEB_IDENTITY_HEADER` names another). uptight-web sends that user to central as `X-Forwarded-User` on its own fresh API requests (it never forwards client headers), and central records it on every action and in the audit log. Without the SSO console, actions are recorded as `web` (or `UPTIGHT_WEB_DEFAULT_USER`): a request without the header acts as that user. Keep the default listen address (`127.0.0.1:8091`) so nothing bypasses the console.
+
+Every form carries a stateless CSRF token. Behind the console the browser's origin differs from the `Host` uptight-web sees, so set `UPTIGHT_WEB_PUBLIC_URL`: a POST whose `Origin` header does not match that URL's origin is then refused with 403.
+
+### Pages
+
+- **Dashboard**: summary tiles, a banner for waiting systemd units and failed or retrying deliveries, and the checks grouped By server (default), By service or All checks. Problems sort first; healthy servers are collapsed; filters for type, tag, status and text; groups are paged for large fleets.
+  - **Hide checks** on any open group header (a server, a service, External checks or an expanded Ungrouped) collapses that group even while it has problems. The header still shows its status, its counts (such as `2 of 47 down`) and when the agent was last seen, with a **hidden** badge, so a hidden group with problems stays obvious. **Show checks** opens it again.
+  - The choice is remembered per browser, in a cookie, until you show the group again. It is not shared with other users or browsers, and it survives the live refresh, filters, paging and the switch between tabs (By server and By service have different groups, so each is hidden on its own tab).
+  - Groups with problems still open by default, and healthy groups still start collapsed with **Show N checks**.
+- **Checks**: every check with its owner, type, env, severity and interval. A check's page shows its state, history (response-time chart, status bar with incident markers, click a bar to filter results), recent results (with flow steps), incidents, the rules and channels its alerts go to, mutes, and Test now (outside checks) or Run now (agent checks).
+- **Discovered**: items waiting for approval, the watch decisions (Watched), and the ignored items, grouped across servers.
+- **Security** (0.9.0, red badge: actionable CVEs): four cards (Known exploited (KEV); Critical / high, fix available; Fix in Ubuntu Pro only; Servers scanned by OS), filter chips (KEV, Critical, High, Medium / low, Fix available, Pro only, No fix yet, Accepted; the default is the Actionable view), an env select and search, one row per CVE with its affected servers folded below it, and the feed status. A CVE's page (`/security/<CVE>`) shows its sources (Canonical, NVD, CISA KEV, EPSS), every server row, the Accept form and the accept history. See [Vulnerabilities](#vulnerabilities).
+- **Incidents**: Open, Recent, All and Muted tabs; filter by check; an incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups) and its escalation chains (steps sent with time and channels, the next step due, or why a chain stopped).
+- **On-call**: every rotation's current person (channel) and until when, the shifts of the next 4 weeks and the active and upcoming overrides, with a form to add an override and a Delete button on each.
+- **Status Pages**: every public status page with a preview, its incident note (post and clear), and the editor for UI-owned pages.
+- **Settings**: Alerting (the live routing explained: channels with their reach and delivery health, rules in order with how many checks each matches, things to look at such as critical checks that never page, "Who gets told?" for one check (its rules, channels, reminder and escalation steps, with each `oncall:` rotation shown as whoever is on call now, overrides included), and a rule draft that previews what it would match and gives the YAML to commit; it saves nothing), Channels (with Send test and delivery health), Alert rules, Escalations, On-call rotations, Services, Discovery rules, Tag rules, Maintenance (config windows and deploy windows, with End now and a form to start one), Fleet (hostname, OS, platform, tags, version, last seen, actionable vulnerabilities; revoke, retire, reset key), Config (live commit, last reload result, notices, cluster nodes, Reload now) and Audit.
+
+The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, a panel or modal is open, or you are editing a control on the page.
+
+### Check page
+
+The **Settings** list shows the check's effective settings (interval, timeout, thresholds, and where they apply `Certificate warning: N days before expiry` and `Degraded when slower than: 16 s`), so you can see which default or override applied. The same values are `settings` in `GET /api/v1/checks/{name}` (`settings.max_ms` is omitted when there is no limit).
+
+A check's **History** tab has range links **24h · 7d · 30d · 90d**: one bucket per hour for 24h (the last 24 clock hours, the current one included) and 7d (the last 168), one per UTC day for 30d and 90d. All times are UTC. The response-time chart, the status bar and a disk check's usage chart line up bucket for bucket.
+
+**Response time** (a chart above the status bar)
+- Which checks get it: http, http-flow, tcp, ping, dns and cert checks (run_from checks included), agent http and tcp checks, and pm2/java/node/systemd checks that have a `health_url`. Disk checks, the agent heartbeat, Uptight's internal checks and process checks without a health URL get no chart and no latency in the summary: their latency is not a response time.
+- What it draws: the average response time per bucket as a line, and the min–max band around it. A bucket without results is a gap, not a zero.
+- The y axis starts at 0. Its top is a round value (1, 2, 2.5 or 5 × 10ⁿ ms) above the smaller of the largest max and 4 × the largest average (at least 10 ms), and never below the largest average. So one 17 s timeout in a day of 200 ms answers does not flatten the line: the band is clipped at the top with a small caret, the line under the chart says `max band clipped at <top>; hover shows the true max`, and the hover shows the real max.
+- Incidents shade their time span behind the lines.
+- Process checks are charted while their current definition has a `health_url`; hours from before it was added show process-lookup times.
+
+**Status bar**
+- Colours: red if any result in the bucket was down; amber (degraded) if any was warning and none was down; green if every known result was up (unknown results are listed in the hover); grey when there were no results or only unknown ones; outlined when the check was not monitored (before it was created, or after it was retired).
+- Grey can also mean results that arrived late: an agent cut off from central sends its buffer later, and results more than ~3 hours late are stored but not in the hourly summary. Such a bucket's hover ends with `view raw results`, and its link shows them.
+- A legend under the bar names the colours (up, degraded, down, no data / unknown, not monitored, incident).
+- Each bar has a hover text, for example `Tue 2026-11-10 14:00–15:00 UTC · 58 up · 2 degraded · 0 down · avg 1.2 s · max 17.2 s` (the latency parts only for checks with a response-time chart; a day bucket reads `Tue 2026-11-10 UTC`).
+- Clicking a bar opens Recent results for that hour or day, with `Showing results 2026-11-10 14:00–15:00 UTC · clear` above the list (**clear** shows all results again). Paging (older results) stays inside the window. Buckets older than raw retention (`retention.raw`, 30 days by default) do not link, and their hover ends with `results expired`. With an older central, bars do not link.
+- "Degraded" is the History tab's word for warning; status badges, filters and the API still say `warning`.
+
+**Incident markers** (in a lane above the bar, and on the chart)
+- Each incident that overlaps the range is an amber or red line from when it opened to when it resolved (or to now while it is open), linking to the incident. Its colour is the highest level the incident reached, so a down incident that de-escalated stays red; its title says so, for example `Incident #12 · down (now degraded) · 2026-11-10 14:03–14:41 UTC · acked by alice`.
+- Incidents close to each other merge into one marker, such as `3 incidents · #12 down, #13 degraded, #15 down`, that links to the check's incident list.
+- At most 24 markers are drawn (the most recent). The others are counted by `+N more incidents` in the legend, which links to `/incidents?state=all&check=<name>`.
+
+**Summary line**, for example `99.4% up · 0.5% degraded · 0.1% down · avg 640 ms · p95 820 ms · max 17.2 s · 2 incidents · last 24h`
+- Shares are of all results in the range, unknown included (`x% unknown` when there are any). Up is always shown; degraded, down, unknown and the incident count only when not zero.
+- Rounding: one decimal, except `100% up` when every result was up, `>99.9%` for a share below 100% that would round to 100.0, and `<0.1%` for a non-zero share that would round to 0.0.
+- avg and max come from the hourly roll-ups, like the bar.
+- p95 is the 95th percentile of the latency of every raw result in the range, any status: an observed value (`percentile_disc(0.95)`), not an interpolation. It is omitted for ranges that start before raw retention (with the default 30 days: 90d), for checks without a response-time chart, and when the query takes more than 3 seconds (central logs a warning).
+- avg, min, max and p95 include every result, failed ones too: a refused connection counts as its near-0 ms, a timeout as the timeout.
+- incidents counts the incidents of this check opened in the range (a marker is also drawn for one opened before the range that overlaps it).
+- With no results the line says `No data` (plus the incident count when incidents were opened in the range).
+
+Upgrade note: uptight-web works with an older central, but shows no p95, no incident count and no markers, treats every empty bucket as grey, and does not link the bars.
+
+### One owner per object
+
+Every check, channel, alert rule, escalation, on-call rotation, service, discovery rule, tag rule, maintenance window and status page has exactly one owner:
+
+- **git** objects are read-only in the UI. Their page says "managed in git" with the file they come from.
+- **UI-owned** objects are created and edited in the UI (a YAML editor with Validate, and Test now for checks) and stored in the database. UI checks must use one of the known check types (`http`, `http-flow`, `tcp`, `ping`, `cert`, `dns`), and UI channels must use `${secret:name}` references for their URLs, tokens, passwords and headers. Each of those values must be one whole reference, so a header such as `Authorization: Bearer …` keeps the whole value, `Bearer` included, in its secret. **Export** gives the object's YAML, ready to be committed to git. Exported checks show a literal `basic_auth.password` as `'[redacted]'`; replace it with a `${secret:…}` reference before committing.
+- When git gains a UI object's name, **git wins**: once that revision applies, the UI object is retired and a notice says so on the Checks and Settings pages until someone dismisses it. A git check that takes over a UI check keeps its history, state and open incident.
+- Creating a UI object with a name git already uses is refused (409 `name "x" is managed in git (<file>)`).
+- The name `new` is reserved for UI-created objects (`/checks/new` is the create form), so a git object named `new` cannot be opened at `/checks/new`.
+
+`agent_checks`, `defaults` and `discovery.severity` stay git-only.
+
+### Mutes
+
+Mute a check, a server (its agent's checks and its `<host>:agent` heartbeat), a service or a tag selector for 1 minute to 30 days. While muted, results are stored and incidents open, escalate and resolve as usual and show in the UI, but notifications are held:
+
+- An incident that opens while muted is **held**: nothing is sent.
+- If it resolves before the mute ends, nothing is sent at all.
+- When the mute ends (expiry or End mute) and the incident is still open and no other mute covers it, the held event is sent once, at the current level.
+- An incident that was announced before the mute still sends `resolved` when it resolves during the mute; one that stays down through the mute gets nothing new at mute end, only its normal reminders.
+- Reminders are not sent while muted; a reminder that came due during the mute is sent right after it ends.
+
+### Maintenance windows
+
+A maintenance window mutes the checks it targets while it is open. It is a config kind (`maintenance` in git, or created in the UI under Settings → Maintenance), one-off or repeating:
+
+```yaml
+maintenance:
+  - name: db-patching                  # weekly, local time
+    reason: Weekly patching
+    targets:
+      - service: order-processing
+    repeat:
+      days: [sun]                      # mon..sun; empty = every day
+      at: "02:00"                      # HH:MM in timezone
+      duration: 2h                     # at most 168h
+      timezone: Europe/London          # IANA name; empty = UTC
+  - name: dc-move                      # one-off, at most 30 days
+    reason: Rack move
+    targets:
+      - server: "db-*"
+      - tags: { dc: [east] }
+    start: 2026-12-05T22:00:00Z
+    end: 2026-12-06T04:00:00Z
+```
+
+- Each target sets exactly one of `check` (a glob on the check name), `server` (a glob on the check's `host` tag, unlike the server mute, which keys on the agent id), `service` or `tags` (every key must match one of its values).
+- Hold and release work as for [mutes](#mutes): results are stored and incidents open as usual, nothing is sent during the window, and an incident still open when it ends is announced once.
+- A repeating window opens at the stated local time on and around daylight-saving changes, and its duration is absolute. Time zones are embedded in the binary, so a host without tzdata still works.
+- There are no cron or nth-weekday schedules. For monthly patching, use one-off windows.
+- Settings → Maintenance lists every window with "Active until" or its next start. `GET /api/v1/maintenance` returns the same list, followed by the ad-hoc [deploy windows](#deploy-windows-jenkins) of the last 7 days.
+- To hold alerts during a deploy without a config change, a deploy job (or a person in Settings) opens a [deploy window](#deploy-windows-jenkins) instead.
+
+### Deploy windows (Jenkins)
+
+A deploy job can hold the alerts of a group of checks while it deploys, and announce it to Slack. It opens a maintenance window through central's API before the deploy and ends it afterwards. While the window is open, its checks are held exactly as under a [maintenance window](#maintenance-windows) or a [mute](#mutes): results are stored and incidents open, but nothing is sent, reminders wait and escalations pause. When the window ends, every covered incident still open is announced once. A window **expires on its own** at its end, so a job that dies, or a `finally` that never runs, never leaves alerts off.
+
+These windows live in the database, not in the config, so a deploy makes no config revision. Settings → Maintenance lists them with who started them and why, and has an **End now** button and a **Start maintenance window** form for people (the actor is then the SSO user). The check page and the dashboard show a covered check as in maintenance.
+
+**Token setup.** Give the deploy job its own scoped token in `/etc/uptight/server.yaml`:
+
+```yaml
+maintenance:
+  tokens:
+    - name: jenkins
+      token: <at least 32 characters: od -An -N24 -tx1 /dev/urandom | tr -d ' \n'>
+```
+
+Or set `UPTIGHT_MAINTENANCE_TOKEN` in `/etc/uptight/env` (a token named `env`). Each token is at least 32 printable characters without spaces, unique, and different from `api_token`, every enrollment token and every MCP token; names are 1-64 letters, digits, `.`, `_` or `-`, and unique. Give every central node the same tokens (the leader checks them) and run `systemctl restart uptight` on each.
+
+- A maintenance token may call only the four window routes below and `GET /api/v1/maintenance`. Every other `/api/` route answers 403 `{"error":"forbidden"}` (logged as WARN `maintenance token used outside its scope`, at most once a minute per token), and `/mcp` answers 401. The admin `api_token` can call the window routes too.
+- Its name is the actor: `created_by` and `ended_by` of its windows, the audit log (`maintenance.window.create`, `maintenance.window.extend`, `maintenance.window.end`) and the Slack line. Any `X-Forwarded-User` it sends is ignored.
+- It may change or end only the windows it opened: a PATCH or DELETE of another actor's window answers 403 `maintenance window #<id> was opened by <name>`. GET works on any window.
+
+**Routing.** Jenkins calls **central's API** (the hub, port 8090 by default), never the SSO-protected uptight-web URL: the SSO console would answer with a login page. The packaged `listen: 127.0.0.1:8090` is not reachable from a Jenkins host, so pick one:
+
+1. Let the non-SSO TLS reverse proxy that agents use for `central_url` also pass `/api/v1/maintenance` and `/api/v1/maintenance/windows*` to central.
+2. Bind `listen` to an internal interface and let only the Jenkins hosts (and uptight-web) through the firewall, on a private network or behind TLS, because the bearer token travels on that hop (as in "uptight-web on another host").
+
+In a cluster any node works: a follower forwards to the leader. A **503** (`not leader` / `not ready`) means nothing was written and is safe to retry. Do not retry a POST after a timeout or a 502 (`leader unreachable`): the window may have been created, and a retry opens a second one. Retry a DELETE on anything but 200 or 404; it is idempotent.
+
+**Default channels.** Set the channels that hear every window in the config repository:
+
+```yaml
+maintenance_announce: [slack-deploys]
+```
+
+It is git only and may be defined in one file; each name must be a configured channel. A request's `announce` list replaces it, and is stored on the window, so its end goes to the same channels even if the config changes. `"announce": []` sends nothing for the `api_token`; a maintenance token gets 400 when a default is configured, so a leaked CI token cannot open windows silently. With no `announce` and no default, nothing is sent. Announcements go through the normal outbox (retried, shown in channel health), are never muted and never pass through alert rules.
+
+**Choosing targets.** Targets have the same shapes as config windows: each sets exactly one of `check` (a glob on the check name), `server` (a glob on the `host` tag), `service` (a configured service) or `tags` (`{"role":"web"}` or `{"role":["web","api"]}`). Open one window per deploy, not per host, and select hosts with `server: <glob>` or `tags` rather than one target per host: 20 targets and 50 active windows are the caps, and a per-host loop that hits them deploys with alerts on. If the deploy restarts hosts, add a `server:` target: it also covers the `<host>:agent` heartbeat check, which `service: shop` does not. Set a generous duration and DELETE at the end rather than PATCHing in a loop (each PATCH is announced).
+
+**Messages.** Each window posts up to three kinds of line (times in UTC):
+
+```
+Maintenance started: service shop — Deploy shop #482 (by jenkins) until 14:30 UTC (45m). Alerts for these checks are held.
+Maintenance extended: service shop until 15:00 UTC (by jenkins)
+Maintenance ended: service shop after 12m (ended early by jenkins). 2 incidents opened during the window; 1 still open and now alerting.
+```
+
+A window ended by its end time says `(expired)`. A PATCH that moves the end earlier says `Maintenance shortened`. When another mute or window still covers some of the open incidents, the end line adds `K still muted by another mute or window.` and those are not counted as alerting. Slack shows the line as plain text (a reason cannot `@channel`), Pushover sends it at low priority (-1) whatever the channel's priority, email has the subject `Maintenance <phase>: <targets>` and the line as its body, and a webhook receives the notification JSON with `"event":"maintenance"` and a `maintenance` object.
+
+Ending a window releases every covered incident still open, so a check that is still recovering pages right after the window ends. After a successful deploy the Jenkinsfile below waits (at most 5 minutes) until `GET …/windows/{id}` reports `open_incidents: 0`.
+
+**Limits.** A window lasts 1m to 24h, at most 24h in total including extensions; a deploy that runs longer than its duration must PATCH its window. A window has at most 20 targets and at most 50 windows are active at once (409 `too many active maintenance windows (50); end one first`). The reason is at most 500 bytes. Unknown fields, services and channels are refused with a 400 naming the field. A target that covers no live check, or every live check, is accepted with a `warnings` entry in the response, and is announced and audited like any other.
+
+**curl.** `https://uptight-api.example.internal` stands for central's API (see Routing):
+
+```sh
+UPTIGHT=https://uptight-api.example.internal     # central's API, not uptight-web
+AUTH="Authorization: Bearer $UPTIGHT_TOKEN"
+
+# Open: 201 with id, starts_at, ends_at, covered_checks (and warnings)
+curl -sS -X POST "$UPTIGHT/api/v1/maintenance/windows" -H "$AUTH" -H 'Content-Type: application/json' \
+  --data '{"targets":[{"service":"shop"}],"duration":"45m","reason":"Deploy shop #482","announce":["slack-deploys"]}'
+
+# Extend or shorten: the new end is now + duration (or "ends_at":"<RFC 3339>"), at most 24h after the start
+curl -sS -X PATCH "$UPTIGHT/api/v1/maintenance/windows/17" -H "$AUTH" -H 'Content-Type: application/json' --data '{"duration":"30m"}'
+
+# One window, with open_incidents (the unresolved incidents of the checks it covers)
+curl -sS "$UPTIGHT/api/v1/maintenance/windows/17" -H "$AUTH"
+
+# End now: 200 with the window; ending an ended window changes nothing and also answers 200
+curl -sS -X DELETE "$UPTIGHT/api/v1/maintenance/windows/17" -H "$AUTH"
+
+# Every window: config windows, then deploy windows of the last 7 days (source, created_by, active)
+curl -sS "$UPTIGHT/api/v1/maintenance" -H "$AUTH" | jq '.items[] | select(.created_by=="jenkins")'
+```
+
+**Jenkinsfile.** A scripted pipeline that opens the window before the deploy and ends it in `finally`:
+
+```groovy
+// Holds Uptight alerts for service shop while it deploys, and announces it.
+// Needs a Secret text credential "uptight-maintenance-token", and curl and
+// jq on the agent. Declarative pipeline: put the body of node { } inside
+// steps { script { ... } }.
+node {
+  stage('Deploy') {
+    // Central's API, not the SSO-protected uptight-web URL (README "Routing").
+    def uptight = 'https://uptight-api.example.internal'
+    def windowId = ''
+    withCredentials([string(credentialsId: 'uptight-maintenance-token', variable: 'UPTIGHT_TOKEN')]) {
+      withEnv(["UPTIGHT_URL=${uptight}"]) {
+        writeFile file: 'uptight-window.json', text: groovy.json.JsonOutput.toJson([
+          targets : [[service: 'shop']],
+          duration: '45m',
+          reason  : "Deploy ${env.JOB_NAME} #${env.BUILD_NUMBER}".toString(),
+        ])
+        // Retried only on 503 (not leader / not ready: nothing was created).
+        windowId = sh(returnStdout: true, script: '''
+          set +x
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -sS --max-time 10 -o uptight-window.out -w '%{http_code}' -X POST "$UPTIGHT_URL/api/v1/maintenance/windows" -H "Authorization: Bearer $UPTIGHT_TOKEN" -H 'Content-Type: application/json' --data @uptight-window.json) || code=000
+            [ "$code" = 503 ] || break
+            sleep 5
+          done
+          if [ "$code" = 201 ]; then
+            jq -er .id uptight-window.out || cat uptight-window.out >&2
+          else
+            echo "WARNING: no Uptight window (HTTP $code): $(cat uptight-window.out 2>/dev/null)" >&2
+          fi
+        ''').trim()
+        if (!windowId) {
+          echo 'WARNING: deploying without a Uptight maintenance window; alerts stay on'
+        }
+        try {
+          sh './deploy.sh'
+          // Let checks the deploy interrupted recover before the window ends,
+          // so they do not page right after a clean deploy (at most 5 minutes).
+          if (windowId) {
+            withEnv(["UPTIGHT_WINDOW=${windowId}"]) {
+              sh '''
+                set +x
+                n=''
+                for i in $(seq 1 20); do
+                  n=$(curl -sS --max-time 10 "$UPTIGHT_URL/api/v1/maintenance/windows/$UPTIGHT_WINDOW" -H "Authorization: Bearer $UPTIGHT_TOKEN" | jq -r '.open_incidents // empty') || n=''
+                  [ "$n" = 0 ] && exit 0
+                  sleep 15
+                done
+                echo "WARNING: ${n:-unknown} incident(s) still open after 5 minutes; ending the window anyway"
+              '''
+            }
+          }
+        } finally {
+          if (windowId) {
+            withEnv(["UPTIGHT_WINDOW=${windowId}"]) {
+              sh '''
+                set +x
+                for i in 1 2 3 4; do
+                  code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X DELETE "$UPTIGHT_URL/api/v1/maintenance/windows/$UPTIGHT_WINDOW" -H "Authorization: Bearer $UPTIGHT_TOKEN") || code=000
+                  case $code in 200|404) exit 0;; esac
+                  sleep 5
+                done
+                echo "WARNING: window $UPTIGHT_WINDOW not ended (HTTP $code); it expires on its own"
+              '''
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+- The POST is retried only on 503, which central answers before writing anything. A timeout, a connection error or a 502 may come after the window was created, so a retry could open a second one; the job deploys without a window instead. The DELETE is idempotent, so it is retried on anything but 200 and 404, and if it still fails the window expires at its end.
+- Every `sh` script is a single-quoted Groovy string, so `$UPTIGHT_TOKEN` is expanded only by the shell, never by Groovy, and `set +x` keeps it out of the trace (Jenkins also masks it). The URL and window id reach the scripts through `withEnv`.
+- The POST does not pipe curl into jq, because Jenkins' `sh` has no `pipefail`: a failed POST must print its HTTP code and the hub's error, not yield an empty id.
+- The deploy runs even when no window could be opened, with a warning: Uptight never blocks a deploy.
+- After a failed `./deploy.sh` the window ends at once (no settle step), so the failure alerts.
+- `readJSON` (Pipeline Utility Steps) can replace `jq`. The loops are plain shell (no `--retry-all-errors`), so they run on older agents too.
+
+### Acknowledge
+
+Acknowledging an open incident records who acked it and stops its reminders. A level change (warning → down) is still sent and keeps the ack; acknowledging stops escalation chains (see [Escalation and on-call](#escalation-and-on-call)). The first acker is kept, and there is no unacknowledge.
+
+### Audit log
+
+Settings → Audit lists every UI action and config reload with its user, time and target: acks, mutes, config creates/updates/deletes (and `config.retired_by_git`, actor `git`), tests and Run now requests (`check.test`, `check.run_now`), reloads (actor `startup`, `poll` or the user), agent revoke/retire/reset-key, discovery decisions, notice dismissals and status page notes (`status_note.post`, `status_note.clear`) and deploy windows (`maintenance.window.create`, `maintenance.window.extend`, `maintenance.window.end`; actor `expiry` when a window ran out). Reloads after a failover have actor `promotion`. It is also `GET /api/v1/audit`.
+
+### Discovered approvals
+
+For each waiting item:
+
+- **Watch on all** and **Ignore** are **global** decisions: they cover every server that reports the unit now and any server that reports it later.
+- **Watch here** approves it on one chosen server only.
+- **Watch by tag…** creates a UI-owned discovery rule for servers with the chosen tags (exportable like any UI object).
+
+Watched, Ignored and the check page:
+
+- **Watched** lists every watch decision (all servers, or one server by host) with a Stop button that ignores the item at the same scope: **Stop monitoring** on a per-server row, **Stop on all N servers** on an all-servers row (N is how many servers report the item now; `all servers` when central does not say). An all-servers stop there leaves servers with their own approval watching. Decisions of retired servers stay listed as `<host> (retired)` and are not counted.
+- **Ignored** lists each ignore decision with **Watch again** (a watch decision at the same scope) and **Un-ignore**. Un-ignore removes the decision: systemd units go back to Waiting, and pm2, java, node and disk items are watched again by default (unless a rule or another decision decides them). Items ignored by a rule name the rule (with an edit link for UI-owned rules), and build-tool daemons say so; neither has buttons. An item with many per-server ignores shows the first 10 and a **show all** link.
+- A decision beats discovery rules. So a **Watch again** on all servers also overrides rules that ignore the item; **Un-ignore**, not Watch again, returns to the rule-driven behaviour.
+- A check page of a discovered item says why it is watched (approved on this server or on all servers, by whom and when; a discovery rule; or by default) and has **Stop monitoring on `<host>`**, a per-server ignore for that check's server. It moves the item to Ignored on that server, removes its check and resolves its incident, and it never returns to Waiting by itself. To stop an all-servers approval, use **Stop on all N servers** in the Watched tab; `clear_server_watches` in the API also removes per-server approvals. Checks defined in config and heartbeats have no Stop button.
+- Stopping monitoring sends a resolve notification for each open incident, with the reason `check removed from assignment`; the audit log names who stopped it.
+- Watch again normally brings back the same check and its history; items whose names collide (two identities with the same check name) may get a new name.
+- Every decision create, change and delete is in the audit log with its user (`discovery.decide`, with `previous_action`, and `discovery.undecide`).
+
+### Status pages
+
+> **Pro edition for more than one page.** The open source build serves the first status page of the config order (git, then UI). Further pages are listed as not served and answer 404.
+
+A status page is a public page listing services. It is a config kind (`status_pages` in git, or created on the Status Pages page):
+
+```yaml
+status_pages:
+  - name: acme                         # the public slug: /acme
+    title: Example Status
+    logo_url: https://example.com/logo.png   # optional, https only
+    services:
+      - service: customer-portal
+        display: Customer Portal       # friendly name; default: the service's display
+      - service: order-processing
+```
+
+- Each service shows its current state and a 90-day bar. A day's state is the worst service state of that day, computed from hourly roll-ups with the service roll-up rules. The uptime percentage counts degraded time as available. History follows today's membership: a check added to a service today contributes its whole history.
+- An SRE can post one incident note per page (level `info`, `degraded` or `outage`) from the Status Pages page. A new note replaces the active one. Posting and clearing are audited (`status_note.post`, `status_note.clear`). A `degraded` or `outage` note also raises the page's overall banner to at least that level.
+- The public page is served by a separate listener in uptight-web, `UPTIGHT_WEB_STATUS_LISTEN` (off when unset; `make up` uses `:8092`), at `/<name>`. It is a separate app: GET and HEAD only, no SSO identity, no internal page or asset, its own error pages, and only that page's services. Data is cached for 30s.
+- Logos are loaded directly by visitors' browsers, so the logo host sees visitor IPs. Uptight does not proxy logos.
+- When central's API cannot answer, the page shows the last known status (for up to 10 minutes), then a "Status temporarily unavailable" page that reloads itself every 30s. uptight-web logs `status page fetch failed` with `api_status`: `0` when central's API could not be reached at all, otherwise the API's answer (`401` a token mismatch, `503` no leader, `502` central could not reach its leader).
+- The names `healthz`, `favicon.ico`, `robots.txt` and `new` are reserved: the listener answers those paths itself.
+- This listener is the only part of Uptight meant for the internet. Put it behind a TLS reverse proxy on its own hostname, and never expose the internal UI the same way.
+
+### Logs
+
+uptight-web writes one JSON line per request (method, path without the query string, status, time and user; never header values) and per error, to stdout (`journalctl -u uptight-web`) and to `/var/log/uptight-web/uptight-web.log`, rotated daily and kept 14 (copytruncate).
+
+### Security
+
+Test now (for a saved check or an unsaved draft) and Send test let any SSO user make central send requests. A draft test may send a referenced `${secret:…}` to a URL the user chooses. This is accepted behind SSO, because a saved UI check can reference any secret anyway (spec §6.4). Responses are scrubbed of secret values, and the audit log records which secret **names** each `check.test`, `config.create` and `config.update` referenced.
+
+Test now can also read responses from internal hosts, including cloud instance metadata at 169.254.169.254, by extracting values into later step URLs. If that matters, run central without an instance role, or block 169.254.169.254 for the uptight user (for example with an nftables `meta skuid` rule).
+
+### Recovery: central will not start because of a UI object
+
+UI objects are part of central's config. If startup fails with `no valid config: … ui: <kind> "<name>": …` (for example a UI check or channel references a secret that is no longer in the secrets file), either restore the missing secret in the secrets file, or retire the named row by hand:
+
+```sql
+UPDATE ui_objects SET retired_at = now(), retired_by = 'operator', retired_reason = 'deleted'
+WHERE kind = '<kind>' AND name = '<name>' AND retired_at IS NULL;
+```
+
+`retired_reason` must be `deleted` or `git` (a CHECK constraint). Then restart central. There is no git-only startup mode.
+
+A UI discovery rule's `disk:` thresholds are checked against `discovery.disk` from git, so a git change to `discovery.disk` can make such a rule invalid in the same way; fix the rule's thresholds in the UI (or retire it as above).
+
+A tag rule that uses `runs`, left in the UI before downgrading central below this release, causes this too; retire it with `kind = 'tag_rule'`.
+
+## MCP server
+
+Central serves a read-only [MCP](https://modelcontextprotocol.io) server at `/mcp` on its own listener (default `:8090`), for AI assistants (Claude Code, Claude Desktop, any MCP client), so they can answer "what is down and why" from Uptight's own data. It uses the streamable HTTP transport, stateless, with JSON responses, so it works behind a plain reverse proxy. Each tool runs one `GET /api/v1` route in-process, so its answers equal the API's.
+
+### Connect Claude Code
+
+```sh
+claude mcp add --transport http uptight https://<hub>/mcp --header "Authorization: Bearer <token>"
+```
+
+- `<hub>` is central's own internal hostname, the one agents push to (or the HA load balancer), where your proxy routes `/mcp` to the hub port. It is not uptight-web's hostname: that one sits behind the SSO console, which an MCP client cannot pass. Settings → Config shows this command when MCP is on.
+- Add `--scope user` to use it from every directory. Never use `--scope project` with a literal token: `.mcp.json` is committed. If you need it, write `"Authorization": "Bearer ${UPTIGHT_MCP_TOKEN}"` in `.mcp.json` and export the variable.
+- For a local `make up`, use `http://localhost:8090/mcp` with token `dev-mcp-token-0123`.
+- If `/mcp` answers 502 or 503 through a follower, the cluster has no reachable leader: check `GET /api/v1/cluster` on each node directly (answered locally).
+
+### Tokens
+
+- A new package install writes one token named `default` into `/etc/uptight/server.yaml` (`sudo grep -A3 '^mcp:' /etc/uptight/server.yaml`).
+- An upgraded install keeps its server.yaml untouched, so MCP stays off (`/mcp` is 404) until you add a token.
+- To add one, generate it with `od -An -N16 -tx1 /dev/urandom | tr -d ' \n'`, add it under `mcp:` and run `sudo systemctl restart uptight` on every node:
+  ```yaml
+  mcp:
+    tokens:
+      - name: alice
+        token: <hex>
+  ```
+- Or set `UPTIGHT_MCP_TOKEN` in `/etc/uptight/env` (a token named `env`).
+- The rules: each token is at least 16 characters, printable ASCII without spaces, unique, and different from `api_token` and every enrollment token; names are 1-64 letters, digits, `.`, `_` or `-`, and unique.
+- **Rotate:**
+  1. add the new token next to the old one and restart;
+  2. switch the client (`claude mcp remove uptight`, then `claude mcp add …` with the new token);
+  3. delete the old entry and restart again.
+
+  In a cluster, restart the followers first and the leader last, one node at a time: the leader alone checks MCP tokens, so clients keep working and only one failover happens.
+- Give each person or bot its own named token, so the log says who called what.
+
+### Proxy
+
+Route `/mcp` to the hub port on central's own internal hostname (or the HA load balancer), not to uptight-web. Do not route `/mcp` through the SSO console in front of uptight-web: MCP clients cannot do SSO, and the bearer token is the auth. Turn buffering off and allow a long read timeout. nginx, as its own server block:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name uptight-central.internal;
+    # ssl_certificate and ssl_certificate_key as for your other internal hosts
+    location = /mcp {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        # keep /mcp internal:
+        allow 10.0.0.0/8;
+        deny all;
+    }
+}
+```
+
+HAProxy, on the frontend of central's internal hostname:
+
+```
+frontend uptight-central-in
+    acl uptight_mcp path /mcp
+    # keep /mcp internal
+    http-request deny if uptight_mcp !{ src 10.0.0.0/8 }
+    use_backend uptight_mcp if uptight_mcp
+backend uptight_mcp
+    # no "option http-buffer-request" here
+    timeout server 300s
+    option forwardfor
+    server central 127.0.0.1:8090
+```
+
+In a cluster, point the backend at any node (or the load balancer): followers forward `/mcp` to the leader.
+
+### Tools
+
+| Tool | Returns | Main parameters |
+|---|---|---|
+| `summary` | Fleet-wide health counts, open incidents, failed deliveries, config OK; call it first | none |
+| `dashboard` | Checks grouped by server, service or flat, with 24h history strings | `view`, `sort`, `status`, `type`, `tag`, `q`, `expand`, `collapse`, `page`, `per_page` |
+| `list_checks` | Checks with status, message, owner, host, tags; a note gives the total and next offset | `status`, `type`, `env`, `owner`, `source`, `agent`, `q`, `limit`, `offset` |
+| `get_check` | One check: state, definition, ownership, settings (max_ms), routing, mutes, 24h stats | `name` |
+| `check_results` | A check's results, newest first, with failure details | `name`, `limit`, `before`, `problems`, `from` and `to` (a time window) |
+| `check_history` | A check's uptime and latency buckets, and a disk's peak used and inode % (`max_value`, `max_value2`); a summary with p95, the latency flag and the range's incidents | `name`, `range` (24h, 7d, 30d, 90d) |
+| `list_incidents` | Incidents, newest first | `state`, `check`, `env`, `severity`, `limit`, `before_id` |
+| `get_incident` | One incident with its timeline and deliveries | `id` |
+| `list_agents` | Enrolled agents: host, version, last push, silent or revoked, upgrade state (ring, target, state, reason), vulnerability counts (actionable, total) | `limit`, `offset` |
+| `get_agent_upgrades` | The agent upgrade rollout: central's version, each ring's target, window, gate, canary, halt and counts | none |
+| `list_discovered` | Discovered items waiting for approval or ignored | `status`, `hosts_limit` |
+| `list_decisions` | Watch and ignore decisions with scope, who and when | none |
+| `list_mutes` | Mutes, active and recently ended | `active` |
+| `list_services` | Services with rolled-up status and members | none |
+| `config_status` | Config source, live revision, last reload, notices, cluster, dead-man, MCP token names | none |
+| `list_config` | Every config object of one kind, secrets redacted | `kind` |
+| `export_config` | One UI-owned object as YAML for git (git-owned objects answer 409) | `kind`, `name` |
+| `audit_log` | Who did what to which target, newest first | `target_kind`, `target`, `limit`, `before_id` |
+| `cluster_status` | The leader's HA view: role, lease, nodes, dead-man | none |
+| `list_maintenance` | Maintenance windows with active, current end and next start, including deploy windows (read-only) | none |
+| `list_status_pages` | Status pages with title, services and public path | none |
+| `list_vulnerabilities` | CVEs in the servers' OS packages, one per CVE: severity, KEV, EPSS, fix states, servers, actionable; the summary counts and feed states | `kev`, `severity`, `fix`, `env`, `agent`, `accepted`, `actionable`, `q`, `rows`, `limit`, `offset` |
+| `get_vulnerability` | One CVE: description, sources, every server row, accepts and alert checks | `cve` |
+| `who_is_on_call` | Every on-call rotation: who is on call now (the channel, after overrides) and until when, the next 4 weeks of shifts, overrides | none |
+| `incident_escalation` | One incident's escalation chains: state, steps sent, next step due, why it stopped | `id` |
+
+- `list_checks`, `check_results`, `list_incidents`, `audit_log` and `list_agents` default to 50 items and clamp `limit` to 1..500 (a value outside that range is replaced, with a note); `dashboard` `per_page` defaults to 10 and is clamped to 200, and `list_discovered` `hosts_limit` defaults to 20 and is clamped to 500; the other lists return everything the API returns, cut at 100 KB with a note.
+- A result over 100 KB is cut, and a note saying how to narrow it comes before the cut text.
+- Claude Code limits tool output to 25,000 tokens by default; set `MAX_MCP_OUTPUT_TOKENS=40000` to see full 100 KB results.
+- At most 8 tool calls run at once per node; more get a "busy, retry" tool error.
+- An API error comes back as a tool error with the API's message.
+
+### Security
+
+- Read-only by construction: a fixed allowlist of GET routes, checked against the API's router on every call; nothing can ack, mute, edit, reload or test.
+- Its own tokens: `api_token` does not open `/mcp`, and an MCP token does not open `/api/`. The MCP server needs no `api_token` on the client.
+- Secrets stay as in the API: channel literals are `[redacted]` and specs show `${secret:name}` names only. But results, messages and the audit log are visible to whoever holds a token, and through them to the AI provider.
+- Keep `/mcp` internal (VPN or private network); do not expose it on a public status hostname.
+- Results contain text from monitored endpoints and agents (check messages, HTTP details, hostnames, tags) and from UI users (mute reasons, notes). An endpoint you monitor can try to steer the assistant (prompt injection). Do not auto-approve write-capable tools in the same session.
+- Each call is logged (`mcp tool call`, with `token_name`, the tool, the status, the HTTP status and the duration), never with the token or the arguments. A rejected token is logged as WARN `mcp unauthorized` with the remote address, at most once a minute per address.
+
+## server.yaml reference
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `:8090` | HTTP listen address |
+| `database_url` | required | PostgreSQL URL (override: `UPTIGHT_DATABASE_URL`) |
+| `api_token` | required | Bearer token for `/api/` (override: `UPTIGHT_API_TOKEN`) |
+| `public_url` | | Base URL used in alert links |
+| `secrets_file` | | YAML map of secrets |
+| `config.dir` | | Local config directory (exactly one of `dir` or `git`) |
+| `config.git.url` / `branch` / `workdir` | `main`, `/var/lib/uptight/config` | Git repository holding config |
+| `config.poll` | `60s` | Config poll interval |
+| `retention.raw` | `720h` | Raw result retention (daily partitions dropped); at least `24h` |
+| `retention.hourly` | `9600h` | Hourly roll-up retention (monthly partitions dropped); at least `retention.raw` |
+| `concurrency` | `256` | Maximum concurrent checks |
+| `ping_privileged` | `false` | Use raw ICMP sockets |
+| `agents.enrollment_tokens` | none | List of `{name, token, tags}`. Agents enroll with one of these tokens; each `token` must be at least 16 characters and unique, and its `tags` rank above only the agent's host facts (see [Agent facts](#agent-facts)). With no tokens, agents cannot enroll |
+| `UPTIGHT_ENROLLMENT_TOKEN` (env) | | Adds one more enrollment token, named `env`, with no tags |
+| `agents.push_interval` | `15s` | Push interval sent to agents |
+| `agents.silent_after` | `45s` | An agent is silent (heartbeat down, its checks `unknown`) after this long without a push; at least 2 x `push_interval` |
+| `agents.late_result_age` | `5m` | Results older than this (after clock-skew correction) go to history only and never alert |
+| `mcp.tokens` | none (off) | List of `{name, token}` for the [MCP server](#mcp-server) at `/mcp`; each token at least 16 printable non-space characters, unique, different from `api_token` and every enrollment token. With none, `/mcp` answers 404 |
+| `UPTIGHT_MCP_TOKEN` (env) | | Adds one more MCP token, named `env` |
+| `maintenance.tokens` | none | List of `{name, token}` for deploy jobs ([Deploy windows](#deploy-windows-jenkins)); each token at least 32 printable non-space characters, unique, different from `api_token`, every enrollment token and every MCP token. A token may only open, change, end and list maintenance windows |
+| `UPTIGHT_MAINTENANCE_TOKEN` (env) | | Adds one more maintenance token, named `env` |
+| `ha.node_id` | the hostname | This node's name in the cluster: 1-64 letters, digits, `.`, `_` or `-` (override: `UPTIGHT_NODE_ID`) |
+| `ha.advertise_url` | `http://<hostname>:<listen port>` | The URL other nodes use to forward to this node when it leads (override: `UPTIGHT_ADVERTISE_URL`) |
+| `ha.lease_ttl` | `10s` | Leader lease length; at most `30s` |
+| `ha.renew_every` | `2s` | Lease renew interval; `renew_every` x 3 must be at most `lease_ttl` |
+| `deadman.url` | (off) | Dead-man's switch URL, a secret (override: `UPTIGHT_DEADMAN_URL`) |
+| `deadman.method` | `GET` | `GET`, `HEAD` or `POST` |
+| `deadman.interval` | `1m` | Heartbeat interval; at least `10s` |
+| `deadman.timeout` | `10s` | Heartbeat timeout; less than `interval` |
+| `vulnerabilities.enabled` | `true` | [Vulnerability detection](#vulnerabilities); `false` fetches and matches nothing (agents still report packages) |
+| `vulnerabilities.refresh` | `24h` | How often each feed is refreshed; at least `1h` (`1h` recommended) |
+| `vulnerabilities.nvd_api_key` | | Optional, a secret (`${secret:name}`; override: `UPTIGHT_NVD_API_KEY`); sent only to the host of `vulnerabilities.feeds.nvd` (nvd.nist.gov by default), and dropped on a redirect to another host; unused by the default data feeds |
+| `vulnerabilities.feeds.ubuntu` / `nvd` / `kev` / `epss` | the official URLs | Feed URLs (see [Vulnerabilities](#vulnerabilities)); `nvd` is a base URL ending in `/` |
+| `vulnerabilities.nixos.aliases` / `ignore` | none | Extra `name: ["vendor:product"]` CPE aliases for nix packages, and nix package names that never match |
+
+API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the database does not answer within 2s), and with the Bearer `api_token`:
+
+- `GET /api/v1/checks` (filters `owner`, `source`, `type`, `env`, `status` as comma lists, `agent`, `q`; optional `limit` 1..1000 and `offset`, with the total in `X-Total-Count`), `POST /api/v1/config/reload`
+- `GET /api/v1/checks/{name}` (state, definition, ownership, settings (including `max_ms`, the effective response-time limit), routing, services, mutes, 24h stats, disk thresholds (`disk_spec`)); `GET /api/v1/checks/{name}/results?limit=&before=&from=&to=&problems=1` (`from` inclusive, `to` exclusive, both RFC 3339); `GET /api/v1/checks/{name}/history?range=24h|7d|30d|90d` (hourly buckets for 24h and 7d, UTC days for 30d and 90d; 7d starts 167 hours before the current hour; disk checks add `max_value` and `max_value2`; and `from`, `to`, `latency`, `monitored_since`, `retired_at`, `raw_since`, `summary` (counts, `avg_ms`, `max_ms`, `p95_ms`, `incidents_opened`), `incidents` (at most 50 overlapping the range, each with `level` and `peak_level`) and `incidents_overlapping`); `GET /api/v1/checks/{name}/incidents?limit=&before_id=`; `POST /api/v1/checks/{name}/test` (Test now; for agent checks, Run now: 202 `{queued, host, agent_id, expected_within_ms, queued_at, run_now_since}`, or 409 with the reason)
+- `GET /api/v1/dashboard?view=server|service|all&sort=problems|name|type|change&type=&status=&tag=k:v&q=&page=&per_page=&expand=&collapse=` (`expand` and `collapse` repeat with group keys; a `collapse` key is collapsed even with problems and is marked `hidden`, unless it is also in `expand`); `GET /api/v1/summary`
+- `GET /api/v1/incidents?state=open|recent|all&check=&env=&severity=&limit=&before_id=`; `GET /api/v1/incidents/{id}` (with its timeline); `POST /api/v1/incidents/{id}/ack`
+- `GET /api/v1/mutes` (`?active=1` for active ones only); `POST /api/v1/mutes` (`{"kind":"check|server|service|tag","target":"…","tags":{…},"duration":"2h"}` or `"ends_at"`, optional `"reason"`); `DELETE /api/v1/mutes/{id}` (ends it)
+- `GET /api/v1/audit?target_kind=&target=&limit=&before_id=`
+- Config objects, `{kind}` one of `checks`, `channels`, `alert-rules`, `services`, `discovery-rules`, `tag-rules`, `maintenance`, `status-pages`: `GET /api/v1/config/{kind}`; `POST /api/v1/config/{kind}` (`{"spec":"<YAML>"}`); `POST /api/v1/config/{kind}/validate`; `GET`, `PUT` (`{"version":N,"spec":"…"}`) and `DELETE /api/v1/config/{kind}/{name}`; `GET /api/v1/config/{kind}/{name}/export`
+- `POST /api/v1/config/checks/test` (test now of a draft, `{"spec":"…"}`); `POST /api/v1/config/channels/{name}/test` (send test)
+- `GET /api/v1/config/notices`, `POST /api/v1/config/notices/{id}/dismiss`; `GET /api/v1/config/status`; `GET /api/v1/config/revisions?limit=`
+- `GET /api/v1/agents` (optional `limit` 1..1000 and `offset`, with the total in `X-Total-Count`); `POST /api/v1/agents/{id}/revoke`; `DELETE /api/v1/agents/{id}` (retire); `POST /api/v1/agents/{id}/reset-key`
+- `GET /api/v1/discovered?status=waiting|ignored&hosts_limit=` (default `waiting`)
+- `GET /api/v1/discovery/decisions`, `POST /api/v1/discovery/decisions`, `DELETE /api/v1/discovery/decisions/{id}[?action=watch|ignore]`
+- `GET /api/v1/services`
+- `GET /api/v1/alerting` (the live channels and alert rules in order, with how many live checks each reaches when down and when warning, the distinct `env`, `type` and service values of the live checks, and `coverage`: `unrouted`, `critical_not_paged` (critical checks that reach no pushover channel, when one is configured), `single_failure` (fail threshold 1), `rule_no_match` and `unused_channel` (channels no rule, check `extra_channels` or `maintenance_announce` names), each with a count and up to 20 names); `GET /api/v1/alerting/explain?check=&level=down|warning` (the rules a check matches, its channels, reminder and how long a failure takes to alert; 404 for an unknown check); `POST /api/v1/alerting/preview` (`{"spec":"<one alert rule, YAML or JSON>"}`: `problems`, how many live checks the draft matches with a sample, and how many checks' channels or reminder it would change; nothing is saved)
+- `GET /api/v1/vulnerabilities`, `GET /api/v1/vulnerabilities/{cve}`, `POST /api/v1/vulnerabilities/{cve}/accepts`, `DELETE /api/v1/vulnerabilities/{cve}/accepts/{id}`, `GET /api/v1/agents/{id}/vulnerabilities`, `GET /api/v1/vulnerability-feeds`, `POST /api/v1/vulnerability-feeds/refresh` (see [Vulnerabilities](#vulnerabilities))
+- `GET /api/v1/cluster` (this node's role, the leader, the cluster's nodes and the dead-man status; answered by every node itself)
+- `GET /api/v1/maintenance` (every config window with whether it is active, its current end and its next start, then the deploy windows live or ended in the last 7 days, newest first, with `source`, `created_by`, `active` and the full `window`)
+- `POST /api/v1/maintenance/windows` (`{"targets":[{"service":"shop"}],"duration":"30m","reason":"…","announce":["slack-deploys"]}`; `duration` 1m..24h is required, `announce` optional; 201 with the window); `GET /api/v1/maintenance/windows/{id}` (with `open_incidents`); `PATCH /api/v1/maintenance/windows/{id}` (`{"duration":"15m"}` from now, or `{"ends_at":"<RFC 3339>"}`; at most 24h after the start); `DELETE /api/v1/maintenance/windows/{id}` (ends it now; 200 with the window, also when it had already ended). `maintenance.tokens` may call only these and `GET /api/v1/maintenance`
+- `GET /api/v1/status-pages`; `GET /api/v1/status-pages/{name}` (with its notes); `GET /api/v1/status-pages/{name}/public` (the public page data that uptight-web's status listener renders); `POST /api/v1/status-pages/{name}/notes` (`{"message":"…","level":"info|degraded|outage"}`); `DELETE /api/v1/status-pages/{name}/notes/{id}` (clears it)
+
+Mutating requests record the user from the `X-Forwarded-User` header (`api` when missing or empty) in the audit log. Errors are `{"error":"<msg>"}`, with two exceptions: a config write with problems answers 422 `{"ok":false,"problems":[…],"warnings":[…]}`, and a `PUT` of an object changed since it was read answers 409 `{"error":"object changed since you opened it","current_version":N}`. Other 409s (a name managed in git or already used, a resolved incident, a test of an internal check, the heartbeat, or a Run now refused for a silent, revoked, retired or too-old agent) carry a plain `{"error":…}`; a queued Run now answers 202. In a cluster, a 503 `{"error":"not leader"}` or `{"error":"not ready"}` and a 502 `{"error":"leader unreachable"}` come from [forwarding](#high-availability); retry them.
+
+The newer lists (incidents, results, audit, mutes, config objects, notices, revisions) return the envelope `{"items":[…],"next_cursor":"…"|null}`. `limit` defaults to 50 (at most 500), and the next page is requested with `before_id=<next_cursor>` (incidents, audit) or `before=<next_cursor>` (results). Mutes, config objects and notices always return every item; revisions return the newest `limit`. The older lists (`/checks`, `/agents`, `/discovered`, `/services`, `/discovery/decisions`) stay plain arrays.
+
+Agents use `POST /agent/v1/enroll` (enrollment token) and `POST /agent/v1/push` (agent key), not the admin token. `/mcp` (MCP server, its own tokens; see [MCP server](#mcp-server)) does not accept the admin token or maintenance tokens.
+
+## Ping privileges
+
+Unprivileged ICMP needs the process group inside `net.ipv4.ping_group_range`. Docker's default allows this, so the compose setup uses `ping_privileged: false`. On hosts where the uptight group is excluded (for example RHEL/Rocky 8), set `ping_privileged: true`; the systemd unit grants `CAP_NET_RAW` for that.
+
+## Roadmap
+
+| Plan | Delivers |
+|---|---|
+| 1 (done) | Core server: config (git/dir), secrets, outside checks, evaluation, incidents, routing, channels, outbox, CLI, single-node server, packaging |
+| 2 (done) | Agent (`uptight-agent`): enrollment, discovery, local checks, push protocol, buffering. Central side: ingest, assignments and silent-agent incidents. Also services, tag rules and discovery rules |
+| 3 (done) | `uptight-web` (Node/Express): dashboard, checks, discovered, incidents, settings. API for UI-owned config objects and ownership rules, plus ack and mute endpoints |
+| **4 (this)** | HA (leader election, multi-node, follower forwarding), dead-man's switch, maintenance windows, public status pages, storm grouping, flapping |
+
+## License
+
+Copyright (C) 2026 Brandon McCarthy
+
+Uptight is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed without any warranty. See [LICENSE](LICENSE).

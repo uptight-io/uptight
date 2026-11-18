@@ -1,0 +1,208 @@
+<%#
+  Settings → Alerting (locals.alerting, rulesTable, channelsTable): the live
+  routing explained. Every form here is a GET; nothing is saved.
+-%>
+<%
+  const a = alerting;
+  const d = a.draft || { channels: [] };
+  const m = d.match || {};
+  const has = (values, v) => Array.isArray(values) && values.includes(v);
+-%>
+<div class="clearfix margin-bottom">
+<button type="button" class="button primary float-right" data-open-panel="alerting-rule-panel"<% if (a.draft) { %> data-auto-open<% } %>>Draft a rule</button>
+<h2 class="no-margin">Alerting</h2>
+<p class="help-text no-margin">Who is told about what, as the live config has it<% if (a.revision) { %> (<code><%- view.shortRev(a.revision) %></code>)<% } %>. Rules and channels are changed in the config directory; this page explains and previews.</p>
+</div>
+
+<% if (a.coverage.length) { -%>
+<div id="alerting-coverage" class="alert warning margin-bottom">
+<i class="icon icon-circle-warning"></i>
+<span class="alert-content">
+<strong><%= a.coverage.length === 1 ? '1 thing to look at' : `${a.coverage.length} things to look at` %></strong>
+<% a.coverage.forEach(c => { -%>
+<div><strong><%= c.title %>:</strong>
+<% c.items.forEach((name, i) => { -%>
+<% if (c.checks) { %><a class="inline" href="<%= view.checkHref(name) %>"><%= name %></a><% } else { %><code><%= name %></code><% } %><%= i < c.items.length - 1 ? ',' : '' %>
+<% }) -%>
+<% if (c.more) { %>and <%= c.more %> more.<% } %>
+<% if (c.note) { %><%= c.note %><% } %>
+</div>
+<% }) -%>
+</span>
+</div>
+<% } -%>
+
+<div id="alerting-channels" class="margin-bottom">
+<h3>Channels</h3>
+<%- ui.table(channelsTable()) %>
+<p class="help-text">Reach is how many of the <%= a.checks %> live checks notify the channel when they go down. Send test delivers a test notification now.</p>
+</div>
+
+<div id="alerting-rules" class="margin-bottom">
+<h3>Rules</h3>
+<p class="help-text">A check is sent to the channels of every rule it matches, plus its own <code>extra_channels</code>. If a matching rule is marked replace, only replace rules count.</p>
+<%- ui.table(rulesTable()) %>
+</div>
+
+<div id="alerting-explain" class="frame frame-section margin-bottom">
+<h3 class="no-margin-top">Who gets told?</h3>
+<form method="get" action="/settings" class="margin-bottom">
+<input type="hidden" name="tab" value="alerting">
+<label for="alerting-check" class="inline-block margin-right">Check
+<input id="alerting-check" type="text" name="check" value="<%= a.check %>" placeholder="check name" autocomplete="off" required>
+</label>
+<label for="alerting-level" class="inline-block margin-right">Goes
+<select id="alerting-level" name="level">
+<% a.levels.forEach(l => { -%>
+<option value="<%= l %>"<% if (l === a.level) { %> selected<% } %>><%= l %></option>
+<% }) -%>
+</select>
+</label>
+<button type="submit" class="button">Explain</button>
+</form>
+<% if (a.explained && a.explained.missing) { -%>
+<p class="no-margin">No check named <code><%= a.check %></code>.</p>
+<% } else if (a.explained) { const e = a.explained; -%>
+<dl class="uptight-dl">
+<dt>Check</dt>
+<dd><a href="<%= view.checkHref(e.check) %>"><strong><%= e.check %></strong></a> <span class="badge"><%= e.type %></span> <span class="badge"><%= e.env %></span> <span class="badge"><%= e.severity %></span></dd>
+<dt>Alerts after</dt>
+<dd>about <%= view.duration(e.alert_after_ms) %> <span class="help-text">every <%= view.duration(e.interval_ms) %>, <%= e.fail_threshold %> <%= Number(e.fail_threshold) === 1 ? 'failure' : 'failures in a row' %></span></dd>
+<dt>Matched rules</dt>
+<dd><% if ((e.rules || []).length) { %><%= e.rules.join(' → ') %><% } else { %><span class="help-text">none</span><% } %></dd>
+<dt>Notifies</dt>
+<dd><% if ((e.channels || []).length) { e.channels.forEach(c => { %><span class="badge actionable"><%= c %></span> <% }) } else { %><strong class="uptight-failed">nobody</strong><% } %></dd>
+<dt>Reminder</dt>
+<dd><% if (Number(e.remind_every_ms) > 0) { %>every <%= view.duration(e.remind_every_ms) %> until acknowledged or resolved<% } else { %><span class="help-text">none</span><% } %></dd>
+<dt>Escalation</dt>
+<% const escs = Array.isArray(e.escalations) ? e.escalations : []; -%>
+<% if (!escs.length) { -%>
+<dd><span class="help-text">none</span></dd>
+<% } else { -%>
+<dd>
+<% escs.forEach(x => { -%>
+<div class="margin-bottom">
+<strong><%= x.name %></strong><% if (!x.applies) { %> <span class="help-text">does not run at <%= e.level %> (runs at <%= x.starts_at %> or worse)</span><% } %>
+<ol class="list compact no-margin">
+<% (x.steps || []).forEach(st => { -%>
+<li><%= Number(st.after_ms) > 0 ? `after ${view.duration(st.after_ms)}` : 'at once' %> without an ack:
+<% (st.notify || []).forEach(n => { %><code><%= n %></code> <% }) %>
+<% const told = st.already_told || []; -%>
+<% if ((st.now_goes_to || []).length) { %><span class="help-text">now goes to</span> <% st.now_goes_to.forEach(c => { %><span class="badge actionable"><%= c %></span><% if (told.includes(c)) { %> <span class="help-text">(already told when it opened)</span><% } %> <% }) } else { %><strong class="uptight-failed">nobody on call</strong><% } %>
+</li>
+<% }) -%>
+</ol>
+<% if (Number(x.repeat_last_every_ms) > 0) { %><span class="help-text">The last step repeats every <%= view.duration(x.repeat_last_every_ms) %> until acknowledged or resolved.</span><% } %>
+</div>
+<% }) -%>
+</dd>
+<% } -%>
+</dl>
+<% } else { -%>
+<p class="help-text no-margin">Name a check to see the rules it matches, the channels it notifies and how long a failure takes to alert.</p>
+<% } -%>
+</div>
+
+<div id="alerting-rule-panel" class="frame hide" tabindex="-1" role="dialog" aria-labelledby="alerting-rule-title">
+<form method="get" action="/settings">
+<header>
+<button type="button" class="button close" data-close-panel><i class="icon icon-close"></i></button>
+<h3 class="no-margin" id="alerting-rule-title">Draft a rule</h3>
+</header>
+<div class="frame-section">
+<input type="hidden" name="tab" value="alerting">
+<input type="hidden" name="draft" value="1">
+<% if (a.preview && a.preview.problems.length) { -%>
+<div class="alert danger margin-bottom"><span class="alert-content">
+<strong>This rule would be rejected</strong>
+<ul class="list compact no-margin">
+<% a.preview.problems.forEach(p => { %><li><%= p %></li><% }) %>
+</ul>
+</span></div>
+<% } else if (a.preview) { -%>
+<div class="alert info margin-bottom"><span class="alert-content">
+<strong>Matches <%= a.preview.matches %> <%= a.preview.matches === 1 ? 'check' : 'checks' %></strong>
+<% if (a.preview.changed) { %>and changes the alerts of <%= a.preview.changed %>.<% } else { %>and changes nothing: they already notify these channels with this reminder.<% } %>
+<% if (a.preview.sample.length) { %><span class="block"><%= a.preview.sample.join(', ') %><% if (a.preview.matches > a.preview.sample.length) { %>, …<% } %></span><% } %>
+</span></div>
+<div class="margin-bottom">
+<label for="alerting-yaml">YAML to commit</label>
+<textarea id="alerting-yaml" rows="<%= a.yaml.split('\n').length %>" readonly spellcheck="false" style="font-family: monospace"><%= a.yaml %></textarea>
+<button type="button" class="button small margin-top" data-copy-from="alerting-yaml">Copy YAML</button>
+<span class="help-text block margin-top">Nothing is saved here. Add this to the config directory; it goes live when the config is next loaded.</span>
+</div>
+<% } -%>
+<div class="margin-bottom">
+<label for="d-name">Name</label>
+<input id="d-name" type="text" name="d_name" value="<%= d.name || '' %>" maxlength="63" autocomplete="off" required>
+</div>
+<p class="help-text">Every condition you set must hold. Leave them all empty to match every check.</p>
+<div class="margin-bottom">
+<label>Env</label>
+<% a.facets.envs.forEach(v => { -%>
+<label class="no-padding-left inline-block margin-right"><input type="checkbox" name="d_env" value="<%= v %>"<% if (has(m.env, v)) { %> checked<% } %>> <%= v %></label>
+<% }) -%>
+</div>
+<div class="margin-bottom">
+<label>Severity</label>
+<% a.severities.forEach(v => { -%>
+<label class="no-padding-left inline-block margin-right"><input type="checkbox" name="d_sev" value="<%= v %>"<% if (has(m.severity, v)) { %> checked<% } %>> <%= v %></label>
+<% }) -%>
+</div>
+<div class="margin-bottom">
+<label>Level</label>
+<% a.levels.forEach(v => { -%>
+<label class="no-padding-left inline-block margin-right"><input type="checkbox" name="d_level" value="<%= v %>"<% if (has(m.level, v)) { %> checked<% } %>> <%= v %></label>
+<% }) -%>
+<span class="help-text block">Down pages (disk, cpu, memory and io checks show down as critical; level down routes them; this is the level, not the severity); warning covers certificate expiry, disk warnings and checks with no data.</span>
+</div>
+<div class="margin-bottom">
+<label for="d-type">Type</label>
+<select id="d-type" name="d_type" multiple size="<%= Math.min(6, Math.max(2, a.facets.types.length)) %>">
+<% a.facets.types.forEach(v => { -%>
+<option value="<%= v %>"<% if (has(m.type, v)) { %> selected<% } %>><%= v %></option>
+<% }) -%>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="d-service">Service</label>
+<select id="d-service" name="d_service" multiple size="<%= Math.min(6, Math.max(2, a.facets.services.length)) %>">
+<% a.facets.services.forEach(v => { -%>
+<option value="<%= v %>"<% if (has(m.service, v)) { %> selected<% } %>><%= v %></option>
+<% }) -%>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="d-check">Check name globs</label>
+<input id="d-check" type="text" name="d_check" value="<%= a.draftText.check %>" placeholder="lb-*, *.example.com" autocomplete="off">
+</div>
+<div class="margin-bottom">
+<label for="d-tags">Tags (one key=value per line; commas for alternatives)</label>
+<textarea id="d-tags" name="d_tags" rows="2" placeholder="role=lb"><%= a.draftText.tags %></textarea>
+</div>
+<div class="margin-bottom">
+<label>Send to</label>
+<% a.channelNames.forEach(v => { -%>
+<label class="no-padding-left block"><input type="checkbox" name="d_channels" value="<%= v %>"<% if (has(d.channels, v)) { %> checked<% } %>> <%= v %></label>
+<% }) -%>
+</div>
+<div class="margin-bottom">
+<label for="d-remind">Remind every</label>
+<select id="d-remind" name="d_remind">
+<% a.reminders.forEach(v => { -%>
+<option value="<%= v %>"<% if ((d.remind_every || 'never') === v) { %> selected<% } %>><%= v %></option>
+<% }) -%>
+</select>
+<span class="help-text block margin-top-compact">A reminder goes to every channel of the alert, not only this rule's.</span>
+</div>
+<div class="margin-bottom">
+<label class="no-padding-left block"><input type="checkbox" name="d_replace" value="1"<% if (d.replace) { %> checked<% } %>> Replace other rules' channels</label>
+<span class="help-text block margin-top-compact">Checks matching this rule are then sent only to replace rules' channels.</span>
+</div>
+</div>
+<footer class="text-right">
+<a class="button link" href="/settings?tab=alerting" data-close-panel="alerting-rule-panel">Close</a>
+<button type="submit" class="button primary">Preview</button>
+</footer>
+</form>
+</div>

@@ -1,0 +1,28 @@
+defaults: { interval: 60s }
+
+checks:
+  - name: www
+    type: http
+    env: prod
+    severity: critical
+    url: https://www.example.com/
+
+  - name: portal-orders
+    type: http-flow
+    env: prod
+    severity: critical
+    services: [customer-portal]
+    steps:
+      - get: https://portal.example.com/login
+        extract: { csrf: "input[name=_csrf] @value" }   # CSS selector + attribute
+      - post: https://portal.example.com/login
+        form: { user: "${secret:portal_user}", pass: "${secret:portal_pass}", _csrf: "${csrf}" }
+        expect: { status: [200, 302] }
+      - get: https://portal.example.com/api/orders
+        expect:
+          status: 200
+          json: { "$.items": "not empty" }
+          max_ms: 1500
+      - get: https://portal.example.com/account/settings
+        expect: { status: 200, body_contains: "Account Settings" }
+    cert: { warn_days: 21 }

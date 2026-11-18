@@ -1,0 +1,19 @@
+<%#
+  The incident's escalation chains (locals.escalation.chains): each chain's
+  state, its next step and the steps sent so far.
+-%>
+<h3>Escalation</h3>
+<ul class="list margin-bottom">
+<% escalation.chains.forEach(c => { -%>
+<li>
+<div><strong class="word-break"><%= c.escalation %><% if (c.owner === 'group') { %> (storm group)<% } %></strong> <span class="word-break"><%= escalationText(c) %></span></div>
+<% if (c.sends.length) { -%>
+<ol class="list word-break">
+<% c.sends.forEach(x => { -%>
+<li><time datetime="<%= x.at %>"><%= clock(x.at) %></time> step <%= x.step %><% if (x.repeat) { %> (repeat)<% } %> → <%= (Array.isArray(x.channels) ? x.channels : []).join(', ') %></li>
+<% }) -%>
+</ol>
+<% } -%>
+</li>
+<% }) -%>
+</ul>

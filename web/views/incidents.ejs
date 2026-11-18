@@ -1,0 +1,29 @@
+<%- include('partials/top') %>
+<h1 class="margin-bottom">Incidents</h1>
+<% if (state !== 'muted') { -%>
+<form method="get" action="/incidents" class="frame frame-section margin-bottom uptight-filters">
+<input type="hidden" name="state" value="<%= state %>">
+<% if (check) { -%>
+<input type="hidden" name="check" value="<%= check %>">
+<p class="help-text" data-check-filter>Check: <a href="<%= view.checkHref(check) %>"><%= check %></a></p>
+<% } -%>
+<label for="f-env">Environment</label>
+<input id="f-env" type="text" name="env" value="<%= env %>" list="f-env-list" placeholder="All" maxlength="64" autocomplete="off">
+<datalist id="f-env-list">
+<% envSuggestions.forEach(value => { -%>
+<option value="<%= value %>"></option>
+<% }) -%>
+</datalist>
+<label for="f-severity">Severity</label>
+<select id="f-severity" name="severity">
+<% [['', 'All'], ['critical', 'critical'], ['warning', 'warning'], ['info', 'info']].forEach(([value, text]) => { -%>
+<option value="<%= value %>"<% if (severity === value) { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/incidents?state=<%= state %>">Clear</a>
+</form>
+<% } -%>
+<%- include('partials/incidents-live') %>
+<%- include('partials/mute-panel') %>
+<%- include('partials/bottom') %>

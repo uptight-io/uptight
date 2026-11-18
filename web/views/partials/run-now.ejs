@@ -1,0 +1,9 @@
+<%#
+  Central queued a Run now (202): locals.host, seconds, pollUrl, timeoutMs,
+  giveUpMs and since (run_now_since, may be empty). main.js polls pollUrl
+  and shows the template's alert at the deadline.
+-%>
+<div class="uptight-run-now" data-run-now-poll="<%= pollUrl %>" data-run-now-timeout-ms="<%= timeoutMs %>" data-run-now-give-up-ms="<%= giveUpMs %>">
+<%- ui.alert({ level: 'info', text: `Queued; waiting for ${host} (usually under ${seconds}s)` }) %>
+<template data-run-now-timeout><%- ui.alert({ level: 'warning', text: `No result yet from ${host}. Its agent may be busy${since ? ` or older than ${since}` : ''}; the next scheduled result will appear on this page.` }) %></template>
+</div>

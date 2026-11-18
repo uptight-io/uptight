@@ -1,0 +1,25 @@
+<%- include('partials/top') %>
+<h1 class="margin-bottom">Discovered</h1>
+<%- include('partials/discovered-live') %>
+<div id="watch-tag-modal" class="frame hide" tabindex="-1" role="dialog" aria-labelledby="watch-tag-title">
+<form method="post" action="/discovered/rule">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<input type="hidden" name="kind" value="">
+<input type="hidden" name="identity" value="">
+<h3 class="no-margin-top" id="watch-tag-title">Watch <span data-fill-label></span> by tag</h3>
+<p class="help-text">Creates a discovery rule: servers whose tags match all lines watch this item, now and later.</p>
+<div class="margin-bottom">
+<label for="watch-tag-tags">Tags (one key=value per line, all must match)</label>
+<textarea id="watch-tag-tags" name="tags" rows="4" placeholder="role=web"></textarea>
+</div>
+<div class="margin-bottom">
+<label for="watch-tag-name">Rule name (optional)</label>
+<input id="watch-tag-name" type="text" name="name" maxlength="63" autocomplete="off">
+</div>
+<div class="text-right">
+<button type="button" class="button" data-close>Cancel</button>
+<button type="submit" class="button primary">Create rule</button>
+</div>
+</form>
+</div>
+<%- include('partials/bottom') %>

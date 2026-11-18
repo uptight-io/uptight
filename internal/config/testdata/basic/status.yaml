@@ -1,0 +1,7 @@
+status_pages:
+  - name: acme
+    title: Acme Status
+    logo_url: https://cdn.example.com/acme.svg
+    services:
+      - service: customer-portal
+        display: Customer Portal

@@ -1,0 +1,5 @@
+25 1 0:25 / / rw,relatime shared:1 - zfs rpool/ROOT/ubuntu_abc rw,xattr,posixacl
+40 25 0:40 / /root rw,relatime shared:20 - zfs rpool/USERDATA/root_abc rw,xattr,posixacl
+41 25 0:41 / /boot rw,relatime shared:21 - zfs bpool/BOOT/ubuntu_abc rw,xattr,posixacl
+42 25 0:42 / /data rw,relatime shared:22 - zfs tank/data rw,xattr,posixacl
+60 42 0:60 / /data/.zfs/snapshot/daily-1 ro,relatime shared:40 - zfs tank/data@daily-1 ro,xattr

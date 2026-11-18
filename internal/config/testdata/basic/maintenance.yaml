@@ -1,0 +1,21 @@
+maintenance:
+  - name: dc-move
+    reason: Moving the database rack
+    targets:
+      - server: "db-*"
+      - tags:
+          dc: [east]
+          role: [db, cache]
+    start: 2026-11-20T02:00:00Z
+    end: 2026-11-20T06:00:00Z
+
+  - name: weekly-patching
+    reason: Weekly patching
+    targets:
+      - service: customer-portal
+      - check: "pg-*"
+    repeat:
+      days: [sat, sun]
+      at: "02:00"
+      duration: 2h
+      timezone: Europe/London
