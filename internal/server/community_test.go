@@ -15,7 +15,7 @@ import (
 )
 
 // mcpToolCount is the number of MCP tools of the open source build.
-const mcpToolCount = 23
+const mcpToolCount = 25
 
 // TestEditionEndpoint: the open source build reports the Community edition
 // with no paid features, and the route needs the API token.

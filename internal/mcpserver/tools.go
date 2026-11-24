@@ -218,6 +218,24 @@ var Tools = []Tool{
 		Paging: "Showing %d of %d agents (offset %d). Call list_agents again with offset=%d for more, or call list_checks with source=heartbeat,status=down for silent servers.",
 	},
 	{
+		Name: "list_servers", Title: "List servers", Route: "/api/v1/servers",
+		Description: "The server inventory: one row per server Uptight knows (today every enrolled, non-retired uptight-agent; source is \"agent\", and other sources may add rows whose agent is null), with id, source, display_host, hostname, last_seen_at, silent, status (the worst status of its checks: up, warning, down, or unknown when it has none), status_label (critical when it is down only through disk, cpu, memory or io checks), counts of its checks by status, facts (os, os_version, os_name, kernel, arch, virt, instance_type, availability_zone, ip, ips, ec2.local_ipv4, ec2.public_ipv4 as reported), tags, agent (id, version, revoked, enrolled_at) and, when the edition detects vulnerabilities, vulnerabilities (actionable and total). statuses counts every server by worst status; total and matched give the server counts before and after the filters. Use it to see which servers have problems, to find a server by name or IP, or to find servers that stopped reporting (sort=last_seen).",
+		Params: []Param{
+			enum("sort", "order: problems first (default), name, or last_seen (least recently seen first)", "problems", "name", "last_seen"),
+			str("status", "comma-separated worst statuses to keep: up, warning, down, unknown (a server whose status_label is critical has status down)"),
+			str("q", "case-insensitive text matched against display host, hostname, id and IP facts"),
+			integer("page", "page number, starting at 1"),
+			clamped("per_page", "servers per page (default 50, at most 200)", 50, 1, 200),
+		},
+		Narrow: "filter with status=down,warning or q, use a smaller per_page, or page through with page",
+	},
+	{
+		Name: "get_server", Title: "Server detail", Route: "/api/v1/servers/{id}",
+		Description: "One server by id (for an agent's server, its agent id, as in list_servers): its list_servers row plus checks, every live check of the server problems first with status, status_label, message, since and history_24h (24 characters, oldest hour first: o up, w warning, d down, - no data), and incidents, the open incidents of those checks newest first (level, level_label, kind, opened_at, message, acked_by, held, muted). Use it to see everything wrong on one server; call get_check or get_incident for more on one check or incident.",
+		Params:      []Param{pathStr("id", "server id, as in list_servers")},
+		Narrow:      "call list_checks with agent=<id> and status=down,warning for this server's problems only",
+	},
+	{
 		Name: "get_agent_upgrades", Title: "Agent upgrade rollout", Route: "/api/v1/agent-upgrades",
 		Description: "The uptight-agent upgrade rollout central controls (agent_upgrades rings in the config repository): central's version, and per ring its target version, whether it is active, paused or halted (and why), its window (open now, until, next opening, UTC), its after gate (earlier ring, soak, ready of counted agents; not counted: offline agents in not_counted, and in opted_out agents below the target that never upgrade by themselves: auto_upgrade false, held, nix/docker, below 0.8.0), its canaries and its agent counts by upgrade state (current, waiting, upgrading, failed, gave_up, disabled, unmanaged, too_old, none). Per-agent upgrade state is in list_agents.",
 		Narrow:      "this result is small: one entry per ring",

@@ -104,6 +104,7 @@ func (s *Server) apiMux() *http.ServeMux {
 	api.HandleFunc("POST /api/v1/config/reload", s.handleReload)
 	s.checkRoutes(api)
 	s.dashboardRoutes(api)
+	s.serverRoutes(api)
 	s.adminRoutes(api)
 	s.muteRoutes(api)
 	s.incidentRoutes(api)

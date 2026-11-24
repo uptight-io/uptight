@@ -1,0 +1,55 @@
+<%- include('partials/top') %>
+<div class="margin-bottom">
+<h1 class="no-margin">Servers</h1>
+<p class="help-text no-margin">Every server Uptight knows, with the worst status of its checks. Today these are the servers with an enrolled agent; Settings → <a href="/settings?tab=fleet">Fleet</a> has the agent actions (revoke, reset key, upgrade, retire).</p>
+</div>
+<% if (note) { -%>
+<p class="frame frame-section" data-servers-note><%= note %></p>
+<% } else { -%>
+<form method="get" action="/servers" class="frame frame-section margin-bottom uptight-filters">
+<% if (filters.sort !== 'problems') { -%>
+<input type="hidden" name="sort" value="<%= filters.sort %>">
+<% } -%>
+<label for="f-q">Search</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q %>" placeholder="host, hostname or IP" maxlength="256">
+<label for="f-status">Status</label>
+<select id="f-status" name="status">
+<option value=""<% if (!filters.status) { %> selected<% } %>>Any<% if (Number.isSafeInteger(counts.total)) { %> (<%= counts.total %>)<% } %></option>
+<% statuses.forEach(value => { const n = counts[value]; -%>
+<option value="<%= value %>"<% if (filters.status === value) { %> selected<% } %>><%= statusText[value] %><% if (Number.isSafeInteger(n)) { %> (<%= n %>)<% } %></option>
+<% }) -%>
+</select>
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/servers">Clear</a>
+</form>
+<div class="frame">
+<div class="frame-section table-bar"><span><%= matched === total ? `${total} ${total === 1 ? 'server' : 'servers'}` : `${matched} of ${total} servers` %></span><%- pager %></div>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="servers-table">
+<thead>
+<tr><%- sortHeader('problems', 'Status') %><%- sortHeader('name', 'Server') %><th scope="col" class="nowrap">OS / platform</th><th scope="col" class="nowrap">IP</th><th scope="col" class="nowrap">Checks</th><% if (showVulns) { %><th scope="col" class="nowrap">Vulns</th><% } %><%- sortHeader('last_seen', 'Last seen') %><th scope="col" class="nowrap">Agent</th></tr>
+</thead>
+<tbody>
+<% rows.forEach(r => { const pub = view.publicIPLabel(r.facts); -%>
+<tr data-id="<%= r.id %>">
+<td class="nowrap"><%- serverBadges(r) %></td>
+<td><a href="<%= serverHref(r.id) %>"><strong><%= r.display_host || r.id %></strong></a><%- sourceBadge(r) %><% if (r.hostname && r.hostname !== r.display_host) { %><div class="help-text"><%= r.hostname %></div><% } %></td>
+<td><%= factsLine(r.facts) %><% if (r.facts.kernel) { %><div class="help-text"><%= [r.facts.kernel, r.facts.arch].filter(Boolean).join(' · ') %></div><% } %></td>
+<td class="nowrap"><%= view.ipLabel(r.facts) %><% if (pub) { %><div class="help-text"><%= `public ${pub}` %></div><% } %></td>
+<td><%= view.countText(r.counts) %></td>
+<% if (showVulns) { -%>
+<td><%- vulnsCell(r, hasSecurity) %></td>
+<% } -%>
+<td class="nowrap"><%= view.ago(r.last_seen_at, now) %></td>
+<td class="nowrap"><% if (isAgent(r)) { %><%= r.agent.version || '' %><% } else { %><span class="help-text">none</span><% } %></td>
+</tr>
+<% }) -%>
+<% if (!rows.length) { -%>
+<tr class="empty-row"><td colspan="<%= showVulns ? 8 : 7 %>"><%= total ? 'No server matches these filters' : 'No servers yet: enroll an agent (see the README, Agent → Install)' %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<%- include('partials/bottom') %>

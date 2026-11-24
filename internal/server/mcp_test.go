@@ -224,6 +224,13 @@ func mcpDisabledVulns(tool, text string) bool {
 	return tool == "get_vulnerability" && strings.Contains(text, "vulnerability scanning is disabled")
 }
 
+// mcpNoServer reports whether text is get_server's answer on the MCP test
+// server, which has no agents and so no servers: the route answered, with
+// its 404.
+func mcpNoServer(tool, text string) bool {
+	return tool == "get_server" && strings.TrimSpace(text) == `{"error":"server not found"}`
+}
+
 // mcpToolArgs are the arguments TestMCPTools calls tool name with.
 func mcpToolArgs(name string, incidentID int64) map[string]any {
 	switch name {
@@ -237,6 +244,8 @@ func mcpToolArgs(name string, incidentID int64) map[string]any {
 		return map[string]any{"kind": "channels", "name": "ui-hook"}
 	case "get_vulnerability":
 		return map[string]any{"cve": "CVE-2024-6387"}
+	case "get_server":
+		return map[string]any{"id": agentID(1)}
 	}
 	return nil
 }
@@ -253,6 +262,7 @@ func TestMCPTools(t *testing.T) {
 		"list_mutes":         "/api/v1/mutes",
 		"audit_log":          "/api/v1/audit?limit=50",
 		"list_agents":        "/api/v1/agents?limit=50",
+		"list_servers":       "/api/v1/servers?per_page=50",
 		"get_agent_upgrades": "/api/v1/agent-upgrades",
 		"list_discovered":    "/api/v1/discovered?hosts_limit=20",
 		"list_decisions":     "/api/v1/discovery/decisions",
@@ -263,7 +273,7 @@ func TestMCPTools(t *testing.T) {
 	for _, tl := range mcpserver.Tools {
 		res := testutil.MCPCall(t, cs, tl.Name, mcpToolArgs(tl.Name, incID))
 		text := testutil.MCPText(t, res, 0)
-		if mcpDisabledVulns(tl.Name, text) {
+		if mcpDisabledVulns(tl.Name, text) || mcpNoServer(tl.Name, text) {
 			continue
 		}
 		require.False(t, res.IsError, "%s: %s", tl.Name, text)
@@ -376,7 +386,7 @@ func TestMCPReadOnly(t *testing.T) {
 	for range 2 {
 		for _, tl := range mcpserver.Tools {
 			res := testutil.MCPCall(t, cs, tl.Name, mcpToolArgs(tl.Name, incID))
-			if mcpDisabledVulns(tl.Name, testutil.MCPText(t, res, 0)) {
+			if text := testutil.MCPText(t, res, 0); mcpDisabledVulns(tl.Name, text) || mcpNoServer(tl.Name, text) {
 				continue
 			}
 			require.False(t, res.IsError, "%s: %s", tl.Name, testutil.MCPText(t, res, 0))
