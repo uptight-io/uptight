@@ -13,7 +13,6 @@ import (
 	"github.com/brandonmc21/uptight/internal/config"
 )
 
-
 // Config is the agent.yaml file.
 type Config struct {
 	CentralURL        string            `yaml:"central_url"`
