@@ -182,6 +182,11 @@ func TestBuildRequestQuery(t *testing.T) {
 	require.Equal(t, []string{"agent:x"}, q["expand"])
 	require.Equal(t, []string{"external", "agent:y"}, q["collapse"])
 	require.Equal(t, "10", q.Get("per_page"))
+	for _, sort := range []string{"issues", "critical", "warning", "hosts"} {
+		q = mustBuild(t, "dashboard", map[string]any{"view": "type", "sort": sort}).URL.Query()
+		require.Equal(t, "type", q.Get("view"))
+		require.Equal(t, sort, q.Get("sort"))
+	}
 
 	require.Equal(t, "", mustBuild(t, "list_mutes", map[string]any{"active": false}).URL.RawQuery)
 	require.Equal(t, "active=1", mustBuild(t, "list_mutes", map[string]any{"active": true}).URL.RawQuery)
@@ -270,7 +275,9 @@ func TestBuildRequestRejects(t *testing.T) {
 		{"list_checks", map[string]any{"limit": "abc"}, "limit must be an integer"},
 		{"list_checks", map[string]any{"limit": 1.5}, "limit must be an integer"},
 		{"list_checks", map[string]any{"limit": true}, "limit must be an integer"},
-		{"dashboard", map[string]any{"view": "grid"}, "view must be one of server, service, all"},
+		{"dashboard", map[string]any{"view": "grid"}, "view must be one of server, service, type, all"},
+		{"dashboard", map[string]any{"sort": "most"},
+			"sort must be one of problems, name, type, change, issues, critical, warning, hosts"},
 		{"list_config", map[string]any{"kind": "secrets"},
 			"kind must be one of checks, channels, alert-rules, escalations, oncall, services, discovery-rules, tag-rules, maintenance, status-pages"},
 		{"dashboard", map[string]any{"tag": "x"}, "tag must be an array of strings"},
@@ -340,6 +347,8 @@ func TestToolDescriptionsMentionLabels(t *testing.T) {
 		require.Contains(t, tool(t, name).Description, "status_label", name)
 	}
 	require.Contains(t, tool(t, "dashboard").Description, "counts.critical")
+	require.Contains(t, tool(t, "dashboard").Description, "type_counts")
+	require.Contains(t, tool(t, "dashboard").Description, "hosts_affected")
 	require.Contains(t, tool(t, "check_history").Description, "peak_level_label")
 	for _, name := range []string{"list_incidents", "get_incident"} {
 		require.Contains(t, tool(t, name).Description, "level_label", name)

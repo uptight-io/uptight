@@ -1,0 +1,8 @@
+<%#
+  "On call now: <who> (<rotation>) · … +N more" (locals.oncall from
+  src/oncallnow.js; +N more links to the On-call page). Nothing when the API
+  failed or nobody is on call.
+-%>
+<% if (locals.oncall && oncall.shown.length) { -%>
+<p class="help-text" data-oncall-now>On call now: <%= oncall.shown.map(s => `${s.who} (${s.rotation})`).join(' · ') %><% if (oncall.more > 0) { %> <a href="/oncall">+<%= oncall.more %> more</a><% } %></p>
+<% } -%>

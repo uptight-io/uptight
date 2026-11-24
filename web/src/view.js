@@ -383,6 +383,11 @@ function groupHeader(group, req, nowMs, csrf = '') {
   const notes = [];
   if (group.kind === 'agent' && group.agent) notes.push(`agent seen ${ago(group.agent.last_seen_at, nowMs)}`);
   notes.push(countText(group.counts));
+  // A check type group spans servers: say how many have a problem.
+  const hosts = group.hosts_affected;
+  if (group.kind === 'type' && Number.isSafeInteger(hosts) && hosts > 0) {
+    notes.push(`${hosts} ${hosts === 1 ? 'host' : 'hosts'} affected`);
+  }
   out.push(` <span class="help-text">${esc(notes.join(' · '))}</span>`);
 
   // A hidden group's Show checks forgets the hide and expands it; a group

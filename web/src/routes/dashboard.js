@@ -3,9 +3,14 @@
 const view = require('../view');
 const hidden = require('../hiddengroups');
 const { safeReturn } = require('../flash');
+const { loadOncallNow } = require('../oncallnow');
+const { typeSummary } = require('../typesummary');
 
-const TABS = ['server', 'service', 'all'];
-const SORTS = ['problems', 'name', 'type', 'change'];
+// TABS are the dashboard tabs, each the API view of the same name.
+const TABS = ['server', 'service', 'type', 'all'];
+// SORTS: problems, name, type and change order groups and rows; issues,
+// critical, warning and hosts order groups by their counts.
+const SORTS = ['problems', 'name', 'type', 'change', 'issues', 'critical', 'warning', 'hosts'];
 const TAG = /^[^:]+:.+$/;
 
 function list(v) {
@@ -16,7 +21,7 @@ function first(v) {
   return list(v)[0];
 }
 
-// filters reads the dashboard query: tab (server|service|all, else server),
+// filters reads the dashboard query: tab (server|service|type|all, else server),
 // sort, type, status, tag (k:v, repeatable; others dropped), q, page and
 // expand.
 function filters(query) {
@@ -56,12 +61,14 @@ function isGroup(rowObject) {
 
 // table returns fresh table options (src/ui.js) for the dashboard view.
 function table(req, dash, nowMs, csrf) {
-  const service = dash.view === 'service';
+  // By service and By issue type mix servers in a group: say where each
+  // check runs.
+  const where = dash.view === 'service' || dash.view === 'type';
   const headers = [
     { title: 'Status', modifiers: { cellValueSafe: true, cellAttributes: (cell, r) => (isGroup(r) ? { colspan: headers.length } : {}) } },
     { title: 'Check', modifiers: { cellValueSafe: true } },
     { title: 'Type' },
-    ...(service ? [{ title: 'Where' }] : []),
+    ...(where ? [{ title: 'Where' }] : []),
     { title: 'Detail', nowrap: false },
     { title: 'Last change' },
     { title: 'Last 24h', modifiers: { cellValueSafe: true } },
@@ -79,7 +86,7 @@ function table(req, dash, nowMs, csrf) {
       view.statusBadge(view.statusLabel(r.status_label, r.type, r.status)) + view.stateBadges(r),
       `<a href="${view.esc(view.checkHref(r.name))}">${view.esc(r.name)}</a>${runFromHint(r)}`,
       r.type,
-      ...(service ? [r.host || 'central'] : []),
+      ...(where ? [r.host || 'central'] : []),
       r.message,
       view.ago(r.since, nowMs),
       view.historyBar(r.history_24h),
@@ -144,23 +151,32 @@ function register(app, { api, config }) {
     // Groups the viewer hid stay collapsed, even with problems, on every
     // request including the polled partial.
     const collapse = hidden.read(req);
-    const { data: dash } = await api.request('GET', '/api/v1/dashboard', {
-      actor: res.locals.actor,
-      query: { view: f.tab, sort: f.sort, type: f.type, status: f.status, tag: f.tag, q: f.q, page: f.page, expand: f.expand, collapse },
-    });
+    const partial = req.query.partial === '1';
+    // The polled partial has no On call now line, so it skips the fetch.
+    const [{ data: dash }, oncall] = await Promise.all([
+      api.request('GET', '/api/v1/dashboard', {
+        actor: res.locals.actor,
+        query: { view: f.tab, sort: f.sort, type: f.type, status: f.status, tag: f.tag, q: f.q, page: f.page, expand: f.expand, collapse },
+      }),
+      partial ? null : loadOncallNow(api, res.locals.actor),
+    ]);
     const locals = {
       active: 'dashboard',
       title: 'Dashboard',
       filters: f,
       dash,
+      oncall,
       tableOptions: () => table(req, dash, res.locals.now, res.locals.csrfToken),
+      // The By issue type tab shows the per-type summary above its groups;
+      // it is in the live partial, so the poll refreshes it too.
+      typeSummary: f.tab === 'type' ? typeSummary(dash.type_counts, f) : null,
       deliveryBanner: deliveryBanner(res.locals.summary),
       systemdBanner: systemdBanner(dash.waiting_systemd),
-      tabs: [['server', 'By server'], ['service', 'By service'], ['all', 'All checks']]
+      tabs: [['server', 'By server'], ['service', 'By service'], ['type', 'By issue type'], ['all', 'All checks']]
         .map(([key, text]) => ({ key, text, href: tabHref(f, key) })),
       returnTo: view.selfURL(req),
     };
-    res.render(req.query.partial === '1' ? 'partials/dashboard-live' : 'dashboard', locals);
+    res.render(partial ? 'partials/dashboard-live' : 'dashboard', locals);
   });
 
   // Hide checks / Show checks: add the group key to, or remove it from, the
