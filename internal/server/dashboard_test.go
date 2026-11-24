@@ -428,6 +428,19 @@ func TestParseDashboardQueryErrors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 100, q.PerPage)
 
+	for _, sort := range []string{"issues", "critical", "warning", "hosts"} {
+		for _, v := range []string{"server", "service", "type", "all"} {
+			q, err = parseDashboardQuery(url.Values{"view": {v}, "sort": {sort}})
+			require.NoError(t, err, v+" "+sort)
+			require.Equal(t, sort, q.Sort)
+			require.Equal(t, v, q.View)
+		}
+	}
+	q, err = parseDashboardQuery(url.Values{"view": {"type"}})
+	require.NoError(t, err)
+	require.Equal(t, DashboardQuery{View: "type", Sort: "problems", Page: 1, PerPage: 50}, q,
+		"the type view pages groups and keeps problems the default")
+
 	q, err = parseDashboardQuery(url.Values{"view": {"service"}, "sort": {"change"}, "type": {"http, tcp"},
 		"status": {"down,warning"}, "tag": {"env:prod", "env:dev", "role:web:a"}, "q": {" web "}, "page": {"3"},
 		"per_page": {"200"}, "expand": {"service:x", "ungrouped"}, "collapse": {"external", "agent:a"}})
@@ -443,6 +456,9 @@ func TestParseDashboardQueryErrors(t *testing.T) {
 	}{
 		{url.Values{"view": {"x"}}, "invalid view"},
 		{url.Values{"sort": {"x"}}, "invalid sort"},
+		{url.Values{"sort": {"Issues"}}, "invalid sort"},
+		{url.Values{"sort": {"hosts_affected"}}, "invalid sort"},
+		{url.Values{"view": {"types"}}, "invalid view"},
 		{url.Values{"page": {"0"}}, "invalid page"},
 		{url.Values{"page": {"x"}}, "invalid page"},
 		{url.Values{"page": {"9223372036854775807"}}, "invalid page"},
@@ -838,4 +854,161 @@ func TestFactsOfIncludesIP(t *testing.T) {
 // the Fleet Tags column) equal to agentproto.FactKeys, in order.
 func TestFactKeysMatchWeb(t *testing.T) {
 	require.Equal(t, agentproto.FactKeys, testutil.WebFactKeys(t))
+}
+
+// typeFixture is three agents and two outside checks with problems of
+// several types: disk is down on h1 (twice) and h2 and warning on h3, cpu
+// is warning on h1, pm2 is down on h1 and unknown on h2, the outside http
+// check site is down; memory, systemd and zz-custom are all up.
+func typeFixture() []CheckStatus {
+	t0 := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+	row := func(name, typ, agent string, s check.Status) CheckStatus {
+		return CheckStatus{Name: name, Type: typ, Status: s, Since: &t0, AgentID: agent, Host: agent + ".example"}
+	}
+	site := row("site", "http", "", check.StatusDown)
+	site.Host = "site.example"
+	api := row("api", "http", "", check.StatusUp)
+	api.Host = ""
+	return []CheckStatus{
+		row("h1:disk:/", "disk", "h1", check.StatusDown),
+		row("h1:disk:/var", "disk", "h1", check.StatusDown),
+		row("h1:cpu", "cpu", "h1", check.StatusWarning),
+		row("h1:memory", "memory", "h1", check.StatusUp),
+		row("h1:pm2:api", "pm2", "h1", check.StatusDown),
+		row("h2:disk:/", "disk", "h2", check.StatusDown),
+		row("h2:cpu", "cpu", "h2", check.StatusUp),
+		row("h2:pm2:web", "pm2", "h2", check.StatusUnknown),
+		row("h3:disk:/", "disk", "h3", check.StatusWarning),
+		row("h3:systemd:x", "systemd", "h3", check.StatusUp),
+		row("h3:custom", "zz-custom", "h3", check.StatusUp),
+		site, api,
+	}
+}
+
+func groupTitles(v DashboardView) []string {
+	var out []string
+	for _, g := range v.Groups {
+		out = append(out, g.Title)
+	}
+	return out
+}
+
+func TestTypeTitle(t *testing.T) {
+	for typ, want := range map[string]string{"disk": "Disk", "cpu": "CPU", "memory": "Memory", "io": "IO",
+		"http": "HTTP", "pm2": "PM2", "systemd": "systemd", "agent": "Agent heartbeat", "zz-custom": "zz-custom",
+		"<b>": "<b>", "": "No type"} {
+		require.Equal(t, want, typeTitle(typ), typ)
+	}
+}
+
+func TestHostsAffected(t *testing.T) {
+	require.Zero(t, hostsAffected(nil))
+	rows := []CheckStatus{
+		{Status: check.StatusDown, AgentID: "a1", Host: "web1"},
+		{Status: check.StatusWarning, AgentID: "a1", Host: "other"},
+		{Status: check.StatusUnknown, AgentID: "a2"},
+		{Status: check.StatusUp, AgentID: "a3"},
+		{Status: check.StatusDown, Host: "site.example"},
+		{Status: check.StatusDown, Host: "site.example"},
+		{Status: check.StatusDown, Host: "a1"},
+		{Status: check.StatusDown},
+	}
+	require.Equal(t, 4, hostsAffected(rows),
+		"a1 and a2 by agent, site.example and a1 by host; up rows and rows without either do not count")
+}
+
+func TestTypeCounts(t *testing.T) {
+	tc := typeCounts(typeFixture())
+	var order []string
+	for _, c := range tc {
+		order = append(order, c.Type)
+	}
+	require.Equal(t, []string{"disk", "pm2", "http", "cpu", "memory", "systemd", "zz-custom"}, order,
+		"most issues first, then most down, then title; types without issues stay listed")
+	require.Equal(t, TypeCount{Type: "disk", Title: "Disk", HostsAffected: 3,
+		Counts: StatusCounts{Total: 4, Warning: 1, Down: 3, Critical: 3}}, tc[0])
+	require.Equal(t, TypeCount{Type: "pm2", Title: "PM2", HostsAffected: 2,
+		Counts: StatusCounts{Total: 2, Down: 1, Unknown: 1}}, tc[1])
+	require.Equal(t, TypeCount{Type: "http", Title: "HTTP", HostsAffected: 1,
+		Counts: StatusCounts{Total: 2, Up: 1, Down: 1}}, tc[2], "an outside check counts its host")
+	require.Equal(t, TypeCount{Type: "memory", Title: "Memory", Counts: StatusCounts{Total: 1, Up: 1}}, tc[4])
+
+	require.NotNil(t, typeCounts(nil))
+	require.Empty(t, typeCounts(nil))
+}
+
+func TestBuildDashboardTypeView(t *testing.T) {
+	rows := typeFixture()
+	q := DashboardQuery{View: "type", Sort: "problems", Page: 1, PerPage: 50}
+	v := buildDashboard(rows, nil, nil, q)
+	require.Equal(t, "type", v.View)
+	require.Equal(t, 7, v.TotalGroups)
+	require.Equal(t, []string{"Disk", "HTTP", "PM2", "CPU", "Memory", "systemd", "zz-custom"}, groupTitles(v))
+	disk := v.Groups[0]
+	require.Equal(t, "type:disk", disk.Key)
+	require.Equal(t, "type", disk.Kind)
+	require.Nil(t, disk.Agent)
+	require.Equal(t, "down", disk.Status)
+	require.Equal(t, "critical", disk.StatusLabel, "disk is down only through resource checks")
+	require.Equal(t, StatusCounts{Total: 4, Warning: 1, Down: 3, Critical: 3}, disk.Counts)
+	require.Equal(t, 3, disk.HostsAffected)
+	require.False(t, disk.Collapsed)
+	require.Len(t, disk.Rows, 4)
+	require.Equal(t, check.StatusDown, disk.Rows[0].Status)
+	pm2, _ := groupByKey(v, "type:pm2")
+	require.Equal(t, "down", pm2.StatusLabel)
+	require.Equal(t, 2, pm2.HostsAffected)
+	mem, _ := groupByKey(v, "type:memory")
+	require.True(t, mem.Collapsed, "an all-up type collapses")
+	require.Zero(t, mem.HostsAffected)
+	require.Len(t, v.TypeCounts, 7)
+
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	require.Contains(t, string(b), `"key":"type:disk","kind":"type","title":"Disk"`)
+	require.Contains(t, string(b), `"hosts_affected":3`)
+	require.Contains(t, string(b), `"type_counts":[{"type":"disk","title":"Disk","counts":{"total":4,"up":0,"warning":1,"down":3,"unknown":0,"critical":3},"hosts_affected":3}`)
+
+	f := q
+	f.Types, f.Statuses = []string{"disk"}, []string{"down"}
+	v = buildDashboard(rows, nil, nil, f)
+	require.Equal(t, 1, v.TotalGroups)
+	require.Equal(t, 3, v.MatchedChecks)
+	require.Equal(t, 3, v.Groups[0].RowsTotal)
+	require.Equal(t, 4, v.Groups[0].Counts.Total, "counts cover every row of the type")
+	require.Len(t, v.TypeCounts, 7, "type_counts ignores the filters")
+
+	c := q
+	c.Collapse = []string{"type:disk"}
+	v = buildDashboard(rows, nil, nil, c)
+	disk, _ = groupByKey(v, "type:disk")
+	require.True(t, disk.Hidden)
+	require.True(t, disk.Collapsed)
+}
+
+func TestBuildDashboardGroupSorts(t *testing.T) {
+	rows := typeFixture()
+	titles := func(view, sort string) []string {
+		return groupTitles(buildDashboard(rows, nil, nil, DashboardQuery{View: view, Sort: sort, Page: 1, PerPage: 50}))
+	}
+	require.Equal(t, []string{"Disk", "PM2", "HTTP", "CPU", "Memory", "systemd", "zz-custom"}, titles("type", "issues"))
+	require.Equal(t, []string{"Disk", "HTTP", "PM2", "CPU", "Memory", "systemd", "zz-custom"}, titles("type", "critical"))
+	require.Equal(t, []string{"CPU", "Disk", "HTTP", "Memory", "PM2", "systemd", "zz-custom"}, titles("type", "warning"))
+	require.Equal(t, []string{"Disk", "PM2", "CPU", "HTTP", "Memory", "systemd", "zz-custom"}, titles("type", "hosts"))
+
+	// The same sorts work on the other grouped views.
+	require.Equal(t, []string{"h1", "h2", "External checks", "h3"}, titles("server", "issues"))
+	require.Equal(t, []string{"h1", "External checks", "h2", "h3"}, titles("server", "critical"))
+	require.Equal(t, []string{"h1", "h3", "External checks", "h2"}, titles("server", "warning"))
+	require.Equal(t, []string{"h1", "h2", "External checks", "h3"}, titles("server", "hosts"),
+		"one host each: ties fall back to most issues, then title")
+
+	// Rows inside a group, and the rows of view=all, sort as problems.
+	v := buildDashboard(rows, nil, nil, DashboardQuery{View: "all", Sort: "hosts", Page: 1, PerPage: 100})
+	require.Equal(t, check.StatusDown, v.Groups[0].Rows[0].Status)
+	require.Equal(t, check.StatusUp, v.Groups[0].Rows[len(rows)-1].Status)
+	require.Equal(t, 4, v.Groups[0].HostsAffected, "h1, h2, h3 and site.example")
+	v = buildDashboard(rows, nil, nil, DashboardQuery{View: "type", Sort: "warning", Page: 1, PerPage: 50})
+	cpu, _ := groupByKey(v, "type:cpu")
+	require.Equal(t, "h1:cpu", cpu.Rows[0].Name)
 }

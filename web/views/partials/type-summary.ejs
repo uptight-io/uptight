@@ -1,0 +1,28 @@
+<%#
+  The issue type summary of the By issue type tab (locals.typeSummary from
+  src/typesummary.js): one row per check type across every check, those
+  with issues first in the active sort, the rest dim. Headers set the sort;
+  non-zero counts link to the checks behind them.
+-%>
+<% if (locals.typeSummary && typeSummary.rows.length) { -%>
+<div class="frame margin-bottom uptight-type-summary" data-type-summary>
+<table>
+<thead><tr>
+<% typeSummary.columns.forEach(c => { -%>
+<th<% if (c.active) { %> aria-sort="descending"<% } %>><% if (c.href) { %><a href="<%= c.href %>" title="<%= c.help %>"<% if (c.active) { %> class="active" aria-current="true"<% } %>><%= c.text %></a><% } else { %><%= c.text %><% } %></th>
+<% }) -%>
+</tr></thead>
+<tbody>
+<% typeSummary.rows.forEach(r => { -%>
+<tr data-type="<%= r.type %>"<% if (r.dim) { %> class="dim"<% } %>>
+<%# The raw type (what the Type filter takes) follows a title that is more than its recasing, e.g. Certificate cert. -%>
+<td><%= r.title %><% if (r.title.toLowerCase() !== r.type.toLowerCase() && r.type !== '') { %> <span class="help-text"><%= r.type %></span><% } %></td>
+<% r.cells.forEach(c => { -%>
+<td><% if (c.href) { %><a href="<%= c.href %>"><%= c.n %></a><% } else { %><%= c.n %><% } %></td>
+<% }) -%>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+<% } -%>

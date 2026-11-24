@@ -1,6 +1,7 @@
 'use strict';
 
 const { ApiError } = require('../api');
+const { loadOncallNow } = require('../oncallnow');
 const view = require('../view');
 
 const STATES = ['open', 'recent', 'all', 'muted'];
@@ -145,7 +146,10 @@ async function list(req, res, api) {
     ['all', 'All'],
     ['muted', 'Muted'],
   ].map(([key, text]) => ({ key, text, href: `/incidents?${view.qs({ state: key, check: key === 'muted' ? undefined : check })}` }));
-  res.render(req.query.partial === '1' ? 'partials/incidents-live' : 'incidents', locals);
+  const partial = req.query.partial === '1';
+  // The polled partial has no On call now line, so it skips the fetch.
+  locals.oncall = partial ? null : await loadOncallNow(api, actor);
+  res.render(partial ? 'partials/incidents-live' : 'incidents', locals);
 }
 
 const LEVEL = { critical: 'Critical', down: 'Down', warning: 'Warning', up: 'Up', unknown: 'Unknown' };

@@ -758,6 +758,17 @@ details > summary { cursor: pointer; }
 .tile.down b { color: var(--down); }
 .tile.unknown b { color: var(--unknown); }
 
+/* Issue type summary (By issue type tab): compact rows, headers that sort,
+   types without issues dimmed below the rest. */
+
+.uptight-type-summary { overflow-x: auto; }
+.uptight-type-summary th,
+.uptight-type-summary td { padding-top: 6px; padding-bottom: 6px; white-space: nowrap; }
+.uptight-type-summary th a { color: inherit; text-decoration: none; }
+.uptight-type-summary th a:hover,
+.uptight-type-summary th a.active { color: var(--text-strong); text-decoration: underline; }
+.uptight-type-summary tr.dim > td { color: var(--muted); }
+
 /* History bars: one <i> per bucket. */
 
 .hist {

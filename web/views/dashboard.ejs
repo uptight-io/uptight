@@ -1,4 +1,5 @@
 <%- include('partials/top') %>
+<%- include('partials/oncall-now') %>
 <div class="tabs margin-bottom">
 <% tabs.forEach(t => { -%>
 <a href="<%= t.href %>"<% if (t.key === filters.tab) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
@@ -8,8 +9,11 @@
 <input type="hidden" name="tab" value="<%= filters.tab %>">
 <label for="f-sort">Sort</label>
 <select id="f-sort" name="sort">
-<%# Problems first is the API default; its empty value keeps it out of the URL. -%>
-<% [['', 'Problems first'], ['name', 'Name'], ['type', 'Type'], ['change', 'Last change']].forEach(([value, text]) => { -%>
+<%# Problems first is the API default; its empty value keeps it out of the URL. The
+    last four order groups by their counts (their rows stay problems first). -%>
+<% [['', 'Problems first'], ['name', 'Name'], ['type', 'Type'], ['change', 'Last change'],
+    ['issues', 'Most issues'], ['critical', 'Most critical'], ['warning', 'Most warnings'], ['hosts', 'Most hosts affected'],
+  ].forEach(([value, text]) => { -%>
 <option value="<%= value %>"<% if ((filters.sort === 'problems' ? '' : filters.sort || '') === value) { %> selected<% } %>><%= text %></option>
 <% }) -%>
 </select>

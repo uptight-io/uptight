@@ -13,5 +13,6 @@
 <% if (systemdBanner) { -%>
 <%- ui.alert({ level: 'warning', textSafe: true, text: systemdBanner }) %>
 <% } -%>
+<%- include('type-summary') %>
 <%- ui.table(tableOptions()) %>
 </div>

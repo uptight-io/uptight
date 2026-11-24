@@ -95,6 +95,20 @@ func positiveInt(v string, def, max int, bad error) (int, error) {
 	return n, nil
 }
 
+var (
+	// dashboardViews are the values of ?view=: by server, by service, by
+	// check type, or one flat list.
+	dashboardViews = []string{"server", "service", "type", "all"}
+	// dashboardSorts are the values of ?sort=. problems, name, type and
+	// change order groups and rows; groupSorts order groups only (their
+	// rows, and the rows of view=all, sort as problems).
+	dashboardSorts = append([]string{"problems", "name", "type", "change"}, groupSorts...)
+	// groupSorts order groups by their counts: issues (down, warning and
+	// unknown rows), critical (down rows), warning (warning rows) and hosts
+	// (HostsAffected, meant for view=type).
+	groupSorts = []string{"issues", "critical", "warning", "hosts"}
+)
+
 // parseDashboardQuery reads view, sort, type, status, tag, q, page, per_page
 // expand and collapse.
 func parseDashboardQuery(v url.Values) (DashboardQuery, error) {
@@ -103,13 +117,13 @@ func parseDashboardQuery(v url.Values) (DashboardQuery, error) {
 	if q.View == "" {
 		q.View = "server"
 	}
-	if !slices.Contains([]string{"server", "service", "all"}, q.View) {
+	if !slices.Contains(dashboardViews, q.View) {
 		return DashboardQuery{}, errInvalidView
 	}
 	if q.Sort == "" {
 		q.Sort = "problems"
 	}
-	if !slices.Contains([]string{"problems", "name", "type", "change"}, q.Sort) {
+	if !slices.Contains(dashboardSorts, q.Sort) {
 		return DashboardQuery{}, errInvalidSort
 	}
 	var err error
@@ -162,8 +176,12 @@ type StatusCounts struct {
 	Critical int `json:"critical"`
 }
 
+// issues is the number of problem rows of c: down, warning and unknown.
+func (c StatusCounts) issues() int { return c.Down + c.Warning + c.Unknown }
+
 // DashboardGroup is one group of dashboard rows. Key is agent:<id>,
-// external, service:<name>, ungrouped or all; Title is for display only.
+// external, service:<name>, ungrouped, type:<check type> or all; Title is
+// for display only.
 type DashboardGroup struct {
 	Key    string `json:"key"`
 	Kind   string `json:"kind"`
@@ -174,7 +192,11 @@ type DashboardGroup struct {
 	StatusLabel string       `json:"status_label"`
 	Agent       *GroupAgent  `json:"agent"`
 	Counts      StatusCounts `json:"counts"`
-	Collapsed   bool         `json:"collapsed"`
+	// HostsAffected is hostsAffected of the group's rows: how many servers
+	// have a check of the group that is not up. It matters most on
+	// view=type ("disk is down on 4 servers").
+	HostsAffected int  `json:"hosts_affected"`
+	Collapsed     bool `json:"collapsed"`
 	// Hidden is true when the group is collapsed because the query's
 	// collapse list named it.
 	Hidden    bool          `json:"hidden"`
@@ -200,6 +222,119 @@ type DashboardView struct {
 	MatchedChecks  int              `json:"matched_checks"`
 	Groups         []DashboardGroup `json:"groups"`
 	WaitingSystemd WaitingSummary   `json:"waiting_systemd"`
+	// TypeCounts is typeCounts of every row, whatever the view, filters or
+	// page: the issues per check type across the fleet. Never nil.
+	TypeCounts []TypeCount `json:"type_counts"`
+}
+
+// TypeCount is one check type's entry of DashboardView.TypeCounts.
+type TypeCount struct {
+	Type  string `json:"type"`
+	Title string `json:"title"` // typeTitle(Type)
+	// Counts counts every row of the type by status.
+	Counts StatusCounts `json:"counts"`
+	// HostsAffected is hostsAffected of the type's rows.
+	HostsAffected int `json:"hosts_affected"`
+}
+
+// typeTitles are the display titles of the well-known check types; any
+// other type is titled by itself (typeTitle).
+var typeTitles = map[string]string{
+	"disk":      "Disk",
+	"cpu":       "CPU",
+	"memory":    "Memory",
+	"io":        "IO",
+	"http":      "HTTP",
+	"http-flow": "HTTP flow",
+	"tcp":       "TCP",
+	"ping":      "Ping",
+	"cert":      "Certificate",
+	"dns":       "DNS",
+	"pm2":       "PM2",
+	"java":      "Java",
+	"node":      "Node",
+	"systemd":   "systemd",
+	"agent":     "Agent heartbeat",
+}
+
+// typeTitle is the display title of check type t: a friendly name for the
+// well-known types ("Disk", "CPU"), "No type" for an empty type, else t.
+func typeTitle(t string) string {
+	if title, ok := typeTitles[t]; ok {
+		return title
+	}
+	if t == "" {
+		return "No type"
+	}
+	return t
+}
+
+// hostsAffected counts the distinct servers of the rows that are not up: a
+// row's AgentID, or its Host when it has no agent. Rows with neither (an
+// outside check with no host) count no server.
+func hostsAffected(rows []CheckStatus) int {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if r.Status == check.StatusUp {
+			continue
+		}
+		// The prefixes keep an agent id and a host name that are equal
+		// strings apart.
+		switch {
+		case r.AgentID != "":
+			seen["a:"+r.AgentID] = true
+		case r.Host != "":
+			seen["h:"+r.Host] = true
+		}
+	}
+	return len(seen)
+}
+
+// typeCounts groups rows by check type: one TypeCount per type, most
+// issues first (StatusCounts.issues desc, then down desc, then title and
+// type). Never nil.
+func typeCounts(rows []CheckStatus) []TypeCount {
+	byType := map[string][]CheckStatus{}
+	for _, r := range rows {
+		byType[r.Type] = append(byType[r.Type], r)
+	}
+	out := make([]TypeCount, 0, len(byType))
+	for t, rs := range byType {
+		out = append(out, TypeCount{Type: t, Title: typeTitle(t), Counts: countStatuses(rs), HostsAffected: hostsAffected(rs)})
+	}
+	slices.SortFunc(out, func(a, b TypeCount) int {
+		if c := compareCounts("issues", a.Counts, b.Counts, a.HostsAffected, b.HostsAffected); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Title, b.Title); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Type, b.Type)
+	})
+	return out
+}
+
+// compareCounts orders two groups for one of groupSorts, the larger first:
+// issues (issues, then down), critical (down), warning (warning) or hosts
+// (hosts affected, then issues). It is 0 for any other sort, or a tie.
+func compareCounts(sort string, a, b StatusCounts, aHosts, bHosts int) int {
+	switch sort {
+	case "issues":
+		if d := b.issues() - a.issues(); d != 0 {
+			return d
+		}
+		return b.Down - a.Down
+	case "critical":
+		return b.Down - a.Down
+	case "warning":
+		return b.Warning - a.Warning
+	case "hosts":
+		if d := bHosts - aHosts; d != 0 {
+			return d
+		}
+		return b.issues() - a.issues()
+	}
+	return 0
 }
 
 // ServiceMeta is a configured service as the dashboard groups by it.
@@ -265,8 +400,12 @@ func sinceOf(r CheckStatus) time.Time {
 }
 
 // sortRows orders rows for sort: problems (rank desc, since desc, name), name,
-// type (type, name) or change (since desc, name).
+// type (type, name) or change (since desc, name). The group sorts
+// (groupSorts) order rows as problems.
 func sortRows(rows []CheckStatus, sort string) {
+	if slices.Contains(groupSorts, sort) {
+		sort = "problems"
+	}
 	slices.SortFunc(rows, func(a, b CheckStatus) int {
 		switch sort {
 		case "problems":
@@ -363,11 +502,12 @@ type dashGroup struct {
 
 // buildDashboard groups, filters, sorts and pages rows. It is pure: agents
 // maps agent ids to their group headers and services lists the configured
-// services. A group's status, counts and rank come from all its rows; the
-// filters only choose the rows shipped and counted in RowsTotal.
+// services. A group's status, counts, hosts affected and rank come from all
+// its rows; the filters only choose the rows shipped and counted in
+// RowsTotal. TypeCounts always covers every row.
 func buildDashboard(rows []CheckStatus, agents map[string]GroupAgent, services []ServiceMeta, q DashboardQuery) DashboardView {
 	view := DashboardView{View: q.View, Sort: q.Sort, Page: q.Page, PerPage: q.PerPage, TotalChecks: len(rows),
-		Groups: []DashboardGroup{}, WaitingSystemd: WaitingSummary{Sample: []string{}}}
+		Groups: []DashboardGroup{}, WaitingSystemd: WaitingSummary{Sample: []string{}}, TypeCounts: typeCounts(rows)}
 	f := rowFilter{types: q.Types, statuses: q.Statuses, tags: q.Tags, lq: strings.ToLower(q.Q)}
 	filtered := len(q.Types) > 0 || len(q.Statuses) > 0 || len(q.Tags) > 0 || q.Q != ""
 	var matched []CheckStatus
@@ -381,7 +521,8 @@ func buildDashboard(rows []CheckStatus, agents map[string]GroupAgent, services [
 	if q.View == "all" {
 		status, counts := worstStatus(rows), countStatuses(rows)
 		g := DashboardGroup{Key: "all", Kind: "all", Title: "All checks", Status: status,
-			StatusLabel: groupStatusLabel("all", status, counts), Counts: counts, RowsTotal: len(matched)}
+			StatusLabel: groupStatusLabel("all", status, counts), Counts: counts, HostsAffected: hostsAffected(rows),
+			RowsTotal: len(matched)}
 		sortRows(matched, q.Sort) // matched is this call's own slice
 		g.Rows = pageOf(matched, q.Page, q.PerPage)
 		view.TotalGroups = 1
@@ -412,6 +553,8 @@ func buildDashboard(rows []CheckStatus, agents map[string]GroupAgent, services [
 	for _, r := range rows {
 		var targets []*dashGroup
 		switch {
+		case q.View == "type":
+			targets = append(targets, add("type:"+r.Type, "type", typeTitle(r.Type), nil))
 		case q.View == "service" && len(r.Services) == 0:
 			targets = append(targets, add("ungrouped", "ungrouped", "Ungrouped", nil))
 		case q.View == "service":
@@ -454,11 +597,15 @@ func buildDashboard(rows []CheckStatus, agents map[string]GroupAgent, services [
 			g.Status = worstStatus(g.all)
 		}
 		g.Counts = countStatuses(g.all)
+		g.HostsAffected = hostsAffected(g.all)
 		g.StatusLabel = groupStatusLabel(g.Kind, g.Status, g.Counts)
 		g.RowsTotal = len(g.match)
 		kept = append(kept, g)
 	}
 	slices.SortFunc(kept, func(a, b *dashGroup) int {
+		if c := compareCounts(q.Sort, a.Counts, b.Counts, a.HostsAffected, b.HostsAffected); c != 0 {
+			return c
+		}
 		switch q.Sort {
 		case "problems":
 			if d := groupRank(b.Status) - groupRank(a.Status); d != 0 {

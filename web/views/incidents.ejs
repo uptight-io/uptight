@@ -1,5 +1,6 @@
 <%- include('partials/top') %>
 <h1 class="margin-bottom">Incidents</h1>
+<%- include('partials/oncall-now') %>
 <% if (state !== 'muted') { -%>
 <form method="get" action="/incidents" class="frame frame-section margin-bottom uptight-filters">
 <input type="hidden" name="state" value="<%= state %>">
