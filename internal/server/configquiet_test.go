@@ -85,7 +85,11 @@ func TestMaintenanceRefsIncludeConfigQuiet(t *testing.T) {
 	require.Len(t, refs, 1)
 	require.Equal(t, configChangeSource, refs[0].Source)
 	require.Equal(t, t0.Add(5*time.Minute), refs[0].EndsAt)
-	require.Contains(t, refs[0].Reason, "abc123")
+	require.Contains(t, refs[0].Reason, "(revision abc123)")
+
+	rt.Revision = "9ee7c6dbae277db16eace839829f1a96fc2e6ea8c5655e9ecdcb15bd9a47e9ed"
+	refs = maintenanceRefs(rt, nil, "a", config.Check{Name: "a"}, nil, t0.Add(time.Minute))
+	require.Contains(t, refs[0].Reason, "(revision 9ee7c6dbae27)")
 
 	require.Empty(t, maintenanceRefs(rt, nil, "a", config.Check{Name: "a"}, nil, t0.Add(6*time.Minute)))
 }

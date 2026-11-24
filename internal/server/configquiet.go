@@ -77,7 +77,11 @@ func configQuietUntil(rt *Runtime, name string, at time.Time) (time.Time, bool) 
 func configQuietRef(rt *Runtime, until time.Time) MaintenanceRef {
 	reason := "the check was added or changed by a config reload"
 	if rt != nil && rt.Revision != "" {
-		reason += " (revision " + rt.Revision + ")"
+		rev := rt.Revision
+		if len(rev) > 12 { // a commit or content hash: its short form, as the UI shows it
+			rev = rev[:12]
+		}
+		reason += " (revision " + rev + ")"
 	}
 	return MaintenanceRef{Name: "config change", Source: configChangeSource, Reason: reason, EndsAt: until}
 }

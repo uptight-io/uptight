@@ -90,6 +90,16 @@ func TestEvaluate(t *testing.T) {
 	require.Equal(t, 96, *v.Disk.InodesUsedPct)
 }
 
+func TestEvaluateSizeUnits(t *testing.T) {
+	src := config.Source{Name: "s"}
+	ms := Evaluate(src, config.Discovery{}, Sample{Host: "h", At: t0, Memory: new(50.0), MemoryUsedBytes: 256 << 20, MemoryTotalBytes: 512 << 20,
+		Disks: []Disk{{Mount: "/big", UsedPct: 50, SizeBytes: 4 << 40, UsedBytes: 2 << 40, AvailBytes: 2 << 40},
+			{Mount: "/tiny", UsedPct: 50, SizeBytes: 8, UsedBytes: 4, AvailBytes: 4}}})
+	require.Equal(t, "memory 50% used (256.0 of 512.0 MiB), from s", ms[0].Result.Message)
+	require.Equal(t, "/big 50% used (2.0 of 4.0 TiB, 2.0 TiB free), from s", ms[1].Result.Message)
+	require.Equal(t, "/tiny 50% used, from s", ms[2].Result.Message, "a size under 1 MiB is not shown")
+}
+
 func TestEvaluateSkipsUnreported(t *testing.T) {
 	ms := Evaluate(config.Source{Name: "s"}, config.Discovery{}, Sample{Host: "h", At: t0, Memory: new(5.0)})
 	require.Len(t, ms, 1)

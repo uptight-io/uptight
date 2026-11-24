@@ -164,8 +164,9 @@ func Evaluate(src config.Source, d config.Discovery, s Sample) []Measurement {
 		switch k.kind {
 		case "memory":
 			h.UsedBytes, h.TotalBytes = s.MemoryUsedBytes, s.MemoryTotalBytes
-			if s.MemoryTotalBytes > 0 {
-				detail = fmt.Sprintf(" (%.1f of %.1f GiB)", float64(s.MemoryUsedBytes)/(1<<30), float64(s.MemoryTotalBytes)/(1<<30))
+			if s.MemoryTotalBytes >= minSizeDetail {
+				div, unit := sizeUnit(s.MemoryTotalBytes)
+				detail = fmt.Sprintf(" (%.1f of %.1f %s)", float64(s.MemoryUsedBytes)/div, float64(s.MemoryTotalBytes)/div, unit)
 			}
 		case "io":
 			h.Device = s.IODevice
@@ -190,9 +191,10 @@ func Evaluate(src config.Source, d config.Discovery, s Sample) []Measurement {
 		info := &check.DiskInfo{Mount: dk.Mount, FSType: dk.FSType, Device: dk.Device, SizeBytes: dk.SizeBytes,
 			UsedBytes: dk.UsedBytes, AvailBytes: dk.AvailBytes, UsedPct: pct(dk.UsedPct)}
 		msg := fmt.Sprintf("%s %d%% used", dk.Mount, info.UsedPct)
-		if dk.SizeBytes > 0 {
-			msg += fmt.Sprintf(" (%.1f of %.1f GiB, %.1f GiB free)", float64(dk.UsedBytes)/(1<<30),
-				float64(dk.SizeBytes)/(1<<30), float64(dk.AvailBytes)/(1<<30))
+		if dk.SizeBytes >= minSizeDetail {
+			div, unit := sizeUnit(dk.SizeBytes)
+			msg += fmt.Sprintf(" (%.1f of %.1f %s, %.1f %s free)", float64(dk.UsedBytes)/div,
+				float64(dk.SizeBytes)/div, unit, float64(dk.AvailBytes)/div, unit)
 		}
 		status := level(info.UsedPct, th.WarnPct, th.CritPct)
 		if dk.InodesUsedPct != nil {
@@ -209,6 +211,23 @@ func Evaluate(src config.Source, d config.Discovery, s Sample) []Measurement {
 		})
 	}
 	return out
+}
+
+// minSizeDetail is the smallest total a message shows sizes for: anything
+// smaller is not a real memory or filesystem size (a script sending GiB
+// where bytes are due), and would read "0.0 of 0.0".
+const minSizeDetail = 1 << 20
+
+// sizeUnit picks the divisor and unit for size, as the agent's disk
+// messages do: MiB below 1 GiB, GiB below 1 TiB, else TiB.
+func sizeUnit(size uint64) (float64, string) {
+	switch {
+	case size < 1<<30:
+		return 1 << 20, "MiB"
+	case size < 1<<40:
+		return 1 << 30, "GiB"
+	}
+	return 1 << 40, "TiB"
 }
 
 // Stale is the result of a check whose metric has not been reported since

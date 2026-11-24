@@ -1,7 +1,7 @@
 <%- include('partials/top') %>
 <div class="margin-bottom">
 <h1 class="no-margin">Servers</h1>
-<p class="help-text no-margin">Every server Uptight knows, with the worst status of its checks. Today these are the servers with an enrolled agent; Settings → <a href="/settings?tab=fleet">Fleet</a> has the agent actions (revoke, reset key, upgrade, retire).</p>
+<p class="help-text no-margin">Every server Uptight knows, with the worst status of its checks. These are the servers with an enrolled agent and the hosts a <a href="/settings?tab=sources">data source</a> reports; Settings → <a href="/settings?tab=fleet">Fleet</a> has the agent actions (revoke, reset key, upgrade, retire).</p>
 </div>
 <% if (note) { -%>
 <p class="frame frame-section" data-servers-note><%= note %></p>

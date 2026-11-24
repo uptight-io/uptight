@@ -2196,9 +2196,17 @@ test('check page explains how the check works; data source checks offer no Test 
   assert.ok(body.includes('Test now'));
 
   s.detail = detail({ check: { type: 'disk', owner: 'source', source: 'data_source', host: 'db-<01>', file: '',
-    tags: { source: 'tele<graf>', host: 'db-<01>' } } });
+    tags: { source: 'tele<graf>', host: 'db-<01>' } },
+    disk: { mount: '/var', fstype: '', device: '', size_bytes: 0, used_bytes: 0, avail_bytes: 0, used_pct: 96 } });
   ({ body } = await get(app, '/checks/portal'));
   assert.match(body, /Reported by the data source tele&lt;graf&gt; for db-&lt;01&gt;\./);
   assert.ok(!body.includes('tele<graf>'));
   assert.ok(!body.includes('Test now'));
+  assert.match(body, /<span class="help-text" data-source-run>Reported by the data source tele&lt;graf&gt; for db-&lt;01&gt;; each result appears below/);
+  assert.ok(!body.includes('Runs on the agent'));
+  // A source that reported no sizes, filesystem or device: those rows are left out.
+  assert.match(body, /<tr><th>Mount<\/th><td class="word-break">\/var<\/td><\/tr>/);
+  assert.ok(!body.includes('<th>Size</th>'));
+  assert.ok(!body.includes('<th>Filesystem</th>'));
+  assert.match(body, /<tr><th>Used %<\/th><td>96%<\/td><\/tr>/);
 });
