@@ -297,6 +297,7 @@ type central struct {
 }
 
 const centralConfig = `defaults:
+  config_quiet: 0s # these tests expect alerts at once after a reload
   by_type:
     pm2: { interval: 200ms, fail_threshold: 3, recovery_threshold: 2 }
     java: { interval: 200ms, fail_threshold: 3, recovery_threshold: 2 }

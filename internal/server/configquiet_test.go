@@ -1,12 +1,17 @@
 package server
 
 import (
+	"context"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/brandonmc21/uptight/internal/alert"
 	"github.com/brandonmc21/uptight/internal/config"
+	"github.com/brandonmc21/uptight/internal/configsrc"
+	"github.com/brandonmc21/uptight/internal/testutil"
 )
 
 func TestCheckFingerprintIgnoresConfigQuiet(t *testing.T) {
@@ -83,4 +88,41 @@ func TestMaintenanceRefsIncludeConfigQuiet(t *testing.T) {
 	require.Contains(t, refs[0].Reason, "abc123")
 
 	require.Empty(t, maintenanceRefs(rt, nil, "a", config.Check{Name: "a"}, nil, t0.Add(6*time.Minute)))
+}
+
+// TestConfigQuietHoldsThenReleases: a check a reload adds opens its
+// incident but sends nothing during the quiet; once the quiet is over, the
+// release sweep announces the incident still open. Checks of the first
+// apply are not quieted.
+func TestConfigQuietHoldsThenReleases(t *testing.T) {
+	st := openStore(t, testutil.NewDB(t))
+	first := newTarget(t, http.StatusInternalServerError)
+	added := newTarget(t, http.StatusInternalServerError)
+	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+	ctx := context.Background()
+	require.NoError(t, s.reloadMutes(ctx))
+
+	rev1 := loadConfig(t, configYAML([]string{checkYAML("first", first.URL)}, "http://127.0.0.1:1", catchAll))
+	rev2 := loadConfig(t, configYAML([]string{checkYAML("first", first.URL), checkYAML("added", added.URL)}, "http://127.0.0.1:1", catchAll))
+	require.NoError(t, s.Apply(ctx, rev1, "rev1"))
+	require.Eventually(t, func() bool { return len(outboxEvents(t, st, "first", alert.EventOpened)) == 1 }, waitFor, tick,
+		"the first apply quiets nothing")
+
+	require.NoError(t, s.Apply(ctx, rev2, "rev2"))
+	until, quiet := configQuietUntil(s.runtime(), "added", time.Now())
+	require.True(t, quiet)
+	require.WithinDuration(t, time.Now().Add(config.DefaultConfigQuiet), until, 5*time.Second)
+	_, quiet = configQuietUntil(s.runtime(), "first", time.Now())
+	require.False(t, quiet, "an unchanged check is not quieted")
+
+	require.Eventually(t, func() bool { _, open := openIncidentMessage(t, st, "added"); return open }, waitFor, tick)
+	time.Sleep(settle)
+	require.Empty(t, outboxEvents(t, st, "added", alert.EventOpened), "held during the quiet")
+
+	// The quiet ends: the release sweep sends the held opened alert once.
+	s.runtime().ChangedAt["added"] = time.Now().Add(-2 * config.DefaultConfigQuiet)
+	s.releaseHeld(ctx, time.Now())
+	require.Len(t, outboxEvents(t, st, "added", alert.EventOpened), 1)
+	s.releaseHeld(ctx, time.Now())
+	require.Len(t, outboxEvents(t, st, "added", alert.EventOpened), 1, "announced once")
 }
