@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uptight · Know what's running. Know when it isn't.</title>
-<meta name="description" content="Uptight is open source system inventory and monitoring. An agent finds what runs on each host, proposes the checks, and pages the right person when something breaks.">
+<meta name="description" content="Uptight is open source system inventory and monitoring. Use its agent on Linux, macOS, Windows and FreeBSD, or feed it from Prometheus, Telegraf, SNMP and SSH, and it pages the right person when something breaks.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -40,13 +40,14 @@
     <div class="hero-copy">
       <p class="eyebrow"><span class="dot"></span>Open source · self-hosted · AGPL-3.0</p>
       <h1>Know what's running.<br><span class="accent">Know when it isn't.</span></h1>
-      <p class="lede">Uptight is system inventory and monitoring in one place. An agent on each host finds the services running there and proposes the checks. You approve them, and Uptight pages the right person when one breaks.</p>
+      <p class="lede">Uptight is system inventory and monitoring in one place. Put the small agent on your Linux, macOS, Windows and FreeBSD hosts and it finds what runs there and proposes the checks. Or skip the agent and plug in the data you already have, from Prometheus, Telegraf, SNMP, SSH and more. Either way, Uptight pages the right person when something breaks.</p>
       <div class="cta">
         <a class="btn btn-primary" href="#start">Run it in five minutes</a>
         <a class="btn btn-ghost" href="https://github.com/brandonmc21/uptight">View the source</a>
       </div>
       <ul class="hero-points">
         <li>No per-host fees</li>
+        <li>Agent optional</li>
         <li>One Postgres database</li>
         <li>Checks live in git</li>
       </ul>
@@ -85,12 +86,12 @@
       <article class="card">
         <span class="num">01</span>
         <h3>Inventory</h3>
-        <p>The agent reports each host's OS, kernel, addresses, disks and installed packages, and the systemd units and pm2 processes running on it. You see what you have without filling in a spreadsheet.</p>
+        <p>Every server in one list, with its OS, kernel, addresses, disks and the services running on it: reported by the agent, or by a data source for hosts that can't run one. You see what you have without filling in a spreadsheet.</p>
       </article>
       <article class="card">
         <span class="num">02</span>
         <h3>Monitoring</h3>
-        <p>Outside checks cover HTTP, multi-step HTTP flows, TCP, ping, DNS and certificates. Agent checks cover services, disk, CPU, memory and IO. New services show up as proposed checks for you to approve.</p>
+        <p>Outside checks cover HTTP, multi-step HTTP flows, TCP, ping, DNS and certificates. The agent or a data source covers disk, CPU, memory and IO, and the agent proposes checks for the new services it finds.</p>
       </article>
       <article class="card">
         <span class="num">03</span>
