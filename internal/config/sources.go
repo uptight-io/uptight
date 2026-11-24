@@ -33,7 +33,7 @@ const (
 var SourceTypes = []string{SourcePush, SourcePrometheus, SourceInfluxDB}
 
 // SourceMetrics are the metric names of a pull source's queries.
-var SourceMetrics = []string{"cpu", "memory", "io", "disk"}
+var SourceMetrics = []string{"cpu", "memory", "io", "disk", "inodes"}
 
 // Source defaults and bounds.
 const (
@@ -85,7 +85,7 @@ type Source struct {
 	// dropped) or InfluxDB tag (default "host") naming the host.
 	HostLabel string `yaml:"host_label,omitempty"`
 	// Queries replace the built-in query of a metric (cpu, memory, io,
-	// disk); see the README for what each must return.
+	// disk, inodes); see the README for what each must return.
 	Queries map[string]string `yaml:"queries,omitempty"`
 
 	// Thresholds: over discovery.cpu/memory/io/disk, then these.
@@ -255,7 +255,7 @@ func (v *validator) validatePullSource(it item, s Source) {
 	}
 	for k, q := range s.Queries {
 		if !slices.Contains(SourceMetrics, k) {
-			v.problem(it, "queries", fmt.Sprintf("unknown metric %q (cpu, memory, io, disk)", k))
+			v.problem(it, "queries", fmt.Sprintf("unknown metric %q (cpu, memory, io, disk, inodes)", k))
 		}
 		if strings.TrimSpace(q) == "" {
 			v.problem(it, "queries."+k, "query is empty")

@@ -181,8 +181,9 @@ test('vulnerability counts add a Vulns column (Pro)', async t => {
   assert.match(body, />Vulns</);
   assert.match(body, /<span class="badge danger">3<\/span>/);
   assert.match(body, /3 to act on now, 11 open matches/);
-  // The Community build has no Security page: no link.
-  assert.ok(!body.includes('/security?'));
+  // Only a build with the Security page (Pro) links the count to it.
+  const pro = require('../src/routes').includes('security');
+  assert.equal(body.includes('/security?'), pro);
 });
 
 test('server page: facts, tags, checks, incidents and actions', async t => {
@@ -228,8 +229,9 @@ test('server page: silent, revoked and critical', async t => {
 test('server page: vulnerability counts', async t => {
   const { app } = await withApp(t, { detail: [200, detailBody({ vulnerabilities: { actionable: 0, total: 1 } })] });
   const { body } = await get(app, `/servers/${ID}`);
-  assert.match(body, /data-vulns>none to act on now, 1 open match</);
-  assert.ok(!body.includes('Open in Security'));
+  assert.match(body, /data-vulns>none to act on now, 1 open match/);
+  const pro = require('../src/routes').includes('security');
+  assert.equal(body.includes('Open in Security'), pro);
 });
 
 test('unknown server is a 404 page', async t => {

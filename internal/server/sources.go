@@ -17,6 +17,7 @@ import (
 
 	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/brandonmc21/uptight/internal/config"
+	"github.com/brandonmc21/uptight/internal/edition"
 	"github.com/brandonmc21/uptight/internal/hostsource"
 	"github.com/brandonmc21/uptight/internal/store"
 )
@@ -460,6 +461,19 @@ func (s *Server) sweepSources(ctx context.Context, now time.Time) {
 	}
 }
 
+// pullerFor returns the puller of a pull source type, or why this server
+// cannot run it.
+func pullerFor(typ string) (hostsource.Puller, string) {
+	p, ok := hostsource.PullerFor(typ)
+	switch {
+	case !ok:
+		return nil, "a " + typ + " source needs Uptight Pro"
+	case !edition.Has(edition.PullSources):
+		return nil, "a " + typ + " source needs an Uptight Pro licence"
+	}
+	return p, ""
+}
+
 // pullSourcesLoop polls the due pull sources while this node leads.
 func (s *Server) pullSourcesLoop(ctx context.Context) {
 	t := time.NewTicker(pullTick)
@@ -482,8 +496,8 @@ func (s *Server) pullSourcesLoop(ctx context.Context) {
 			if !src.Pull() {
 				continue
 			}
-			p, ok := hostsource.PullerFor(src.Type)
-			if !ok {
+			p, why := pullerFor(src.Type)
+			if why != "" {
 				continue
 			}
 			st := &s.sources
@@ -546,8 +560,8 @@ func (s *Server) sourceStatusLocked(src config.Source, set *sourceCheckSet) Sour
 		v.PushPath = "/ingest/v1/sources/" + src.Name
 	} else {
 		v.IntervalS = int(src.PollInterval() / time.Second)
-		if _, ok := hostsource.PullerFor(src.Type); !ok {
-			v.Running, v.NotRunning = false, "a "+src.Type+" source needs Uptight Pro"
+		if _, why := pullerFor(src.Type); why != "" {
+			v.Running, v.NotRunning = false, why
 		}
 	}
 	if r, ok := st.runs[src.Name]; ok {
