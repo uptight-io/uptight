@@ -1340,6 +1340,102 @@ agent_upgrades:
 - Central accepts agent request bodies up to 10 MiB (after gzip decompression), or 14 MiB for a push that carries the package list (0.9.0), and answers within 30s; the agent waits 45s. A reverse proxy or load balancer in front of `/agent/v1/` must allow request bodies of at least 14 MiB (nginx: `client_max_body_size 14m;`, the default is 1m) and a read timeout above 45s. A 413 on a push with packages makes the agent retry without them (and try again 6 hours later). A proxy's own 400, 401 or 413 is treated as a temporary error: the agent keeps its results and its key and retries.
 - On autoscaling scale-in, retire the instance's agent (`DELETE /api/v1/agents/<agent_id>`, for example from a termination lifecycle hook, with the id from `uptight-agent test` or `/api/v1/agents`). Retiring resolves its incidents and drops its checks. An agent that just disappears goes silent and its `<host>:agent` heartbeat pages after `silent_after`.
 
+## Hosts without the agent (data sources)
+
+Hosts that cannot run the agent (appliances, managed hosts, machines you already watch with Prometheus or Telegraf) can still get CPU, memory, IO and disk checks from a **data source**. A source's checks work like an agent's: the same names (`<host>:cpu`, `<host>:memory`, `<host>:io`, `<host>:disk:<mount>`), the same thresholds (`discovery.cpu`, `discovery.memory`, `discovery.io` and `discovery.disk`, then the source's own), incidents, alerts, mutes, the dashboard (each host is a group of its own on the By server tab) and the Servers page.
+
+| Type | Edition | How the data arrives |
+|---|---|---|
+| `push` | Community and Pro | Any script, cron job or Telegraf POSTs metrics to central with the source's token. |
+| `prometheus` | Pro | The leader queries Prometheus for node_exporter metrics every `interval`. |
+| `influxdb` | Pro | The leader queries InfluxDB for Telegraf's `cpu`, `mem`, `disk` and `diskio` measurements every `interval`. |
+
+Sources live in git under the `sources:` key (any file; names are unique). The Community edition accepts `prometheus` and `influxdb` sources in config, so one config works with both editions, and shows them as not running. Settings → Data sources lists every source with its status, hosts, checks and last data, and how to send to a push source.
+
+```yaml
+sources:
+  - name: telegraf                # unique; [a-z0-9][a-z0-9._-]*
+    type: push
+    env: prod                     # given to the source's checks
+    severity: critical            # default critical, like discovered host checks
+    token: ${secret:telegraf_push_token}   # at least 16 characters
+    hosts: ["db-*", "nas-??"]     # optional globs; other hosts are refused
+    tags: { team: data }          # added to every check (host and source are set for you)
+    stale_after: 5m               # default 5m (1m to 24h)
+    forget_after: 24h             # default 24h (1h to 90 days)
+    cpu: { warn_pct: 80, crit_pct: 95 }
+    disk: { warn_pct: 80, inode_warn_pct: 90 }
+  - name: prom
+    type: prometheus              # Pro
+    env: prod
+    url: https://prometheus.example.com
+    headers: { Authorization: "Bearer ${secret:prometheus_token}" }
+    interval: 1m                  # default 1m (10s to 1h)
+    host_label: instance          # default instance; a :port is dropped
+  - name: influx
+    type: influxdb                # Pro
+    env: prod
+    url: https://influx.example.com:8086
+    database: telegraf            # InfluxDB 2 or 3: a database mapped to the bucket (v1 API)
+    headers: { Authorization: "Token ${secret:influx_token}" }
+```
+
+**Host names.** A reported host name is lower-cased, a `:port` is dropped and characters outside `[a-z0-9._-]` become `-`, so `DB-01.example.com:9100` is `db-01.example.com`. A host may feed checks from one source only; a check name an agent already uses (the same host running the agent) stays the agent's, and the source's data for it is ignored and listed under the source's conflicts. One source feeds at most 2000 hosts.
+
+**Timings.** A reading older than the check's newest is ignored. A metric not reported for `stale_after` turns unknown, so after `fail_threshold` such results it opens a `no data:` warning. A host not reported at all for `forget_after` is forgotten: its checks are retired and their incidents resolved with "host no longer reported by its data source". Removing a source, or changing its type, retires its checks the same way. A new leader gives every source check a fresh `stale_after`.
+
+### Push
+
+`POST /ingest/v1/sources/<name>` on central (the server API, not uptight-web), with `Authorization: Bearer <token>`, a JSON body of at most 8 MiB (gzip allowed) and at most 2000 hosts. Percentages are 0 to 100; leave out what you do not measure (its check is left alone, never set down). `at` is optional (RFC 3339; default now; a time in the future counts as now).
+
+```sh
+curl -sS -X POST "https://central.example.com:8090/ingest/v1/sources/telegraf" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"hosts":[{"host":"db-01","cpu_pct":42.5,"memory_pct":71,"memory_used_bytes":6012954214,"memory_total_bytes":8589934592,
+       "io_pct":3,"io_device":"nvme0n1","disks":[{"mount":"/","used_pct":64,"inodes_used_pct":3,"size_bytes":107374182400}]}]}'
+```
+
+The answer is `{"checks": <results taken>, "rejected": [{"host", "problems"}]}`: 200 when anything was taken, 400 when nothing was (a malformed body, or every host refused), 401 for an unknown source or a wrong token (alike, so names do not leak), 503 while the leader is starting. A host with a problem (no usable name, a percentage out of range, a relative or repeated mount) is refused whole.
+
+**Telegraf.** The same endpoint takes the JSON of Telegraf's `outputs.http` (batch format). It reads `cpu` (`cpu-total`'s `usage_idle`), `mem` (`used_percent`), `disk` (`used_percent` and inodes, pseudo filesystems such as tmpfs left out) and `diskio` (`io_time`, turned into busy % between two pushes, so IO appears from the second push), and ignores every other measurement:
+
+```toml
+[[inputs.cpu]]
+  percpu = false
+[[inputs.mem]]
+[[inputs.disk]]
+[[inputs.diskio]]
+
+[[outputs.http]]
+  url = "https://central.example.com:8090/ingest/v1/sources/telegraf"
+  data_format = "json"
+  json_timestamp_units = "1s"
+  [outputs.http.headers]
+    Authorization = "Bearer ${UPTIGHT_PUSH_TOKEN}"
+    Content-Type = "application/json"
+```
+
+A proxy in front of central must pass `/ingest/v1/` and allow 8 MiB bodies. In a high availability pair, a standby forwards pushes to the leader (Pro).
+
+### Prometheus and InfluxDB (Pro)
+
+Only the leader polls, every `interval`, each query bounded by the interval or 30s. A failed pull is shown on the Data sources tab and logged; the source's checks then go stale as for a silent push. A pull where some queries fail still takes the rest.
+
+The built-in Prometheus queries (instant queries on `GET /api/v1/query`) read node_exporter: CPU busy from `node_cpu_seconds_total{mode="idle"}` over 5m, memory from `MemAvailable`/`MemTotal`, IO from `node_disk_io_time_seconds_total` (the busiest disk), and disk and inodes per `mountpoint` from `node_filesystem_*` (pseudo filesystems left out). The InfluxDB queries are InfluxQL on `GET /query` over Telegraf's measurements, grouped by the `host` tag (and `path` for disks).
+
+`queries` replaces a built-in query by metric (`cpu`, `memory`, `io`, `disk`, `inodes`). A Prometheus query must return an instant vector with one series per host (labelled `host_label`; `mountpoint` too for `disk` and `inodes`) whose value is the percentage. An InfluxDB query must group by the host tag (and `path` for `disk` and `inodes`) with the percentage as the first value column; extra columns `used` and `total` (memory and disk) and `free` (disk) are shown when present.
+
+```yaml
+    queries:
+      cpu: '100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",job="node"}[5m])))'
+```
+
+### The API
+
+- `GET /api/v1/sources`: `{"sources": [...]}`, each with `name`, `type`, `env`, `file`, `running` (false when this edition or licence cannot run it) and `not_running`, `last_data_at`, `last_error` and `last_error_at`, `hosts`, `checks`, `conflicts`, `interval_s` (pull), `stale_after_s`, `forget_after_s` and `push_path` (push).
+- `GET /api/v1/sources/{name}`: `{"source", "hosts": [{"host", "checks", "last_seen", "stale"}]}`.
+- A source check's row has `owner` `source`, `source` `data_source` and the tags `host` and `source`. It cannot be run with Test now: its source reports it.
+
 ## Vulnerabilities
 
 > **Pro edition.** Vulnerability detection is not part of the open source build: there the API below answers 404, the Security page and the two vulnerability MCP tools are absent, and the `vulnerabilities` block of server.yaml is read but does nothing. Agents report their installed packages in both editions. The rest of this section describes the Pro build.
@@ -1565,11 +1661,13 @@ Every form carries a stateless CSRF token. Behind the console the browser's orig
 - **Incidents**: the **On call now** line (see Dashboard); Open, Recent, All and Muted tabs; filter by check; an incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups) and its escalation chains (steps sent with time and channels, the next step due, or why a chain stopped).
 - **On-call**: every rotation's current person (channel) and until when, the shifts of the next 4 weeks and the active and upcoming overrides, with a form to add an override and a Delete button on each.
 - **Status Pages**: every public status page with a preview, its incident note (post and clear), and the editor for UI-owned pages.
-- **Settings**: Alerting (the live routing explained: channels with their reach and delivery health, rules in order with how many checks each matches, things to look at such as critical checks that never page, "Who gets told?" for one check (its rules, channels, reminder and escalation steps, with each `oncall:` rotation shown as whoever is on call now, overrides included), and a rule draft that previews what it would match and gives the YAML to commit; it saves nothing), Channels (with Send test and delivery health), Alert rules, Escalations, On-call rotations, Services, Discovery rules, Tag rules, Maintenance (config windows and deploy windows, with End now and a form to start one), Fleet (hostname, OS, platform, tags, version, last seen, actionable vulnerabilities; revoke, retire, reset key), Config (live commit, last reload result, notices, cluster nodes, Reload now) and Audit.
+- **Settings**: Alerting (the live routing explained: channels with their reach and delivery health, rules in order with how many checks each matches, things to look at such as critical checks that never page, "Who gets told?" for one check (its rules, channels, reminder and escalation steps, with each `oncall:` rotation shown as whoever is on call now, overrides included), and a rule draft that previews what it would match and gives the YAML to commit; it saves nothing), Channels (with Send test and delivery health), Alert rules, Escalations, On-call rotations, Services, Discovery rules, Tag rules, Maintenance (config windows and deploy windows, with End now and a form to start one), Fleet (hostname, OS, platform, tags, version, last seen, actionable vulnerabilities; revoke, retire, reset key), Data sources (each [data source](#hosts-without-the-agent-data-sources) with its status, hosts, checks and last data, and how to push to it), Config (live commit, last reload result, notices, cluster nodes, Reload now) and Audit.
 
 The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, a panel or modal is open, or you are editing a control on the page.
 
 ### Check page
+
+A **How this check works** box at the top says where the check's results come from (central, an agent, its run_from locations or a data source), how often, and after how many results in a row it opens and resolves an incident.
 
 The **Settings** list shows the check's effective settings (interval, timeout, thresholds, and where they apply `Certificate warning: N days before expiry` and `Degraded when slower than: 16 s`), so you can see which default or override applied. The same values are `settings` in `GET /api/v1/checks/{name}` (`settings.max_ms` is omitted when there is no limit).
 
@@ -2088,7 +2186,7 @@ API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the databas
 - Config objects, `{kind}` one of `checks`, `channels`, `alert-rules`, `services`, `discovery-rules`, `tag-rules`, `maintenance`, `status-pages`: `GET /api/v1/config/{kind}`; `POST /api/v1/config/{kind}` (`{"spec":"<YAML>"}`); `POST /api/v1/config/{kind}/validate`; `GET`, `PUT` (`{"version":N,"spec":"…"}`) and `DELETE /api/v1/config/{kind}/{name}`; `GET /api/v1/config/{kind}/{name}/export`
 - `POST /api/v1/config/checks/test` (test now of a draft, `{"spec":"…"}`); `POST /api/v1/config/channels/{name}/test` (send test)
 - `GET /api/v1/config/notices`, `POST /api/v1/config/notices/{id}/dismiss`; `GET /api/v1/config/status`; `GET /api/v1/config/revisions?limit=`
-- `GET /api/v1/servers?sort=problems|name|last_seen&status=&q=&page=&per_page=` (the server inventory; `status` is a comma list of worst statuses, `up`, `warning`, `down`, `unknown`, and `q` matches display host, hostname, id and IP facts; `per_page` defaults to 50, at most 200): `{sort, page, per_page, total, matched, statuses, servers}`, where `statuses` counts every server by worst status (`total`, `up`, `warning`, `down`, `unknown`, `critical`) and each server has `id`, `source` (`agent` for an enrolled agent; other sources will report their own, such as `push:<name>`), `display_host`, `hostname`, `last_seen_at`, `silent`, `status` (the worst status of its checks; `unknown` with none), `status_label` (`critical` when down only through disk, cpu, memory or io checks), `facts` (the [host facts](#agent-facts)), `tags` (effective tags, facts included), `agent` (`id`, `version`, `revoked`, `enrolled_at`; `null` for a server without an agent), `counts` (its checks by status, vulnerability alert checks left out) and, in an edition that detects vulnerabilities, `vulnerabilities` (`actionable`, `total`; absent otherwise). Retired agents are not listed. `GET /api/v1/servers/{id}` is that row plus `checks` (every live check of the server, problems first, each with `history_24h`) and `incidents` (the open incidents of those checks, newest first; `group` is not filled in, see `GET /api/v1/incidents/{id}`); 404 `{"error":"server not found"}` for an unknown or retired id
+- `GET /api/v1/servers?sort=problems|name|last_seen&status=&q=&page=&per_page=` (the server inventory; `status` is a comma list of worst statuses, `up`, `warning`, `down`, `unknown`, and `q` matches display host, hostname, id and IP facts; `per_page` defaults to 50, at most 200): `{sort, page, per_page, total, matched, statuses, servers}`, where `statuses` counts every server by worst status (`total`, `up`, `warning`, `down`, `unknown`, `critical`) and each server has `id`, `source` (`agent` for an enrolled agent; `<type>:<source>` for a host a [data source](#hosts-without-the-agent-data-sources) reports, such as `push:telegraf`, whose id is `source-<host>`), `display_host`, `hostname`, `last_seen_at`, `silent`, `status` (the worst status of its checks; `unknown` with none), `status_label` (`critical` when down only through disk, cpu, memory or io checks), `facts` (the [host facts](#agent-facts)), `tags` (effective tags, facts included), `agent` (`id`, `version`, `revoked`, `enrolled_at`; `null` for a server without an agent), `counts` (its checks by status, vulnerability alert checks left out) and, in an edition that detects vulnerabilities, `vulnerabilities` (`actionable`, `total`; absent otherwise). Retired agents are not listed. `GET /api/v1/servers/{id}` is that row plus `checks` (every live check of the server, problems first, each with `history_24h`) and `incidents` (the open incidents of those checks, newest first; `group` is not filled in, see `GET /api/v1/incidents/{id}`); 404 `{"error":"server not found"}` for an unknown or retired id
 - `GET /api/v1/agents` (optional `limit` 1..1000 and `offset`, with the total in `X-Total-Count`); `POST /api/v1/agents/{id}/revoke`; `DELETE /api/v1/agents/{id}` (retire); `POST /api/v1/agents/{id}/reset-key`
 - `GET /api/v1/discovered?status=waiting|ignored&hosts_limit=` (default `waiting`)
 - `GET /api/v1/discovery/decisions`, `POST /api/v1/discovery/decisions`, `DELETE /api/v1/discovery/decisions/{id}[?action=watch|ignore]`
