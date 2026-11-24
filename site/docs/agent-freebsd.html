@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install the agent on FreeBSD · Uptight docs</title>
+<meta name="description" content="Install the Uptight agent on FreeBSD with an rc.d script.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Agent</p>
+<h1>Install the agent on FreeBSD</h1>
+<p class="lead">An rc.d script runs the agent under <code>daemon(8)</code>, which restarts it if it exits. Builds: <code>freebsd-amd64</code> and <code>freebsd-arm64</code>.</p>
+
+<h2 id="install">Install</h2>
+<pre><code>install -m 0755 uptight-agent-freebsd-amd64 /usr/local/bin/uptight-agent
+install -m 0555 uptight_agent /usr/local/etc/rc.d/uptight_agent
+mkdir -p /usr/local/etc/uptight &amp;&amp; chmod 0700 /usr/local/etc/uptight</code></pre>
+<p>Create <code>/usr/local/etc/uptight/agent.yaml</code> with <code>central_url</code> and <code>enrollment_token</code>, then:</p>
+<pre><code>sysrc uptight_agent_enable=YES
+service uptight_agent start</code></pre>
+<p><code>uptight_agent</code> is in the repository's <code>deploy/freebsd/</code> folder. <code>uptight_agent_config</code> and <code>uptight_agent_logfile</code> in rc.conf change its paths.</p>
+
+<h2 id="files">Files</h2>
+<table>
+<thead><tr><th>What</th><th>Where</th></tr></thead>
+<tbody>
+<tr><td>Config</td><td><code>/usr/local/etc/uptight/agent.yaml</code></td></tr>
+<tr><td>State (key, buffer)</td><td><code>/var/db/uptight-agent</code></td></tr>
+<tr><td>Log</td><td><code>/var/log/uptight-agent.log</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="what">What it watches on FreeBSD</h2>
+<ul>
+<li>CPU, memory and disk IO, UFS and ZFS filesystems (space and inodes), and long-running Java and Node processes.</li>
+<li>The agent id comes from the host.s <code>kern.hostuuid</code>.</li>
+</ul>
+<div class="note"><p>Not on FreeBSD: systemd units, pm2 apps, package reports and automatic upgrades. After a config error the agent exits and daemon(8) keeps restarting it every 10 seconds; fix agent.yaml and run <code>service uptight_agent restart</code>.</p></div>
+
+<h2 id="verify">Check it worked</h2>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

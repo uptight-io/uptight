@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent configuration · Uptight docs</title>
+<meta name="description" content="Every agent.yaml setting of the Uptight agent: central URL, enrollment, tags, proxies, CA certificates and probe limits.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Agent</p>
+<h1>Agent configuration</h1>
+<p class="lead">One YAML file, the same on every platform. Unknown keys are errors, and durations use Go syntax (<code>10s</code>, <code>1m</code>, <code>5m</code>).</p>
+
+<h2 id="paths">Where the files are</h2>
+<table>
+<thead><tr><th>Platform</th><th>agent.yaml</th><th>State directory</th></tr></thead>
+<tbody>
+<tr><td>Linux</td><td><code>/etc/uptight/agent.yaml</code></td><td><code>/var/lib/uptight-agent</code></td></tr>
+<tr><td>macOS</td><td><code>/Library/Application Support/Uptight/agent.yaml</code></td><td><code>/Library/Application Support/Uptight/state</code></td></tr>
+<tr><td>Windows</td><td><code>C:\ProgramData\Uptight\agent.yaml</code></td><td><code>C:\ProgramData\Uptight\state</code></td></tr>
+<tr><td>FreeBSD</td><td><code>/usr/local/etc/uptight/agent.yaml</code></td><td><code>/var/db/uptight-agent</code></td></tr>
+</tbody>
+</table>
+<p>Every command takes <code>-c path</code> to use another file.</p>
+
+<h2 id="keys">Settings</h2>
+<table>
+<thead><tr><th>Key</th><th>Default</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>central_url</code></td><td>required</td><td>Central's base URL. Must be <code>https://</code> unless <code>allow_insecure_http: true</code>.</td></tr>
+<tr><td><code>enrollment_token</code></td><td>required until enrolled</td><td>A token from central's <code>agents.enrollment_tokens</code>. <code>UPTIGHT_ENROLLMENT_TOKEN</code> overrides it.</td></tr>
+<tr><td><code>tags</code></td><td>none</td><td>Static tags such as <code>role: web</code>; they win over cloud tags and central's tag rules.</td></tr>
+<tr><td><code>state_dir</code></td><td>see above</td><td>Holds <code>agent.key</code>, the assignment and the result buffer.</td></tr>
+<tr><td><code>secrets_file</code></td><td><code>secrets.yaml</code> next to agent.yaml, when it exists</td><td>Local secrets for <code>${secret:name}</code> in checks central assigns. <code>UPTIGHT_SECRET_&lt;NAME&gt;</code> variables win.</td></tr>
+<tr><td><code>ca_file</code></td><td>none</td><td>Extra CA certificates (PEM) trusted for central.</td></tr>
+<tr><td><code>allow_insecure_http</code></td><td><code>false</code></td><td>Allow an <code>http://</code> central. Labs only.</td></tr>
+<tr><td><code>discovery_interval</code></td><td><code>60s</code></td><td>How often processes, disks and units are inventoried.</td></tr>
+<tr><td><code>long_running</code></td><td><code>5m</code></td><td>A Java or Node process enters the inventory only after running this long.</td></tr>
+<tr><td><code>aws_metadata</code></td><td><code>true</code></td><td>Read EC2 instance metadata for region, instance id and tags.</td></tr>
+<tr><td><code>auto_upgrade</code></td><td><code>false</code></td><td>Let central upgrade the agent (deb installs only).</td></tr>
+<tr><td><code>report_packages</code></td><td><code>false</code></td><td><span class="pro">Pro</span> Report installed packages for vulnerability matching (Ubuntu, Debian, NixOS).</td></tr>
+<tr><td><code>probes</code></td><td>open</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code>, <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>.</td></tr>
+</tbody>
+</table>
+
+<h2 id="proxy">Behind a proxy</h2>
+<p>The agent honours <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. A proxy in front of central must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> and a read timeout over 45 seconds. When central is unreachable the agent keeps results on disk and sends them when it is back.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

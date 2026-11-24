@@ -23,8 +23,10 @@
     </a>
     <nav class="nav-links" aria-label="Main">
       <a href="#features">Features</a>
-      <a href="#how">How it works</a>
+      <a href="#agent">Agent</a>
+      <a href="#sources">Data sources</a>
       <a href="#pricing">Pricing</a>
+      <a href="docs/">Docs</a>
       <a href="https://github.com/brandonmc21/uptight">GitHub</a>
     </nav>
     <a class="btn btn-primary btn-sm" href="#start">Get started</a>
@@ -112,7 +114,92 @@
       <div class="feat"><h3>Maintenance and mutes</h3><p>Planned windows and one-off mutes silence the alert while the check keeps recording.</p></div>
       <div class="feat"><h3>Dead-man's switch</h3><p>Uptight pings an outside heartbeat, so you find out when the monitoring itself has stopped.</p></div>
       <div class="feat"><h3>Works with AI assistants</h3><p>A read-only MCP server lets an assistant answer "what is down and who is on call" from live data.</p></div>
+      <div class="feat"><h3>Issues by type</h3><p>See at a glance how many disk, CPU, memory or HTTP problems you have, across how many hosts, and sort by the worst.</p></div>
+      <div class="feat"><h3>Servers inventory</h3><p>Every server with its facts, its checks and its open incidents on one page, whether an agent or a data source reports it.</p></div>
+      <div class="feat"><h3>Quiet after a change</h3><p>A check you just added or edited holds its alerts for a few minutes, so a typo doesn't page anyone while you fix it.</p></div>
+      <div class="feat"><h3>How to fix <em class="tag">Pro</em></h3><p>Each vulnerability says what to run on that server: the apt command, the kernel package, whether it needs a reboot.</p></div>
     </div>
+  </div>
+</section>
+
+<section class="band" id="agent">
+  <div class="wrap">
+    <p class="kicker">The agent</p>
+    <h2>One small agent for every server you run</h2>
+    <p class="sub">A single static binary with no dependencies. It finds what runs on the host, measures it, and keeps results on disk when central is unreachable.</p>
+    <div class="platforms">
+      <article class="platform">
+        <div class="os-head"><span class="os-icon" aria-hidden="true">🐧</span><h3>Linux</h3></div>
+        <p class="arch">x86-64 · ARM64 · ARMv7 · x86</p>
+        <p>Ubuntu, Debian and other distributions. Deb packages with a systemd unit, or the plain binary. Runs on a Raspberry Pi.</p>
+        <a class="os-link" href="docs/agent-linux.html">Install on Linux →</a>
+      </article>
+      <article class="platform">
+        <div class="os-head"><span class="os-icon" aria-hidden="true">🍏</span><h3>macOS</h3></div>
+        <p class="arch">Apple silicon · Intel</p>
+        <p>Runs as a launchd daemon. Watches the Data volume, CPU, memory, disk IO and your Java and Node processes.</p>
+        <a class="os-link" href="docs/agent-macos.html">Install on macOS →</a>
+      </article>
+      <article class="platform">
+        <div class="os-head"><span class="os-icon" aria-hidden="true">⊞</span><h3>Windows</h3></div>
+        <p class="arch">x64 · ARM64</p>
+        <p>Windows Server and desktop Windows. Installs itself as a Windows service with automatic restart; one PowerShell script sets it up.</p>
+        <a class="os-link" href="docs/agent-windows.html">Install on Windows →</a>
+      </article>
+      <article class="platform">
+        <div class="os-head"><span class="os-icon" aria-hidden="true">😈</span><h3>FreeBSD</h3></div>
+        <p class="arch">amd64 · arm64</p>
+        <p>An rc.d script runs it under daemon(8). UFS and ZFS filesystems are watched like any other disk.</p>
+        <a class="os-link" href="docs/agent-freebsd.html">Install on FreeBSD →</a>
+      </article>
+    </div>
+
+    <div class="matrix-wrap">
+      <table class="matrix">
+        <caption>What the agent does on each platform</caption>
+        <thead><tr><th scope="col">Feature</th><th scope="col">Linux</th><th scope="col">macOS</th><th scope="col">Windows</th><th scope="col">FreeBSD</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">CPU, memory and disk IO checks</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><th scope="row">Disk space and inodes</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓ <small>space</small></td><td class="y">✓</td></tr>
+          <tr><th scope="row">Java and Node process discovery</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><th scope="row">pm2 apps</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">HTTP and TCP checks from the host</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><th scope="row">Buffered results while central is away</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><th scope="row">Host facts (OS, kernel, IPs, cloud)</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><th scope="row">systemd units</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">Container-aware limits (cgroups) and pressure</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">Installed packages for vulnerabilities <em class="tag">Pro</em></th><td class="y">✓ <small>Ubuntu, Debian, NixOS</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">Automatic upgrades</th><td class="y">✓ <small>deb</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="sources">
+  <div class="wrap">
+    <p class="kicker">No agent? No problem</p>
+    <h2>Bring your own data source</h2>
+    <p class="sub">Hosts you can't or won't install the agent on still get CPU, memory, IO and disk checks, with the same names, thresholds and alerts.</p>
+    <div class="sources">
+      <article class="source"><h3>Push API &amp; Telegraf</h3><p>POST metrics from any script or cron job, or point Telegraf's http output at Uptight.</p><span class="ed">Community</span></article>
+      <article class="source"><h3>Prometheus</h3><p>Reads node_exporter metrics. VictoriaMetrics, Thanos and Mimir work too.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>InfluxDB</h3><p>Reads Telegraf's cpu, mem, disk and diskio from InfluxDB 1, 2 or 3.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>SNMP</h3><p>Switches, NAS boxes, printers and appliances through the standard HOST-RESOURCES-MIB.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>SSH</h3><p>Linux hosts with nothing installed: Uptight logs in with a key and reads /proc and df.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>Netdata</h3><p>Reads CPU, memory, disk space and disk utilisation from a Netdata agent's API.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>Glances</h3><p>Reads a Glances server's REST API, handy for small boxes and home labs.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>Anything else</h3><p>If it can make an HTTPS request, it can feed Uptight: the push API takes plain JSON.</p><span class="ed">Community</span></article>
+    </div>
+    <div class="code source-code">
+      <div class="code-head"><span>A push source, in git</span></div>
+<pre><code><span class="k">sources</span>:
+  - <span class="k">name</span>: telegraf
+    <span class="k">type</span>: push
+    <span class="k">env</span>: prod
+    <span class="k">token</span>: ${secret:telegraf_push_token}</code></pre>
+    </div>
+    <p class="more"><a href="docs/data-sources.html">Set up a data source →</a></p>
   </div>
 </section>
 
@@ -123,7 +210,7 @@
       <h2>Three steps from nothing to paged</h2>
       <ol class="steps">
         <li><b>Start the server.</b> One Go binary and a Postgres database. Use Docker, the Ubuntu packages or the Nix flake.</li>
-        <li><b>Install the agent.</b> Put the agent on a Linux host with an enrollment token. It enrolls itself and starts reporting.</li>
+        <li><b>Install the agent.</b> Put the agent on a Linux, macOS, Windows or FreeBSD host with an enrollment token, or connect a data source. It enrolls itself and starts reporting.</li>
         <li><b>Approve what it found.</b> Review the proposed checks, point a rule at a channel, and you're covered.</li>
       </ol>
     </div>
@@ -156,7 +243,8 @@ make up</code></pre>
         <p class="plan-for">For anyone who wants to run it themselves.</p>
         <ul>
           <li>Unlimited hosts and checks</li>
-          <li>Agent, inventory and discovery</li>
+          <li>Agent for Linux, macOS, Windows and FreeBSD</li>
+          <li>Inventory, discovery and the push data source</li>
           <li>Incidents, rules and all alert channels</li>
           <li>Escalation and on-call</li>
           <li>One public status page</li>
@@ -176,7 +264,8 @@ make up</code></pre>
           <li>High availability across nodes</li>
           <li>Audit log</li>
           <li>Staged agent auto-upgrades</li>
-          <li>Vulnerability view</li>
+          <li>Vulnerability view with how-to-fix steps</li>
+          <li>Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources</li>
           <li>Unlimited status pages</li>
         </ul>
         <a class="btn btn-primary" href="#" data-buy="pro">Buy Pro</a>
@@ -214,7 +303,7 @@ make up</code></pre>
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="https://github.com/brandonmc21/uptight">GitHub</a><a href="#pricing">Pricing</a><a href="#features">Features</a></nav>
+    <nav aria-label="Footer"><a href="docs/">Docs</a><a href="docs/troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a><a href="#pricing">Pricing</a></nav>
   </div>
 </footer>
 

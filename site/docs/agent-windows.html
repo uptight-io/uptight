@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install the agent on Windows · Uptight docs</title>
+<meta name="description" content="Install the Uptight agent on Windows Server or Windows as a service with one PowerShell script or by hand.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Agent</p>
+<h1>Install the agent on Windows</h1>
+<p class="lead">The agent runs as a Windows service (LocalSystem), starts automatically and restarts after a failure. Use <code>windows-amd64.exe</code>, or <code>windows-arm64.exe</code> on ARM.</p>
+
+<h2 id="script">With the install script</h2>
+<p>Put <code>uptight-agent.exe</code> and <code>install.ps1</code> (from the repository's <code>deploy/windows/</code> folder) in one folder and run, from an <b>elevated</b> PowerShell:</p>
+<pre><code>Unblock-File .\uptight-agent.exe
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptight.example.com -EnrollmentToken "the-token"</code></pre>
+<p>It copies the agent to <code>C:\Program Files\Uptight\</code>, writes <code>C:\ProgramData\Uptight\agent.yaml</code> (readable by Administrators and SYSTEM only), installs the service and starts it.</p>
+
+<h2 id="manual">By hand</h2>
+<ol>
+<li>Copy <code>uptight-agent.exe</code> to <code>C:\Program Files\Uptight\</code>.</li>
+<li>Create <code>C:\ProgramData\Uptight\agent.yaml</code> with <code>central_url</code> and <code>enrollment_token</code>.</li>
+<li>From an elevated prompt:
+<pre><code>"C:\Program Files\Uptight\uptight-agent.exe" service install
+"C:\Program Files\Uptight\uptight-agent.exe" service start</code></pre></li>
+</ol>
+
+<h2 id="manage">Manage it</h2>
+<table>
+<thead><tr><th>To</th><th>Run (elevated)</th></tr></thead>
+<tbody>
+<tr><td>Stop or start</td><td><code>uptight-agent.exe service stop</code> / <code>service start</code>, or the Services console ("Uptight agent")</td></tr>
+<tr><td>Restart after a config change</td><td><code>Restart-Service uptight-agent</code></td></tr>
+<tr><td>Read its log</td><td><code>Get-Content C:\ProgramData\Uptight\logs\uptight-agent.log -Wait</code></td></tr>
+<tr><td>Dry run</td><td><code>uptight-agent.exe test</code></td></tr>
+<tr><td>Remove it</td><td><code>uptight-agent.exe service stop</code>, then <code>service uninstall</code></td></tr>
+</tbody>
+</table>
+<p><code>service install</code> takes <code>-c</code> (agent.yaml) and <code>-log-file</code> to use other paths. The service runs <code>uptight-agent.exe run -c &lt;agent.yaml&gt; -log-file &lt;log&gt;</code>.</p>
+
+<h2 id="what">What it watches on Windows</h2>
+<ul>
+<li><b>CPU, memory and disk IO</b> from Windows' performance counters.</li>
+<li><b>Every fixed drive</b> (NTFS, ReFS, exFAT): <code>C:\</code>, <code>D:\</code>... Their checks are named <code>&lt;host&gt;:disk:c</code> and so on. Windows reports no inode counts.</li>
+<li><b>Java and Node processes</b> that keep running.</li>
+<li>The agent id comes from the machine's <code>MachineGuid</code>.</li>
+</ul>
+<div class="note"><p>Not on Windows yet: Windows services as checks, package reports and automatic upgrades. The agent only needs outbound HTTPS to central; open no inbound port.</p></div>
+
+<h2 id="verify">Check it worked</h2>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

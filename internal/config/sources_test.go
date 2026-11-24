@@ -140,18 +140,18 @@ func TestTargetedSources(t *testing.T) {
 	require.False(t, Source{Type: SourcePrometheus}.Targeted())
 
 	for body, want := range map[string]string{
-		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n": "list at least one target",
-		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    targets: [x]\n": "needs a community",
-		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    targets: [x, X]\n": `host "X" listed twice`,
-		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    targets: [\"http://x\"]\n": "not a URL",
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n":                                      "list at least one target",
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    targets: [x]\n":                                      "needs a community",
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    targets: [x, X]\n":                 `host "X" listed twice`,
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    targets: [\"http://x\"]\n":         "not a URL",
 		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    url: http://x\n    targets: [x]\n": "url: not used by a snmp source",
-		"sources:\n  - name: a\n    type: ssh\n    env: prod\n    targets: [x]\n": "needs a user",
-		"sources:\n  - name: a\n    type: ssh\n    env: prod\n    user: u\n    private_key: k\n    targets: [x]\n": "known_hosts file",
-		"sources:\n  - name: a\n    type: netdata\n    env: prod\n    targets: [x]\n": "http or https URL",
-		"sources:\n  - name: a\n    type: glances\n    env: prod\n    user: u\n    targets: [\"http://x\"]\n": "only an ssh source has user",
-		"sources:\n  - name: a\n    type: netdata\n    env: prod\n    community: c\n    targets: [\"http://x\"]\n": "only an snmp source has a community",
-		"sources:\n  - name: a\n    type: prometheus\n    env: prod\n    url: http://x\n    targets: [x]\n": "has a url, not targets",
-		"sources:\n  - name: a\n    type: push\n    env: prod\n    token: 0123456789abcdefgh\n    targets: [x]\n": "are for the snmp and ssh sources",
+		"sources:\n  - name: a\n    type: ssh\n    env: prod\n    targets: [x]\n":                                       "needs a user",
+		"sources:\n  - name: a\n    type: ssh\n    env: prod\n    user: u\n    private_key: k\n    targets: [x]\n":      "known_hosts file",
+		"sources:\n  - name: a\n    type: netdata\n    env: prod\n    targets: [x]\n":                                   "http or https URL",
+		"sources:\n  - name: a\n    type: glances\n    env: prod\n    user: u\n    targets: [\"http://x\"]\n":           "only an ssh source has user",
+		"sources:\n  - name: a\n    type: netdata\n    env: prod\n    community: c\n    targets: [\"http://x\"]\n":      "only an snmp source has a community",
+		"sources:\n  - name: a\n    type: prometheus\n    env: prod\n    url: http://x\n    targets: [x]\n":             "has a url, not targets",
+		"sources:\n  - name: a\n    type: push\n    env: prod\n    token: 0123456789abcdefgh\n    targets: [x]\n":       "are for the snmp and ssh sources",
 	} {
 		_, err := validateYAML(t, body, ValidateOptions{})
 		require.ErrorContains(t, err, want, body)

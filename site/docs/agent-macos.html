@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install the agent on macOS · Uptight docs</title>
+<meta name="description" content="Install the Uptight agent on macOS (Apple silicon or Intel) as a launchd daemon.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Agent</p>
+<h1>Install the agent on macOS</h1>
+<p class="lead">The agent runs as a launchd daemon, as root, and starts at boot. Use <code>darwin-arm64</code> on Apple silicon and <code>darwin-amd64</code> on Intel Macs.</p>
+
+<h2 id="install">Install</h2>
+<pre><code>sudo install -m 0755 uptight-agent-darwin-arm64 /usr/local/bin/uptight-agent
+sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent 2&gt;/dev/null || true
+sudo mkdir -p "/Library/Application Support/Uptight" /Library/Logs/Uptight
+sudo chmod 0700 "/Library/Application Support/Uptight"</code></pre>
+<p>Create <code>/Library/Application Support/Uptight/agent.yaml</code>:</p>
+<pre><code>central_url: https://uptight.example.com
+enrollment_token: "the token from central's server.yaml"</code></pre>
+<p>Then install and load the daemon (<code>com.uptight.agent.plist</code> is in the repository's <code>deploy/macos/</code> folder):</p>
+<pre><code>sudo cp com.uptight.agent.plist /Library/LaunchDaemons/
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</code></pre>
+
+<h2 id="manage">Manage it</h2>
+<table>
+<thead><tr><th>To</th><th>Run</th></tr></thead>
+<tbody>
+<tr><td>Restart after a config change</td><td><code>sudo launchctl kickstart -k system/com.uptight.agent</code></td></tr>
+<tr><td>See its state</td><td><code>sudo launchctl print system/com.uptight.agent</code></td></tr>
+<tr><td>Read its log</td><td><code>tail -f /Library/Logs/Uptight/uptight-agent.log</code></td></tr>
+<tr><td>Dry run</td><td><code>sudo uptight-agent test</code></td></tr>
+<tr><td>Remove it</td><td><code>sudo launchctl bootout system/com.uptight.agent</code></td></tr>
+</tbody>
+</table>
+<p>Files: config and state in <code>/Library/Application Support/Uptight/</code> (state in its <code>state/</code> folder), log in <code>/Library/Logs/Uptight/</code>.</p>
+
+<h2 id="what">What it watches on a Mac</h2>
+<ul>
+<li><b>CPU, memory and disk IO</b>, from macOS's own counters. Disk IO busy time is approximated from read and write time.</li>
+<li><b>Disks</b>: the <code>/System/Volumes/Data</code> volume (where your files live; <code>/</code> is a sealed, read-only system snapshot whose usage leaves your data out) and any external volume under <code>/Volumes</code>.</li>
+<li><b>Java and Node processes</b> that keep running.</li>
+<li>The agent id comes from the Mac's hardware UUID, so reinstalling keeps the same identity.</li>
+</ul>
+<div class="note"><p>Not on macOS: systemd units, pm2 apps (macOS does not let the agent read another process's environment), package reports and automatic upgrades.</p></div>
+
+<h2 id="verify">Check it worked</h2>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

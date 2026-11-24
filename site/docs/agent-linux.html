@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install the agent on Linux · Uptight docs</title>
+<meta name="description" content="Install the Uptight agent on Ubuntu, Debian, Raspberry Pi and other Linux distributions with the deb package or the binary and systemd.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Agent</p>
+<h1>Install the agent on Linux</h1>
+<p class="lead">On Ubuntu and Debian, use the package: it installs a systemd unit and can upgrade itself. Anywhere else, the static binary with the systemd unit does the same.</p>
+<p>Builds: <code>linux-amd64</code>, <code>linux-arm64</code>, <code>linux-arm</code> (ARMv7: Raspberry Pi 2 and later on a 32-bit OS) and <code>linux-386</code>.</p>
+
+<h2 id="package">With the package (Ubuntu, Debian)</h2>
+<pre><code>sudo apt install uptight-agent</code></pre>
+<p>Edit <code>/etc/uptight/agent.yaml</code> (it is created root-only, mode 0600) and set the two required keys:</p>
+<pre><code>central_url: https://uptight.example.com
+enrollment_token: "the token from central's server.yaml"</code></pre>
+<pre><code>sudo systemctl restart uptight-agent
+journalctl -u uptight-agent -f</code></pre>
+<p>Once enrolled, the agent saves its own key in <code>/var/lib/uptight-agent/agent.key</code> and no longer needs the token.</p>
+
+<h2 id="binary">With the binary (any distribution)</h2>
+<pre><code>sudo install -m 0755 uptight-agent-linux-amd64 /usr/local/bin/uptight-agent
+sudo install -d -m 0700 /etc/uptight
+sudo install -m 0600 agent.example.yaml /etc/uptight/agent.yaml     # then edit it
+sudo install -m 0644 uptight-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agent</code></pre>
+<p><code>uptight-agent.service</code> and <code>agent.example.yaml</code> are in the repository's <code>deploy/</code> folder. To roll out to many hosts, <code>deploy/ansible/uptight-agent.yml</code> does the same with Ansible.</p>
+
+<h2 id="dry-run">Dry run first</h2>
+<p><code>uptight-agent test</code> runs discovery once and prints what it would report, without contacting central:</p>
+<pre><code>sudo uptight-agent test -c /etc/uptight/agent.yaml</code></pre>
+
+<h2 id="linux-extras">What Linux adds</h2>
+<ul>
+<li><b>systemd units</b>: services are discovered and can be watched (approve them under Discovered).</li>
+<li><b>Containers</b>: in a container the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
+<li><b>pm2 apps</b> are discovered with their restart counts.</li>
+<li><b>Packages</b> <span class="pro">Pro</span>: with <code>report_packages: true</code> on Ubuntu, Debian and NixOS, installed packages are matched against vulnerability feeds.</li>
+<li><b>Upgrades</b>: a deb install can be upgraded by central (<code>auto_upgrade: true</code> and agent upgrade rings).</li>
+</ul>
+
+<h2 id="images">Cloned machines and images</h2>
+<p>The agent id comes from <code>/etc/machine-id</code>. In image builds, truncate it (<code>truncate -s 0 /etc/machine-id</code>) and never bake <code>/var/lib/uptight-agent</code> into the image, so each instance enrolls as itself. A clone that gets <code>409 agent already enrolled</code> needs a new machine id: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>.</p>
+
+<h2 id="verify">Check it worked</h2>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

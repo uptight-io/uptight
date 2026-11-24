@@ -14,7 +14,7 @@ const systemdPlatform = false
 
 // nativeMachineID is the OS's machine id where there is no
 // /etc/machine-id: the IOPlatformUUID on macOS, the MachineGuid on
-// Windows, the hostid on FreeBSD (gopsutil host.HostID).
+// Windows, kern.hostuuid on FreeBSD (gopsutil host.HostID).
 func nativeMachineID() (string, bool) {
 	id, err := host.HostID()
 	if err != nil {
