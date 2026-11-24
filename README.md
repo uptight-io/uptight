@@ -1414,6 +1414,8 @@ Each match (server, CVE, package) has one fix state:
 - `pro_only`: the fix is only in Ubuntu Pro (ESM).
 - `no_fix`: no fix is published yet (needed, deferred or needs-triage).
 
+**How to fix.** Each server row (in the Security list's Fix cell, and grouped by guidance on the CVE page) has a collapsed **How to fix**: what to do, the commands to run on that server, notes, and whether it needs a reboot. On Ubuntu it is `sudo apt-get update` and `sudo apt-get install --only-upgrade <package>`; for the running kernel, the kernel meta-package (such as `linux-image-generic` or `linux-image-generic-hwe-22.04`) and `sudo reboot`, or only the reboot when the fixed kernel is installed; on NixOS `sudo nixos-rebuild switch --upgrade` (with the flake equivalent). When no fixed version is known, or there is no fix, it says so and gives no command. It is guidance from the package data only: check it before running it on production servers.
+
 **Only the running kernel counts.** An Ubuntu host keeps old kernels installed: kernel packages that are not the running kernel (other `linux-image-*`/`linux-modules-*`, `linux-headers-*`, `linux-libc-dev`, `linux-tools-*` and the `linux-meta` packages) are skipped, and the running kernel is matched with its own package version. FIPS, realtime and other variant kernels are not matched.
 
 ### What counts (actionable)
@@ -1474,7 +1476,7 @@ curl -sS -X DELETE -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded
 ### The API
 
 - `GET /api/v1/vulnerabilities`: one item per CVE (title, severity, KEV, EPSS, packages, fix states, fixed versions, servers by env, accepted servers, the first server rows), with filters `kev`, `severity`, `fix`, `env`, `agent`, `accepted` (`0` default, `1` accepted only, `all`), `actionable`, `q`, `limit`, `offset`, plus `summary` (the four card counts and servers scanned by OS) and `feeds`.
-- `GET /api/v1/vulnerabilities/{cve}`: the description, Ubuntu priority and NVD severity, sources, every server row (installed, fixed, fix state, running kernel), the accepts and the alert checks.
+- `GET /api/v1/vulnerabilities/{cve}`: the description, Ubuntu priority and NVD severity, sources, every server row (installed, fixed, fix state, running kernel, `how_to_fix`), the accepts and the alert checks. Every row, here, in the list and per agent, has `how_to_fix`: `summary`, `commands` (in order; empty when there is no safe command or no known fixed version), `notes` and `needs_reboot`.
 - `POST /api/v1/vulnerabilities/{cve}/accepts`, `DELETE /api/v1/vulnerabilities/{cve}/accepts/{id}`.
 - `GET /api/v1/agents/{id}/vulnerabilities`; `GET /api/v1/vulnerability-feeds` (per feed: status, error, fetched and checked times, record count, next refresh, `refresh` (`running`, `queued` or empty) and `last_manual`, the newest manual refresh that queued it: `at`, `by`, `feeds`). The list's top level also has `refreshing` and the newest `last_manual`.
 - `POST /api/v1/vulnerability-feeds/refresh` (optional `{"feeds":[...]}`; 202; see [Refresh feeds now](#refresh-feeds-now)).
