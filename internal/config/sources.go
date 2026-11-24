@@ -3,8 +3,10 @@ package config
 import (
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,12 +27,24 @@ const (
 	SourcePush       = "push"
 	SourcePrometheus = "prometheus"
 	SourceInfluxDB   = "influxdb"
+	// The agentless sources poll each of their targets directly.
+	SourceSNMP    = "snmp"
+	SourceSSH     = "ssh"
+	SourceNetdata = "netdata"
+	SourceGlances = "glances"
 )
 
-// SourceTypes are the valid source types. Prometheus and InfluxDB need the
-// Pro edition to run; the Community edition accepts them in config, so one
-// config works with both, and reports them as not running.
-var SourceTypes = []string{SourcePush, SourcePrometheus, SourceInfluxDB}
+// SourceTypes are the valid source types. Every type but push is polled
+// and needs the Pro edition to run; the Community edition accepts them in
+// config, so one config works with both, and reports them as not running.
+var SourceTypes = []string{SourcePush, SourcePrometheus, SourceInfluxDB, SourceSNMP, SourceSSH, SourceNetdata, SourceGlances}
+
+// TargetedSourceTypes poll a list of targets, one host each, instead of
+// one url that reports every host.
+var TargetedSourceTypes = []string{SourceSNMP, SourceSSH, SourceNetdata, SourceGlances}
+
+// MaxSourceTargets caps the targets of one source.
+const MaxSourceTargets = 500
 
 // SourceMetrics are the metric names of a pull source's queries.
 var SourceMetrics = []string{"cpu", "memory", "io", "disk", "inodes"}
@@ -88,6 +102,17 @@ type Source struct {
 	// disk, inodes); see the README for what each must return.
 	Queries map[string]string `yaml:"queries,omitempty"`
 
+	// Targets are the hosts an snmp, ssh, netdata or glances source polls.
+	Targets []SourceTarget `yaml:"targets,omitempty"`
+	// Community is an snmp source's SNMPv2c community (${secret:name}).
+	Community string `yaml:"community,omitempty"`
+	// User, PrivateKey and KnownHosts are an ssh source's login: the user,
+	// the PEM private key (${secret:name}) and the known_hosts file every
+	// target's host key must be in.
+	User       string `yaml:"user,omitempty"`
+	PrivateKey string `yaml:"private_key,omitempty"`
+	KnownHosts string `yaml:"known_hosts,omitempty"`
+
 	// Thresholds: over discovery.cpu/memory/io/disk, then these.
 	CPU    *HostPatch `yaml:"cpu,omitempty"`
 	Memory *HostPatch `yaml:"memory,omitempty"`
@@ -100,6 +125,7 @@ type Source struct {
 func (s *Source) UnmarshalYAML(n *yaml.Node) error {
 	if err := checkKeys(n, "name", "type", "env", "severity", "hosts", "tags", "stale_after", "forget_after",
 		"token", "url", "headers", "interval", "database", "host_label", "queries",
+		"targets", "community", "user", "private_key", "known_hosts",
 		"cpu", "memory", "io", "disk"); err != nil {
 		return err
 	}
@@ -109,7 +135,47 @@ func (s *Source) UnmarshalYAML(n *yaml.Node) error {
 
 // Pull reports whether s is polled (prometheus, influxdb) rather than
 // pushed to.
-func (s Source) Pull() bool { return s.Type == SourcePrometheus || s.Type == SourceInfluxDB }
+func (s Source) Pull() bool { return s.Type != SourcePush && slices.Contains(SourceTypes, s.Type) }
+
+// Targeted reports whether s polls a list of targets.
+func (s Source) Targeted() bool { return slices.Contains(TargetedSourceTypes, s.Type) }
+
+// SourceTarget is one host a targeted source polls. Name is the host's name
+// in Uptight (its checks are <name>:cpu...), Address where it is reached:
+// host[:port] for snmp (161) and ssh (22), a URL for netdata and glances.
+type SourceTarget struct {
+	Name    string `yaml:"name"`
+	Address string `yaml:"address"`
+}
+
+func (t *SourceTarget) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		// A bare address names the host after it: "db-01.example.com".
+		t.Address = n.Value
+		return nil
+	}
+	if err := checkKeys(n, "name", "address"); err != nil {
+		return err
+	}
+	type plain SourceTarget
+	return n.Decode((*plain)(t))
+}
+
+// TargetName is t's host name: Name, else the address without a scheme,
+// port or path.
+func (t SourceTarget) TargetName() string {
+	if t.Name != "" {
+		return t.Name
+	}
+	a := t.Address
+	if u, err := url.Parse(a); err == nil && u.Host != "" {
+		a = u.Host
+	}
+	if h, _, err := net.SplitHostPort(a); err == nil {
+		a = h
+	}
+	return strings.Trim(a, "[]")
+}
 
 // CheckSeverity is the severity of s's checks.
 func (s Source) CheckSeverity() string {
@@ -203,6 +269,8 @@ func (v *validator) validateSources(cfg *Config) {
 		switch {
 		case s.Type == SourcePush:
 			v.validatePushSource(it, s)
+		case s.Targeted():
+			v.validateTargetedSource(it, s)
 		case s.Pull():
 			v.validatePullSource(it, s)
 		}
@@ -218,6 +286,9 @@ func (v *validator) validateSources(cfg *Config) {
 }
 
 func (v *validator) validatePushSource(it item, s Source) {
+	if len(s.Targets) > 0 || s.Community != "" || s.User != "" || s.PrivateKey != "" || s.KnownHosts != "" {
+		v.problem(it, "", "targets, community, user, private_key and known_hosts are for the snmp and ssh sources")
+	}
 	switch {
 	case s.Token == "":
 		v.problem(it, "token", "a push source needs a token (use ${secret:name})")
@@ -236,6 +307,9 @@ func (v *validator) validatePushSource(it item, s Source) {
 }
 
 func (v *validator) validatePullSource(it item, s Source) {
+	if len(s.Targets) > 0 {
+		v.problem(it, "targets", "a "+s.Type+" source has a url, not targets")
+	}
 	if s.Token != "" {
 		v.problem(it, "token", "only a push source has a token; send credentials in headers")
 	}
@@ -268,6 +342,7 @@ func cloneSources(ss []Source) []Source {
 	out := make([]Source, len(ss))
 	for i, s := range ss {
 		s.Hosts = slices.Clone(s.Hosts)
+		s.Targets = slices.Clone(s.Targets)
 		s.Tags = maps.Clone(s.Tags)
 		s.Headers = maps.Clone(s.Headers)
 		s.Queries = maps.Clone(s.Queries)
@@ -275,3 +350,77 @@ func cloneSources(ss []Source) []Source {
 	}
 	return out
 }
+
+// validateTargetedSource checks an snmp, ssh, netdata or glances source.
+func (v *validator) validateTargetedSource(it item, s Source) {
+	if len(s.Targets) == 0 {
+		v.problem(it, "targets", "list at least one target")
+	}
+	if len(s.Targets) > MaxSourceTargets {
+		v.problem(it, "targets", fmt.Sprintf("at most %d targets", MaxSourceTargets))
+	}
+	seen := map[string]bool{}
+	for i, t := range s.Targets {
+		f := fmt.Sprintf("targets[%d]", i)
+		name := t.TargetName()
+		switch {
+		case t.Address == "":
+			v.problem(it, f, "address is required")
+		case name == "" || !targetNameRe.MatchString(name):
+			v.problem(it, f, "name must be a host name ([A-Za-z0-9._-], at most 63 characters)")
+		case seen[strings.ToLower(name)]:
+			v.problem(it, f, fmt.Sprintf("host %q listed twice", name))
+		}
+		seen[strings.ToLower(name)] = true
+		web := s.Type == SourceNetdata || s.Type == SourceGlances
+		if u, err := url.Parse(t.Address); web && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+			v.problem(it, f, "address must be an http or https URL")
+		} else if !web && strings.Contains(t.Address, "://") {
+			v.problem(it, f, "address is host or host:port, not a URL")
+		}
+	}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{{"token", s.Token != ""}, {"url", s.URL != ""}, {"database", s.Database != ""},
+		{"host_label", s.HostLabel != ""}, {"queries", len(s.Queries) > 0}} {
+		if f.set {
+			v.problem(it, f.name, "not used by a "+s.Type+" source")
+		}
+	}
+	if s.Interval != nil && (s.Interval.Duration < MinSourceInterval || s.Interval.Duration > MaxSourceInterval) {
+		v.problem(it, "interval", fmt.Sprintf("interval must be between %s and %s", MinSourceInterval, MaxSourceInterval))
+	}
+	if s.Community != "" && s.Type != SourceSNMP {
+		v.problem(it, "community", "only an snmp source has a community")
+	}
+	switch s.Type {
+	case SourceSNMP:
+		if s.Community == "" {
+			v.problem(it, "community", "an snmp source needs a community (use ${secret:name})")
+		}
+	case SourceSSH:
+		if s.User == "" {
+			v.problem(it, "user", "an ssh source needs a user")
+		}
+		if s.PrivateKey == "" {
+			v.problem(it, "private_key", "an ssh source needs a private key (use ${secret:name})")
+		}
+		if s.KnownHosts == "" {
+			v.problem(it, "known_hosts", "an ssh source needs a known_hosts file: host keys are always checked")
+		}
+	}
+	if s.Type != SourceSSH {
+		for _, f := range []struct {
+			name string
+			set  bool
+		}{{"user", s.User != ""}, {"private_key", s.PrivateKey != ""}, {"known_hosts", s.KnownHosts != ""}} {
+			if f.set {
+				v.problem(it, f.name, "only an ssh source has "+f.name)
+			}
+		}
+	}
+}
+
+// targetNameRe is a target's host name.
+var targetNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
