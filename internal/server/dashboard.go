@@ -180,6 +180,7 @@ type StatusCounts struct {
 func (c StatusCounts) issues() int { return c.Down + c.Warning + c.Unknown }
 
 // DashboardGroup is one group of dashboard rows. Key is agent:<id>,
+// host:<host> (a data source's host),
 // external, service:<name>, ungrouped, type:<check type> or all; Title is
 // for display only.
 type DashboardGroup struct {
@@ -561,6 +562,9 @@ func buildDashboard(rows []CheckStatus, agents map[string]GroupAgent, services [
 			for _, svc := range r.Services {
 				targets = append(targets, add("service:"+svc, "service", svc, nil))
 			}
+		case r.AgentID == "" && r.Source == sourceCheckSource && r.Host != "":
+			// A host a data source reports is a server of its own.
+			targets = append(targets, add(sourceHostKey(r.Host), "host", r.Host, nil))
 		case r.AgentID == "":
 			targets = append(targets, add("external", "external", "External checks", nil))
 		default:

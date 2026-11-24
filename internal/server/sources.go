@@ -720,3 +720,59 @@ func readSourceBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// sourceHostKey is the server key and sourceHostID the server id of a host
+// a data source reports.
+func sourceHostKey(host string) string { return "host:" + host }
+func sourceHostID(host string) string  { return "source-" + host }
+
+// sourceServerHosts are the hosts the data sources report, as servers for
+// the Servers page, sorted by host. A host is silent once every one of its
+// metrics is past its source's stale_after.
+func (s *Server) sourceServerHosts(now time.Time) []serverHost {
+	rt := s.runtime()
+	set := s.sourceChecks.Load()
+	type acc struct {
+		src      config.Source
+		lastSeen time.Time
+		fresh    bool
+	}
+	byHost := map[string]*acc{}
+	s.sources.mu.Lock()
+	for _, name := range set.Names() {
+		sc, _ := set.Get(name)
+		a, ok := byHost[sc.Host]
+		if !ok {
+			a = &acc{}
+			if rt != nil {
+				a.src = rt.Sources[sc.Source]
+			}
+			a.src.Name = sc.Source
+			byHost[sc.Host] = a
+		}
+		if sn, ok := s.sources.seen[name]; ok {
+			if sn.LastSeen.After(a.lastSeen) {
+				a.lastSeen = sn.LastSeen
+			}
+			if now.Sub(sn.LastAt) < a.src.Stale() {
+				a.fresh = true
+			}
+		}
+	}
+	s.sources.mu.Unlock()
+	out := make([]serverHost, 0, len(byHost))
+	for _, host := range slices.Sorted(maps.Keys(byHost)) {
+		a := byHost[host]
+		var seen *time.Time
+		if !a.lastSeen.IsZero() {
+			t := a.lastSeen
+			seen = &t
+		}
+		out = append(out, serverHost{key: sourceHostKey(host), row: ServerRow{
+			ID: sourceHostID(host), Source: a.src.Type + ":" + a.src.Name, DisplayHost: host, Hostname: host,
+			LastSeenAt: seen, Silent: !a.fresh, Facts: map[string]string{},
+			Tags: map[string]string{"host": host, "source": a.src.Name},
+		}})
+	}
+	return out
+}

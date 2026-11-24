@@ -104,7 +104,8 @@ type ServerRow struct {
 	// ID is unique across sources; for an agent's server it is the agent
 	// id.
 	ID string `json:"id"`
-	// Source says where Uptight knows the server from: "agent" today.
+	// Source says where Uptight knows the server from: "agent", or
+	// "<type>:<name>" for a host a data source reports (push:telegraf).
 	Source      string     `json:"source"`
 	DisplayHost string     `json:"display_host"`
 	Hostname    string     `json:"hostname"`
@@ -174,8 +175,11 @@ type serverHost struct {
 // internal check). A source whose checks carry no agent id adds its case
 // here.
 func serverKey(r CheckStatus) string {
-	if r.AgentID != "" {
+	switch {
+	case r.AgentID != "":
 		return "agent:" + r.AgentID
+	case r.Source == sourceCheckSource && r.Host != "":
+		return sourceHostKey(r.Host)
 	}
 	return ""
 }
@@ -413,6 +417,7 @@ func (s *Server) serverHosts(ctx context.Context) ([]serverHost, map[string]bool
 		silent[a.ID] = a.Silent
 	}
 	hosts := agentServerHosts(list, func(a store.Agent) map[string]string { return s.effectiveTags(outs, a) }, s.agentVulnCounts)
+	hosts = append(hosts, s.sourceServerHosts(time.Now())...)
 	return hosts, silent, nil
 }
 

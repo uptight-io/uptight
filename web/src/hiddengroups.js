@@ -13,7 +13,7 @@ const MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 // KEY matches the group keys a toggle can hide: agent:<id>, service:<name>,
 // type:<check type>, external and ungrouped. The all view's single group is
 // not hideable. A type group's key may name the empty type ("type:").
-const KEY = /^(?:agent:.+|service:.+|type:.*|external|ungrouped)$/su;
+const KEY = /^(?:agent:.+|host:.+|service:.+|type:.*|external|ungrouped)$/su;
 
 function validKey(k) {
   return typeof k === 'string' && k.length <= MAX_KEY_LEN && KEY.test(k) && !/[\u0000-\u001f\u007f]/.test(k);

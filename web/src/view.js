@@ -382,6 +382,8 @@ function groupHeader(group, req, nowMs, csrf = '') {
   }
   const notes = [];
   if (group.kind === 'agent' && group.agent) notes.push(`agent seen ${ago(group.agent.last_seen_at, nowMs)}`);
+  // A host a data source reports has no agent: say where its checks come from.
+  if (group.kind === 'host') notes.push('from a data source');
   notes.push(countText(group.counts));
   // A check type group spans servers: say how many have a problem.
   const hosts = group.hosts_affected;
