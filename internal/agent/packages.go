@@ -59,6 +59,12 @@ func CollectPackages(ctx context.Context, src PackageSource) (agentproto.Package
 		Kernel:   readKernel(src.Root),
 		Packages: []agentproto.Package{},
 	}
+	if osr == nil && src.Root == "/" {
+		// macOS, Windows and the BSDs: name the OS in the report.
+		if nf := nativeOSFacts(); nf != nil {
+			r.OS, r.Release = nf["os"], nf["os_version"]
+		}
+	}
 	var readErr error
 	switch {
 	case r.OS == "ubuntu" || r.OS == "debian" || slices.Contains(strings.Fields(osr["ID_LIKE"]), "debian"):

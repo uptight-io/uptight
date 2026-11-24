@@ -99,3 +99,61 @@ func TestSourcesInterpolate(t *testing.T) {
 	_, _, err = InterpolateCentral(cfg, mapResolver{})
 	require.ErrorContains(t, err, `source "a"`)
 }
+
+func TestTargetedSources(t *testing.T) {
+	const good = `sources:
+  - name: switches
+    type: snmp
+    env: prod
+    community: ${secret:snmp_community}
+    targets:
+      - core-sw-1.example.com
+      - { name: nas-01, address: "10.0.0.20:1161" }
+  - name: legacy
+    type: ssh
+    env: prod
+    user: uptight
+    private_key: ${secret:uptight_ssh_key}
+    known_hosts: /etc/uptight/known_hosts
+    targets: [old-db.example.com:2222]
+  - name: netdata
+    type: netdata
+    env: prod
+    targets: [{ name: web-01, address: "http://web-01:19999" }]
+  - name: glances
+    type: glances
+    env: prod
+    interval: 30s
+    targets: ["http://pi.local:61208"]
+`
+	cfg, _, _, err := LoadBytes([]byte(good), "a.yaml")
+	require.NoError(t, err)
+	_, err = validateYAML(t, good, ValidateOptions{})
+	require.NoError(t, err)
+	sw := cfg.Sources[0]
+	require.True(t, sw.Pull())
+	require.True(t, sw.Targeted())
+	require.Equal(t, "core-sw-1.example.com", sw.Targets[0].TargetName())
+	require.Equal(t, "nas-01", sw.Targets[1].TargetName())
+	require.Equal(t, "old-db.example.com", cfg.Sources[1].Targets[0].TargetName())
+	require.Equal(t, "pi.local", cfg.Sources[3].Targets[0].TargetName())
+	require.False(t, Source{Type: SourcePrometheus}.Targeted())
+
+	for body, want := range map[string]string{
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n":                                      "list at least one target",
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    targets: [x]\n":                                      "needs a community",
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    targets: [x, X]\n":                 `host "X" listed twice`,
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    targets: [\"http://x\"]\n":         "not a URL",
+		"sources:\n  - name: a\n    type: snmp\n    env: prod\n    community: c\n    url: http://x\n    targets: [x]\n": "url: not used by a snmp source",
+		"sources:\n  - name: a\n    type: ssh\n    env: prod\n    targets: [x]\n":                                       "needs a user",
+		"sources:\n  - name: a\n    type: ssh\n    env: prod\n    user: u\n    private_key: k\n    targets: [x]\n":      "known_hosts file",
+		"sources:\n  - name: a\n    type: netdata\n    env: prod\n    targets: [x]\n":                                   "http or https URL",
+		"sources:\n  - name: a\n    type: glances\n    env: prod\n    user: u\n    targets: [\"http://x\"]\n":           "only an ssh source has user",
+		"sources:\n  - name: a\n    type: netdata\n    env: prod\n    community: c\n    targets: [\"http://x\"]\n":      "only an snmp source has a community",
+		"sources:\n  - name: a\n    type: prometheus\n    env: prod\n    url: http://x\n    targets: [x]\n":             "has a url, not targets",
+		"sources:\n  - name: a\n    type: push\n    env: prod\n    token: 0123456789abcdefgh\n    targets: [x]\n":       "are for the snmp and ssh sources",
+	} {
+		_, err := validateYAML(t, body, ValidateOptions{})
+		require.ErrorContains(t, err, want, body)
+	}
+}

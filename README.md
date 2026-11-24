@@ -865,7 +865,24 @@ uptight version
 
 ## Agent
 
-`uptight-agent` runs on each Linux host (x86_64 or arm64). It finds the host's long-running services, runs the checks central assigns to it and pushes the results to central over HTTPS. Central turns them into incidents like any other check.
+`uptight-agent` runs on each host. It finds the host's long-running services, runs the checks central assigns to it and pushes the results to central over HTTPS. Central turns them into incidents like any other check.
+
+### Platforms
+
+| Platform | Builds | Runs as | Config and state |
+|---|---|---|---|
+| Linux | amd64, arm64, arm (ARMv7), 386 | systemd (`uptight-agent.service`, the deb) | `/etc/uptight/agent.yaml`, `/var/lib/uptight-agent` |
+| macOS | arm64 (Apple silicon), amd64 | launchd daemon (`deploy/macos/com.uptight.agent.plist`) | `/Library/Application Support/Uptight/agent.yaml`, `…/Uptight/state` |
+| Windows | amd64, arm64 | Windows service (`uptight-agent service install`, or `deploy/windows/install.ps1`) | `C:\ProgramData\Uptight\agent.yaml`, `…\Uptight\state` |
+| FreeBSD | amd64, arm64 | rc.d under daemon(8) (`deploy/freebsd/uptight_agent`) | `/usr/local/etc/uptight/agent.yaml`, `/var/db/uptight-agent` |
+
+`make build-agents` builds every one into `bin/agents/` with a `SHA256SUMS` file. On Linux the agent reads `/proc`, mountinfo, cgroups and systemd. Elsewhere it asks the OS (gopsutil) for the same measurements, so checks, thresholds and names are the same everywhere:
+
+- CPU, memory and disk IO (on macOS, disk busy time is approximated from read and write time, capped at 100%).
+- Disks: APFS and HFS, NTFS, ReFS and exFAT, UFS and ZFS. On macOS, `/System/Volumes/Data` is watched instead of the sealed `/` snapshot; Windows drives are `C:\` (checks `<host>:disk:c`) and report no inodes.
+- Java and Node process discovery, facts (`os` is `macos`, `windows` or `freebsd`), and a stable agent id from the IOPlatformUUID, the MachineGuid or `kern.hostuuid`.
+
+Linux only: systemd units, pm2 apps (they need another process's environment), cgroup limits and pressure, package reports and automatic upgrades. The website's docs (`site/docs/`) have an install page per platform and a troubleshooting guide.
 
 ### Install
 
@@ -1349,6 +1366,10 @@ Hosts that cannot run the agent (appliances, managed hosts, machines you already
 | `push` | Community and Pro | Any script, cron job or Telegraf POSTs metrics to central with the source's token. |
 | `prometheus` | Pro | The leader queries Prometheus for node_exporter metrics every `interval`. |
 | `influxdb` | Pro | The leader queries InfluxDB for Telegraf's `cpu`, `mem`, `disk` and `diskio` measurements every `interval`. |
+| `snmp` | Pro | The leader reads each target's HOST-RESOURCES-MIB (and net-snmp's UCD-SNMP-MIB) over SNMPv2c: CPU, memory and disks. |
+| `ssh` | Pro | The leader logs in to each Linux target with a key (host keys checked against `known_hosts`) and reads `/proc` and `df`. |
+| `netdata` | Pro | The leader reads each target's Netdata API: CPU, memory, disk space and inodes, disk utilisation. |
+| `glances` | Pro | The leader reads each target's Glances REST API (v4, then v3): CPU, memory and filesystems. |
 
 Sources live in git under the `sources:` key (any file; names are unique). The Community edition accepts `prometheus` and `influxdb` sources in config, so one config works with both editions, and shows them as not running. Settings → Data sources lists every source with its status, hosts, checks and last data, and how to send to a push source.
 
@@ -1429,6 +1450,40 @@ The built-in Prometheus queries (instant queries on `GET /api/v1/query`) read no
     queries:
       cpu: '100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",job="node"}[5m])))'
 ```
+
+### SNMP, SSH, Netdata and Glances (Pro)
+
+These poll a list of `targets`, one host each: a bare address (the host is named after it) or `{name, address}`. snmp and ssh addresses are `host[:port]` (161 and 22 by default), netdata and glances addresses are URLs (a Netdata parent's `/host/<child>` path works).
+
+```yaml
+sources:
+  - name: network
+    type: snmp
+    env: prod
+    community: ${secret:snmp_community}      # SNMPv2c
+    targets: [core-switch.example.com, { name: nas-01, address: "10.0.0.20" }]
+  - name: legacy
+    type: ssh
+    env: prod
+    user: uptight
+    private_key: ${secret:uptight_ssh_key}   # PEM, no passphrase
+    known_hosts: /etc/uptight/known_hosts    # required; fill it with ssh-keyscan
+    targets: ["old-db.example.com:2222"]
+  - name: netdata
+    type: netdata
+    env: prod
+    targets: [{ name: web-01, address: "http://web-01:19999" }]
+  - name: lab
+    type: glances
+    env: lab
+    targets: ["http://pi.local:61208"]
+```
+
+- **snmp**: CPU is the average `hrProcessorLoad`; disks are the `hrStorageFixedDisk` rows (Windows drives become `<host>:disk:c`); memory comes from UCD-SNMP-MIB when present, else `hrStorageRam`. No IO.
+- **ssh**: one read-only command (`cat` of `/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, `df -P -k`, `df -P -i`); the user needs no privileges. CPU and IO are rates from the previous poll, so they appear from the second. Linux targets only. A host key not in `known_hosts`, or a changed one, is refused.
+- **netdata**: `system.cpu`, `system.ram` and `mem.available`, the `disk_space`, `disk_inodes` and `disk_util` charts, over the last minute.
+- **glances**: `cpu`, `mem` and `fs`. Glances has no portable disk-busy figure, so no IO.
+- Up to 16 targets are polled at once, each with its own timeout; a target that fails is only missing from that poll. Mounts of one device are watched once, and files a container runtime bind-mounts (`/etc/hosts` and the like) are skipped.
 
 ### The API
 

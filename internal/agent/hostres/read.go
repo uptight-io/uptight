@@ -154,6 +154,11 @@ func (r reader) diskstats(s *Sample) (string, bool) {
 // ARC) is simply left out.
 func Read(m Mode, at time.Time) Sample {
 	s := Sample{At: at, Pressure: map[string]uint64{}, Errs: map[string]string{}}
+	// macOS, Windows and the BSDs have no /proc: the OS is asked, when the
+	// real system is read (a test's fixture root reads its files).
+	if m.Root == "/" && readNative(&s) {
+		return s
+	}
 	r := reader{m}
 	switch m.Kind {
 	case ModeCgroup2:

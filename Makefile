@@ -18,7 +18,7 @@ endif
 
 SOURCES := go.mod go.sum scripts/build.sh $(shell find cmd internal -name '*.go' -o -name '*.sql')
 
-.PHONY: ubuntu web web-test ubuntu-web clean distclean build build-linux docker up down up-ha validate-examples test test-short lint nix-hashes
+.PHONY: ubuntu web web-test ubuntu-web clean distclean build build-linux build-agents docker up down up-ha validate-examples test test-short lint nix-hashes
 
 # Packages: make clean; make uptight; make distclean;
 # make ubuntu SIGN=no PKGVER=N DISTROVER=24.04
@@ -87,6 +87,23 @@ build-linux:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-X main.Version=$(VERSION)" -o bin/uptight-linux-arm64 ./cmd/uptight
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-X main.Version=$(VERSION)" -o bin/uptight-agent-linux-amd64 ./cmd/uptight-agent
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-X main.Version=$(VERSION)" -o bin/uptight-agent-linux-arm64 ./cmd/uptight-agent
+
+# AGENT_PLATFORMS are the os/arch pairs the agent is built for. Linux arm is
+# ARMv7 (Raspberry Pi 2 and later, 32-bit OS).
+AGENT_PLATFORMS = linux/amd64 linux/arm64 linux/arm linux/386 darwin/amd64 darwin/arm64 \
+	windows/amd64 windows/arm64 freebsd/amd64 freebsd/arm64
+
+# Cross-builds the agent for every platform into bin/agents/, with a
+# SHA256SUMS file (each build overwrites its own file).
+build-agents:
+	mkdir -p bin/agents
+	@for p in $(AGENT_PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; ext=; [ "$$os" = windows ] && ext=.exe; \
+		out=bin/agents/uptight-agent-$(VERSION)-$$os-$$arch$$ext; \
+		echo "build $$out"; \
+		GOOS=$$os GOARCH=$$arch GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$(VERSION)" -o $$out ./cmd/uptight-agent || exit 1; \
+	done
+	cd bin/agents && (command -v sha256sum >/dev/null && sha256sum uptight-agent-$(VERSION)-* || shasum -a 256 uptight-agent-$(VERSION)-*) > SHA256SUMS
 
 docker:
 	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t uptight:$(VERSION) .

@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
 	"github.com/brandonmc21/uptight/internal/agentproto"
@@ -187,7 +186,7 @@ func pm2Ready(d PM2Daemon) error {
 // so it never follows a symlink (O_NOFOLLOW), never blocks on a FIFO
 // (O_NONBLOCK, then a regular-file check) and never reads without bound.
 func readSmallRegular(path string, max int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|safeOpenFlags, 0)
 	if err != nil {
 		return nil, err
 	}

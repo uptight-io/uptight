@@ -2,20 +2,12 @@
 // not group- or world-writable.
 package rootsafe
 
-import (
-	"os"
-	"syscall"
-)
+import "os"
 
-// StatOwner returns the owner UID of fi, or ok=false when it is unknown.
-// Tests replace it.
-var StatOwner = func(fi os.FileInfo) (uid uint32, ok bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return st.Uid, true
-}
+// StatOwner returns the owner UID of fi, or ok=false when it is unknown
+// (always on Windows, which has no UIDs: nothing there counts as safe, so
+// the root-only paths that need it stay off). Tests replace it.
+var StatOwner = statOwner
 
 // Unsafe returns the first path that cannot be stat'ed, is not root-owned or
 // is group or world writable, or "" when every path is safe. Symlinks are

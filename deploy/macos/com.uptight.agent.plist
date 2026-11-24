@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Uptight agent as a launchd daemon (runs as root, starts at boot).
+  Install:
+    sudo install -m 0755 uptight-agent /usr/local/bin/uptight-agent
+    sudo mkdir -p "/Library/Application Support/Uptight" /Library/Logs/Uptight
+    sudo cp agent.example.yaml "/Library/Application Support/Uptight/agent.yaml"   # then edit it
+    sudo cp com.uptight.agent.plist /Library/LaunchDaemons/
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist
+  Restart after a config change: sudo launchctl kickstart -k system/com.uptight.agent
+  Remove: sudo launchctl bootout system/com.uptight.agent
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.uptight.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/uptight-agent</string>
+    <string>run</string>
+    <string>-c</string>
+    <string>/Library/Application Support/Uptight/agent.yaml</string>
+    <string>-log-file</string>
+    <string>/Library/Logs/Uptight/uptight-agent.log</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Restart after a crash, but not after a clean exit or a config error (exit 78). -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+    <key>Crashed</key>
+    <true/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/Uptight/uptight-agent.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/Uptight/uptight-agent.out.log</string>
+</dict>
+</plist>

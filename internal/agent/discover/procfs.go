@@ -73,6 +73,13 @@ func (f ProcFS) boot() (time.Time, error) {
 // List returns every readable process. Processes that vanish mid-read are
 // skipped.
 func (f ProcFS) List() ([]Process, error) {
+	// macOS, Windows and the BSDs have no /proc: the OS lists processes.
+	// A test's own Root always reads its fixture tree.
+	if f.Root == "" || f.Root == "/proc" {
+		if ps, native, err := listNative(); native {
+			return ps, err
+		}
+	}
 	boot, err := f.boot()
 	if err != nil {
 		return nil, err
@@ -151,6 +158,11 @@ func (f ProcFS) read(pid int, boot time.Time) (Process, bool) {
 
 // Environ returns the environment of process pid.
 func (f ProcFS) Environ(pid int) (map[string]string, error) {
+	if f.Root == "" || f.Root == "/proc" {
+		if env, native, err := environNative(pid); native {
+			return env, err
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(f.root(), strconv.Itoa(pid), "environ"))
 	if err != nil {
 		return nil, err

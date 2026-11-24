@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAQ · Uptight docs</title>
+<meta name="description" content="Frequently asked questions about Uptight: editions, platforms, security and what leaves your network.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Help</p>
+<h1>Frequently asked questions</h1>
+<h2 id="free">Is Uptight free?</h2>
+<p>The Community edition is free and open source under the GNU AGPL v3, with no limit on hosts or checks. Pro and Business add features for teams that run production on it, for a flat price per installation.</p>
+<h2 id="platforms">Which operating systems does the agent support?</h2>
+<p>Linux (x86-64, ARM64, ARMv7, x86), macOS (Apple silicon and Intel), Windows (x64 and ARM64) and FreeBSD (amd64 and arm64). Central and the web UI run on Linux; Docker works anywhere. See <a href="agent-config.html">what each platform does</a>.</p>
+<h2 id="no-agent">Can I use Uptight without the agent?</h2>
+<p>Yes. Outside checks (HTTP, multi-step HTTP, TCP, ping, TLS certificates, DNS) run from central, and <a href="data-sources.html">data sources</a> bring CPU, memory, IO and disk metrics for hosts without the agent.</p>
+<h2 id="root">Does the agent need root?</h2>
+<p>It runs as root (LocalSystem on Windows) so it can see every process and filesystem. It runs no shell commands you did not configure, writes only to its state directory, and never accepts inbound connections: it only connects out to central.</p>
+<h2 id="data">What leaves my network?</h2>
+<p>Nothing, unless you configure it. Agents talk to your central; alerts go to the channels you set up. Pro's vulnerability detection downloads public CVE feeds. The agent reads cloud instance metadata (<code>aws_metadata</code>) only on the host itself.</p>
+<h2 id="upgrade">How do I upgrade?</h2>
+<p>Upgrade central first (its restart applies database migrations), then the web UI, then agents. Deb-installed agents can be upgraded by central in rings (<code>agent_upgrades</code>).</p>
+<h2 id="ai">Can an AI assistant read it?</h2>
+<p>Yes: central has a read-only MCP server. Give an assistant an MCP token and it can answer "what is down and who is on call" from live data.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

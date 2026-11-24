@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting · Uptight docs</title>
+<meta name="description" content="Fix common Uptight problems: agents that do not show up, enrollment errors, silent agents, missing disks, Windows service issues, data source errors and missing alerts.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Help</p>
+<h1>Troubleshooting</h1>
+<p class="lead">Find the symptom, then the cause. Most answers start with a log line, so first: where the logs are.</p>
+<h2 id="logs">Where the logs are</h2>
+<table>
+<thead><tr><th>Platform</th><th>Agent log</th></tr></thead>
+<tbody>
+<tr><td>Linux</td><td><code>journalctl -u uptight-agent</code> (and <code>/var/log/uptight-agent/uptight-agent.log</code> with the package)</td></tr>
+<tr><td>macOS</td><td><code>/Library/Logs/Uptight/uptight-agent.log</code></td></tr>
+<tr><td>Windows</td><td><code>C:\ProgramData\Uptight\logs\uptight-agent.log</code></td></tr>
+<tr><td>FreeBSD</td><td><code>/var/log/uptight-agent.log</code></td></tr>
+</tbody>
+</table>
+<p>Central logs to <code>journalctl -u uptight</code>, the web UI to <code>journalctl -u uptight-web</code>. Logs are JSON lines; the <code>msg</code> field says what happened.</p>
+<h2 id="agent">The agent</h2>
+<details class="qa" id="agent-not-showing"><summary>The agent does not show up in Servers</summary><div><ol>
+<li>Run a dry run on the host: <code>uptight-agent test</code>. If it prints an inventory, discovery works and the problem is between the host and central.</li>
+<li>Read the agent log (above). <code>cannot reach central; results are buffered on disk</code> means a network, DNS, TLS or proxy problem: check <code>curl -v &lt;central_url&gt;/healthz</code> from the host.</li>
+<li><code>invalid enrollment token</code> (HTTP 401): the token is not in central's <code>agents.enrollment_tokens</code>. Copy it again; watch for quotes and spaces.</li>
+<li>Nothing in the log at all: the service is not running. Start it (systemd, launchd, Services or rc.d) and look again.</li>
+</ol></div></details>
+<details class="qa" id="exit-78"><summary>The agent exits at once with status 78</summary><div><p>78 means "fix the config": the log line names the file and the key. Usually <code>central_url</code> or <code>enrollment_token</code> still holds the placeholder, or a <code>ca_file</code> or <code>secrets_file</code> it names cannot be read. On Linux the unit does not restart on 78 until you fix it and run <code>systemctl restart uptight-agent</code>.</p></div></details>
+<details class="qa" id="already-enrolled"><summary>409 agent already enrolled</summary><div><p>Another live agent already has this id. The id comes from the machine's id (<code>/etc/machine-id</code>, the Mac's hardware UUID, Windows' MachineGuid), so this is a cloned machine, or a re-installed one that lost its key.</p>
+<ul><li>A clone: give it a new machine id (Linux: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>).</li>
+<li>The same machine, re-installed: reset its key on central, then restart the agent:
+<pre><code>curl -X POST -H "Authorization: Bearer $TOKEN" https://uptight.example.com/api/v1/agents/&lt;agent_id&gt;/reset-key</code></pre></li></ul></div></details>
+<details class="qa" id="silent"><summary>An agent is marked silent</summary><div><p>Central has had no push from it for <code>silent_after</code>. Its checks read unknown and its <code>&lt;host&gt;:agent</code> heartbeat pages. Check the host is up, the service runs, and the agent log for <code>cannot reach central</code>. Results it could not send are buffered on disk and sent when it is back. A host you decommissioned should be retired: Settings → Fleet → Retire.</p></div></details>
+<details class="qa" id="no-disk"><summary>A disk is not discovered</summary><div><p>The agent watches local filesystems only: ext2/3/4, xfs, btrfs, zfs, f2fs, jfs and vfat on Linux, APFS and HFS on macOS, NTFS, ReFS and exFAT on Windows, UFS and ZFS on FreeBSD. It leaves out read-only mounts, network filesystems, and container and snapshot paths (<code>/var/lib/docker/</code>, <code>/run/</code>, <code>/snap/</code>...). On macOS <code>/</code> is skipped on purpose: watch <code>/System/Volumes/Data</code>. <code>uptight-agent test</code> lists the disks it would watch.</p></div></details>
+<details class="qa" id="collecting"><summary>CPU, memory or IO says "collecting samples"</summary><div><p>These checks average over a window (5 minutes by default) and say nothing until the window is covered, so a restart never raises a false alarm. Give it the window.</p></div></details>
+<details class="qa" id="windows-service"><summary>The Windows service will not install or start</summary><div><ul><li><code>access denied</code>: run the command from an elevated (Administrator) prompt.</li>
+<li><code>service uptight-agent already exists</code>: run <code>uptight-agent.exe service uninstall</code> first.</li>
+<li>It starts and stops: read <code>C:\ProgramData\Uptight\logs\uptight-agent.log</code>. A config error stops the service without restarts; fix agent.yaml and <code>Restart-Service uptight-agent</code>.</li>
+<li>SmartScreen or "this file came from another computer": <code>Unblock-File .\uptight-agent.exe</code>.</li></ul></div></details>
+<details class="qa" id="macos-blocked"><summary>macOS says the agent "cannot be opened"</summary><div><p>Gatekeeper quarantined the downloaded file. Clear it: <code>sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent</code>.</p></div></details>
+
+<h2 id="sources">Data sources</h2>
+<details class="qa" id="push-401"><summary>A push answers 401 unknown source or invalid token</summary><div><p>The source name in the URL (<code>/ingest/v1/sources/&lt;name&gt;</code>) must be a <code>type: push</code> source in the config, and the bearer token must equal its <code>token</code>. Both mistakes answer the same way on purpose, so the API does not reveal source names.</p></div></details>
+<details class="qa" id="push-400"><summary>A push answers 400</summary><div><p>The JSON is malformed or every host was refused. The answer's <code>rejected</code> list says why for each host: no usable host name, a percentage outside 0–100, or a mount point that is not an absolute path.</p></div></details>
+<details class="qa" id="not-running"><summary>A source shows "not running: needs Uptight Pro"</summary><div><p>Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances sources are polled by the Pro edition. The Community edition accepts them in the config so one config works with both, and shows them as not running. "needs an Uptight Pro licence" means the Pro build runs without a valid licence key.</p></div></details>
+<details class="qa" id="no-data"><summary>Checks say "no data from source …"</summary><div><p>The source has not reported that metric for <code>stale_after</code> (5 minutes by default). After a few such results the check opens a "no data" warning. Settings → Data sources shows the source's last data and last error. A host the source stops reporting altogether is forgotten after <code>forget_after</code> (24 hours) and its checks are retired.</p></div></details>
+<details class="qa" id="conflicts"><summary>A source lists "check names already used by an agent"</summary><div><p>The host also runs the agent, which owns <code>&lt;host&gt;:cpu</code> and the other names. The agent's checks win and the source's data for them is ignored. Remove the host from the source (its <code>hosts</code> globs or targets) or uninstall the agent.</p></div></details>
+<details class="qa" id="ssh-hostkey"><summary>SSH: "host key not in known_hosts" or "does not match"</summary><div><p>The ssh source always checks host keys. Add the target's key to the source's <code>known_hosts</code> file:</p>
+<pre><code>ssh-keyscan -p 22 old-db.example.com &gt;&gt; /etc/uptight/known_hosts</code></pre>
+<p>"does not match" means the host key changed. Confirm it with the host's owner before replacing the line: it is what a man-in-the-middle looks like.</p></div></details>
+<details class="qa" id="snmp-timeout"><summary>SNMP targets time out</summary><div><p>Check, from central: UDP port 161 is open to the target, the community string is right and allowed from central's address (net-snmp: <code>rocommunity &lt;community&gt; &lt;central-ip&gt;</code> in <code>snmpd.conf</code>), and the agent answers <code>snmpwalk -v2c -c &lt;community&gt; &lt;target&gt; 1.3.6.1.2.1.25</code>.</p></div></details>
+
+<h2 id="alerts">Alerts and checks</h2>
+<details class="qa" id="held"><summary>A check page says "Alerts held until …"</summary><div><p>A config reload added or changed the check less than <code>config_quiet</code> ago (5 minutes by default), so its alerts are held while you look at it. An incident still open when the quiet ends is announced as usual. Set <code>config_quiet: 0s</code> on the check, or in <code>defaults</code>, to turn it off.</p></div></details>
+<details class="qa" id="no-alert"><summary>A check is down but nobody was alerted</summary><div><ul><li>Is it muted, in a maintenance window, or held after a config change? Its check page says so at the top.</li>
+<li>Does an alert rule match it? Settings → Alerting → "Who gets told?" answers for one check.</li>
+<li>Did the delivery fail? The dashboard shows a banner for failed or retrying deliveries; Settings → Channels has Send test.</li></ul></div></details>
+
+<h2 id="web">The web UI</h2>
+<details class="qa" id="web-502"><summary>Every page answers 502</summary><div><p>uptight-web cannot reach central or central refuses its token. Check <code>UPTIGHT_API_URL</code> and <code>UPTIGHT_API_TOKEN</code> in <code>/etc/uptight/web.env</code>; <code>journalctl -u uptight-web | grep -i token</code> names the problem.</p></div></details>
+<details class="qa" id="second-node"><summary>Central: "another Uptight node holds the leader lease"</summary><div><p>Two central servers point at the same database. Running more than one node is high availability, which needs Pro; otherwise stop the other one.</p></div></details>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

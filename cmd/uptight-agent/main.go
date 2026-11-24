@@ -35,12 +35,15 @@ const exitConfig = 78
 // testDeps, when set by a test, replaces the real host dependencies.
 var testDeps *agent.Deps
 
+// usage is the command line help; %[1]s is the platform's agent.yaml.
 const usage = `usage: uptight-agent <command>
 
 commands:
-  version                          print the version
-  run [-c /etc/uptight/agent.yaml]  run the agent
-  test [-c /etc/uptight/agent.yaml] run discovery once and print the inventory (contacts no central server)`
+  version           print the version
+  run [-c %[1]s]   run the agent
+  test [-c %[1]s]  run discovery once and print the inventory (contacts no central server)
+  service install|uninstall|start|stop [-c agent.yaml] [-log-file path]
+                    manage the agent's Windows service (elsewhere: systemd, launchd or rc.d; see the docs)`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -56,9 +59,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return runAgent(args[1:], stdout, stderr)
 		case "test":
 			return runTest(args[1:], stdout, stderr)
+		case "service":
+			return runService(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintln(stderr, usage)
+	fmt.Fprintf(stderr, usage+"\n", agent.DefaultConfigPath)
 	return 2
 }
 
@@ -74,11 +79,11 @@ func deps() agent.Deps {
 func configFlag(name string, args []string, stderr io.Writer) (path, logFile string, ok bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	p := fs.String("c", "/etc/uptight/agent.yaml", "path to agent.yaml")
+	p := fs.String("c", agent.DefaultConfigPath, "path to agent.yaml")
 	usage := fmt.Sprintf("usage: uptight-agent %s [-c agent.yaml]", name)
 	var lf *string
 	if name == "run" {
-		lf = fs.String("log-file", "", "also append logs to this file (e.g. /var/log/uptight-agent/uptight-agent.log)")
+		lf = fs.String("log-file", "", "also append logs to this file (e.g. "+agent.DefaultLogFile+")")
 		usage += " [-log-file path]"
 	}
 	if err := fs.Parse(args); err != nil {
@@ -100,6 +105,14 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
+	// Under the Windows service manager the whole run, config errors
+	// included, happens inside the service; elsewhere the context ends on
+	// SIGINT or SIGTERM.
+	return withStopContext(func(ctx context.Context) int { return runAgentCtx(ctx, path, logFile, stdout) })
+}
+
+// runAgentCtx runs the agent until ctx ends and returns the exit code.
+func runAgentCtx(ctx context.Context, path, logFile string, stdout io.Writer) int {
 	closeLog, err := logging.Setup(stdout, logFile)
 	defer closeLog()
 	if err != nil {
@@ -131,8 +144,6 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		slog.Error("start agent", "error", err)
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	slog.Info("uptight-agent starting", "version", Version, "agent_id", a.ID(), "central_url", cfg.CentralURL)
 	if err := a.Run(ctx); err != nil {
 		slog.Error("agent failed", "error", err)

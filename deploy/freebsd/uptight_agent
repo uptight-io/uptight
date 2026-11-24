@@ -1,0 +1,35 @@
+#!/bin/sh
+#
+# PROVIDE: uptight_agent
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Uptight agent rc.d script. Install:
+#   install -m 0755 uptight-agent /usr/local/bin/uptight-agent
+#   install -m 0555 uptight_agent /usr/local/etc/rc.d/uptight_agent
+#   mkdir -p /usr/local/etc/uptight && cp agent.example.yaml /usr/local/etc/uptight/agent.yaml   # then edit it
+#   sysrc uptight_agent_enable=YES && service uptight_agent start
+#
+# uptight_agent_enable (bool): YES to start at boot. Default NO.
+# uptight_agent_config (str):  agent.yaml. Default /usr/local/etc/uptight/agent.yaml.
+# uptight_agent_logfile (str): log file. Default /var/log/uptight-agent.log.
+
+. /etc/rc.subr
+
+name="uptight_agent"
+rcvar="uptight_agent_enable"
+
+load_rc_config $name
+
+: ${uptight_agent_enable:="NO"}
+: ${uptight_agent_config:="/usr/local/etc/uptight/agent.yaml"}
+: ${uptight_agent_logfile:="/var/log/uptight-agent.log"}
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/local/bin/uptight-agent"
+command="/usr/sbin/daemon"
+# daemon(8) keeps the pid file and restarts the agent 10 s after it exits
+# (a config error too: fix agent.yaml, then service uptight_agent restart).
+command_args="-r -R 10 -P ${pidfile} -o ${uptight_agent_logfile}.out ${procname} run -c ${uptight_agent_config} -log-file ${uptight_agent_logfile}"
+
+run_rc_command "$1"

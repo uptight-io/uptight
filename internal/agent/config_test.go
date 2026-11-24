@@ -22,7 +22,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	t.Setenv("UPTIGHT_ENROLLMENT_TOKEN", "")
 	c, err := LoadConfig(writeCfg(t, "central_url: https://c.example.com\nenrollment_token: tok\ntags:\n  env: prod\n"))
 	require.NoError(t, err)
-	require.Equal(t, "/var/lib/uptight-agent", c.StateDir)
+	require.Equal(t, DefaultStateDir, c.StateDir)
 	require.Equal(t, 60*time.Second, c.DiscoveryInterval.Duration)
 	require.Equal(t, 10*time.Second, c.ObserveInterval.Duration)
 	require.Equal(t, 5*time.Minute, c.LongRunning.Duration)

@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// defaultMachineID is Deps.MachineIDPath's default. When it does not exist
+// (macOS, Windows, the BSDs) the OS's own machine id stands in.
+const defaultMachineID = "/etc/machine-id"
+
 // AgentID derives the stable agent id from the machine id, or from a random id
 // persisted in <stateDir>/agent-id when the machine id file is missing.
 func AgentID(machineIDPath, stateDir string) (string, error) {
@@ -48,6 +52,11 @@ func PeekAgentID(machineIDPath, stateDir string) (string, error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
+	} else if id, ok := nativeMachineID(); ok && machineIDPath == defaultMachineID {
+		// macOS, Windows and the BSDs have no machine-id file: the OS's
+		// own machine id keeps the agent id stable across reinstalls.
+		sum := sha256.Sum256([]byte("uptight-agent:" + id))
+		return hex.EncodeToString(sum[:])[:32], nil
 	}
 	if b, err := os.ReadFile(filepath.Join(stateDir, "agent-id")); err == nil {
 		if id := strings.TrimSpace(string(b)); id != "" {

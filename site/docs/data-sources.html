@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data sources · Uptight docs</title>
+<meta name="description" content="Monitor hosts without the Uptight agent: push metrics from scripts or Telegraf, or poll Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Without the agent</p>
+<h1>Data sources</h1>
+<p class="lead">Hosts you can't or won't put the agent on still get CPU, memory, disk IO and disk space checks. A data source either pushes metrics to central or central polls it. Its checks work exactly like an agent's: the same names (<code>db-01:cpu</code>, <code>db-01:disk:var</code>), thresholds, incidents, alerts and dashboard.</p>
+
+<table>
+<thead><tr><th>Type</th><th>Good for</th><th>Edition</th></tr></thead>
+<tbody>
+<tr><td><a href="#push"><code>push</code></a></td><td>Scripts, cron jobs, Telegraf, anything that can send HTTPS</td><td>Community</td></tr>
+<tr><td><a href="#prometheus"><code>prometheus</code></a></td><td>Hosts already scraped for node_exporter (also VictoriaMetrics, Thanos, Mimir)</td><td>Pro</td></tr>
+<tr><td><a href="#influxdb"><code>influxdb</code></a></td><td>Hosts already sending Telegraf metrics to InfluxDB 1, 2 or 3</td><td>Pro</td></tr>
+<tr><td><a href="#snmp"><code>snmp</code></a></td><td>Switches, NAS boxes, printers, appliances, Windows with the SNMP service</td><td>Pro</td></tr>
+<tr><td><a href="#ssh"><code>ssh</code></a></td><td>Linux hosts where nothing may be installed</td><td>Pro</td></tr>
+<tr><td><a href="#netdata"><code>netdata</code></a></td><td>Hosts running a Netdata agent</td><td>Pro</td></tr>
+<tr><td><a href="#glances"><code>glances</code></a></td><td>Small boxes and home labs running a Glances server</td><td>Pro</td></tr>
+</tbody>
+</table>
+
+<h2 id="common">Settings every source has</h2>
+<p>Sources live in git under the <code>sources:</code> key (any config file). Settings → Data sources shows each one's status, hosts, checks and last error.</p>
+<pre><code>sources:
+  - name: telegraf          # unique
+    type: push
+    env: prod               # given to the source's checks
+    severity: critical      # default critical
+    hosts: ["db-*"]         # optional globs: other hosts are refused
+    tags: { team: data }    # added to every check
+    stale_after: 5m         # a metric silent this long is unknown
+    forget_after: 24h       # a host silent this long is retired
+    cpu: { warn_pct: 80, crit_pct: 95 }
+    memory: { warn_pct: 90 }
+    disk: { warn_pct: 80, inode_warn_pct: 90 }</code></pre>
+<p>Thresholds start from <code>discovery.cpu</code>, <code>discovery.memory</code>, <code>discovery.io</code> and <code>discovery.disk</code> (the agent's), then the source's own. A host may feed one source only, and when the agent already runs on a host its checks win.</p>
+
+<h2 id="push">Push (any script, Telegraf)</h2>
+<p>POST to central's <code>/ingest/v1/sources/&lt;name&gt;</code> with the source's token. Percentages are 0 to 100; leave out what you don't measure.</p>
+<pre><code>sources:
+  - name: telegraf
+    type: push
+    env: prod
+    token: ${secret:telegraf_push_token}   # at least 16 characters</code></pre>
+<pre><code>curl -sS -X POST "https://uptight.example.com:8090/ingest/v1/sources/telegraf" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"hosts":[{"host":"db-01","cpu_pct":42.5,"memory_pct":71,"io_pct":3,
+       "disks":[{"mount":"/","used_pct":64,"inodes_used_pct":3}]}]}'</code></pre>
+<p>Or let Telegraf send it (the <code>cpu</code>, <code>mem</code>, <code>disk</code> and <code>diskio</code> inputs):</p>
+<pre><code>[[outputs.http]]
+  url = "https://uptight.example.com:8090/ingest/v1/sources/telegraf"
+  data_format = "json"
+  json_timestamp_units = "1s"
+  [outputs.http.headers]
+    Authorization = "Bearer ${UPTIGHT_PUSH_TOKEN}"
+    Content-Type = "application/json"</code></pre>
+<p>The answer lists how many results were taken and every host it refused, with the reason.</p>
+
+<h2 id="prometheus">Prometheus <span class="pro">Pro</span></h2>
+<pre><code>sources:
+  - name: prom
+    type: prometheus
+    env: prod
+    url: https://prometheus.example.com
+    headers: { Authorization: "Bearer ${secret:prometheus_token}" }
+    interval: 1m
+    host_label: instance        # the default; a :port is dropped</code></pre>
+<p>The built-in queries read node_exporter: CPU busy over 5 minutes, MemAvailable, the busiest disk's IO, and space and inodes per <code>mountpoint</code>. Replace any of them under <code>queries:</code> (<code>cpu</code>, <code>memory</code>, <code>io</code>, <code>disk</code>, <code>inodes</code>): each must return one series per host whose value is the percentage.</p>
+
+<h2 id="influxdb">InfluxDB <span class="pro">Pro</span></h2>
+<pre><code>sources:
+  - name: influx
+    type: influxdb
+    env: prod
+    url: https://influx.example.com:8086
+    database: telegraf          # InfluxDB 2 and 3: a database mapped to the bucket
+    headers: { Authorization: "Token ${secret:influx_token}" }</code></pre>
+<p>It reads Telegraf's <code>cpu</code>, <code>mem</code>, <code>disk</code> and <code>diskio</code> measurements with InfluxQL, grouped by the <code>host</code> tag.</p>
+
+<h2 id="snmp">SNMP <span class="pro">Pro</span></h2>
+<pre><code>sources:
+  - name: network
+    type: snmp
+    env: prod
+    community: ${secret:snmp_community}
+    targets:
+      - core-switch.example.com           # named after its address
+      - { name: nas-01, address: 10.0.0.20 }
+      - { name: printer, address: "10.0.0.30:1161" }</code></pre>
+<p>SNMPv2c over UDP 161. It reads the standard HOST-RESOURCES-MIB (processor load, fixed disks, RAM) and, on net-snmp, UCD-SNMP-MIB for accurate available memory. Disk IO is not available over SNMP. Windows drives become <code>&lt;host&gt;:disk:c</code>, as with the agent.</p>
+<p>On a Linux host with net-snmp, allow central to read: in <code>/etc/snmp/snmpd.conf</code>, <code>rocommunity &lt;community&gt; &lt;central-ip&gt;</code>, then restart snmpd. Test from central: <code>snmpwalk -v2c -c &lt;community&gt; &lt;target&gt; 1.3.6.1.2.1.25.2.3.1.3</code>.</p>
+
+<h2 id="ssh">SSH <span class="pro">Pro</span></h2>
+<pre><code>sources:
+  - name: legacy
+    type: ssh
+    env: prod
+    user: uptight
+    private_key: ${secret:uptight_ssh_key}   # a PEM key without a passphrase
+    known_hosts: /etc/uptight/known_hosts    # required: host keys are always checked
+    targets: [old-db.example.com, "batch-02.example.com:2222"]</code></pre>
+<p>Central logs in and runs one read-only command (it reads <code>/proc/stat</code>, <code>/proc/meminfo</code>, <code>/proc/diskstats</code> and <code>df</code>), so the target needs no software and the user needs no privileges. CPU and IO are rates, so they appear from the second poll. Linux targets only.</p>
+<p>Set up a target:</p>
+<pre><code># on the target
+sudo useradd -m -s /bin/sh uptight
+sudo -u uptight mkdir -m 700 ~uptight/.ssh
+echo "ssh-ed25519 AAAA... uptight" | sudo -u uptight tee ~uptight/.ssh/authorized_keys
+# on central: record the target's host key
+ssh-keyscan old-db.example.com &gt;&gt; /etc/uptight/known_hosts</code></pre>
+
+<h2 id="netdata">Netdata <span class="pro">Pro</span></h2>
+<pre><code>sources:
+  - name: netdata
+    type: netdata
+    env: prod
+    targets:
+      - { name: web-01, address: "http://web-01.example.com:19999" }
+      - { name: web-02, address: "http://netdata-parent:19999/host/web-02" }   # a child, through a parent</code></pre>
+<p>Reads <code>system.cpu</code>, <code>system.ram</code> and <code>mem.available</code>, every <code>disk_space</code> and <code>disk_inodes</code> chart and the busiest <code>disk_util</code> chart over the last minute. Netdata 1.x and 2.x.</p>
+
+<h2 id="glances">Glances <span class="pro">Pro</span></h2>
+<pre><code>sources:
+  - name: glances
+    type: glances
+    env: lab
+    interval: 30s
+    targets: ["http://pi.local:61208"]</code></pre>
+<p>Run Glances in web server mode (<code>glances -w</code>). Uptight reads its REST API (v4, falling back to v3): CPU, memory and filesystems. Glances has no portable disk-busy figure, so there is no IO check.</p>
+
+<h2 id="timings">Stale data and forgotten hosts</h2>
+<ul>
+<li>A reading older than what the check already has is ignored.</li>
+<li>A metric not reported for <code>stale_after</code> turns the check unknown, and after a few unknown results it opens a "no data" warning.</li>
+<li>A host not reported at all for <code>forget_after</code> has its checks retired and their incidents resolved. So does every host of a source you remove.</li>
+<li>Polled sources: only the leader polls, every <code>interval</code>, up to 16 targets at once. One target failing leaves the rest working.</li>
+</ul>
+<p>Problems? See <a href="troubleshooting.html#sources">troubleshooting data sources</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

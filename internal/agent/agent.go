@@ -107,11 +107,11 @@ func DefaultDeps() Deps {
 		ProcFS:        discover.ProcFS{Root: "/proc"},
 		Runner:        discover.ExecRunner{},
 		LookPath:      exec.LookPath,
-		MachineIDPath: "/etc/machine-id",
+		MachineIDPath: defaultMachineID,
 		IMDSBase:      defaultIMDSBase,
 		Now:           time.Now,
 		Hostname:      os.Hostname,
-		MountInfoPath: "/proc/self/mountinfo",
+		MountInfoPath: defaultMountInfo,
 		Statfs:        Statfs,
 		IsDir:         statIsDir,
 		FactsRoot:     "/",
@@ -473,7 +473,7 @@ func Discover(ctx context.Context, cfg *Config, deps Deps) (DiscoverResult, erro
 	case !errors.Is(o.mountErr, errNoMountTable):
 		slog.Warn("read mountinfo failed", "error", o.mountErr)
 	}
-	units, err := discover.ListUnits(ctx, deps.Runner)
+	units, err := listUnits(ctx, deps.Runner)
 	if err != nil {
 		slog.Warn("systemctl list-units failed", "error", err)
 	}
@@ -534,7 +534,7 @@ func (a *Agent) discover(ctx context.Context) {
 		return // keep the previous inventory
 	}
 	host := a.hostInventory()
-	units, err := discover.ListUnits(ctx, a.deps.Runner)
+	units, err := listUnits(ctx, a.deps.Runner)
 	unitErrs := map[string]string{}
 	if err != nil {
 		unitErrs["systemd"] = err.Error()
@@ -1219,4 +1219,13 @@ func truncateUTF8(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// listUnits lists the systemd services, on Linux only: systemd does not
+// exist elsewhere, so there is nothing to list and nothing to warn about.
+func listUnits(ctx context.Context, r discover.Runner) ([]discover.Unit, error) {
+	if _, real := r.(discover.ExecRunner); real && !systemdPlatform {
+		return nil, nil // a test's own runner still answers
+	}
+	return discover.ListUnits(ctx, r)
 }
