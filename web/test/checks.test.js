@@ -2187,3 +2187,18 @@ test('checks list shows an intermittent check as warning with the INTERMITTENT b
   assert.ok(!body.includes('<b>c'));
   assert.ok(!body.includes('<script>x'));
 });
+
+test('check page explains how the check works; data source checks offer no Test now', async t => {
+  const { app, state: s } = await withApp(t, { detail: detail() });
+  let { body } = await get(app, '/checks/portal');
+  assert.match(body, /<details class="frame frame-section margin-bottom" data-how-check-works>/);
+  assert.match(body, /Run by central every 1m: an HTTP request, defined in checks\/portal\.yaml\./);
+  assert.ok(body.includes('Test now'));
+
+  s.detail = detail({ check: { type: 'disk', owner: 'source', source: 'data_source', host: 'db-<01>', file: '',
+    tags: { source: 'tele<graf>', host: 'db-<01>' } } });
+  ({ body } = await get(app, '/checks/portal'));
+  assert.match(body, /Reported by the data source tele&lt;graf&gt; for db-&lt;01&gt;\./);
+  assert.ok(!body.includes('tele<graf>'));
+  assert.ok(!body.includes('Test now'));
+});

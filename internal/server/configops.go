@@ -92,6 +92,11 @@ func (s *Server) handleTestLive(w http.ResponseWriter, r *http.Request) {
 			refuseTest(w, vc.Check.Type)
 			return
 		}
+		if sc, live := s.sourceChecks.Load().Get(name); live {
+			writeJSON(w, http.StatusConflict, errorBody("this check is reported by the data source "+sc.Source+
+				"; it cannot be run on demand"))
+			return
+		}
 		if s.manager.Owns(name) {
 			writeJSON(w, http.StatusConflict, errorBody(s.noLiveAgentMsg(r.Context(), name)))
 			return

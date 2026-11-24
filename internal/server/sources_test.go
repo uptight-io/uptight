@@ -253,3 +253,15 @@ func TestSourcePushLifecycle(t *testing.T) {
 	require.Len(t, resolved, 1)
 	require.Equal(t, reasonSourceRemoved, resolved[0].Message)
 }
+
+func TestSourceCheckRefusesTestNow(t *testing.T) {
+	s := New(serverConfig(), nil, configsrc.Dir{Path: t.TempDir()})
+	s.rt.Store(&Runtime{Config: &config.Config{}, Checks: map[string]config.Check{}})
+	s.sourceChecks.Store(testSourceSet())
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/checks/db-01:cpu/test", nil)
+	r.SetPathValue("name", "db-01:cpu")
+	w := httptest.NewRecorder()
+	s.handleTestLive(w, r)
+	require.Equal(t, http.StatusConflict, w.Code)
+	require.Contains(t, w.Body.String(), "reported by the data source telegraf")
+}

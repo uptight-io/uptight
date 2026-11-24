@@ -40,6 +40,7 @@ Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %
 <% } -%>
 </div>
 <% }) -%>
+<% if (locals.how) { %><%- include('partials/how-check-works', { how }) %><% } -%>
 <% if (d.intermittent) { %><%- include('partials/intermittent', { view, im: d.intermittent, now }) %><% } -%>
 <% const probe = Array.isArray(d.locations); -%>
 <% if (probe) { const nLoc = d.locations.length; -%>
