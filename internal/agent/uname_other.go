@@ -2,9 +2,10 @@
 
 package agent
 
-import "errors"
+import "github.com/shirou/gopsutil/v4/host"
 
-// KernelRelease is unsupported off Linux.
+// KernelRelease is the kernel version the OS reports: Darwin's on macOS,
+// the build number on Windows, FreeBSD's release.
 func KernelRelease() (string, error) {
-	return "", errors.ErrUnsupported
+	return host.KernelVersion()
 }

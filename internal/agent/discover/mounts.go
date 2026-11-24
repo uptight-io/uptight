@@ -27,7 +27,9 @@ type Mount struct {
 // DiskFSTypes are the local filesystem types watched as disks. Every other
 // type (tmpfs, overlay, squashfs, proc, network and FUSE filesystems, ...)
 // is skipped.
-var DiskFSTypes = []string{"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "vfat"}
+var DiskFSTypes = []string{"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "vfat",
+	// macOS, Windows and FreeBSD (from the native mount list; lower case).
+	"apfs", "hfs", "ntfs", "refs", "exfat", "fat32", "ufs"}
 
 // ExcludedMountPrefixes are pseudo and runtime trees whose mounts are never
 // disks, matched with strings.HasPrefix.
@@ -318,6 +320,9 @@ func diskType(m Mount) bool {
 }
 
 func diskPath(p string) bool {
+	if WindowsDrive(p) {
+		return true
+	}
 	if !strings.HasPrefix(p, "/") || len(p) > MaxMountPointLen || strings.Contains(p, "|") {
 		return false
 	}
@@ -383,4 +388,11 @@ func DiskInventory(disks []Mount) []agentproto.InventoryItem {
 		})
 	}
 	return out
+}
+
+// WindowsDrive reports whether p is a Windows drive root such as C:\ (the
+// mount points the native mount list reports on Windows).
+func WindowsDrive(p string) bool {
+	return len(p) == 3 && p[1] == ':' && p[2] == '\\' &&
+		(p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z')
 }

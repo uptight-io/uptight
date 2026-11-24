@@ -30,7 +30,8 @@ var fsMagic = map[string]int64{
 	"zfs": 0x2FC12FC1, "vfat": 0x4D44, "f2fs": 0xF2F52010, "jfs": 0x3153464A,
 }
 
-// ErrStatfsUnsupported is Statfs's error on platforms other than linux.
+// ErrStatfsUnsupported is the error of a Statfs that cannot measure on this
+// platform (kept for callers that test for it).
 var ErrStatfsUnsupported = errors.New("disk checks are supported on linux only")
 
 // errNoMountTable is the mount error when Deps.MountInfoPath is empty.
@@ -305,11 +306,21 @@ func statIsDir(path string) (bool, error) {
 	return fi.IsDir(), nil
 }
 
+// defaultMountInfo is Deps.MountInfoPath's default: the real mount table.
+const defaultMountInfo = "/proc/self/mountinfo"
+
 // readMounts reads the mount table at path; an empty path is
 // errNoMountTable.
 func readMounts(path string) ([]discover.Mount, error) {
 	if path == "" {
 		return nil, errNoMountTable
+	}
+	// macOS, Windows and the BSDs have no mountinfo: the OS lists mounts
+	// (for the real mount table; a test's fixture file is read as is).
+	if path == defaultMountInfo {
+		if ms, native, err := nativeMounts(); native {
+			return ms, err
+		}
 	}
 	return discover.ReadMountInfo(path)
 }

@@ -43,10 +43,17 @@ func HostFacts(src FactSource) map[string]string {
 			out[k] = v
 		}
 	}
+	nativeVirt := ""
 	if rel := readOSRelease(src.Root); rel != nil {
 		set("os", rel["ID"])
 		set("os_version", rel["VERSION_ID"])
 		set("os_name", rel["PRETTY_NAME"])
+	} else if nf := nativeOSFacts(); nf != nil && src.Root == "/" {
+		// macOS, Windows and the BSDs have no os-release: the OS says.
+		set("os", nf["os"])
+		set("os_version", nf["os_version"])
+		set("os_name", nf["os_name"])
+		nativeVirt = nf["virt"]
 	}
 	if src.Uname != nil {
 		if k, err := src.Uname(); err == nil {
@@ -54,7 +61,11 @@ func HostFacts(src FactSource) map[string]string {
 		}
 	}
 	set("arch", src.Arch)
-	set("virt", DetectVirt(src.Root, src.EC2))
+	if v := DetectVirt(src.Root, src.EC2); v != "" || nativeVirt == "" {
+		set("virt", v)
+	} else {
+		set("virt", nativeVirt)
+	}
 	if src.Interfaces != nil {
 		ipFacts(src, set)
 	}

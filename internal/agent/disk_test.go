@@ -317,12 +317,19 @@ func TestDiskCheckerRunsNoCommand(t *testing.T) {
 	require.Equal(t, 1, f.count())
 }
 
-func TestStatfsUnsupported(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		t.Skip("statfs is supported on linux")
+// TestStatfsRootAnyOS measures the root filesystem on every platform: statfs(2)
+// on Linux, the OS's own call elsewhere.
+func TestStatfsRootAnyOS(t *testing.T) {
+	root := "/"
+	if runtime.GOOS == "windows" {
+		root = `C:\`
 	}
-	_, err := Statfs("/")
-	require.ErrorIs(t, err, ErrStatfsUnsupported)
+	st, err := Statfs(root)
+	require.NoError(t, err)
+	require.Positive(t, st.BlockSize)
+	require.Positive(t, st.Blocks)
+	require.LessOrEqual(t, st.Bavail, st.Blocks)
+	require.LessOrEqual(t, st.Bfree, st.Blocks)
 }
 
 const hostMountInfo = "discover/testdata/mountinfo/host.txt"

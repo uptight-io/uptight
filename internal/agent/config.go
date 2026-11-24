@@ -13,7 +13,6 @@ import (
 	"github.com/brandonmc21/uptight/internal/config"
 )
 
-const defaultSecretsFile = "/etc/uptight/secrets.yaml"
 
 // Config is the agent.yaml file.
 type Config struct {
@@ -69,7 +68,7 @@ func LoadConfig(path string) (*Config, error) {
 		c.EnrollmentToken = v
 	}
 	if c.StateDir == "" {
-		c.StateDir = "/var/lib/uptight-agent"
+		c.StateDir = DefaultStateDir
 	}
 	if c.SecretsFile == "" {
 		if _, err := os.Stat(defaultSecretsFile); err == nil {

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -149,8 +148,8 @@ func (ExecRunner) command(ctx context.Context, cmd Cmd) (*exec.Cmd, error) {
 	}
 	c := exec.CommandContext(ctx, name, cmd.Args...)
 	c.Env = env
-	if cmd.UID >= 0 && runtime.GOOS == "linux" {
-		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(cmd.UID), Gid: uint32(cmd.GID)}}
+	if cmd.UID >= 0 {
+		setCredential(c, cmd.UID, cmd.GID, runtime.GOOS == "linux")
 	}
 	return c, nil
 }
