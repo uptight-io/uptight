@@ -30,6 +30,8 @@ type fileDoc struct {
 	AgentUpgrades []AgentUpgradeRing `yaml:"agent_upgrades,omitempty"`
 
 	VulnerabilityAlerts *VulnerabilityAlerts `yaml:"vulnerability_alerts,omitempty"`
+
+	Sources []Source `yaml:"sources,omitempty"`
 }
 
 // LoadFile decodes one config file strictly. rel is recorded as the File of
@@ -61,7 +63,7 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 		Maintenance: doc.Maintenance, StatusPages: doc.StatusPages,
 		Escalations: doc.Escalations, OnCall: doc.OnCall,
 		MaintenanceAnnounce: doc.MaintenanceAnnounce, AgentUpgrades: doc.AgentUpgrades,
-		VulnerabilityAlerts: doc.VulnerabilityAlerts}
+		VulnerabilityAlerts: doc.VulnerabilityAlerts, Sources: doc.Sources}
 	if doc.Defaults != nil {
 		cfg.Defaults = *doc.Defaults
 	}
@@ -97,6 +99,9 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 	}
 	for i := range cfg.AgentUpgrades {
 		cfg.AgentUpgrades[i].File = rel
+	}
+	for i := range cfg.Sources {
+		cfg.Sources[i].File = rel
 	}
 	if cfg.VulnerabilityAlerts != nil {
 		cfg.VulnerabilityAlerts.File = rel
@@ -197,6 +202,7 @@ func LoadDir(dir string) (*Config, error) {
 			out.Discovery.Rules = append(out.Discovery.Rules, cfg.Discovery.Rules...)
 		}
 		out.Checks = append(out.Checks, cfg.Checks...)
+		out.Sources = append(out.Sources, cfg.Sources...)
 		out.Services = append(out.Services, cfg.Services...)
 		out.TagRules = append(out.TagRules, cfg.TagRules...)
 		out.AgentChecks = append(out.AgentChecks, cfg.AgentChecks...)

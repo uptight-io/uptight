@@ -372,6 +372,8 @@ type Config struct {
 	// VulnerabilityAlerts is the vulnerability_alerts key (git only, one
 	// file); nil when absent, which means off.
 	VulnerabilityAlerts *VulnerabilityAlerts
+	// Sources are the host data sources (git only; see sources.go).
+	Sources []Source
 }
 
 // StatusPageService is one service shown on a status page.

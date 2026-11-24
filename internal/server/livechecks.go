@@ -20,14 +20,14 @@ type LiveCheck struct {
 	ID       int64
 	Check    config.Check
 	Settings config.Settings
-	// Owner is git|ui|agent|internal|central.
+	// Owner is git|ui|agent|internal|central|source.
 	Owner string
-	// Source is config|discovered|agent_check|heartbeat|internal|vulnerability.
+	// Source is config|discovered|agent_check|heartbeat|internal|vulnerability|data_source.
 	Source string
 	// AgentID and Host are "" for config checks.
 	AgentID, Host string
-	// Kind and Identity name a discovered check's inventory item; both are
-	// "" for every other source.
+	// Kind and Identity name a discovered check's inventory item, or a data
+	// source check's kind and target; both are "" for every other source.
 	Kind, Identity string
 	File           string
 	// Services are the services the check belongs to, never nil.
@@ -40,6 +40,7 @@ type liveChecksCache struct {
 	rt      *Runtime
 	reg     *agents.Registry
 	central *vulnCheckSet
+	sources *sourceCheckSet
 	checks  []LiveCheck
 }
 
@@ -50,18 +51,18 @@ type liveChecksCache struct {
 // (Runtime, Registry, central set) triple and is shared: callers must not
 // modify it.
 func (s *Server) liveChecks() []LiveCheck {
-	rt, reg, central := s.runtime(), s.manager.Registry(), s.vulnChecks.Load()
-	if c := s.live.Load(); c != nil && c.rt == rt && c.reg == reg && c.central == central {
+	rt, reg, central, sources := s.runtime(), s.manager.Registry(), s.vulnChecks.Load(), s.sourceChecks.Load()
+	if c := s.live.Load(); c != nil && c.rt == rt && c.reg == reg && c.central == central && c.sources == sources {
 		return c.checks
 	}
-	out := buildLiveChecks(rt, reg, central)
-	s.live.Store(&liveChecksCache{rt: rt, reg: reg, central: central, checks: out})
+	out := buildLiveChecks(rt, reg, central, sources)
+	s.live.Store(&liveChecksCache{rt: rt, reg: reg, central: central, sources: sources, checks: out})
 	return out
 }
 
 // buildLiveChecks computes liveChecks for rt (nil: no config checks), reg
 // and the central set.
-func buildLiveChecks(rt *Runtime, reg *agents.Registry, central *vulnCheckSet) []LiveCheck {
+func buildLiveChecks(rt *Runtime, reg *agents.Registry, central *vulnCheckSet, sources *sourceCheckSet) []LiveCheck {
 	var out []LiveCheck
 	var svcs *agents.Services
 	if rt != nil {
@@ -111,6 +112,24 @@ func buildLiveChecks(rt *Runtime, reg *agents.Registry, central *vulnCheckSet) [
 		vc, _ := central.Get(name)
 		out = append(out, LiveCheck{Name: name, ID: vc.ID, Check: vc.Check, Settings: vc.Settings,
 			Owner: vulnOwner, Source: vulnSource})
+	}
+	// The data source checks last: the engine's lookup prefers every other
+	// owner's check of the same name.
+	for _, name := range sources.Names() { // sorted
+		if rt != nil {
+			if _, ok := rt.Checks[name]; ok {
+				continue
+			}
+		}
+		if _, ok := reg.Get(name); ok {
+			continue
+		}
+		if _, ok := central.Get(name); ok {
+			continue
+		}
+		sc, _ := sources.Get(name)
+		out = append(out, LiveCheck{Name: name, ID: sc.ID, Check: sc.Check, Settings: sc.Settings,
+			Owner: sourceOwner, Source: sourceCheckSource, Host: sc.Host, Kind: sc.Kind, Identity: sc.Target})
 	}
 	for i := range out {
 		out[i].Services = svcs.Of(out[i].Check)

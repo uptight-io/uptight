@@ -235,6 +235,11 @@ func (s *Server) promote(ctx context.Context, f store.Fence, trigger string) err
 	} else if err := s.retireAllCentral(ctx); err != nil {
 		return fail(fmt.Errorf("retire vulnerability checks: %w", err))
 	}
+	// Before the config load too: its orphan pass must find the live data
+	// source checks, and its apply re-syncs them.
+	if err := s.loadSourceChecks(ctx); err != nil {
+		return fail(fmt.Errorf("load data source checks: %w", err))
+	}
 	s.applyMu.Lock()
 	s.leading = true
 	// apply loads the Manager again, which starts a fresh silent-agent grace.
@@ -296,6 +301,7 @@ func (s *Server) startLeaderLoops(f store.Fence) {
 	wg.Go(func() { disp.Run(lctx) })
 	wg.Go(func() { s.sweepLoop(lctx) })
 	wg.Go(func() { s.maintainLoop(lctx) })
+	wg.Go(func() { s.pullSourcesLoop(lctx) })
 	if s.sc.Deadman.URL != "" {
 		wg.Go(func() { s.deadmanLoop(lctx, f) })
 	}
@@ -341,6 +347,10 @@ func (s *Server) demote() {
 // demoteLocked is demote's body. The caller holds leadMu.
 func (s *Server) demoteLocked() {
 	s.ready.Store(false)
+	// A follower keeps no data source state: the next term reloads it.
+	s.sources.mu.Lock()
+	s.sources.loaded = false
+	s.sources.mu.Unlock()
 	if s.lcancel != nil {
 		s.lcancel()
 	}

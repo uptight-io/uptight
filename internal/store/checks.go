@@ -97,6 +97,17 @@ func (s *Store) SyncChecks(ctx context.Context, rows []CheckRow, at time.Time) (
 // not retired keeps its row version and updated_at. A name listed twice
 // takes the last row.
 func (s *Store) SyncCentralChecks(ctx context.Context, rows []CheckRow, at time.Time) (SyncResult, error) {
+	return s.SyncOwnedChecks(ctx, "central", rows, at)
+}
+
+// SyncOwnedChecks is SyncCentralChecks for the checks of any owner that
+// central derives itself rather than from the config ("central" for the
+// vulnerability alerts, "source" for the host data source checks): it
+// upserts rows as owner's, retires owner's checks that are no longer listed
+// and leaves a name another owner holds alone, reporting it in Conflicts. A
+// retired row of another owner is taken over (keeping its id and history):
+// a host moved from the agent to a data source keeps its checks' names.
+func (s *Store) SyncOwnedChecks(ctx context.Context, owner string, rows []CheckRow, at time.Time) (SyncResult, error) {
 	res := SyncResult{IDs: make(map[string]int64, len(rows)), Retired: []string{}}
 	byName := make(map[string]int, len(rows))
 	var names, types, envs, sevs, specs []string
@@ -118,19 +129,19 @@ func (s *Store) SyncCentralChecks(ctx context.Context, rows []CheckRow, at time.
 	if len(names) > 0 {
 		rs, err := tx.Query(ctx, `
 			INSERT INTO checks (name, type, env, severity, owner, spec, created_at, updated_at, retired_at)
-			SELECT u.name, u.type, u.env, u.severity, 'central', u.spec::jsonb, $6, $6, NULL
+			SELECT u.name, u.type, u.env, u.severity, $7::text, u.spec::jsonb, $6, $6, NULL
 			FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS u(name, type, env, severity, spec)
 			ON CONFLICT (name) DO UPDATE SET type = EXCLUDED.type, env = EXCLUDED.env,
 				severity = EXCLUDED.severity, spec = EXCLUDED.spec, retired_at = NULL,
-				updated_at = EXCLUDED.updated_at
-			WHERE checks.owner = 'central' AND (checks.type, checks.env, checks.severity, checks.spec, checks.retired_at)
-				IS DISTINCT FROM (EXCLUDED.type, EXCLUDED.env, EXCLUDED.severity, EXCLUDED.spec, NULL::timestamptz)
-			RETURNING name, id`, names, types, envs, sevs, specs, at)
+				updated_at = EXCLUDED.updated_at, owner = EXCLUDED.owner
+			WHERE (checks.owner = $7::text OR checks.retired_at IS NOT NULL) AND (checks.owner, checks.type, checks.env, checks.severity, checks.spec, checks.retired_at)
+				IS DISTINCT FROM (EXCLUDED.owner, EXCLUDED.type, EXCLUDED.env, EXCLUDED.severity, EXCLUDED.spec, NULL::timestamptz)
+			RETURNING name, id`, names, types, envs, sevs, specs, at, owner)
 		if err != nil {
-			return res, fmt.Errorf("sync central checks: %w", err)
+			return res, fmt.Errorf("sync %s checks: %w", owner, err)
 		}
 		if err := collectNameIDs(rs, res.IDs); err != nil {
-			return res, fmt.Errorf("sync central checks: %w", err)
+			return res, fmt.Errorf("sync %s checks: %w", owner, err)
 		}
 		// A name not returned is unchanged (central) or another owner's.
 		var rest []string
@@ -140,12 +151,12 @@ func (s *Store) SyncCentralChecks(ctx context.Context, rows []CheckRow, at time.
 			}
 		}
 		if len(rest) > 0 {
-			rs, err := tx.Query(ctx, `SELECT name, id FROM checks WHERE name = ANY($1) AND owner = 'central'`, rest)
+			rs, err := tx.Query(ctx, `SELECT name, id FROM checks WHERE name = ANY($1) AND owner = $2::text`, rest, owner)
 			if err != nil {
-				return res, fmt.Errorf("sync central checks: %w", err)
+				return res, fmt.Errorf("sync %s checks: %w", owner, err)
 			}
 			if err := collectNameIDs(rs, res.IDs); err != nil {
-				return res, fmt.Errorf("sync central checks: %w", err)
+				return res, fmt.Errorf("sync %s checks: %w", owner, err)
 			}
 			for _, n := range rest {
 				if _, ok := res.IDs[n]; !ok {
@@ -161,14 +172,14 @@ func (s *Store) SyncCentralChecks(ctx context.Context, rows []CheckRow, at time.
 
 	rs, err := tx.Query(ctx, `
 		UPDATE checks SET retired_at = $1
-		WHERE owner = 'central' AND retired_at IS NULL AND name <> ALL($2)
-		RETURNING name`, at, synced)
+		WHERE owner = $3::text AND retired_at IS NULL AND name <> ALL($2)
+		RETURNING name`, at, synced, owner)
 	if err != nil {
-		return res, fmt.Errorf("retire central checks: %w", err)
+		return res, fmt.Errorf("retire %s checks: %w", owner, err)
 	}
 	res.Retired, err = pgx.CollectRows(rs, pgx.RowTo[string])
 	if err != nil {
-		return res, fmt.Errorf("retire central checks: %w", err)
+		return res, fmt.Errorf("retire %s checks: %w", owner, err)
 	}
 	sort.Strings(res.Retired)
 	sort.Strings(res.Conflicts)
@@ -201,8 +212,13 @@ type CentralCheck struct {
 
 // CentralChecks returns the live central-owned checks, by name.
 func (s *Store) CentralChecks(ctx context.Context) ([]CentralCheck, error) {
+	return s.OwnedChecks(ctx, "central")
+}
+
+// OwnedChecks returns the live checks of owner, by name.
+func (s *Store) OwnedChecks(ctx context.Context, owner string) ([]CentralCheck, error) {
 	rs, err := s.pool.Query(ctx, `SELECT id, name, type, env, severity, spec FROM checks
-		WHERE owner = 'central' AND retired_at IS NULL ORDER BY name`)
+		WHERE owner = $1 AND retired_at IS NULL ORDER BY name`, owner)
 	if err != nil {
 		return nil, err
 	}

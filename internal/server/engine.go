@@ -79,6 +79,9 @@ type Runtime struct {
 	// configquiet.go). A check missing from ChangedAt has no quiet.
 	Fingerprints map[string]string
 	ChangedAt    map[string]time.Time
+	// Sources are the host data sources by name, interpolated (tokens and
+	// headers hold their secrets).
+	Sources map[string]config.Source
 }
 
 // certHoldEntry is a check's sticky cert warning and the target it was

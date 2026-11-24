@@ -57,6 +57,14 @@ func interpolate(cfg *Config, r secrets.Resolver, skip func(Check) bool) (*Confi
 			errs = append(errs, fmt.Errorf("channel %q: %w", cfg.Channels[i].Name, err))
 		}
 	}
+	out.Sources = make([]Source, len(cfg.Sources))
+	for i := range cfg.Sources {
+		var err error
+		out.Sources[i], err = copyExpand(cfg.Sources[i], expand)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("source %q: %w", cfg.Sources[i].Name, err))
+		}
+	}
 	if len(errs) > 0 {
 		return nil, nil, errors.Join(errs...)
 	}

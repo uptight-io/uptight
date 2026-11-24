@@ -169,12 +169,14 @@ func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
 }
 
 // forwardable reports whether a node that is not serving sends a request
-// to the leader: everything under /api/ and /agent/v1/, and /mcp exactly,
+// to the leader: everything under /api/, /agent/v1/ and /ingest/v1/, and
+// /mcp exactly,
 // except GET /healthz and GET /api/v1/cluster, which every node answers
 // itself.
 func forwardable(method, path string) bool {
 	if method == http.MethodGet && (path == "/healthz" || path == "/api/v1/cluster") {
 		return false
 	}
-	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/agent/v1/") || path == "/mcp"
+	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/agent/v1/") ||
+		strings.HasPrefix(path, "/ingest/v1/") || path == "/mcp"
 }

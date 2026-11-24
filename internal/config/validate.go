@@ -242,6 +242,7 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 	v.validateIntermittent(cfg)
 	v.validateAgentUpgrades(cfg.AgentUpgrades)
 	v.validateVulnerabilityAlerts(cfg.VulnerabilityAlerts)
+	v.validateSources(cfg)
 	for _, m := range cfg.Maintenance {
 		it := item{m.File, "maintenance", m.Name}
 		checkName(it, m.Name)

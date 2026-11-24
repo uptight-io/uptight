@@ -161,6 +161,7 @@ func Merge(git, ui *Config) (*Config, []Superseded) {
 		MaintenanceAnnounce: slices.Clone(git.MaintenanceAnnounce),
 		AgentUpgrades:       cloneAgentUpgrades(git.AgentUpgrades),
 		VulnerabilityAlerts: cloneVulnerabilityAlerts(git.VulnerabilityAlerts),
+		Sources:             cloneSources(git.Sources),
 		Discovery: Discovery{Severity: git.Discovery.Severity, Disk: git.Discovery.Disk,
 			CPU: git.Discovery.CPU, Memory: git.Discovery.Memory, IO: git.Discovery.IO},
 	}
