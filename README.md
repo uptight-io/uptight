@@ -372,7 +372,7 @@ Run N identical nodes behind a load balancer, each running `uptight` (and, if yo
 
 ## Writing checks
 
-Every check needs `name`, `type`, `env` and `severity` (`critical`, `warning` or `info`). Names match `^[a-z0-9][a-z0-9._-]{0,62}$`. Decoding is strict: an unknown key anywhere is an error. Optional per-check keys: `interval`, `timeout`, `fail_threshold`, `recovery_threshold`, `intermittent` ([Intermittent failures](#intermittent-failures)), `tags`, `services`, `extra_channels`. Every `services:` entry on a check and every `match.service` in an alert rule must name a service defined under `services:` (single-file `uptight test` skips this check).
+Every check needs `name`, `type`, `env` and `severity` (`critical`, `warning` or `info`). Names match `^[a-z0-9][a-z0-9._-]{0,62}$`. Decoding is strict: an unknown key anywhere is an error. Optional per-check keys: `interval`, `timeout`, `fail_threshold`, `recovery_threshold`, `config_quiet` ([Quiet after a config change](#quiet-after-a-config-change)), `intermittent` ([Intermittent failures](#intermittent-failures)), `tags`, `services`, `extra_channels`. Every `services:` entry on a check and every `match.service` in an alert rule must name a service defined under `services:` (single-file `uptight test` skips this check).
 
 **Unknown results.** A check reports `unknown` when it could not look: a hung mount, a stale process observation, a failed `systemctl show`, a missing secret. While the check has no open incident (an INTERMITTENT warning does not count), an unknown result counts as a warning, so `fail_threshold` unknown results in a row open a warning incident whose message starts with `no data:`; it resolves when the check is up again. A check with an open incident is left as it is: unknown results never lower or resolve it. An open INTERMITTENT warning is the exception: the `no data:` warning then supersedes it. History keeps the raw `unknown`. The checks of a silent agent are shown as unknown without any result, so they open nothing; the agent's heartbeat alerts instead.
 
@@ -1340,6 +1340,102 @@ agent_upgrades:
 - Central accepts agent request bodies up to 10 MiB (after gzip decompression), or 14 MiB for a push that carries the package list (0.9.0), and answers within 30s; the agent waits 45s. A reverse proxy or load balancer in front of `/agent/v1/` must allow request bodies of at least 14 MiB (nginx: `client_max_body_size 14m;`, the default is 1m) and a read timeout above 45s. A 413 on a push with packages makes the agent retry without them (and try again 6 hours later). A proxy's own 400, 401 or 413 is treated as a temporary error: the agent keeps its results and its key and retries.
 - On autoscaling scale-in, retire the instance's agent (`DELETE /api/v1/agents/<agent_id>`, for example from a termination lifecycle hook, with the id from `uptight-agent test` or `/api/v1/agents`). Retiring resolves its incidents and drops its checks. An agent that just disappears goes silent and its `<host>:agent` heartbeat pages after `silent_after`.
 
+## Hosts without the agent (data sources)
+
+Hosts that cannot run the agent (appliances, managed hosts, machines you already watch with Prometheus or Telegraf) can still get CPU, memory, IO and disk checks from a **data source**. A source's checks work like an agent's: the same names (`<host>:cpu`, `<host>:memory`, `<host>:io`, `<host>:disk:<mount>`), the same thresholds (`discovery.cpu`, `discovery.memory`, `discovery.io` and `discovery.disk`, then the source's own), incidents, alerts, mutes, the dashboard (each host is a group of its own on the By server tab) and the Servers page.
+
+| Type | Edition | How the data arrives |
+|---|---|---|
+| `push` | Community and Pro | Any script, cron job or Telegraf POSTs metrics to central with the source's token. |
+| `prometheus` | Pro | The leader queries Prometheus for node_exporter metrics every `interval`. |
+| `influxdb` | Pro | The leader queries InfluxDB for Telegraf's `cpu`, `mem`, `disk` and `diskio` measurements every `interval`. |
+
+Sources live in git under the `sources:` key (any file; names are unique). The Community edition accepts `prometheus` and `influxdb` sources in config, so one config works with both editions, and shows them as not running. Settings → Data sources lists every source with its status, hosts, checks and last data, and how to send to a push source.
+
+```yaml
+sources:
+  - name: telegraf                # unique; [a-z0-9][a-z0-9._-]*
+    type: push
+    env: prod                     # given to the source's checks
+    severity: critical            # default critical, like discovered host checks
+    token: ${secret:telegraf_push_token}   # at least 16 characters
+    hosts: ["db-*", "nas-??"]     # optional globs; other hosts are refused
+    tags: { team: data }          # added to every check (host and source are set for you)
+    stale_after: 5m               # default 5m (1m to 24h)
+    forget_after: 24h             # default 24h (1h to 90 days)
+    cpu: { warn_pct: 80, crit_pct: 95 }
+    disk: { warn_pct: 80, inode_warn_pct: 90 }
+  - name: prom
+    type: prometheus              # Pro
+    env: prod
+    url: https://prometheus.example.com
+    headers: { Authorization: "Bearer ${secret:prometheus_token}" }
+    interval: 1m                  # default 1m (10s to 1h)
+    host_label: instance          # default instance; a :port is dropped
+  - name: influx
+    type: influxdb                # Pro
+    env: prod
+    url: https://influx.example.com:8086
+    database: telegraf            # InfluxDB 2 or 3: a database mapped to the bucket (v1 API)
+    headers: { Authorization: "Token ${secret:influx_token}" }
+```
+
+**Host names.** A reported host name is lower-cased, a `:port` is dropped and characters outside `[a-z0-9._-]` become `-`, so `DB-01.example.com:9100` is `db-01.example.com`. A host may feed checks from one source only; a check name an agent already uses (the same host running the agent) stays the agent's, and the source's data for it is ignored and listed under the source's conflicts. One source feeds at most 2000 hosts.
+
+**Timings.** A reading older than the check's newest is ignored. A metric not reported for `stale_after` turns unknown, so after `fail_threshold` such results it opens a `no data:` warning. A host not reported at all for `forget_after` is forgotten: its checks are retired and their incidents resolved with "host no longer reported by its data source". Removing a source, or changing its type, retires its checks the same way. A new leader gives every source check a fresh `stale_after`.
+
+### Push
+
+`POST /ingest/v1/sources/<name>` on central (the server API, not uptight-web), with `Authorization: Bearer <token>`, a JSON body of at most 8 MiB (gzip allowed) and at most 2000 hosts. Percentages are 0 to 100; leave out what you do not measure (its check is left alone, never set down). `at` is optional (RFC 3339; default now; a time in the future counts as now).
+
+```sh
+curl -sS -X POST "https://central.example.com:8090/ingest/v1/sources/telegraf" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"hosts":[{"host":"db-01","cpu_pct":42.5,"memory_pct":71,"memory_used_bytes":6012954214,"memory_total_bytes":8589934592,
+       "io_pct":3,"io_device":"nvme0n1","disks":[{"mount":"/","used_pct":64,"inodes_used_pct":3,"size_bytes":107374182400}]}]}'
+```
+
+The answer is `{"checks": <results taken>, "rejected": [{"host", "problems"}]}`: 200 when anything was taken, 400 when nothing was (a malformed body, or every host refused), 401 for an unknown source or a wrong token (alike, so names do not leak), 503 while the leader is starting. A host with a problem (no usable name, a percentage out of range, a relative or repeated mount) is refused whole.
+
+**Telegraf.** The same endpoint takes the JSON of Telegraf's `outputs.http` (batch format). It reads `cpu` (`cpu-total`'s `usage_idle`), `mem` (`used_percent`), `disk` (`used_percent` and inodes, pseudo filesystems such as tmpfs left out) and `diskio` (`io_time`, turned into busy % between two pushes, so IO appears from the second push), and ignores every other measurement:
+
+```toml
+[[inputs.cpu]]
+  percpu = false
+[[inputs.mem]]
+[[inputs.disk]]
+[[inputs.diskio]]
+
+[[outputs.http]]
+  url = "https://central.example.com:8090/ingest/v1/sources/telegraf"
+  data_format = "json"
+  json_timestamp_units = "1s"
+  [outputs.http.headers]
+    Authorization = "Bearer ${UPTIGHT_PUSH_TOKEN}"
+    Content-Type = "application/json"
+```
+
+A proxy in front of central must pass `/ingest/v1/` and allow 8 MiB bodies. In a high availability pair, a standby forwards pushes to the leader (Pro).
+
+### Prometheus and InfluxDB (Pro)
+
+Only the leader polls, every `interval`, each query bounded by the interval or 30s. A failed pull is shown on the Data sources tab and logged; the source's checks then go stale as for a silent push. A pull where some queries fail still takes the rest.
+
+The built-in Prometheus queries (instant queries on `GET /api/v1/query`) read node_exporter: CPU busy from `node_cpu_seconds_total{mode="idle"}` over 5m, memory from `MemAvailable`/`MemTotal`, IO from `node_disk_io_time_seconds_total` (the busiest disk), and disk and inodes per `mountpoint` from `node_filesystem_*` (pseudo filesystems left out). The InfluxDB queries are InfluxQL on `GET /query` over Telegraf's measurements, grouped by the `host` tag (and `path` for disks).
+
+`queries` replaces a built-in query by metric (`cpu`, `memory`, `io`, `disk`, `inodes`). A Prometheus query must return an instant vector with one series per host (labelled `host_label`; `mountpoint` too for `disk` and `inodes`) whose value is the percentage. An InfluxDB query must group by the host tag (and `path` for `disk` and `inodes`) with the percentage as the first value column; extra columns `used` and `total` (memory and disk) and `free` (disk) are shown when present.
+
+```yaml
+    queries:
+      cpu: '100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",job="node"}[5m])))'
+```
+
+### The API
+
+- `GET /api/v1/sources`: `{"sources": [...]}`, each with `name`, `type`, `env`, `file`, `running` (false when this edition or licence cannot run it) and `not_running`, `last_data_at`, `last_error` and `last_error_at`, `hosts`, `checks`, `conflicts`, `interval_s` (pull), `stale_after_s`, `forget_after_s` and `push_path` (push).
+- `GET /api/v1/sources/{name}`: `{"source", "hosts": [{"host", "checks", "last_seen", "stale"}]}`.
+- A source check's row has `owner` `source`, `source` `data_source` and the tags `host` and `source`. It cannot be run with Test now: its source reports it.
+
 ## Vulnerabilities
 
 > **Pro edition.** Vulnerability detection is not part of the open source build: there the API below answers 404, the Security page and the two vulnerability MCP tools are absent, and the `vulnerabilities` block of server.yaml is read but does nothing. Agents report their installed packages in both editions. The rest of this section describes the Pro build.
@@ -1414,6 +1510,8 @@ Each match (server, CVE, package) has one fix state:
 - `pro_only`: the fix is only in Ubuntu Pro (ESM).
 - `no_fix`: no fix is published yet (needed, deferred or needs-triage).
 
+**How to fix.** Each server row (in the Security list's Fix cell, and grouped by guidance on the CVE page) has a collapsed **How to fix**: what to do, the commands to run on that server, notes, and whether it needs a reboot. On Ubuntu it is `sudo apt-get update` and `sudo apt-get install --only-upgrade <package>`; for the running kernel, the kernel meta-package (such as `linux-image-generic` or `linux-image-generic-hwe-22.04`) and `sudo reboot`, or only the reboot when the fixed kernel is installed; on NixOS `sudo nixos-rebuild switch --upgrade` (with the flake equivalent). When no fixed version is known, or there is no fix, it says so and gives no command. It is guidance from the package data only: check it before running it on production servers.
+
 **Only the running kernel counts.** An Ubuntu host keeps old kernels installed: kernel packages that are not the running kernel (other `linux-image-*`/`linux-modules-*`, `linux-headers-*`, `linux-libc-dev`, `linux-tools-*` and the `linux-meta` packages) are skipped, and the running kernel is matched with its own package version. FIPS, realtime and other variant kernels are not matched.
 
 ### What counts (actionable)
@@ -1474,7 +1572,7 @@ curl -sS -X DELETE -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded
 ### The API
 
 - `GET /api/v1/vulnerabilities`: one item per CVE (title, severity, KEV, EPSS, packages, fix states, fixed versions, servers by env, accepted servers, the first server rows), with filters `kev`, `severity`, `fix`, `env`, `agent`, `accepted` (`0` default, `1` accepted only, `all`), `actionable`, `q`, `limit`, `offset`, plus `summary` (the four card counts and servers scanned by OS) and `feeds`.
-- `GET /api/v1/vulnerabilities/{cve}`: the description, Ubuntu priority and NVD severity, sources, every server row (installed, fixed, fix state, running kernel), the accepts and the alert checks.
+- `GET /api/v1/vulnerabilities/{cve}`: the description, Ubuntu priority and NVD severity, sources, every server row (installed, fixed, fix state, running kernel, `how_to_fix`), the accepts and the alert checks. Every row, here, in the list and per agent, has `how_to_fix`: `summary`, `commands` (in order; empty when there is no safe command or no known fixed version), `notes` and `needs_reboot`.
 - `POST /api/v1/vulnerabilities/{cve}/accepts`, `DELETE /api/v1/vulnerabilities/{cve}/accepts/{id}`.
 - `GET /api/v1/agents/{id}/vulnerabilities`; `GET /api/v1/vulnerability-feeds` (per feed: status, error, fetched and checked times, record count, next refresh, `refresh` (`running`, `queued` or empty) and `last_manual`, the newest manual refresh that queued it: `at`, `by`, `feeds`). The list's top level also has `refreshing` and the newest `last_manual`.
 - `POST /api/v1/vulnerability-feeds/refresh` (optional `{"feeds":[...]}`; 202; see [Refresh feeds now](#refresh-feeds-now)).
@@ -1546,21 +1644,30 @@ Every form carries a stateless CSRF token. Behind the console the browser's orig
 
 ### Pages
 
-- **Dashboard**: summary tiles, a banner for waiting systemd units and failed or retrying deliveries, and the checks grouped By server (default), By service or All checks. Problems sort first; healthy servers are collapsed; filters for type, tag, status and text; groups are paged for large fleets.
-  - **Hide checks** on any open group header (a server, a service, External checks or an expanded Ungrouped) collapses that group even while it has problems. The header still shows its status, its counts (such as `2 of 47 down`) and when the agent was last seen, with a **hidden** badge, so a hidden group with problems stays obvious. **Show checks** opens it again.
-  - The choice is remembered per browser, in a cookie, until you show the group again. It is not shared with other users or browsers, and it survives the live refresh, filters, paging and the switch between tabs (By server and By service have different groups, so each is hidden on its own tab).
+- **Dashboard**: an **On call now** line, summary tiles, a banner for waiting systemd units and failed or retrying deliveries, and the checks grouped By server (default), By service, By issue type or All checks. Problems sort first; healthy servers are collapsed; filters for type, tag, status and text; groups are paged for large fleets.
+  - **On call now** (also on the Incidents page) names who is on call for up to three rotations, such as `On call now: pushover-alice (sre-primary) · pushover-carol (db) +2 more`, where **+2 more** opens the On-call page. A rotation with nobody on call right now is left out. The line is not shown when there are no rotations, or when the on-call list cannot be loaded (the rest of the page still works).
+  - **By issue type** groups the checks by their type (Disk, CPU, Memory, IO, HTTP, PM2, systemd, and so on), so you can see how many disk or pm2 problems there are across the fleet. Above the groups, a summary table lists every type with its **Down / Critical**, **Warning** and **Unknown** counts, **Hosts affected** (how many servers have a check of that type that is not up) and **Total**. It always covers every check, whatever the filters. Types with problems come first; types with none stay listed, dimmed, below them.
+    - Click a column header to sort by it: **Down / Critical**, **Warning** or **Hosts affected**, or **Type** to go back to most issues first (down, warning and unknown together). The sort applies to the groups below too.
+    - Every count is a link: a Down, Warning or Unknown count opens All checks filtered to that type and status (for example `/?tab=all&type=disk&status=down`), Total opens All checks of that type, and Hosts affected opens By server filtered to that type.
+    - Each type's group header also says how many hosts are affected, and its rows have a **Where** column with the server.
+  - The **Sort** menu also has **Most issues**, **Most critical** (most down), **Most warnings** and **Most hosts affected**. These order the groups on any grouped tab; the checks inside a group stay problems first.
+  - **Hide checks** on any open group header (a server, a service, a check type, External checks or an expanded Ungrouped) collapses that group even while it has problems. The header still shows its status, its counts (such as `2 of 47 down`) and when the agent was last seen, with a **hidden** badge, so a hidden group with problems stays obvious. **Show checks** opens it again.
+  - The choice is remembered per browser, in a cookie, until you show the group again. It is not shared with other users or browsers, and it survives the live refresh, filters, paging and the switch between tabs (By server, By service and By issue type have different groups, so each is hidden on its own tab).
   - Groups with problems still open by default, and healthy groups still start collapsed with **Show N checks**.
+- **Servers**: every server Uptight knows, one row each: its worst status (with **silent** and **revoked** badges), host, OS and platform, kernel, IP, its checks counted by status (such as `1 of 12 down`), the actionable CVEs when the edition reports them (linking Security), when it was last seen and its agent version. Search by host, hostname or IP, filter by status (each option shows how many servers have it), and sort by clicking Status (problems first, the default), Server (by name) or Last seen (least recently seen first, to find servers that stopped reporting); 50 servers a page. A server's page (`/servers/<id>`) shows its facts (OS, kernel, platform, IP addresses), its tags, its agent id and enrollment time, its vulnerability counts (with **Open in Security** when the edition has that page), its open incidents, and every check with its status, message, 24-hour bar and since when; **Mute server** opens the mute panel for it, and **Retire** is the Fleet action (it asks first, then returns to Fleet). Today every server is an enrolled agent; a server reported by another source (a later release) shows its source as a badge and has no agent actions.
 - **Checks**: every check with its owner, type, env, severity and interval. A check's page shows its state, history (response-time chart, status bar with incident markers, click a bar to filter results), recent results (with flow steps), incidents, the rules and channels its alerts go to, mutes, and Test now (outside checks) or Run now (agent checks).
 - **Discovered**: items waiting for approval, the watch decisions (Watched), and the ignored items, grouped across servers.
 - **Security** (0.9.0, red badge: actionable CVEs): four cards (Known exploited (KEV); Critical / high, fix available; Fix in Ubuntu Pro only; Servers scanned by OS), filter chips (KEV, Critical, High, Medium / low, Fix available, Pro only, No fix yet, Accepted; the default is the Actionable view), an env select and search, one row per CVE with its affected servers folded below it, and the feed status. A CVE's page (`/security/<CVE>`) shows its sources (Canonical, NVD, CISA KEV, EPSS), every server row, the Accept form and the accept history. See [Vulnerabilities](#vulnerabilities).
-- **Incidents**: Open, Recent, All and Muted tabs; filter by check; an incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups) and its escalation chains (steps sent with time and channels, the next step due, or why a chain stopped).
+- **Incidents**: the **On call now** line (see Dashboard); Open, Recent, All and Muted tabs; filter by check; an incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups) and its escalation chains (steps sent with time and channels, the next step due, or why a chain stopped).
 - **On-call**: every rotation's current person (channel) and until when, the shifts of the next 4 weeks and the active and upcoming overrides, with a form to add an override and a Delete button on each.
 - **Status Pages**: every public status page with a preview, its incident note (post and clear), and the editor for UI-owned pages.
-- **Settings**: Alerting (the live routing explained: channels with their reach and delivery health, rules in order with how many checks each matches, things to look at such as critical checks that never page, "Who gets told?" for one check (its rules, channels, reminder and escalation steps, with each `oncall:` rotation shown as whoever is on call now, overrides included), and a rule draft that previews what it would match and gives the YAML to commit; it saves nothing), Channels (with Send test and delivery health), Alert rules, Escalations, On-call rotations, Services, Discovery rules, Tag rules, Maintenance (config windows and deploy windows, with End now and a form to start one), Fleet (hostname, OS, platform, tags, version, last seen, actionable vulnerabilities; revoke, retire, reset key), Config (live commit, last reload result, notices, cluster nodes, Reload now) and Audit.
+- **Settings**: Alerting (the live routing explained: channels with their reach and delivery health, rules in order with how many checks each matches, things to look at such as critical checks that never page, "Who gets told?" for one check (its rules, channels, reminder and escalation steps, with each `oncall:` rotation shown as whoever is on call now, overrides included), and a rule draft that previews what it would match and gives the YAML to commit; it saves nothing), Channels (with Send test and delivery health), Alert rules, Escalations, On-call rotations, Services, Discovery rules, Tag rules, Maintenance (config windows and deploy windows, with End now and a form to start one), Fleet (hostname, OS, platform, tags, version, last seen, actionable vulnerabilities; revoke, retire, reset key), Data sources (each [data source](#hosts-without-the-agent-data-sources) with its status, hosts, checks and last data, and how to push to it), Config (live commit, last reload result, notices, cluster nodes, Reload now) and Audit.
 
 The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, a panel or modal is open, or you are editing a control on the page.
 
 ### Check page
+
+A **How this check works** box at the top says where the check's results come from (central, an agent, its run_from locations or a data source), how often, and after how many results in a row it opens and resolves an incident.
 
 The **Settings** list shows the check's effective settings (interval, timeout, thresholds, and where they apply `Certificate warning: N days before expiry` and `Degraded when slower than: 16 s`), so you can see which default or override applied. The same values are `settings` in `GET /api/v1/checks/{name}` (`settings.max_ms` is omitted when there is no limit).
 
@@ -1649,6 +1756,22 @@ maintenance:
 - There are no cron or nth-weekday schedules. For monthly patching, use one-off windows.
 - Settings → Maintenance lists every window with "Active until" or its next start. `GET /api/v1/maintenance` returns the same list, followed by the ad-hoc [deploy windows](#deploy-windows-jenkins) of the last 7 days.
 - To hold alerts during a deploy without a config change, a deploy job (or a person in Settings) opens a [deploy window](#deploy-windows-jenkins) instead.
+
+### Quiet after a config change
+
+A check that a config reload adds or changes holds its alerts for 5 minutes, so a check that is wrong the moment it lands (a typo in a URL, a threshold set too tight) does not page anyone while its author is still looking at it. It works like a [mute](#mutes): results are stored and incidents open as usual, nothing is sent during the quiet, and an incident still open when it ends is announced once. A check that recovers inside the quiet never alerts.
+
+- "Changed" means the check's own YAML or its effective settings (interval, thresholds and so on, from `defaults`, `by_type` and `overrides`) differ from the config that was live before the reload. A check edited in the UI counts too. Other checks are not quieted.
+- Set the length with `config_quiet` at any level: `defaults`, `defaults.by_type`, `defaults.overrides` or on a check. It goes from `0s` (no quiet) to `1h`. Changing `config_quiet` itself does not start a quiet.
+- The check page shows "Alerts held until …" while the quiet is on, and the check counts as muted on the dashboard.
+- Only reloads count. Starting a server, or a standby node taking over, quiets nothing.
+
+```yaml
+defaults:
+  config_quiet: 10m
+  by_type:
+    cert: { config_quiet: 0s }   # certificate checks alert straight away
+```
 
 ### Deploy windows (Jenkins)
 
@@ -1966,7 +2089,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | Tool | Returns | Main parameters |
 |---|---|---|
 | `summary` | Fleet-wide health counts, open incidents, failed deliveries, config OK; call it first | none |
-| `dashboard` | Checks grouped by server, service or flat, with 24h history strings | `view`, `sort`, `status`, `type`, `tag`, `q`, `expand`, `collapse`, `page`, `per_page` |
+| `dashboard` | Checks grouped by server, service, check type or flat, with 24h history strings, hosts affected per group and the issues per check type (`type_counts`) | `view`, `sort`, `status`, `type`, `tag`, `q`, `expand`, `collapse`, `page`, `per_page` |
 | `list_checks` | Checks with status, message, owner, host, tags; a note gives the total and next offset | `status`, `type`, `env`, `owner`, `source`, `agent`, `q`, `limit`, `offset` |
 | `get_check` | One check: state, definition, ownership, settings (max_ms), routing, mutes, 24h stats | `name` |
 | `check_results` | A check's results, newest first, with failure details | `name`, `limit`, `before`, `problems`, `from` and `to` (a time window) |
@@ -1974,6 +2097,8 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `list_incidents` | Incidents, newest first | `state`, `check`, `env`, `severity`, `limit`, `before_id` |
 | `get_incident` | One incident with its timeline and deliveries | `id` |
 | `list_agents` | Enrolled agents: host, version, last push, silent or revoked, upgrade state (ring, target, state, reason), vulnerability counts (actionable, total) | `limit`, `offset` |
+| `list_servers` | The server inventory: one row per server with its worst status, check counts, facts, tags, agent and (when reported) vulnerability counts; counts of servers by status | `sort` (problems, name, last_seen), `status`, `q`, `page`, `per_page` |
+| `get_server` | One server: its row, every live check with 24h history, and its open incidents | `id` |
 | `get_agent_upgrades` | The agent upgrade rollout: central's version, each ring's target, window, gate, canary, halt and counts | none |
 | `list_discovered` | Discovered items waiting for approval or ignored | `status`, `hosts_limit` |
 | `list_decisions` | Watch and ignore decisions with scope, who and when | none |
@@ -1991,7 +2116,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `who_is_on_call` | Every on-call rotation: who is on call now (the channel, after overrides) and until when, the next 4 weeks of shifts, overrides | none |
 | `incident_escalation` | One incident's escalation chains: state, steps sent, next step due, why it stopped | `id` |
 
-- `list_checks`, `check_results`, `list_incidents`, `audit_log` and `list_agents` default to 50 items and clamp `limit` to 1..500 (a value outside that range is replaced, with a note); `dashboard` `per_page` defaults to 10 and is clamped to 200, and `list_discovered` `hosts_limit` defaults to 20 and is clamped to 500; the other lists return everything the API returns, cut at 100 KB with a note.
+- `list_checks`, `check_results`, `list_incidents`, `audit_log` and `list_agents` default to 50 items and clamp `limit` to 1..500 (a value outside that range is replaced, with a note); `dashboard` `per_page` defaults to 10 and is clamped to 200, `list_servers` `per_page` defaults to 50 and is clamped to 200, and `list_discovered` `hosts_limit` defaults to 20 and is clamped to 500; the other lists return everything the API returns, cut at 100 KB with a note.
 - A result over 100 KB is cut, and a note saying how to narrow it comes before the cut text.
 - Claude Code limits tool output to 25,000 tokens by default; set `MAX_MCP_OUTPUT_TOKENS=40000` to see full 100 KB results.
 - At most 8 tool calls run at once per node; more get a "busy, retry" tool error.
@@ -2049,13 +2174,19 @@ API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the databas
 
 - `GET /api/v1/checks` (filters `owner`, `source`, `type`, `env`, `status` as comma lists, `agent`, `q`; optional `limit` 1..1000 and `offset`, with the total in `X-Total-Count`), `POST /api/v1/config/reload`
 - `GET /api/v1/checks/{name}` (state, definition, ownership, settings (including `max_ms`, the effective response-time limit), routing, services, mutes, 24h stats, disk thresholds (`disk_spec`)); `GET /api/v1/checks/{name}/results?limit=&before=&from=&to=&problems=1` (`from` inclusive, `to` exclusive, both RFC 3339); `GET /api/v1/checks/{name}/history?range=24h|7d|30d|90d` (hourly buckets for 24h and 7d, UTC days for 30d and 90d; 7d starts 167 hours before the current hour; disk checks add `max_value` and `max_value2`; and `from`, `to`, `latency`, `monitored_since`, `retired_at`, `raw_since`, `summary` (counts, `avg_ms`, `max_ms`, `p95_ms`, `incidents_opened`), `incidents` (at most 50 overlapping the range, each with `level` and `peak_level`) and `incidents_overlapping`); `GET /api/v1/checks/{name}/incidents?limit=&before_id=`; `POST /api/v1/checks/{name}/test` (Test now; for agent checks, Run now: 202 `{queued, host, agent_id, expected_within_ms, queued_at, run_now_since}`, or 409 with the reason)
-- `GET /api/v1/dashboard?view=server|service|all&sort=problems|name|type|change&type=&status=&tag=k:v&q=&page=&per_page=&expand=&collapse=` (`expand` and `collapse` repeat with group keys; a `collapse` key is collapsed even with problems and is marked `hidden`, unless it is also in `expand`); `GET /api/v1/summary`
+- `GET /api/v1/dashboard?view=server|service|type|all&sort=problems|name|type|change|issues|critical|warning|hosts&type=&status=&tag=k:v&q=&page=&per_page=&expand=&collapse=` (`expand` and `collapse` repeat with group keys; a `collapse` key is collapsed even with problems and is marked `hidden`, unless it is also in `expand`); `GET /api/v1/summary`
+  - `view=type` groups the checks by check type: one group per type, with key `type:<type>`, kind `type` and a title such as `Disk`, `CPU`, `Memory`, `IO`, `HTTP` or `PM2` (any other type is titled by itself).
+  - Every group has `hosts_affected`: the number of distinct servers (agent id, or host for a check without an agent) with a check in the group that is not up.
+  - `sort=issues` puts the groups with the most problem checks first (down + warning + unknown, then down, then title); `critical` the most down checks; `warning` the most warning checks; `hosts` the most `hosts_affected` (meant for `view=type`). They work on every grouped view; the checks inside a group, and the checks of `view=all`, sort as `problems`. `problems` stays the default.
+  - `type_counts` lists every check type across all checks, whatever the view, filters or page (vulnerability checks are left out, as everywhere on the dashboard): `[{"type":"disk","title":"Disk","counts":{"total":40,"up":36,"warning":1,"down":3,"unknown":0,"critical":3},"hosts_affected":3}, …]`, most issues first.
+  - `type` and `status` take comma lists; `status=critical` is rejected (use `down`: disk, cpu, memory and io checks show down as critical).
 - `GET /api/v1/incidents?state=open|recent|all&check=&env=&severity=&limit=&before_id=`; `GET /api/v1/incidents/{id}` (with its timeline); `POST /api/v1/incidents/{id}/ack`
 - `GET /api/v1/mutes` (`?active=1` for active ones only); `POST /api/v1/mutes` (`{"kind":"check|server|service|tag","target":"…","tags":{…},"duration":"2h"}` or `"ends_at"`, optional `"reason"`); `DELETE /api/v1/mutes/{id}` (ends it)
 - `GET /api/v1/audit?target_kind=&target=&limit=&before_id=`
 - Config objects, `{kind}` one of `checks`, `channels`, `alert-rules`, `services`, `discovery-rules`, `tag-rules`, `maintenance`, `status-pages`: `GET /api/v1/config/{kind}`; `POST /api/v1/config/{kind}` (`{"spec":"<YAML>"}`); `POST /api/v1/config/{kind}/validate`; `GET`, `PUT` (`{"version":N,"spec":"…"}`) and `DELETE /api/v1/config/{kind}/{name}`; `GET /api/v1/config/{kind}/{name}/export`
 - `POST /api/v1/config/checks/test` (test now of a draft, `{"spec":"…"}`); `POST /api/v1/config/channels/{name}/test` (send test)
 - `GET /api/v1/config/notices`, `POST /api/v1/config/notices/{id}/dismiss`; `GET /api/v1/config/status`; `GET /api/v1/config/revisions?limit=`
+- `GET /api/v1/servers?sort=problems|name|last_seen&status=&q=&page=&per_page=` (the server inventory; `status` is a comma list of worst statuses, `up`, `warning`, `down`, `unknown`, and `q` matches display host, hostname, id and IP facts; `per_page` defaults to 50, at most 200): `{sort, page, per_page, total, matched, statuses, servers}`, where `statuses` counts every server by worst status (`total`, `up`, `warning`, `down`, `unknown`, `critical`) and each server has `id`, `source` (`agent` for an enrolled agent; `<type>:<source>` for a host a [data source](#hosts-without-the-agent-data-sources) reports, such as `push:telegraf`, whose id is `source-<host>`), `display_host`, `hostname`, `last_seen_at`, `silent`, `status` (the worst status of its checks; `unknown` with none), `status_label` (`critical` when down only through disk, cpu, memory or io checks), `facts` (the [host facts](#agent-facts)), `tags` (effective tags, facts included), `agent` (`id`, `version`, `revoked`, `enrolled_at`; `null` for a server without an agent), `counts` (its checks by status, vulnerability alert checks left out) and, in an edition that detects vulnerabilities, `vulnerabilities` (`actionable`, `total`; absent otherwise). Retired agents are not listed. `GET /api/v1/servers/{id}` is that row plus `checks` (every live check of the server, problems first, each with `history_24h`) and `incidents` (the open incidents of those checks, newest first; `group` is not filled in, see `GET /api/v1/incidents/{id}`); 404 `{"error":"server not found"}` for an unknown or retired id
 - `GET /api/v1/agents` (optional `limit` 1..1000 and `offset`, with the total in `X-Total-Count`); `POST /api/v1/agents/{id}/revoke`; `DELETE /api/v1/agents/{id}` (retire); `POST /api/v1/agents/{id}/reset-key`
 - `GET /api/v1/discovered?status=waiting|ignored&hosts_limit=` (default `waiting`)
 - `GET /api/v1/discovery/decisions`, `POST /api/v1/discovery/decisions`, `DELETE /api/v1/discovery/decisions/{id}[?action=watch|ignore]`

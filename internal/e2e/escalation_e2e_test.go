@@ -24,6 +24,7 @@ import (
 // escalation crit (oncall:primary at once, pager-b after stepAfter), the
 // catch-all rule all and the untagged checks site1 and site2 (plus extra).
 const escalationTmpl = `defaults:
+  config_quiet: 0s # these tests expect alerts at once after a reload
   interval: 1s
   fail_threshold: 1
   recovery_threshold: 1

@@ -31,13 +31,16 @@ Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %
 <% maintenance.forEach(m => { -%>
 <div class="alert info">
 <i class="icon icon-info"></i>
-<% if (Number.isSafeInteger(m.id)) { -%>
+<% if (m.source === 'config_change') { -%>
+<span class="alert-content" data-config-quiet>Alerts held until <%= fmtTime(m.ends_at) %>: <%= m.reason %>. An incident that is still open then is notified as usual.</span>
+<% } else if (Number.isSafeInteger(m.id)) { -%>
 <span class="alert-content">In maintenance window #<%= m.id %> (started by <%= m.created_by %>) until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %></span>
 <% } else { -%>
 <span class="alert-content">In maintenance window <%= m.name %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %></span>
 <% } -%>
 </div>
 <% }) -%>
+<% if (locals.how) { %><%- include('partials/how-check-works', { how }) %><% } -%>
 <% if (d.intermittent) { %><%- include('partials/intermittent', { view, im: d.intermittent, now }) %><% } -%>
 <% const probe = Array.isArray(d.locations); -%>
 <% if (probe) { const nLoc = d.locations.length; -%>
@@ -69,6 +72,8 @@ Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %
 <% if (locals.vulnCVE) { %><a class="button" href="/security/<%= locals.vulnCVE %>">See <%= locals.vulnCVE %></a><% } %>
 <% } else if (c.type === 'internal') { -%>
 <span class="help-text">Uptight's own check; it updates on every config reload.</span>
+<% } else if (c.source === 'data_source') { -%>
+<span class="help-text" data-source-run>Reported by the data source <%= (c.tags && c.tags.source) || '' %><%= c.host ? ' for ' + c.host : '' %>; each result appears below as it arrives.</span>
 <% } else { -%>
 <span class="help-text">Runs on the agent<%= c.host ? ' on ' + c.host : '' %><%= interval ? ' every ' + interval : '' %>; each result appears below as it arrives.</span>
 <% } -%>

@@ -326,7 +326,7 @@ func TestComputeDiskWatchedByDefault(t *testing.T) {
 	require.Equal(t, "critical", d.Check.Severity)
 	require.Equal(t, config.Settings{Interval: 60 * time.Second, Timeout: 10 * time.Second, FailThreshold: 2,
 		RecoveryThreshold: 2, MaxRedirects: 10, CertWarnDays: config.DefaultCertWarnDays,
-		Intermittent: config.Intermittent{Failures: 3, Of: 10}}, d.Settings)
+		Intermittent: config.Intermittent{Failures: 3, Of: 10}, ConfigQuiet: config.DefaultConfigQuiet}, d.Settings)
 	require.Equal(t, agentproto.CheckSpec{Name: "app-01:disk:var", Kind: "disk", Target: "/var", IntervalMS: 60000,
 		TimeoutMS: 10000, Disk: &agentproto.DiskSpec{WarnPct: 85, CritPct: 95, InodeWarnPct: 85, InodeCritPct: 95}}, d.Spec)
 	require.Equal(t, "a1", d.Check.Tags["agent"])

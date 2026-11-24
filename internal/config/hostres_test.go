@@ -99,7 +99,7 @@ func TestEffectiveHostBuiltins(t *testing.T) {
 	for _, k := range agentproto.HostKinds {
 		require.Contains(t, AgentCheckTypes, k)
 		require.Equal(t, Settings{Interval: 60 * time.Second, Timeout: 10 * time.Second, FailThreshold: 2, RecoveryThreshold: 2, MaxRedirects: 10, CertWarnDays: DefaultCertWarnDays,
-			Intermittent: Intermittent{Failures: 3, Of: 10}},
+			Intermittent: Intermittent{Failures: 3, Of: 10}, ConfigQuiet: DefaultConfigQuiet},
 			Effective(Defaults{}, Check{Type: k}), k)
 	}
 	d := Defaults{ByType: map[string]SettingsPatch{"cpu": {Interval: &Duration{2 * time.Minute}}}}

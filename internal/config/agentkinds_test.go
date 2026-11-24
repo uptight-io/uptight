@@ -286,7 +286,7 @@ func TestSelectorMatches(t *testing.T) {
 
 func TestEffectiveAgentBuiltins(t *testing.T) {
 	require.Equal(t, Settings{Interval: 30 * time.Second, Timeout: 10 * time.Second, FailThreshold: 3, RecoveryThreshold: 2, MaxRedirects: 10, CertWarnDays: DefaultCertWarnDays,
-		Intermittent: Intermittent{Failures: 3, Of: 10}},
+		Intermittent: Intermittent{Failures: 3, Of: 10}, ConfigQuiet: DefaultConfigQuiet},
 		Effective(Defaults{}, Check{Type: "pm2"}))
 	hb := Effective(Defaults{}, Check{Type: "agent"})
 	require.Equal(t, 1, hb.FailThreshold)

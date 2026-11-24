@@ -182,6 +182,11 @@ func TestBuildRequestQuery(t *testing.T) {
 	require.Equal(t, []string{"agent:x"}, q["expand"])
 	require.Equal(t, []string{"external", "agent:y"}, q["collapse"])
 	require.Equal(t, "10", q.Get("per_page"))
+	for _, sort := range []string{"issues", "critical", "warning", "hosts"} {
+		q = mustBuild(t, "dashboard", map[string]any{"view": "type", "sort": sort}).URL.Query()
+		require.Equal(t, "type", q.Get("view"))
+		require.Equal(t, sort, q.Get("sort"))
+	}
 
 	require.Equal(t, "", mustBuild(t, "list_mutes", map[string]any{"active": false}).URL.RawQuery)
 	require.Equal(t, "active=1", mustBuild(t, "list_mutes", map[string]any{"active": true}).URL.RawQuery)
@@ -270,7 +275,9 @@ func TestBuildRequestRejects(t *testing.T) {
 		{"list_checks", map[string]any{"limit": "abc"}, "limit must be an integer"},
 		{"list_checks", map[string]any{"limit": 1.5}, "limit must be an integer"},
 		{"list_checks", map[string]any{"limit": true}, "limit must be an integer"},
-		{"dashboard", map[string]any{"view": "grid"}, "view must be one of server, service, all"},
+		{"dashboard", map[string]any{"view": "grid"}, "view must be one of server, service, type, all"},
+		{"dashboard", map[string]any{"sort": "most"},
+			"sort must be one of problems, name, type, change, issues, critical, warning, hosts"},
 		{"list_config", map[string]any{"kind": "secrets"},
 			"kind must be one of checks, channels, alert-rules, escalations, oncall, services, discovery-rules, tag-rules, maintenance, status-pages"},
 		{"dashboard", map[string]any{"tag": "x"}, "tag must be an array of strings"},
@@ -340,6 +347,8 @@ func TestToolDescriptionsMentionLabels(t *testing.T) {
 		require.Contains(t, tool(t, name).Description, "status_label", name)
 	}
 	require.Contains(t, tool(t, "dashboard").Description, "counts.critical")
+	require.Contains(t, tool(t, "dashboard").Description, "type_counts")
+	require.Contains(t, tool(t, "dashboard").Description, "hosts_affected")
 	require.Contains(t, tool(t, "check_history").Description, "peak_level_label")
 	for _, name := range []string{"list_incidents", "get_incident"} {
 		require.Contains(t, tool(t, name).Description, "level_label", name)
@@ -366,4 +375,29 @@ func TestToolDescriptionsMentionIntermittent(t *testing.T) {
 	for _, name := range []string{"list_incidents", "get_incident"} {
 		require.Contains(t, tool(t, name).Description, "kind (status, or intermittent", name)
 	}
+}
+
+func TestServerTools(t *testing.T) {
+	require.Equal(t, "/api/v1/servers", tool(t, "list_servers").Route)
+	require.Equal(t, "/api/v1/servers/{id}", tool(t, "get_server").Route)
+	require.Contains(t, tool(t, "list_servers").Description, `source is "agent"`)
+
+	q := mustBuild(t, "list_servers", map[string]any{}).URL.Query()
+	require.Equal(t, "50", q.Get("per_page"))
+	require.Len(t, q, 1)
+	q = mustBuild(t, "list_servers", map[string]any{"sort": "last_seen", "status": "down,warning", "q": "web",
+		"page": 2, "per_page": 999}).URL.Query()
+	require.Equal(t, "last_seen", q.Get("sort"))
+	require.Equal(t, "down,warning", q.Get("status"))
+	require.Equal(t, "web", q.Get("q"))
+	require.Equal(t, "2", q.Get("page"))
+	require.Equal(t, "200", q.Get("per_page"))
+	_, _, err := build(t, "list_servers", map[string]any{"sort": "change"})
+	require.Error(t, err)
+
+	id := "0123456789abcdef0123456789abcdef"
+	require.Equal(t, "/api/v1/servers/"+id, mustBuild(t, "get_server", map[string]any{"id": id}).URL.EscapedPath())
+	require.Equal(t, "/api/v1/servers/a%2Fb", mustBuild(t, "get_server", map[string]any{"id": "a/b"}).URL.EscapedPath())
+	_, _, err = build(t, "get_server", map[string]any{})
+	require.ErrorContains(t, err, "id is required")
 }

@@ -33,6 +33,7 @@ const webUser = "e2e"
 // catch-all rule that reminds every second, fast defaults and the extra
 // checks (%[2]s) of a later revision.
 const webConfig = `defaults:
+  config_quiet: 0s # these tests expect alerts at once after a reload
   interval: 200ms
   fail_threshold: 2
   recovery_threshold: 2

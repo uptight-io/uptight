@@ -126,10 +126,10 @@ var Tools = []Tool{
 	},
 	{
 		Name: "dashboard", Title: "Dashboard", Route: "/api/v1/dashboard",
-		Description: "The dashboard: checks grouped by server (view=server, the default), by service (view=service) or as one flat list (view=all), with status counts per group and, for each check, its status, status_label, message, owner, host, intermittent (true while an INTERMITTENT warning incident is open: some of the last runs failed although fail_threshold never confirmed the check down; status then reads warning) and history_24h (24 characters, oldest hour first: o up, w warning, d down, - no data). Each check's status_label and each group's status_label read critical for a down disk, cpu, memory or io check; counts.critical is how many of counts.down those are. Sorted by problems first unless sort is set. Use it to see what is failing where. Paged with page and per_page (groups per page, or rows with view=all; default 10 here, at most 200).",
+		Description: "The dashboard: checks grouped by server (view=server, the default), by service (view=service), by check type (view=type: one group per type such as disk, cpu, memory, io, http, pm2 or systemd, keyed type:<type>) or as one flat list (view=all), with status counts and hosts_affected (servers with a check of the group that is not up) per group and, for each check, its status, status_label, message, owner, host, intermittent (true while an INTERMITTENT warning incident is open: some of the last runs failed although fail_threshold never confirmed the check down; status then reads warning) and history_24h (24 characters, oldest hour first: o up, w warning, d down, - no data). Each check's status_label and each group's status_label read critical for a down disk, cpu, memory or io check; counts.critical is how many of counts.down those are. type_counts lists every check type across all checks (whatever the view, filters or page) with its counts and hosts_affected, most issues first: use it for \"how many disk problems are there, on how many servers\". Sorted by problems first unless sort is set; sort=issues, critical, warning or hosts orders groups by their most problem rows, down rows, warning rows or hosts affected. Use it to see what is failing where. Paged with page and per_page (groups per page, or rows with view=all; default 10 here, at most 200).",
 		Params: []Param{
-			enum("view", "grouping: server (default), service, or all for one flat list", "server", "service", "all"),
-			enum("sort", "order: problems first (default), name, type, or most recent change", "problems", "name", "type", "change"),
+			enum("view", "grouping: server (default), service, type (check type), or all for one flat list", "server", "service", "type", "all"),
+			enum("sort", "order: problems first (default), name, type, most recent change, or groups with the most issues (down, warning and unknown), most down (critical), most warnings, or most hosts affected", "problems", "name", "type", "change", "issues", "critical", "warning", "hosts"),
 			str("status", descStatus),
 			str("type", descType),
 			str("q", descQ),
@@ -216,6 +216,24 @@ var Tools = []Tool{
 		Narrow: "use a smaller limit and page with offset; call list_checks with source=heartbeat,status=down for silent servers, or with agent=<id> for one server",
 		Total:  "X-Total-Count",
 		Paging: "Showing %d of %d agents (offset %d). Call list_agents again with offset=%d for more, or call list_checks with source=heartbeat,status=down for silent servers.",
+	},
+	{
+		Name: "list_servers", Title: "List servers", Route: "/api/v1/servers",
+		Description: "The server inventory: one row per server Uptight knows (today every enrolled, non-retired uptight-agent; source is \"agent\", and other sources may add rows whose agent is null), with id, source, display_host, hostname, last_seen_at, silent, status (the worst status of its checks: up, warning, down, or unknown when it has none), status_label (critical when it is down only through disk, cpu, memory or io checks), counts of its checks by status, facts (os, os_version, os_name, kernel, arch, virt, instance_type, availability_zone, ip, ips, ec2.local_ipv4, ec2.public_ipv4 as reported), tags, agent (id, version, revoked, enrolled_at) and, when the edition detects vulnerabilities, vulnerabilities (actionable and total). statuses counts every server by worst status; total and matched give the server counts before and after the filters. Use it to see which servers have problems, to find a server by name or IP, or to find servers that stopped reporting (sort=last_seen).",
+		Params: []Param{
+			enum("sort", "order: problems first (default), name, or last_seen (least recently seen first)", "problems", "name", "last_seen"),
+			str("status", "comma-separated worst statuses to keep: up, warning, down, unknown (a server whose status_label is critical has status down)"),
+			str("q", "case-insensitive text matched against display host, hostname, id and IP facts"),
+			integer("page", "page number, starting at 1"),
+			clamped("per_page", "servers per page (default 50, at most 200)", 50, 1, 200),
+		},
+		Narrow: "filter with status=down,warning or q, use a smaller per_page, or page through with page",
+	},
+	{
+		Name: "get_server", Title: "Server detail", Route: "/api/v1/servers/{id}",
+		Description: "One server by id (for an agent's server, its agent id, as in list_servers): its list_servers row plus checks, every live check of the server problems first with status, status_label, message, since and history_24h (24 characters, oldest hour first: o up, w warning, d down, - no data), and incidents, the open incidents of those checks newest first (level, level_label, kind, opened_at, message, acked_by, held, muted). Use it to see everything wrong on one server; call get_check or get_incident for more on one check or incident.",
+		Params:      []Param{pathStr("id", "server id, as in list_servers")},
+		Narrow:      "call list_checks with agent=<id> and status=down,warning for this server's problems only",
 	},
 	{
 		Name: "get_agent_upgrades", Title: "Agent upgrade rollout", Route: "/api/v1/agent-upgrades",

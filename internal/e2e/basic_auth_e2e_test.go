@@ -68,6 +68,7 @@ func TestCertWarnDaysPerEnvironment(t *testing.T) {
 	c := startWebCentral(t, rc.URL)
 
 	c.writeRaw(t, fmt.Sprintf(`defaults:
+  config_quiet: 0s # these tests expect alerts at once after a reload
   interval: 200ms
   fail_threshold: 1
   recovery_threshold: 1

@@ -63,6 +63,7 @@ async function withApp(t, state = {}, extra = {}) {
     'GET /api/v1/audit': () => [200, { items: s.audit, next_cursor: s.auditNext }],
     'GET /api/v1/maintenance': () => [200, { items: s.maintenance, next_cursor: null }],
     'GET /api/v1/alerting': () => [200, { revision: '', checks: 0, facets: {}, channels: [], rules: [], coverage: [] }],
+    'GET /api/v1/sources': () => (s.sources === 404 ? [404, { error: 'not found' }] : [200, { sources: s.sources || [] }]),
   };
   for (const slug of ['channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules']) {
     routes[`GET /api/v1/config/${slug}`] = () => [200, { items: s.objects[slug] || [], next_cursor: null }];
@@ -115,12 +116,12 @@ test('settings tabs in order, default alerting, notices on every tab', async t =
   });
   const res = await get(app, '/settings');
   assert.equal(res.status, 200);
-  const labels = ['Alerting', 'Channels', 'Alert rules', 'Escalations', 'On-call rotations', 'Services', 'Discovery rules', 'Maintenance', 'Tag rules', 'Fleet', 'Config', 'Audit'];
+  const labels = ['Alerting', 'Channels', 'Alert rules', 'Escalations', 'On-call rotations', 'Services', 'Discovery rules', 'Maintenance', 'Tag rules', 'Fleet', 'Data sources', 'Config', 'Audit'];
   const tabs = /<div class="tabs vertical[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(res.body);
   assert.ok(tabs, 'vertical tabs');
   const links = [...tabs[1].matchAll(/<a href="([^"]*)"([^>]*)>([^<]*)<\/a>/g)];
   assert.deepEqual(links.map(m => m[3]), labels);
-  assert.deepEqual(links.map(m => m[1]), ['alerting', 'channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules', 'fleet', 'config', 'audit']
+  assert.deepEqual(links.map(m => m[1]), ['alerting', 'channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules', 'fleet', 'sources', 'config', 'audit']
     .map(k => `/settings?tab=${k}`));
   assert.match(links[0][2], /active/);
   assert.match(res.body, /action="\/settings\/notices\/7\/dismiss"/);
@@ -1181,4 +1182,56 @@ test('audit filter accepts maintenance_window', async t => {
   assert.equal(res.status, 200);
   assert.equal(lastCall(api, 'GET', '/api/v1/audit').query.get('target_kind'), 'maintenance_window');
   assert.match(res.body, /<option value="maintenance_window" selected>/);
+});
+
+function source(o = {}) {
+  return {
+    name: 'telegraf', type: 'push', env: 'prod', file: 'sources.yaml', running: true, last_data_at: MIN_AGO,
+    last_error: '', last_error_at: null, hosts: 3, checks: 14, conflicts: [], stale_after_s: 300, forget_after_s: 86400,
+    push_path: '/ingest/v1/sources/telegraf', ...o,
+  };
+}
+
+test('data sources tab', async t => {
+  const { app, state } = await withApp(t, {
+    sources: [
+      source(),
+      source({ name: 'prom', type: 'prometheus', push_path: undefined, interval_s: 60, running: false,
+        not_running: 'a prometheus source needs Uptight Pro', last_data_at: null, hosts: 0, checks: 0 }),
+      source({ name: 'broken', last_error: 'host "" is not a usable host name', last_error_at: MIN_AGO,
+        conflicts: ['web1:cpu', 'web1:memory'] }),
+      source({ name: 'new<b>', last_data_at: null }),
+      source({ name: 'zabbix', type: 'zabbix' }),
+    ],
+  });
+  const { status, body } = await get(app, '/settings?tab=sources');
+  assert.equal(status, 200);
+  const rows = tbodyRows(body, 'sources-table');
+  assert.equal(rows.length, 4, 'an unknown type is left out');
+  assert.match(rows[0], /<strong>telegraf<\/strong>/);
+  assert.match(rows[0], /Push \(API\)/);
+  assert.match(rows[0], /badge positive">receiving/);
+  assert.match(rows[0], /<a href="\/servers">3<\/a>/);
+  assert.match(rows[1], /Prometheus<div class="help-text">every 1m/);
+  assert.match(rows[1], /not running<\/span><div class="help-text">a prometheus source needs Uptight Pro/);
+  assert.match(rows[2], /badge negative">error/);
+  assert.match(rows[2], /host &#34;&#34; is not a usable host name|host &quot;&quot; is not a usable host name/);
+  assert.match(rows[2], /data-conflicts>2 check names are already used by an agent and ignored: web1:cpu, web1:memory/);
+  assert.match(rows[3], /new&lt;b&gt;/);
+  assert.match(rows[3], /no data yet/);
+  // How to push, with the first push source's path.
+  assert.match(body, /data-push-howto/);
+  assert.match(body, /https:\/\/&lt;central&gt;\/ingest\/v1\/sources\/telegraf/);
+  assert.match(body, /\[\[outputs\.http\]\]/);
+
+  state.sources = [];
+  const empty = await get(app, '/settings?tab=sources');
+  assert.match(empty.body, /data-sources-empty/);
+  assert.match(empty.body, /token: \$\{secret:telegraf_push_token\}/);
+  assert.ok(!empty.body.includes('data-push-howto'));
+
+  state.sources = 404;
+  const old = await get(app, '/settings?tab=sources');
+  assert.equal(old.status, 200);
+  assert.match(old.body, /does not have data sources yet/);
 });

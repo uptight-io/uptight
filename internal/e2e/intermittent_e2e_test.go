@@ -49,6 +49,7 @@ func flakyTarget(t *testing.T) (url string, flaky *atomic.Bool) {
 // byType is inserted under defaults.
 func intermittentConfig(hook, target, byType string) string {
 	return fmt.Sprintf(`defaults:
+  config_quiet: 0s # these tests expect alerts at once after a reload
   interval: 200ms
   timeout: 2s
   fail_threshold: 4

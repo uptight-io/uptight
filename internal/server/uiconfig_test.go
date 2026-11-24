@@ -306,7 +306,7 @@ func TestUIDeletedCheckResolvesIncident(t *testing.T) {
 	bad := newTarget(t, http.StatusInternalServerError)
 	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
 	ctx := context.Background()
-	require.NoError(t, s.Apply(ctx, loadConfig(t, configYAML([]string{checkYAML("site", ok.URL)}, "http://127.0.0.1:1", catchAll)), "rev1"))
+	require.NoError(t, s.Apply(ctx, loadConfig(t, noQuiet+configYAML([]string{checkYAML("site", ok.URL)}, "http://127.0.0.1:1", catchAll)), "rev1"))
 
 	createUICheck(t, st, "ui-site", uiCheckSpec("ui-site", bad.URL))
 	require.NoError(t, lockedApplyUI(s))

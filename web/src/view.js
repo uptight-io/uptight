@@ -382,7 +382,14 @@ function groupHeader(group, req, nowMs, csrf = '') {
   }
   const notes = [];
   if (group.kind === 'agent' && group.agent) notes.push(`agent seen ${ago(group.agent.last_seen_at, nowMs)}`);
+  // A host a data source reports has no agent: say where its checks come from.
+  if (group.kind === 'host') notes.push('from a data source');
   notes.push(countText(group.counts));
+  // A check type group spans servers: say how many have a problem.
+  const hosts = group.hosts_affected;
+  if (group.kind === 'type' && Number.isSafeInteger(hosts) && hosts > 0) {
+    notes.push(`${hosts} ${hosts === 1 ? 'host' : 'hosts'} affected`);
+  }
   out.push(` <span class="help-text">${esc(notes.join(' · '))}</span>`);
 
   // A hidden group's Show checks forgets the hide and expands it; a group
@@ -411,4 +418,4 @@ function groupHeader(group, req, nowMs, csrf = '') {
   return out.join('');
 }
 
-module.exports = { esc, enc, checkHref, RESOURCE_TYPES, LABELS, levelLabel, statusLabel, statusBadge, stateBadges, publicBadge, dayBar, pct, historyBar, RANGES, bucketsHistory, ago, duration, bytes, fmtTime, clock, shortRev, qs, selfURL, groupHeader, FACT_KEYS, osLabel, platformLabel, ipLabel, publicIPLabel, otherIPsLabel, ipsTitle };
+module.exports = { esc, enc, checkHref, RESOURCE_TYPES, LABELS, levelLabel, statusLabel, statusBadge, stateBadges, publicBadge, dayBar, pct, historyBar, RANGES, bucketsHistory, ago, duration, bytes, fmtTime, clock, shortRev, qs, selfURL, countText, groupHeader, FACT_KEYS, osLabel, platformLabel, ipLabel, publicIPLabel, otherIPsLabel, ipsTitle };

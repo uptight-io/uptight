@@ -99,6 +99,11 @@ type Server struct {
 	// vulnChecks is the set of live vulnerability alert checks, the
 	// engine's third check source; nil (empty) until loaded.
 	vulnChecks atomic.Pointer[vulnCheckSet]
+	// sourceChecks is the set of live host data source checks, the
+	// engine's fourth check source; sources is the leader's state behind
+	// it (see sources.go).
+	sourceChecks atomic.Pointer[sourceCheckSet]
+	sources      sourceState
 
 	// mutes is the set of active mutes, reloaded on mute create and end.
 	mutes atomic.Pointer[MuteSet]
@@ -218,8 +223,11 @@ func New(sc *config.ServerConfig, st *store.Store, src configsrc.Source) *Server
 	s.engine.silent = func(id string, now time.Time) bool { return s.manager.AgentSilent(id, now) }
 	s.engine.pushInterval = func() time.Duration { return s.manager.PushInterval() }
 	s.engine.central = func(n string) (liveCheck, bool) {
-		vc, ok := s.vulnChecks.Load().Get(n)
-		return liveCheck{check: vc.Check, settings: vc.Settings, id: vc.ID}, ok
+		if vc, ok := s.vulnChecks.Load().Get(n); ok {
+			return liveCheck{check: vc.Check, settings: vc.Settings, id: vc.ID}, true
+		}
+		sc, ok := s.sourceChecks.Load().Get(n)
+		return liveCheck{check: sc.Check, settings: sc.Settings, id: sc.ID}, ok
 	}
 	s.sched = scheduler.New(func(name string, r check.Result) {
 		s.engine.HandleResult(context.Background(), name, r)
@@ -290,6 +298,11 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		Revision:            revision,
 		Maintenance:         cfg.Maintenance,
 		MaintenanceAnnounce: slices.Clone(cfg.MaintenanceAnnounce),
+		Fingerprints:        map[string]string{},
+		Sources:             make(map[string]config.Source, len(icfg.Sources)),
+	}
+	for _, src := range icfg.Sources {
+		rt.Sources[src.Name] = src
 	}
 	spec, err := json.Marshal(syntheticCheck)
 	if err != nil {
@@ -310,6 +323,7 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		}
 		rt.Checks[raw.Name] = raw
 		rt.Settings[raw.Name] = set
+		rt.Fingerprints[raw.Name] = checkFingerprint(spec, set)
 		owner := "git"
 		if raw.File == config.UIFile {
 			owner = "ui"
@@ -361,6 +375,9 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		return err
 	}
 	rt.CheckIDs = synced.IDs
+	// The caller holds applyMu, so the live runtime is the one this apply
+	// replaces.
+	rt.ChangedAt = carryChanges(s.runtime(), rt.Fingerprints, now)
 
 	old := s.rt.Swap(rt)
 	// Update waits for in-flight runs of removed jobs, and HandleResult drops
@@ -379,6 +396,7 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		slog.Error("recompute agents", "error", err)
 	}
 	s.resolveRetired(ctx, rt, old, synced.Retired, now)
+	s.sourcesApplied(context.WithoutCancel(ctx), rt, old, now)
 	slog.Info("config applied", "revision", revision, "checks", len(jobs))
 	return nil
 }
@@ -435,6 +453,9 @@ func (s *Server) resolveOrphans(ctx context.Context, rt *Runtime, now time.Time)
 			continue
 		}
 		if _, live := s.vulnChecks.Load().Get(name); live {
+			continue
+		}
+		if _, live := s.sourceChecks.Load().Get(name); live {
 			continue
 		}
 		if vulnCheckOf(name) && s.vulns != nil && !s.vulns.checksLoaded.Load() {
@@ -941,6 +962,7 @@ func (s *Server) sweepLoop(ctx context.Context) {
 				slog.Error("reload mutes", "error", err)
 			}
 			s.releaseHeld(ctx, time.Now())
+			s.sweepSources(ctx, time.Now())
 			if n%orphanEvery == 0 {
 				s.resolveOrphans(ctx, s.runtime(), time.Now())
 			}

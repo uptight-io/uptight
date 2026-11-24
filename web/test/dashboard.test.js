@@ -970,3 +970,226 @@ test('dashboard row of an intermittent check carries the INTERMITTENT badge, esc
   const { app: old } = await withApp(t);
   assert.ok(!(await get(old, '/')).body.includes('INTERMITTENT</span>'));
 });
+
+const XSS_TYPE = 'x<img src=x onerror=1>';
+
+// typeCounts is the type_counts fixture in central's order (most issues,
+// then most down, then title): memory has no issues.
+function typeCounts() {
+  const tc = (type, title, c, hosts) => ({
+    type, title, counts: { total: 0, up: 0, warning: 0, down: 0, unknown: 0, critical: 0, ...c }, hosts_affected: hosts,
+  });
+  return [
+    tc('disk', 'Disk', { total: 40, up: 36, warning: 1, down: 3, critical: 3 }, 3),
+    tc('pm2', 'PM2 <b>apps', { total: 10, up: 8, down: 1, unknown: 1 }, 2),
+    tc('cpu', 'CPU', { total: 20, up: 18, warning: 2 }, 2),
+    tc(XSS_TYPE, XSS_TYPE, { total: 1, warning: 1 }, 1),
+    tc('memory', 'Memory', { total: 20, up: 20 }, 0),
+  ];
+}
+
+// typeDashboard is the By issue type view: the disk group open, memory
+// collapsed.
+function typeDashboard(o = {}) {
+  const diskRows = [
+    row({ id: 21, name: 'web1:disk:/', type: 'disk', agent_id: 'a1', host: 'web1.example', status: 'down', status_label: 'critical', message: '/ 97% used' }),
+    row({ id: 22, name: 'web2:disk:/', type: 'disk', agent_id: 'a2', host: 'web2.example', status: 'down', status_label: 'critical', message: '/ 95% used' }),
+  ];
+  return {
+    view: 'type', sort: 'problems', page: 1, per_page: 50, total_groups: 2, total_checks: 91, matched_checks: 91,
+    groups: [
+      group({ key: 'type:disk', kind: 'type', title: 'Disk', status: 'down', status_label: 'critical', hosts_affected: 3,
+        counts: { total: 40, up: 36, warning: 1, down: 3, unknown: 0, critical: 3 }, rows_total: 40, rows: diskRows }),
+      group({ key: 'type:memory', kind: 'type', title: 'Memory', hosts_affected: 0, collapsed: true, rows_total: 20,
+        counts: { total: 20, up: 20, warning: 0, down: 0, unknown: 0, critical: 0 } }),
+    ],
+    waiting_systemd: { count: 0, sample: [] },
+    type_counts: typeCounts(),
+    ...o,
+  };
+}
+
+// summaryTypes is the data-type of every summary row, in order (escaped).
+function summaryTypes(body) {
+  return [...body.matchAll(/<tr data-type="([^"]*)"/g)].map(m => m[1]);
+}
+
+// summaryOf is the type summary's HTML, or ''.
+function summaryOf(body) {
+  const from = body.indexOf('<div class="frame margin-bottom uptight-type-summary" data-type-summary>');
+  return from < 0 ? '' : body.slice(from, closeOf(body, from));
+}
+
+test('By issue type tab maps to view=type with the new sorts', async t => {
+  const { api, app } = await withApp(t, { dashboard: typeDashboard() });
+  const { status, body } = await get(app, '/?tab=type&sort=hosts&type=disk&status=down');
+  assert.equal(status, 200);
+  const call = api.calls.filter(c => c.path === '/api/v1/dashboard').at(-1);
+  assert.equal(call.query.get('view'), 'type');
+  assert.equal(call.query.get('sort'), 'hosts');
+  assert.equal(call.query.get('type'), 'disk');
+  assert.equal(call.query.get('status'), 'down');
+  assert.ok(body.includes('<a href="/?tab=type&amp;sort=hosts&amp;type=disk&amp;status=down" class="active" aria-current="page">By issue type</a>'), body);
+  // The tabs keep their order, the new one third.
+  const tabs = [...body.matchAll(/<a href="\/\?tab=\w+[^"]*"[^>]*>(By [^<]+|All checks)<\/a>/g)].map(m => m[1]);
+  assert.deepEqual(tabs, ['By server', 'By service', 'By issue type', 'All checks']);
+
+  for (const sort of ['issues', 'critical', 'warning']) {
+    await get(app, `/?tab=server&sort=${sort}`);
+    const c = api.calls.filter(x => x.path === '/api/v1/dashboard').at(-1);
+    assert.equal(c.query.get('sort'), sort, 'the new sorts work on every grouped tab');
+    assert.equal(c.query.get('view'), 'server');
+  }
+  await get(app, '/?tab=type&sort=bogus');
+  assert.equal(api.calls.filter(c => c.path === '/api/v1/dashboard').at(-1).query.get('sort'), null);
+});
+
+test('Sort select offers the group sorts', async t => {
+  const { app } = await withApp(t, { dashboard: typeDashboard() });
+  const { body } = await get(app, '/?tab=type&sort=critical');
+  for (const [value, text] of [['issues', 'Most issues'], ['critical', 'Most critical'], ['warning', 'Most warnings'], ['hosts', 'Most hosts affected']]) {
+    assert.match(body, new RegExp(`<option value="${value}"( selected)?>${text}</option>`), value);
+  }
+  assert.ok(body.includes('<option value="critical" selected>Most critical</option>'));
+  assert.ok(body.includes('<option value="">Problems first</option>'));
+});
+
+test('issue type summary lists every type, issues first, with sort and filter links', async t => {
+  const { app, state } = await withApp(t, { dashboard: typeDashboard() });
+  const body = (await get(app, '/?tab=type')).body;
+  const sum = summaryOf(body);
+  assert.ok(sum, 'summary present');
+  assert.ok(body.indexOf('data-type-summary') < body.indexOf('group-header'), 'summary above the grouped table');
+  assert.deepEqual(summaryTypes(sum), ['disk', 'pm2', 'cpu', 'x&lt;img src=x onerror=1&gt;', 'memory']);
+
+  // Headers: Type (most issues), Down / Critical, Warning, Unknown, Hosts affected, Total.
+  const ths = [...sum.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map(m => m[1].replace(/<[^>]+>/g, ''));
+  assert.deepEqual(ths, ['Type', 'Down / Critical', 'Warning', 'Unknown', 'Hosts affected', 'Total']);
+  assert.ok(sum.includes('<th aria-sort="descending"><a href="/?tab=type&amp;sort=issues" title="Most issues first (down, warning and unknown)" class="active" aria-current="true">Type</a></th>'),
+    'with no group sort the summary is in most-issues order');
+  for (const s of ['critical', 'warning', 'hosts']) {
+    assert.match(sum, new RegExp(`<th><a href="/\\?tab=type&amp;sort=${s}" title="[^"]+">`), s);
+  }
+  assert.ok(sum.includes('<th>Unknown</th>'));
+  assert.ok(sum.includes('<th>Total</th>'));
+
+  // Non-zero counts link to All checks filtered to the type and status.
+  const diskRow = /<tr data-type="disk">([\s\S]*?)<\/tr>/.exec(sum)[1];
+  assert.ok(diskRow.includes('<td>Disk</td>'), diskRow);
+  assert.ok(diskRow.includes('<a href="/?tab=all&amp;type=disk&amp;status=down">3</a>'));
+  assert.ok(diskRow.includes('<a href="/?tab=all&amp;type=disk&amp;status=warning">1</a>'));
+  assert.ok(diskRow.includes('<td>0</td>'), 'no unknown: no link');
+  assert.ok(diskRow.includes('<a href="/?tab=server&amp;type=disk">3</a>'), 'hosts affected opens the servers with that type');
+  assert.ok(diskRow.includes('<a href="/?tab=all&amp;type=disk">40</a>'));
+  const pm2Row = /<tr data-type="pm2">([\s\S]*?)<\/tr>/.exec(sum)[1];
+  assert.ok(pm2Row.includes('<a href="/?tab=all&amp;type=pm2&amp;status=unknown">1</a>'));
+  assert.ok(pm2Row.includes('<td>PM2 &lt;b&gt;apps <span class="help-text">pm2</span></td>'), 'a title other than the type names the type too');
+
+  // A type without issues stays listed, dim, without status links.
+  const memRow = /<tr data-type="memory" class="dim">([\s\S]*?)<\/tr>/.exec(sum)[1];
+  assert.ok(!memRow.includes('status='), memRow);
+  assert.ok(memRow.includes('<a href="/?tab=all&amp;type=memory">20</a>'));
+  assert.equal((sum.match(/class="dim"/g) || []).length, 1);
+
+  // Header links keep the filters.
+  state.dashboard = typeDashboard();
+  const filtered = summaryOf((await get(app, '/?tab=type&sort=warning&tag=env:prod&q=web')).body);
+  assert.ok(filtered.includes('href="/?tab=type&amp;sort=hosts&amp;tag=env%3Aprod&amp;q=web"'), filtered);
+});
+
+test('issue type summary follows the sort', async t => {
+  const { app } = await withApp(t, { dashboard: typeDashboard() });
+  const order = async sort => summaryTypes(summaryOf((await get(app, `/?tab=type&sort=${sort}`)).body));
+  const xss = 'x&lt;img src=x onerror=1&gt;';
+  assert.deepEqual(await order('issues'), ['disk', 'pm2', 'cpu', xss, 'memory']);
+  assert.deepEqual(await order('critical'), ['disk', 'pm2', 'cpu', xss, 'memory']);
+  assert.deepEqual(await order('warning'), ['cpu', 'disk', xss, 'pm2', 'memory'], 'ties keep central order; no issues last');
+  assert.deepEqual(await order('hosts'), ['disk', 'pm2', 'cpu', xss, 'memory']);
+  assert.deepEqual(await order('name'), ['disk', 'pm2', 'cpu', xss, 'memory'], 'other sorts keep most issues');
+
+  const body = (await get(app, '/?tab=type&sort=warning')).body;
+  assert.ok(body.includes('<th aria-sort="descending"><a href="/?tab=type&amp;sort=warning" title="Most warnings first" class="active" aria-current="true">Warning</a></th>'));
+  assert.equal((summaryOf(body).match(/aria-sort/g) || []).length, 1, 'one active header');
+});
+
+test('issue type summary escapes type names', async t => {
+  const { app } = await withApp(t, { dashboard: typeDashboard() });
+  const { body } = await get(app, '/?tab=type');
+  const sum = summaryOf(body);
+  assert.ok(!sum.includes('<img'), sum);
+  assert.ok(sum.includes('<tr data-type="x&lt;img src=x onerror=1&gt;">'));
+  assert.ok(sum.includes('<td>x&lt;img src=x onerror=1&gt;</td>'), 'the title equals the type: shown once');
+  assert.ok(sum.includes('<a href="/?tab=all&amp;type=x%3Cimg%20src%3Dx%20onerror%3D1%3E&amp;status=warning">1</a>'), sum);
+  assert.ok(!body.includes('<img src=x'));
+});
+
+test('issue type summary only on its tab, and in the polled partial', async t => {
+  const { app, state } = await withApp(t, { dashboard: typeDashboard() });
+  const partial = await get(app, '/?tab=type&partial=1&sort=hosts');
+  assert.equal(partial.status, 200);
+  assert.ok(partial.body.startsWith('<div id="live"'), partial.body.slice(0, 40));
+  assert.deepEqual(summaryTypes(summaryOf(partial.body)), ['disk', 'pm2', 'cpu', 'x&lt;img src=x onerror=1&gt;', 'memory']);
+  assert.ok(partial.body.includes('class="active" aria-current="true">Hosts affected</a>'));
+  assert.ok(partial.body.includes('group-header'), 'the grouped table is still there');
+  assert.ok(!partial.body.includes('uptight-filters'));
+
+  for (const tab of ['server', 'service', 'all']) {
+    state.dashboard = { ...dashboard(), type_counts: typeCounts() };
+    assert.ok(!(await get(app, `/?tab=${tab}`)).body.includes('data-type-summary'), tab);
+  }
+  // An older central without type_counts: no summary, the page still works.
+  state.dashboard = typeDashboard({ type_counts: undefined });
+  const old = await get(app, '/?tab=type');
+  assert.equal(old.status, 200);
+  assert.ok(!old.body.includes('data-type-summary'));
+  // The tiles row is unchanged.
+  assert.match(old.body, /<b>45<\/b>\s*Up/);
+  assert.match(old.body, /<b>1<\/b>\s*Down \/ Critical/);
+  assert.match(old.body, /<b>2<\/b>\s*Warning/);
+});
+
+test('type groups show hosts affected, a Where column and can be hidden', async t => {
+  const { app } = await withApp(t, { dashboard: typeDashboard() });
+  const { body } = await get(app, '/?tab=type');
+  assert.ok(body.includes('<strong>Disk</strong>'));
+  assert.match(body, /<span class="help-text">3 of 40 critical, 1 of 40 warning · 3 hosts affected<\/span>/);
+  const mem = body.indexOf('<strong>Memory</strong>');
+  assert.ok(mem > 0);
+  assert.match(body.slice(mem, mem + 200), /<span class="help-text">all 20 up<\/span>/, 'no hosts note without problems');
+  assert.ok(body.includes('>Where<'), 'type groups mix servers');
+  assert.ok(body.includes('web2.example'));
+  assert.ok(hideForm(body, 'type%3Adisk'), 'an open type group can be hidden');
+  assert.ok(!body.includes('data-fill-target="disk"'), 'no mute button on a type group');
+
+  const res = await post(app, '/dashboard/groups/type%3Adisk/hide', { return_to: '/?tab=type' });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), '/?tab=type');
+  const v = /^uptight_hidden_groups=([^;]*)/.exec(cookieOf(res))[1];
+  assert.deepEqual(decodeURIComponent(v).split(',').map(decodeURIComponent), ['type:disk']);
+});
+
+test('typeSummary orders and links', () => {
+  const { typeSummary } = require('../src/typesummary');
+  const f = { tab: 'type', tag: [] };
+  const s = typeSummary(typeCounts(), { ...f, sort: 'warning' });
+  assert.deepEqual(s.rows.map(r => r.type), ['cpu', 'disk', XSS_TYPE, 'pm2', 'memory']);
+  assert.deepEqual(s.rows.map(r => r.dim), [false, false, false, false, true]);
+  assert.deepEqual(s.columns.map(c => [c.sort, c.active]),
+    [['issues', false], ['critical', false], ['warning', true], ['', false], ['hosts', false], ['', false]]);
+  assert.deepEqual(s.rows[1].cells.map(c => c.n), [3, 1, 0, 3, 40]);
+  assert.deepEqual(typeSummary(undefined, f), { columns: typeSummary([], f).columns, rows: [] });
+  // Malformed items are dropped or read as zero; an empty type gets no links.
+  const odd = typeSummary([null, 'x', { type: 5 }, { type: '', title: 'No type', counts: { down: 2, total: 2 } },
+    { type: 'y', counts: { down: -1, warning: '3', total: 1.5 }, hosts_affected: 'many' }], f);
+  assert.deepEqual(odd.rows.map(r => [r.type, r.title, r.dim]), [['', 'No type', false], ['y', 'y', true]]);
+  assert.ok(odd.rows[0].cells.every(c => c.href === ''));
+  assert.deepEqual(odd.rows[1].cells.map(c => c.n), [0, 0, 0, 0, 0]);
+});
+
+test('hidden groups accept type keys', () => {
+  const hidden = require('../src/hiddengroups');
+  assert.ok(hidden.validKey('type:disk'));
+  assert.ok(hidden.validKey('type:'));
+  assert.ok(!hidden.validKey('types:disk'));
+  assert.ok(!hidden.validKey('type:a\nb'));
+});

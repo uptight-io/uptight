@@ -26,8 +26,8 @@ type CheckStatus struct {
 	OpenIncidentID *int64     `json:"open_incident_id"`
 
 	ID           int64             `json:"id"`
-	Owner        string            `json:"owner"`  // git|ui|agent|internal|central
-	Source       string            `json:"source"` // config|discovered|agent_check|heartbeat|internal|vulnerability
+	Owner        string            `json:"owner"`  // git|ui|agent|internal|central|source
+	Source       string            `json:"source"` // config|discovered|agent_check|heartbeat|internal|vulnerability|data_source
 	AgentID      string            `json:"agent_id"`
 	Host         string            `json:"host"`
 	File         string            `json:"file"`
@@ -91,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	// Agent endpoints have their own auth: the enrollment token or the agent key.
 	mux.HandleFunc("POST /agent/v1/enroll", s.handleEnroll)
 	mux.HandleFunc("POST /agent/v1/push", s.handlePush)
+	// A push data source authenticates with its own token.
+	mux.HandleFunc("POST /ingest/v1/sources/{name}", s.handleSourcePush)
 	return s.forward(mux)
 }
 
@@ -102,6 +104,7 @@ func (s *Server) apiMux() *http.ServeMux {
 	api.HandleFunc("POST /api/v1/config/reload", s.handleReload)
 	s.checkRoutes(api)
 	s.dashboardRoutes(api)
+	s.serverRoutes(api)
 	s.adminRoutes(api)
 	s.muteRoutes(api)
 	s.incidentRoutes(api)
@@ -115,6 +118,7 @@ func (s *Server) apiMux() *http.ServeMux {
 	s.escalationRoutes(api)
 	s.alertingRoutes(api)
 	s.vulnRoutes(api)
+	s.sourceRoutes(api)
 	return api
 }
 

@@ -29,6 +29,11 @@ type SettingsPatch struct {
 	// agent check) and merges field by field. The json tag keeps the JSON
 	// of a check without the key unchanged (stored specs).
 	Intermittent *IntermittentPatch `yaml:"intermittent,omitempty" json:",omitempty"`
+	// ConfigQuiet is how long a check added or changed by a config reload
+	// holds its alerts (0 turns the quiet off). It is accepted at every
+	// level (defaults, by_type, overrides and a check). The json tag keeps
+	// the JSON of a check without the key unchanged (stored specs).
+	ConfigQuiet *Duration `yaml:"config_quiet,omitempty" json:",omitempty"`
 }
 
 // IntermittentPatch is the intermittent block of defaults, by_type,
@@ -199,6 +204,15 @@ const DefaultCertWarnDays = 5
 // MaxCertWarnDays is the largest cert_warn_days and cert.warn_days.
 const MaxCertWarnDays = 3650
 
+// DefaultConfigQuiet is the built-in config_quiet: a check added or changed
+// by a config reload holds its alerts this long, so a check that is wrong
+// the moment it lands (a typo in a URL, a threshold set too tight) does not
+// page anyone while its author is still looking at it.
+const DefaultConfigQuiet = 5 * time.Minute
+
+// MaxConfigQuiet is the largest config_quiet.
+const MaxConfigQuiet = time.Hour
+
 type Check struct {
 	Name     string            `yaml:"name"`
 	Type     string            `yaml:"type"`
@@ -358,6 +372,8 @@ type Config struct {
 	// VulnerabilityAlerts is the vulnerability_alerts key (git only, one
 	// file); nil when absent, which means off.
 	VulnerabilityAlerts *VulnerabilityAlerts
+	// Sources are the host data sources (git only; see sources.go).
+	Sources []Source
 }
 
 // StatusPageService is one service shown on a status page.

@@ -1,0 +1,10 @@
+<details class="frame frame-section margin-bottom" data-how-check-works>
+<summary><strong>How this check works</strong> <span class="help-text"><%= how.summary %></span></summary>
+<% if (how.lines.length) { -%>
+<ul>
+<% how.lines.forEach(line => { -%>
+<li><%= line %></li>
+<% }) -%>
+</ul>
+<% } -%>
+</details>

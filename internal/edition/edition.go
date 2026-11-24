@@ -19,6 +19,8 @@ const (
 	Vulnerabilities  Feature = "vulnerabilities"
 	UpgradeRings     Feature = "upgrade_rings"
 	StatusPages      Feature = "status_pages"
+	// PullSources runs the prometheus and influxdb data sources.
+	PullSources Feature = "pull_sources"
 )
 
 // Community is the edition of the open source build.

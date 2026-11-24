@@ -8,6 +8,7 @@ const view = require('../view');
 const { diskUsage } = require('../diskusage');
 const { LATENCY_TYPES, slotBuckets, statusBar, summaryLine, resultWindow, incidentMarkers } = require('../history');
 const { latencyChart } = require('../latency');
+const { howCheckWorks } = require('../howcheck');
 
 const KIND = KINDS.checks;
 const PER_PAGE = 50;
@@ -241,14 +242,15 @@ async function detail(req, res, api, name) {
     d,
     c,
     own: d.ownership || {},
+    how: howCheckWorks(d),
     statusLabel,
     statusFor: Number.isNaN(sinceMs) ? '' : `${statusLabel} for ${view.duration(now - sinceMs)}`,
     incidentId: [c.open_incident_id, d.open_incident_id].find(id => Number.isSafeInteger(id)) ?? null,
     canAck: Number.isSafeInteger(c.open_incident_id) && c.acked !== true,
     // Outside checks test on central; agent checks of the RUN_NOW_TYPES
-    // run now on their agent. The heartbeat and uptight's internal checks
-    // offer neither.
-    testable: !c.agent_id && c.type !== 'internal' && c.type !== 'vulnerability',
+    // run now on their agent. The heartbeat, uptight's internal checks and
+    // the checks a data source reports offer neither.
+    testable: !c.agent_id && c.type !== 'internal' && c.type !== 'vulnerability' && c.source !== 'data_source',
     // A vulnerability alert links to its CVE: the part of the name after
     // the last ':', when it is a valid CVE id.
     vulnCVE: c.type === 'vulnerability' ? vulnCVE(c.name) : '',

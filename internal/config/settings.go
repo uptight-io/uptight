@@ -23,6 +23,9 @@ type Settings struct {
 	// Intermittent is the effective intermittent-failure detection,
 	// sanitised so that 2 <= Failures < Of <= MaxIntermittentOf.
 	Intermittent Intermittent
+	// ConfigQuiet is how long the check holds its alerts after a config
+	// reload adds or changes it; 0 is no quiet.
+	ConfigQuiet time.Duration
 }
 
 // Intermittent is a check's effective intermittent-failure detection.
@@ -111,6 +114,9 @@ func (s *Settings) apply(p SettingsPatch) {
 	if p.MaxMS != nil && *p.MaxMS > 0 && *p.MaxMS <= MaxMSLimit {
 		s.MaxMS = *p.MaxMS
 	}
+	if p.ConfigQuiet != nil && p.ConfigQuiet.Duration >= 0 && p.ConfigQuiet.Duration <= MaxConfigQuiet {
+		s.ConfigQuiet = p.ConfigQuiet.Duration
+	}
 }
 
 // Effective resolves a check's settings: built-ins, then defaults,
@@ -131,6 +137,7 @@ func Effective(d Defaults, c Check) Settings {
 		RecoveryThreshold: 2,
 		MaxRedirects:      10,
 		CertWarnDays:      DefaultCertWarnDays,
+		ConfigQuiet:       DefaultConfigQuiet,
 	}
 	if slices.Contains(AgentCheckTypes, c.Type) {
 		s.Interval = 30 * time.Second

@@ -28,6 +28,7 @@ const deployToken = "e2e-deploy-token-0123456789abcdef0123"
 // against %[3]s (1s, fail 1) in service shop, channels rule (the catch-all
 // rule, %[1]s) and deploys (%[2]s), and maintenance_announce: [deploys].
 const deployConfig = `defaults:
+  config_quiet: 0s # these tests expect alerts at once after a reload
   interval: 1s
   fail_threshold: 1
   recovery_threshold: 1

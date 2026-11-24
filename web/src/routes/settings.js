@@ -21,6 +21,7 @@ const TABS = [
   ['maintenance', 'Maintenance'],
   ['tag-rules', 'Tag rules'],
   ['fleet', 'Fleet'],
+  ['sources', 'Data sources'],
   ['config', 'Config'],
   ['audit', 'Audit'],
 ];
@@ -245,6 +246,24 @@ async function fleetTab(req, res, api) {
   return { partial: 'settings-fleet', agents, rollouts, upgrades };
 }
 
+// SOURCE_TYPES are the data source types the page knows how to describe.
+const SOURCE_TYPES = ['push', 'prometheus', 'influxdb'];
+
+// sourcesTab lists the host data sources (config key sources). A central
+// without the API (older than this page) answers 404: the tab says so.
+async function sourcesTab(req, res, api) {
+  let data;
+  try {
+    ({ data } = await api.request('GET', '/api/v1/sources', { actor: res.locals.actor }));
+  } catch (err) {
+    if (err && err.status === 404) return { partial: 'settings-sources', sources: [], unsupported: true };
+    throw err;
+  }
+  const sources = (data && Array.isArray(data.sources) ? data.sources : [])
+    .filter(s => s && typeof s.name === 'string' && SOURCE_TYPES.includes(s.type));
+  return { partial: 'settings-sources', sources, unsupported: false };
+}
+
 async function configTab(req, res, api) {
   const actor = res.locals.actor;
   const [status, revisions] = await Promise.all([
@@ -316,6 +335,7 @@ async function page(req, res, api) {
   let load;
   if (tab === 'alerting') load = alertingTab(req, res, api, { deliveryCell });
   else if (tab === 'fleet') load = fleetTab(req, res, api);
+  else if (tab === 'sources') load = sourcesTab(req, res, api);
   else if (tab === 'config') load = configTab(req, res, api);
   else if (tab === 'audit') load = auditTab(req, res, api);
   else load = kindTab(req, res, api, tab);

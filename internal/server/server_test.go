@@ -142,6 +142,10 @@ alert_rules:
 %s`, hookURL, rules)
 }
 
+// noQuiet turns the config-change quiet off, for tests that expect a
+// check added by a later reload to alert at once.
+const noQuiet = "defaults:\n  config_quiet: 0s\n"
+
 const catchAll = `  - name: all
     channels: [hook]
 `
@@ -387,8 +391,8 @@ func TestApplyRetiredCheckResolvesIncident(t *testing.T) {
 	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
 	ctx := context.Background()
 
-	with := loadConfig(t, configYAML([]string{checkYAML("site", tg.URL), checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
-	without := loadConfig(t, configYAML([]string{checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
+	with := loadConfig(t, noQuiet+configYAML([]string{checkYAML("site", tg.URL), checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
+	without := loadConfig(t, noQuiet+configYAML([]string{checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
 
 	require.NoError(t, s.Apply(ctx, with, "rev1"))
 	require.Eventually(t, func() bool { return len(outboxEvents(t, st, "site", alert.EventOpened)) == 1 }, waitFor, tick)
@@ -414,8 +418,8 @@ func TestApplyRetriesFailedRetiredResolve(t *testing.T) {
 	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
 	ctx := context.Background()
 
-	with := loadConfig(t, configYAML([]string{checkYAML("site", tg.URL), checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
-	without := loadConfig(t, configYAML([]string{checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
+	with := loadConfig(t, noQuiet+configYAML([]string{checkYAML("site", tg.URL), checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
+	without := loadConfig(t, noQuiet+configYAML([]string{checkYAML("other", other.URL)}, "http://127.0.0.1:1", catchAll))
 
 	require.NoError(t, s.Apply(ctx, with, "rev1"))
 	require.Eventually(t, func() bool { return len(outboxEvents(t, st, "site", alert.EventOpened)) == 1 }, waitFor, tick)

@@ -1,0 +1,77 @@
+<%#
+  Host data sources: hosts without the agent whose cpu, memory, io and disk
+  metrics come from a push (any script or Telegraf) or, in Pro, from
+  Prometheus or InfluxDB. Sources live in git (config key sources).
+-%>
+<% const TYPE_TEXT = { push: 'Push (API)', prometheus: 'Prometheus', influxdb: 'InfluxDB' }; -%>
+<h2 class="margin-bottom">Data sources</h2>
+<p class="help-text margin-bottom">Hosts without the Uptight agent can still get CPU, memory, IO and disk checks: a <strong>push</strong> source takes metrics from any script or Telegraf, and Uptight Pro can read <strong>Prometheus</strong> (node_exporter) or <strong>InfluxDB</strong> (Telegraf). Their checks work like an agent's: same names, thresholds, incidents and alerts. Sources are defined in the config's <code>sources:</code> key (git only).</p>
+<% if (unsupported) { -%>
+<%- ui.alert({ level: 'info', text: 'This central does not have data sources yet: upgrade it to use them.' }) %>
+<% } else if (!sources.length) { -%>
+<div class="frame frame-section margin-bottom" data-sources-empty>
+<p><strong>No data sources yet.</strong> Add one to the config, for example:</p>
+<pre><code>sources:
+  - name: telegraf
+    type: push
+    env: prod
+    token: ${secret:telegraf_push_token}
+    hosts: ["db-*"]          # optional: only these hosts
+    disk: { warn_pct: 80 }    # optional: thresholds over discovery.disk</code></pre>
+</div>
+<% } else { -%>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table id="sources-table" class="table">
+<thead>
+<tr><th>Source</th><th>Type</th><th>Env</th><th>Status</th><th>Hosts</th><th>Checks</th><th>Last data</th></tr>
+</thead>
+<tbody>
+<% sources.forEach(s => { -%>
+<tr data-source="<%= s.name %>">
+<td><strong><%= s.name %></strong><% if (s.file) { %><div class="help-text"><%= s.file %></div><% } %></td>
+<td><%= TYPE_TEXT[s.type] %><% if (s.interval_s) { %><div class="help-text">every <%= view.duration(s.interval_s * 1000) %></div><% } %></td>
+<td><%= s.env %></td>
+<td>
+<% if (!s.running) { -%>
+<span class="badge designation">not running</span><div class="help-text"><%= s.not_running %></div>
+<% } else if (s.last_error) { -%>
+<span class="badge negative">error</span><div class="help-text" title="<%= view.fmtTime(s.last_error_at) %>"><%= s.last_error %></div>
+<% } else if (!s.last_data_at) { -%>
+<span class="badge warning">no data yet</span>
+<% } else { -%>
+<span class="badge positive">receiving</span>
+<% } -%>
+<% if (Array.isArray(s.conflicts) && s.conflicts.length) { -%>
+<div class="help-text" data-conflicts><%= s.conflicts.length %> <%= s.conflicts.length === 1 ? 'check name is' : 'check names are' %> already used by an agent and ignored: <%= s.conflicts.slice(0, 3).join(', ') %><% if (s.conflicts.length > 3) { %> +<%= s.conflicts.length - 3 %> more<% } %></div>
+<% } -%>
+</td>
+<td><% if (s.hosts > 0) { %><a href="/servers"><%= s.hosts %></a><% } else { %>0<% } %></td>
+<td><%= Number(s.checks) || 0 %></td>
+<td><%= s.last_data_at ? view.ago(s.last_data_at, now) : 'never' %><div class="help-text">stale after <%= view.duration(s.stale_after_s * 1000) %></div></td>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+</div>
+<% const pushes = sources.filter(s => s.type === 'push' && s.push_path); -%>
+<% if (pushes.length) { const p = pushes[0]; -%>
+<section class="frame frame-section margin-bottom" data-push-howto>
+<h3>Sending metrics to a push source</h3>
+<p class="help-text">Send to central (the server API, port 8090 by default), not to this web UI. Use the source's token as a bearer token. Percentages are 0 to 100; leave out what you do not measure.</p>
+<pre><code>curl -sS -X POST "https://&lt;central&gt;<%= p.push_path %>" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"hosts":[{"host":"db-01","cpu_pct":42.5,"memory_pct":71,"io_pct":3,
+       "disks":[{"mount":"/","used_pct":64,"inodes_used_pct":3}]}]}'</code></pre>
+<p class="help-text">Or point Telegraf's http output at it (the cpu, mem, disk and diskio inputs):</p>
+<pre><code>[[outputs.http]]
+  url = "https://&lt;central&gt;<%= p.push_path %>"
+  data_format = "json"
+  json_timestamp_units = "1s"
+  [outputs.http.headers]
+    Authorization = "Bearer $UPTIGHT_PUSH_TOKEN"
+    Content-Type = "application/json"</code></pre>
+</section>
+<% } -%>
+<% } -%>
