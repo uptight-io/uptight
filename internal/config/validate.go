@@ -315,6 +315,9 @@ func (v *validator) patch(p SettingsPatch, prefix string, emit func(field, msg s
 	if p.MaxMS != nil && (*p.MaxMS < 1 || *p.MaxMS > MaxMSLimit) {
 		emit(prefix+"max_ms", fmt.Sprintf("max_ms must be between 1 and %d", MaxMSLimit))
 	}
+	if p.ConfigQuiet != nil && (p.ConfigQuiet.Duration < 0 || p.ConfigQuiet.Duration > MaxConfigQuiet) {
+		emit(prefix+"config_quiet", fmt.Sprintf("config_quiet must be between 0s and %s", MaxConfigQuiet))
+	}
 	if ip := p.Intermittent; ip != nil {
 		if ip.Of != nil && !validIntermittentOf(*ip.Of) {
 			emit(prefix+"intermittent.of", fmt.Sprintf("intermittent.of must be between %d and %d", MinIntermittentOf, MaxIntermittentOf))

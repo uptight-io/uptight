@@ -62,6 +62,9 @@ func maintenanceRefs(rt *Runtime, ws *WindowSet, name string, c config.Check, se
 		out = append(out, MaintenanceRef{Name: "#" + strconv.FormatInt(w.ID, 10), ID: w.ID, Source: w.Source,
 			CreatedBy: w.CreatedBy, Reason: w.Reason, EndsAt: w.EndsAt})
 	}
+	if until, quiet := configQuietUntil(rt, name, at); quiet {
+		out = append(out, configQuietRef(rt, until))
+	}
 	return out
 }
 

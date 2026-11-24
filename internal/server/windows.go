@@ -78,7 +78,11 @@ func (s *WindowSet) Matching(name string, c config.Check, services []string, at 
 // mutedExcept is muted ignoring DB window skip (0: none): a live mute, an
 // active config maintenance window or an active DB window covers the check.
 func (s *Server) mutedExcept(name string, c config.Check, services []string, at time.Time, skip int64) bool {
-	if s.mutes.Load().Muted(name, c, services, at) || len(activeMaintenance(s.runtime(), name, c, services, at)) > 0 {
+	rt := s.runtime()
+	if s.mutes.Load().Muted(name, c, services, at) || len(activeMaintenance(rt, name, c, services, at)) > 0 {
+		return true
+	}
+	if _, quiet := configQuietUntil(rt, name, at); quiet {
 		return true
 	}
 	for _, w := range s.windows.Load().Matching(name, c, services, at) {

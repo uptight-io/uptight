@@ -290,6 +290,7 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		Revision:            revision,
 		Maintenance:         cfg.Maintenance,
 		MaintenanceAnnounce: slices.Clone(cfg.MaintenanceAnnounce),
+		Fingerprints:        map[string]string{},
 	}
 	spec, err := json.Marshal(syntheticCheck)
 	if err != nil {
@@ -310,6 +311,7 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		}
 		rt.Checks[raw.Name] = raw
 		rt.Settings[raw.Name] = set
+		rt.Fingerprints[raw.Name] = checkFingerprint(spec, set)
 		owner := "git"
 		if raw.File == config.UIFile {
 			owner = "ui"
@@ -361,6 +363,9 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		return err
 	}
 	rt.CheckIDs = synced.IDs
+	// The caller holds applyMu, so the live runtime is the one this apply
+	// replaces.
+	rt.ChangedAt = carryChanges(s.runtime(), rt.Fingerprints, now)
 
 	old := s.rt.Swap(rt)
 	// Update waits for in-flight runs of removed jobs, and HandleResult drops

@@ -20,7 +20,7 @@ func TestEffectiveOrder(t *testing.T) {
 	require.Equal(t, 1, Effective(d, Check{Type: "ping", Env: "prod", SettingsPatch: SettingsPatch{FailThreshold: &one}}).FailThreshold)
 	z := Effective(Defaults{}, Check{})
 	require.Equal(t, Settings{Interval: 60 * time.Second, Timeout: 10 * time.Second, FailThreshold: 2, RecoveryThreshold: 2, MaxRedirects: 10, CertWarnDays: DefaultCertWarnDays,
-		Intermittent: Intermittent{Failures: 3, Of: 10}}, z)
+		Intermittent: Intermittent{Failures: 3, Of: 10}, ConfigQuiet: DefaultConfigQuiet}, z)
 }
 
 func TestEffectiveDurationsAndMaxRedirects(t *testing.T) {
@@ -57,4 +57,33 @@ func TestMatchesCheck(t *testing.T) {
 	} {
 		require.Equal(t, tc.want, tc.m.MatchesCheck(c), tc.name)
 	}
+}
+
+func TestEffectiveConfigQuiet(t *testing.T) {
+	d5 := func(d time.Duration) *Duration { return &Duration{d} }
+	c := Check{Name: "api", Type: "http", Env: "prod"}
+	require.Equal(t, DefaultConfigQuiet, Effective(Defaults{}, c).ConfigQuiet)
+
+	d := Defaults{SettingsPatch: SettingsPatch{ConfigQuiet: d5(time.Minute)},
+		ByType: map[string]SettingsPatch{"http": {ConfigQuiet: d5(2 * time.Minute)}}}
+	require.Equal(t, 2*time.Minute, Effective(d, c).ConfigQuiet)
+	require.Equal(t, time.Minute, Effective(d, Check{Type: "tcp"}).ConfigQuiet)
+
+	own := c
+	own.ConfigQuiet = d5(0)
+	require.Equal(t, time.Duration(0), Effective(d, own).ConfigQuiet, "0s turns the quiet off")
+
+	own.ConfigQuiet = d5(2 * MaxConfigQuiet)
+	require.Equal(t, 2*time.Minute, Effective(d, own).ConfigQuiet, "out of range values are ignored")
+}
+
+func TestValidateConfigQuiet(t *testing.T) {
+	const head = "checks:\n  - name: c\n    type: http\n    env: prod\n    severity: info\n    url: https://x.example\n"
+	_, err := validateYAML(t, "defaults:\n  config_quiet: 10m\n"+head+"    config_quiet: 0s\n", ValidateOptions{})
+	require.NoError(t, err)
+
+	_, err = validateYAML(t, head+"    config_quiet: 2h\n", ValidateOptions{})
+	require.ErrorContains(t, err, "config_quiet must be between 0s and 1h0m0s")
+	_, err = validateYAML(t, "defaults:\n  config_quiet: -1m\n"+head, ValidateOptions{})
+	require.ErrorContains(t, err, "config_quiet must be between")
 }

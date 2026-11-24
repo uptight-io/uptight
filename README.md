@@ -372,7 +372,7 @@ Run N identical nodes behind a load balancer, each running `uptight` (and, if yo
 
 ## Writing checks
 
-Every check needs `name`, `type`, `env` and `severity` (`critical`, `warning` or `info`). Names match `^[a-z0-9][a-z0-9._-]{0,62}$`. Decoding is strict: an unknown key anywhere is an error. Optional per-check keys: `interval`, `timeout`, `fail_threshold`, `recovery_threshold`, `intermittent` ([Intermittent failures](#intermittent-failures)), `tags`, `services`, `extra_channels`. Every `services:` entry on a check and every `match.service` in an alert rule must name a service defined under `services:` (single-file `uptight test` skips this check).
+Every check needs `name`, `type`, `env` and `severity` (`critical`, `warning` or `info`). Names match `^[a-z0-9][a-z0-9._-]{0,62}$`. Decoding is strict: an unknown key anywhere is an error. Optional per-check keys: `interval`, `timeout`, `fail_threshold`, `recovery_threshold`, `config_quiet` ([Quiet after a config change](#quiet-after-a-config-change)), `intermittent` ([Intermittent failures](#intermittent-failures)), `tags`, `services`, `extra_channels`. Every `services:` entry on a check and every `match.service` in an alert rule must name a service defined under `services:` (single-file `uptight test` skips this check).
 
 **Unknown results.** A check reports `unknown` when it could not look: a hung mount, a stale process observation, a failed `systemctl show`, a missing secret. While the check has no open incident (an INTERMITTENT warning does not count), an unknown result counts as a warning, so `fail_threshold` unknown results in a row open a warning incident whose message starts with `no data:`; it resolves when the check is up again. A check with an open incident is left as it is: unknown results never lower or resolve it. An open INTERMITTENT warning is the exception: the `no data:` warning then supersedes it. History keeps the raw `unknown`. The checks of a silent agent are shown as unknown without any result, so they open nothing; the agent's heartbeat alerts instead.
 
@@ -1649,6 +1649,22 @@ maintenance:
 - There are no cron or nth-weekday schedules. For monthly patching, use one-off windows.
 - Settings → Maintenance lists every window with "Active until" or its next start. `GET /api/v1/maintenance` returns the same list, followed by the ad-hoc [deploy windows](#deploy-windows-jenkins) of the last 7 days.
 - To hold alerts during a deploy without a config change, a deploy job (or a person in Settings) opens a [deploy window](#deploy-windows-jenkins) instead.
+
+### Quiet after a config change
+
+A check that a config reload adds or changes holds its alerts for 5 minutes, so a check that is wrong the moment it lands (a typo in a URL, a threshold set too tight) does not page anyone while its author is still looking at it. It works like a [mute](#mutes): results are stored and incidents open as usual, nothing is sent during the quiet, and an incident still open when it ends is announced once. A check that recovers inside the quiet never alerts.
+
+- "Changed" means the check's own YAML or its effective settings (interval, thresholds and so on, from `defaults`, `by_type` and `overrides`) differ from the config that was live before the reload. A check edited in the UI counts too. Other checks are not quieted.
+- Set the length with `config_quiet` at any level: `defaults`, `defaults.by_type`, `defaults.overrides` or on a check. It goes from `0s` (no quiet) to `1h`. Changing `config_quiet` itself does not start a quiet.
+- The check page shows "Alerts held until …" while the quiet is on, and the check counts as muted on the dashboard.
+- Only reloads count. Starting a server, or a standby node taking over, quiets nothing.
+
+```yaml
+defaults:
+  config_quiet: 10m
+  by_type:
+    cert: { config_quiet: 0s }   # certificate checks alert straight away
+```
 
 ### Deploy windows (Jenkins)
 

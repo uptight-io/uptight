@@ -74,6 +74,11 @@ type Runtime struct {
 	// MaintenanceAnnounce is Config.MaintenanceAnnounce: the default
 	// channels of deploy window announcements.
 	MaintenanceAnnounce []string
+	// Fingerprints is every config check's checkFingerprint, and ChangedAt
+	// when a reload on this node last added or changed it (see
+	// configquiet.go). A check missing from ChangedAt has no quiet.
+	Fingerprints map[string]string
+	ChangedAt    map[string]time.Time
 }
 
 // certHoldEntry is a check's sticky cert warning and the target it was

@@ -31,7 +31,9 @@ Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %
 <% maintenance.forEach(m => { -%>
 <div class="alert info">
 <i class="icon icon-info"></i>
-<% if (Number.isSafeInteger(m.id)) { -%>
+<% if (m.source === 'config_change') { -%>
+<span class="alert-content" data-config-quiet>Alerts held until <%= fmtTime(m.ends_at) %>: <%= m.reason %>. An incident that is still open then is notified as usual.</span>
+<% } else if (Number.isSafeInteger(m.id)) { -%>
 <span class="alert-content">In maintenance window #<%= m.id %> (started by <%= m.created_by %>) until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %></span>
 <% } else { -%>
 <span class="alert-content">In maintenance window <%= m.name %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %></span>

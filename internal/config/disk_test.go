@@ -76,7 +76,7 @@ func TestEffectiveDisk(t *testing.T) {
 
 func TestEffectiveDiskBuiltins(t *testing.T) {
 	require.Equal(t, Settings{Interval: 60 * time.Second, Timeout: 10 * time.Second, FailThreshold: 2, RecoveryThreshold: 2, MaxRedirects: 10, CertWarnDays: DefaultCertWarnDays,
-		Intermittent: Intermittent{Failures: 3, Of: 10}},
+		Intermittent: Intermittent{Failures: 3, Of: 10}, ConfigQuiet: DefaultConfigQuiet},
 		Effective(Defaults{}, Check{Type: "disk"}))
 	d := Defaults{ByType: map[string]SettingsPatch{"disk": {Interval: &Duration{5 * time.Minute}}}}
 	require.Equal(t, 5*time.Minute, Effective(d, Check{Type: "disk"}).Interval)
