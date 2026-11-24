@@ -367,3 +367,28 @@ func TestToolDescriptionsMentionIntermittent(t *testing.T) {
 		require.Contains(t, tool(t, name).Description, "kind (status, or intermittent", name)
 	}
 }
+
+func TestServerTools(t *testing.T) {
+	require.Equal(t, "/api/v1/servers", tool(t, "list_servers").Route)
+	require.Equal(t, "/api/v1/servers/{id}", tool(t, "get_server").Route)
+	require.Contains(t, tool(t, "list_servers").Description, `source is "agent"`)
+
+	q := mustBuild(t, "list_servers", map[string]any{}).URL.Query()
+	require.Equal(t, "50", q.Get("per_page"))
+	require.Len(t, q, 1)
+	q = mustBuild(t, "list_servers", map[string]any{"sort": "last_seen", "status": "down,warning", "q": "web",
+		"page": 2, "per_page": 999}).URL.Query()
+	require.Equal(t, "last_seen", q.Get("sort"))
+	require.Equal(t, "down,warning", q.Get("status"))
+	require.Equal(t, "web", q.Get("q"))
+	require.Equal(t, "2", q.Get("page"))
+	require.Equal(t, "200", q.Get("per_page"))
+	_, _, err := build(t, "list_servers", map[string]any{"sort": "change"})
+	require.Error(t, err)
+
+	id := "0123456789abcdef0123456789abcdef"
+	require.Equal(t, "/api/v1/servers/"+id, mustBuild(t, "get_server", map[string]any{"id": id}).URL.EscapedPath())
+	require.Equal(t, "/api/v1/servers/a%2Fb", mustBuild(t, "get_server", map[string]any{"id": "a/b"}).URL.EscapedPath())
+	_, _, err = build(t, "get_server", map[string]any{})
+	require.ErrorContains(t, err, "id is required")
+}

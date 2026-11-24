@@ -411,4 +411,4 @@ function groupHeader(group, req, nowMs, csrf = '') {
   return out.join('');
 }
 
-module.exports = { esc, enc, checkHref, RESOURCE_TYPES, LABELS, levelLabel, statusLabel, statusBadge, stateBadges, publicBadge, dayBar, pct, historyBar, RANGES, bucketsHistory, ago, duration, bytes, fmtTime, clock, shortRev, qs, selfURL, groupHeader, FACT_KEYS, osLabel, platformLabel, ipLabel, publicIPLabel, otherIPsLabel, ipsTitle };
+module.exports = { esc, enc, checkHref, RESOURCE_TYPES, LABELS, levelLabel, statusLabel, statusBadge, stateBadges, publicBadge, dayBar, pct, historyBar, RANGES, bucketsHistory, ago, duration, bytes, fmtTime, clock, shortRev, qs, selfURL, countText, groupHeader, FACT_KEYS, osLabel, platformLabel, ipLabel, publicIPLabel, otherIPsLabel, ipsTitle };

@@ -1,0 +1,96 @@
+<%- include('partials/top') %>
+<% const name = s.display_host || s.id; -%>
+<div class="margin-bottom">
+<div class="breadcrumb"><a href="/servers">Servers</a><span><%= name %></span></div>
+<h1 class="no-margin word-break"><%= name %> <%- serverBadges(s) %><%- sourceBadge(s) %></h1>
+<p class="no-margin help-text">
+<% if (s.hostname && s.hostname !== s.display_host) { %><%= s.hostname %> · <% } %>last seen <%= view.ago(s.last_seen_at, now) %> · <%= view.countText(s.counts) %><% if (agent) { %> · agent <%= agent.version || 'version unknown' %><% } %>
+</p>
+<% if (s.silent === true) { -%>
+<p class="no-margin help-text" data-silent>This server stopped reporting: its checks read unknown, except the agent heartbeat, which reads down. Retire it if it is gone for good.</p>
+<% } -%>
+</div>
+<div class="margin-bottom uptight-actions">
+<% if (agent) { -%>
+<button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="server" data-fill-target="<%= s.id %>" data-fill-label="<%= name %>">Mute server</button>
+<a class="button" href="/settings?tab=fleet">Open Fleet</a>
+<form method="post" action="/settings/fleet/<%= view.enc(s.id) %>/retire" class="inline-block" data-confirm="<%= `Retire ${name}? It and its checks are retired and their incidents resolve.` %>">
+<input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
+<button type="submit" class="button">Retire</button>
+</form>
+<% } else { -%>
+<p class="help-text no-margin" data-no-agent>Reported by <%= s.source || 'another source' %>, not by an uptight-agent: there is no enrollment to revoke or retire here.</p>
+<% } -%>
+</div>
+<div class="frame frame-section margin-bottom">
+<dl class="uptight-dl">
+<% facts.forEach(([label, value]) => { -%>
+<dt><%= label %></dt>
+<dd><%= value %></dd>
+<% }) -%>
+<% if (!facts.length) { -%>
+<dt>Facts</dt>
+<dd class="help-text"><%= agent ? 'None reported yet (uptight-agent 0.3.6 and later report OS, kernel, platform and IP addresses)' : 'This source reports no host facts' %></dd>
+<% } -%>
+<dt>Tags</dt>
+<dd><% if (tags.length) { %><% tags.forEach(([k, v]) => { %><span class="badge designation"><%= `${k}=${v}` %></span> <% }) %><% } else { %><span class="help-text">none</span><% } %></dd>
+<% if (agent) { -%>
+<dt>Agent id</dt>
+<dd><code><%= agent.id %></code><% if (agent.enrolled_at) { %> <span class="help-text">enrolled <%= view.fmtTime(agent.enrolled_at) %></span><% } %></dd>
+<% } -%>
+<% const vc = s.vulnerabilities && typeof s.vulnerabilities === 'object' ? s.vulnerabilities : null; -%>
+<% if (vc) { const vn = Number(vc.actionable) || 0; const vt = Number(vc.total) || 0; -%>
+<dt>Vulnerabilities</dt>
+<dd data-vulns><% if (vn > 0) { %><span class="badge danger"><%= vn %></span> to act on now<% } else { %>none to act on now<% } %>, <%= vt %> open <%= vt === 1 ? 'match' : 'matches' %><% if (hasSecurity && agent) { %> · <a href="/security?<%= view.qs({ agent: agent.id }) %>">Open in Security</a><% } %></dd>
+<% } -%>
+</dl>
+</div>
+<h2>Open incidents</h2>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="server-incidents">
+<thead><tr><th scope="col" class="nowrap">Level</th><th scope="col" class="nowrap">Check</th><th scope="col">Message</th><th scope="col" class="nowrap">Opened</th><th scope="col" class="nowrap">Duration</th><th scope="col" class="nowrap">Ack</th></tr></thead>
+<tbody>
+<% incidents.forEach(i => { -%>
+<tr data-id="<%= i.id %>">
+<td class="nowrap"><%- view.statusBadge(view.statusLabel(i.level_label, i.type, i.level)) %><%- view.stateBadges(i) %></td>
+<td class="nowrap"><a href="<%= view.checkHref(i.check) %>"><%= i.check %></a> <a href="/incidents/<%= i.id %>" class="help-text">#<%= i.id %></a></td>
+<td><%= i.message %></td>
+<td class="nowrap"><%= view.ago(i.opened_at, now) %></td>
+<td class="nowrap"><%= view.duration(i.duration_ms) %></td>
+<td class="nowrap"><%= i.acked_by || '' %></td>
+</tr>
+<% }) -%>
+<% if (!incidents.length) { -%>
+<tr class="empty-row"><td colspan="6">No open incidents</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<h2>Checks</h2>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="server-checks">
+<thead><tr><th scope="col" class="nowrap">Status</th><th scope="col" class="nowrap">Check</th><th scope="col">Message</th><th scope="col" class="nowrap">Last 24h</th><th scope="col" class="nowrap">Since</th></tr></thead>
+<tbody>
+<% checks.forEach(c => { -%>
+<tr data-id="<%= c.name %>">
+<td class="nowrap"><%- view.statusBadge(view.statusLabel(c.status_label, c.type, c.status)) %><%- view.stateBadges(c) %></td>
+<td class="nowrap"><a href="<%= view.checkHref(c.name) %>"><%= c.name %></a> <span class="badge designation"><%= c.type %></span></td>
+<td class="word-break"><%= c.message %></td>
+<td class="nowrap"><%- view.historyBar(c.history_24h) %></td>
+<td class="nowrap"><%= c.since ? view.ago(c.since, now) : '' %></td>
+</tr>
+<% }) -%>
+<% if (!checks.length) { -%>
+<tr class="empty-row"><td colspan="5">No checks on this server</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% if (agent) { -%>
+<%- include('partials/mute-panel') %>
+<% } -%>
+<%- include('partials/bottom') %>
