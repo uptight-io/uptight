@@ -105,6 +105,7 @@ func (s *Server) apiMux() *http.ServeMux {
 	s.checkRoutes(api)
 	s.dashboardRoutes(api)
 	s.serverRoutes(api)
+	s.diskRoutes(api)
 	s.adminRoutes(api)
 	s.muteRoutes(api)
 	s.incidentRoutes(api)

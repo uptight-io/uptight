@@ -1,0 +1,7 @@
+<%# The Inventory tabs at the top of the Servers and Disks pages. Locals:
+    tab, the current one ('servers' or 'disks'). -%>
+<nav class="tabs margin-bottom" aria-label="Inventory" data-inventory-tabs>
+<% [['servers', '/servers', 'Servers'], ['disks', '/inventory/disks', 'Disks']].forEach(([key, href, text]) => { -%>
+<a href="<%= href %>"<% if (key === tab) { %> class="active" aria-current="page"<% } %>><%= text %></a>
+<% }) -%>
+</nav>
