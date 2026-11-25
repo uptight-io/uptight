@@ -236,6 +236,18 @@ var Tools = []Tool{
 		Narrow:      "call list_checks with agent=<id> and status=down,warning for this server's problems only",
 	},
 	{
+		Name: "list_disks", Title: "List disks", Route: "/api/v1/inventory/disks",
+		Description: "The disk inventory: one row per live disk check across the fleet, from agents (discovered disks and agent_checks of kind disk) and from host data sources, with check (the check name, for get_check), host, server_id (for get_server), source (\"agent\" or \"<type>:<source name>\" such as push:telegraf), mount, fstype and device when reported, status and status_label (critical for a down disk; status stays down), message, used_pct, inodes_used_pct and size_bytes, used_bytes and avail_bytes from the latest measurement (null when there is none yet or the source reports no sizes), thresholds (warn_pct, crit_pct, inode_warn_pct, inode_crit_pct) and threshold_source: where the thresholds come from, the most specific config level that sets one of them: default (the built-in 85/95% or discovery.disk; threshold_name is discovery.disk when that block sets one), discovery_rule (threshold_name is the watch rule), agent_check (the agent_checks entry) or data_source (the source's disk block); threshold_file is that level's config file. statuses counts every disk by status; total and matched give the disk counts before and after the filters. Use it for \"which disks are fullest\", \"which disks will run out of space first\" (sort=free) or \"why does this disk alert at 90%\".",
+		Params: []Param{
+			enum("sort", "order: used (highest used % first, the default), free (fewest available bytes first), host or mount", "used", "free", "host", "mount"),
+			str("status", "comma-separated disk statuses to keep: up, warning, down, unknown (a disk whose status_label is critical has status down)"),
+			str("q", "case-insensitive text matched against host and mount"),
+			integer("page", "page number, starting at 1"),
+			clamped("per_page", "disks per page (default 50, at most 200)", 50, 1, 200),
+		},
+		Narrow: "filter with status=down,warning or q, use a smaller per_page, or page through with page",
+	},
+	{
 		Name: "get_agent_upgrades", Title: "Agent upgrade rollout", Route: "/api/v1/agent-upgrades",
 		Description: "The uptight-agent upgrade rollout central controls (agent_upgrades rings in the config repository): central's version, and per ring its target version, whether it is active, paused or halted (and why), its window (open now, until, next opening, UTC), its after gate (earlier ring, soak, ready of counted agents; not counted: offline agents in not_counted, and in opted_out agents below the target that never upgrade by themselves: auto_upgrade false, held, nix/docker, below 0.8.0), its canaries and its agent counts by upgrade state (current, waiting, upgrading, failed, gave_up, disabled, unmanaged, too_old, none). Per-agent upgrade state is in list_agents.",
 		Narrow:      "this result is small: one entry per ring",

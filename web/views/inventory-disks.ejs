@@ -1,0 +1,53 @@
+<%- include('partials/top') %>
+<%- include('partials/inventory-tabs', { tab: 'disks' }) %>
+<div class="margin-bottom">
+<h1 class="no-margin">Disks</h1>
+<p class="help-text no-margin" data-disks-intro>Disks reported by agents and <a href="/settings?tab=sources">data sources</a>, one row per disk check, with the latest usage. Thresholds come from the built-in defaults (warning at 85%, critical at 95%), discovery.disk, a discovery rule, an agent check or a data source; each row says which.</p>
+</div>
+<% if (note) { -%>
+<p class="frame frame-section" data-disks-note><%= note %></p>
+<% } else { -%>
+<form method="get" action="/inventory/disks" class="frame frame-section margin-bottom uptight-filters">
+<% if (filters.sort !== 'used') { -%>
+<input type="hidden" name="sort" value="<%= filters.sort %>">
+<% } -%>
+<label for="f-q">Search</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q %>" placeholder="host or mount" maxlength="256">
+<label for="f-status">Status</label>
+<select id="f-status" name="status">
+<option value=""<% if (!filters.status) { %> selected<% } %>>Any<% if (Number.isSafeInteger(counts.total)) { %> (<%= counts.total %>)<% } %></option>
+<% statuses.forEach(value => { const n = counts[value]; -%>
+<option value="<%= value %>"<% if (filters.status === value) { %> selected<% } %>><%= statusText[value] %><% if (Number.isSafeInteger(n)) { %> (<%= n %>)<% } %></option>
+<% }) -%>
+</select>
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/inventory/disks">Clear</a>
+</form>
+<div class="frame">
+<div class="frame-section table-bar"><span><%= matched === total ? `${total} ${total === 1 ? 'disk' : 'disks'}` : `${matched} of ${total} disks` %></span><%- pager %></div>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="disks-table">
+<thead>
+<tr><th scope="col" class="nowrap">Status</th><%- sortHeader('host', 'Host') %><%- sortHeader('mount', 'Mount') %><%- sortHeader('used', 'Used %') %><th scope="col" class="nowrap">Inodes</th><%- sortHeader('free', 'Free') %><th scope="col" class="nowrap">Thresholds</th></tr>
+</thead>
+<tbody>
+<% rows.forEach(r => { -%>
+<tr data-check="<%= r.check %>">
+<td class="nowrap"><%- statusCell(r) %></td>
+<td><%- hostCell(r) %></td>
+<td class="nowrap"><%- mountCell(r) %></td>
+<td><%- usageCell(r) %></td>
+<td class="nowrap"><%- inodesCell(r) %></td>
+<td class="nowrap"><%- freeCell(r) %></td>
+<td><%- thresholdsCell(r) %></td>
+</tr>
+<% }) -%>
+<% if (!rows.length) { -%>
+<tr class="empty-row"><td colspan="7"><%= total ? 'No disk matches these filters' : 'No disks yet: an enrolled agent reports its disks on its first push, and a data source with its first data' %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<%- include('partials/bottom') %>
