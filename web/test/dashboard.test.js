@@ -1193,3 +1193,79 @@ test('hidden groups accept type keys', () => {
   assert.ok(!hidden.validKey('types:disk'));
   assert.ok(!hidden.validKey('type:a\nb'));
 });
+
+// BY_TYPE is a by_type fixture in central's order, with a hostile type.
+const BY_TYPE = [
+  { type: 'disk', title: 'Disk', down: 2, warning: 1 },
+  { type: 'cpu', title: 'CPU', down: 1, warning: 0 },
+  { type: 'x"><script>1</script>', title: 'X<b>', down: 0, warning: 3 },
+  { type: 'memory', title: 'Memory', down: 0, warning: 1 },
+];
+
+// chipsOf is the problems by type strip of body, '' when there is none.
+function chipsOf(body) {
+  const from = body.indexOf('<nav class="uptight-type-chips');
+  if (from < 0) return '';
+  return body.slice(from, body.indexOf('</nav>', from) + 6);
+}
+
+test('problems by type chips on every tab, above the table, filtering by type', async t => {
+  const { app, state } = await withApp(t, { dashboard: { ...dashboard(), by_type: BY_TYPE } });
+  for (const tab of ['server', 'service', 'type', 'all']) {
+    const { body } = await get(app, `/?tab=${tab}&status=down&q=web`);
+    const chips = chipsOf(body);
+    assert.ok(chips, tab);
+    assert.ok(body.indexOf('data-type-chips') < body.indexOf('<table'), `${tab}: chips above the table`);
+    assert.ok(chips.includes(`href="/?tab=${tab}&amp;type=disk&amp;status=down&amp;q=web"`), `${tab}: keeps the filters`);
+  }
+  const { body } = await get(app, '/');
+  const chips = chipsOf(body);
+  assert.match(chips, /<a class="badge danger" href="\/\?tab=server&amp;type=disk" data-type="disk" title="Show only Disk">Disk 2 down · 1 warning<\/a>/);
+  assert.match(chips, /<a class="badge danger" [^>]*>CPU 1 down<\/a>/);
+  assert.match(chips, /<a class="badge warning" [^>]*>Memory 1 warning<\/a>/);
+  // Everything is escaped.
+  assert.ok(!chips.includes('<script>'));
+  assert.ok(!chips.includes('X<b>'));
+  assert.ok(chips.includes('X&lt;b&gt; 3 warnings'));
+  assert.ok(chips.includes('data-type="x&#34;&gt;&lt;script&gt;1&lt;/script&gt;"'));
+  assert.ok(chips.includes('type=x%22%3E%3Cscript%3E1%3C%2Fscript%3E'));
+  assert.deepEqual([...chips.matchAll(/data-type="([^"]*)"/g)].map(m => m[1]).slice(0, 2), ['disk', 'cpu'], 'central order');
+  assert.ok(!chips.includes('data-clear-type'), 'no filter, nothing to clear');
+
+  // The active chip is highlighted and clears the filter, as does × all types.
+  const active = chipsOf((await get(app, '/?tab=all&type=disk&sort=name')).body);
+  assert.match(active, /<a class="badge danger active" href="\/\?tab=all&amp;sort=name" data-type="disk" aria-current="true" title="Show all types">/);
+  assert.match(active, /<a class="badge danger" href="\/\?tab=all&amp;sort=name&amp;type=cpu" data-type="cpu"/);
+  assert.match(active, /<a class="help-text" href="\/\?tab=all&amp;sort=name" data-clear-type>× all types<\/a>/);
+
+  // The polled partial carries them.
+  const partial = await get(app, '/?partial=1');
+  assert.ok(partial.body.startsWith('<div id="live"'));
+  assert.ok(chipsOf(partial.body));
+
+  // No problems (or an older central without by_type): no strip.
+  state.dashboard = { ...dashboard(), by_type: [] };
+  assert.equal(chipsOf((await get(app, '/')).body), '');
+  state.dashboard = dashboard();
+  const old = await get(app, '/');
+  assert.equal(old.status, 200);
+  assert.equal(chipsOf(old.body), '');
+});
+
+test('typeChips text, levels and malformed items', () => {
+  const { typeChips, chipText } = require('../src/typechips');
+  assert.equal(chipText({ title: 'Disk', down: 2, warning: 1 }), 'Disk 2 down · 1 warning');
+  assert.equal(chipText({ title: 'CPU', down: 1, warning: 0 }), 'CPU 1 down');
+  assert.equal(chipText({ title: 'Memory', down: 0, warning: 2 }), 'Memory 2 warnings');
+  const href = t => (t === undefined ? 'ALL' : `T:${t}`);
+  assert.equal(typeChips(undefined, '', href), null);
+  assert.equal(typeChips([], 'disk', href), null);
+  const c = typeChips([null, 'x', { type: 5 }, { type: '', down: 3 }, { type: 'up', down: 0, warning: 0 },
+    { type: 'neg', down: -1, warning: '2' }, { type: 'disk', down: 1, warning: 0 }, { type: 'pm2', title: '', warning: 1 }], 'disk', href);
+  assert.deepEqual(c.chips.map(x => [x.type, x.title, x.level, x.active, x.href, x.text]), [
+    ['disk', 'disk', 'danger', true, 'ALL', 'disk 1 down'],
+    ['pm2', 'pm2', 'warning', false, 'T:pm2', 'pm2 1 warning'],
+  ]);
+  assert.equal(c.clearHref, 'ALL');
+  assert.equal(typeChips([{ type: 'disk', down: 1 }], undefined, href).clearHref, '');
+});

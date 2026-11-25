@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/brandonmc21/uptight/internal/agentproto"
 	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/brandonmc21/uptight/internal/configsrc"
 	"github.com/brandonmc21/uptight/internal/store"
@@ -83,11 +85,11 @@ func (e *incEnv) recover(t *testing.T, name string) {
 	e.waitResolved(t, name)
 }
 
-func (e *incEnv) list(t *testing.T, query string) listResponse[IncidentView] {
+func (e *incEnv) list(t *testing.T, query string) IncidentList {
 	t.Helper()
 	code, body := admin(t, http.MethodGet, e.url+"/api/v1/incidents"+query, "")
 	require.Equal(t, http.StatusOK, code, body)
-	var l listResponse[IncidentView]
+	var l IncidentList
 	require.NoError(t, json.Unmarshal([]byte(body), &l))
 	return l
 }
@@ -198,10 +200,174 @@ func TestIncidentsCursor(t *testing.T) {
 	require.NotNil(t, l.NextCursor)
 	require.Equal(t, fmt.Sprint(l.Items[1].ID), *l.NextCursor)
 	require.Greater(t, l.Items[0].ID, l.Items[1].ID)
+	require.Equal(t, "newest", l.Sort)
+	require.Zero(t, l.Offset)
+	require.Equal(t, new(2), l.NextOffset, "the first page offers both the cursor and the offset")
+	require.Nil(t, l.PrevOffset)
 	l2 := e.list(t, "?state=all&limit=2&before_id="+url.QueryEscape(*l.NextCursor))
 	require.Len(t, l2.Items, 1)
 	require.Nil(t, l2.NextCursor)
 	require.Less(t, l2.Items[0].ID, l.Items[1].ID)
+	require.Nil(t, l2.NextOffset, "a cursor page has no offsets")
+	require.Nil(t, l2.PrevOffset)
+
+	// Offset pages newest too.
+	l3 := e.list(t, "?state=all&limit=2&offset=2")
+	require.Equal(t, []int64{l2.Items[0].ID}, incidentIDs(l3.Items))
+	require.Nil(t, l3.NextOffset)
+	require.Equal(t, new(0), l3.PrevOffset)
+	require.Nil(t, l3.NextCursor)
+	l4 := e.list(t, "?state=all&limit=1&offset=1")
+	require.Equal(t, []int64{l.Items[1].ID}, incidentIDs(l4.Items))
+	require.Equal(t, new(2), l4.NextOffset)
+	require.Equal(t, new(0), l4.PrevOffset)
+	require.NotNil(t, l4.NextCursor)
+
+	// The other sorts page by offset only.
+	old := e.list(t, "?state=all&sort=oldest&limit=2")
+	require.Equal(t, "oldest", old.Sort)
+	require.Equal(t, []int64{l2.Items[0].ID, l.Items[1].ID}, incidentIDs(old.Items))
+	require.Nil(t, old.NextCursor)
+	require.Equal(t, new(2), old.NextOffset)
+	require.Equal(t, []int64{l.Items[0].ID}, incidentIDs(e.list(t, "?state=all&sort=oldest&limit=2&offset=2").Items))
+}
+
+func incidentIDs(items []IncidentView) []int64 {
+	out := []int64{}
+	for _, v := range items {
+		out = append(out, v.ID)
+	}
+	return out
+}
+
+func TestIncidentsQueryValidation(t *testing.T) {
+	e := newIncEnv(t, "site")
+	for query, want := range map[string]string{
+		"?state=bogus":                      "invalid state",
+		"?sort=bogus":                       "invalid sort",
+		"?sort=Level":                       "invalid sort",
+		"?offset=-1":                        "invalid offset",
+		"?offset=x":                         "invalid offset",
+		"?offset=1000001":                   "invalid offset",
+		"?limit=0":                          "invalid limit",
+		"?before_id=0":                      "invalid before_id",
+		"?before_id=5&sort=level":           "invalid before_id: the before_id cursor pages sort=newest only; use offset",
+		"?before_id=5&offset=0":             "invalid offset: use before_id or offset, not both",
+		"?host=" + strings.Repeat("a", 254): "invalid host",
+	} {
+		code, body := admin(t, http.MethodGet, e.url+"/api/v1/incidents"+query, "")
+		require.Equal(t, http.StatusBadRequest, code, query)
+		require.JSONEq(t, fmt.Sprintf(`{"error":%q}`, want), body, query)
+	}
+	for _, query := range []string{"?sort=newest&before_id=5", "?sort=value&offset=3", "?sort=duration&state=all",
+		"?type=disk,cpu&host=web", "?host=" + strings.Repeat("a", 253)} {
+		code, body := admin(t, http.MethodGet, e.url+"/api/v1/incidents"+query, "")
+		require.Equal(t, http.StatusOK, code, query+": "+body)
+	}
+}
+
+// TestIncidentsTypeHostAndValueSort opens incidents on app-01's disk, cpu
+// and memory checks (agent checks with live measurements) and on the
+// outside check site, then filters and sorts them.
+func TestIncidentsTypeHostAndValueSort(t *testing.T) {
+	e, key, items := newHostEnv(t)
+	now := time.Now()
+	disk := func(pct int) *check.DiskInfo {
+		return &check.DiskInfo{Mount: "/var", FSType: "xfs", SizeBytes: 100, UsedBytes: uint64(pct),
+			AvailBytes: uint64(100 - pct), UsedPct: pct}
+	}
+	e.push(t, key, pushReq(agentID(1), "app-01", items,
+		agentproto.ResultMsg{Check: "app-01:disk:var", Status: check.StatusDown, Message: "/var 95% used",
+			At: now.Add(-time.Second), Disk: disk(95)},
+		agentproto.ResultMsg{Check: "app-01:disk:var", Status: check.StatusDown, Message: "/var 96% used",
+			At: now, Disk: disk(96)},
+		agentproto.ResultMsg{Check: "app-01:cpu", Status: check.StatusDown, Message: "cpu 97% busy",
+			At: now.Add(-time.Second), Host: cpuHost(97)},
+		agentproto.ResultMsg{Check: "app-01:cpu", Status: check.StatusDown, Message: "cpu 98% busy",
+			At: now, Host: cpuHost(98)},
+		agentproto.ResultMsg{Check: "app-01:memory", Status: check.StatusWarning, Message: "memory 90% used",
+			At: now.Add(-time.Second), Host: memHost(90)},
+		agentproto.ResultMsg{Check: "app-01:memory", Status: check.StatusWarning, Message: "memory 91% used",
+			At: now, Host: memHost(91)}))
+	ie := &incEnv{muteEnv: &muteEnv{s: e.s, st: e.st, url: e.url}}
+	for _, name := range []string{"app-01:disk:var", "app-01:cpu", "app-01:memory", "site"} {
+		ie.openFor(t, name)
+	}
+	checks := func(items []IncidentView) []string {
+		out := []string{}
+		for _, v := range items {
+			out = append(out, v.Check)
+		}
+		return out
+	}
+
+	l := ie.list(t, "?sort=value")
+	require.Equal(t, "value", l.Sort)
+	require.Equal(t, []string{"app-01:cpu", "app-01:disk:var", "app-01:memory", "site"}, checks(l.Items),
+		"highest live value first; the http incident has none and follows")
+	values := map[string]*int{}
+	hosts := map[string]string{}
+	for _, v := range l.Items {
+		values[v.Check], hosts[v.Check] = v.Value, v.Host
+	}
+	require.Equal(t, map[string]*int{"app-01:cpu": new(98), "app-01:disk:var": new(96), "app-01:memory": new(91),
+		"site": nil}, values)
+	require.Equal(t, map[string]string{"app-01:cpu": "app-01", "app-01:disk:var": "app-01", "app-01:memory": "app-01",
+		"site": ""}, hosts)
+
+	// Offset pages cross from the ranked incidents to the rest.
+	p1 := ie.list(t, "?sort=value&limit=2")
+	require.Equal(t, []string{"app-01:cpu", "app-01:disk:var"}, checks(p1.Items))
+	require.Equal(t, new(2), p1.NextOffset)
+	require.Nil(t, p1.PrevOffset)
+	require.Nil(t, p1.NextCursor, "only newest has a cursor")
+	p2 := ie.list(t, "?sort=value&limit=2&offset=2")
+	require.Equal(t, []string{"app-01:memory", "site"}, checks(p2.Items))
+	require.Nil(t, p2.NextOffset)
+	require.Equal(t, new(0), p2.PrevOffset)
+	require.Equal(t, []string{"app-01:disk:var", "app-01:memory"}, checks(ie.list(t, "?sort=value&limit=2&offset=1").Items))
+	require.Equal(t, []string{"site"}, checks(ie.list(t, "?sort=value&offset=3").Items))
+	require.Empty(t, ie.list(t, "?sort=value&offset=4").Items)
+
+	// type narrows the ranked incidents and the rest alike.
+	require.Equal(t, []string{"app-01:disk:var", "site"}, checks(ie.list(t, "?sort=value&type=http,disk").Items))
+	require.Equal(t, []string{"site"}, checks(ie.list(t, "?sort=value&type=http").Items))
+	require.Equal(t, []string{"app-01:cpu"}, checks(ie.list(t, "?type=cpu").Items))
+
+	// host is a case-insensitive prefix of the agent's display host.
+	require.ElementsMatch(t, []string{"app-01:cpu", "app-01:disk:var", "app-01:memory"},
+		checks(ie.list(t, "?host=APP-0").Items))
+	require.Empty(t, ie.list(t, "?host=pp-01").Items)
+
+	// level: down (critical) before warning.
+	lv := checks(ie.list(t, "?sort=level&host=app").Items)
+	require.Len(t, lv, 3)
+	require.Equal(t, "app-01:memory", lv[2])
+	// duration: longest open first.
+	dur := ie.list(t, "?sort=duration").Items
+	require.Len(t, dur, 4)
+	for i := 1; i < len(dur); i++ {
+		require.GreaterOrEqual(t, dur[i-1].DurationMS, dur[i].DurationMS)
+	}
+
+	// The server page's incidents carry the value too.
+	var detail ServerDetail
+	e.adminGet(t, "/api/v1/servers/"+agentID(1), &detail)
+	got := map[string]*int{}
+	for _, v := range detail.Incidents {
+		got[v.Check] = v.Value
+	}
+	require.Equal(t, map[string]*int{"app-01:cpu": new(98), "app-01:disk:var": new(96), "app-01:memory": new(91)}, got)
+
+	// by_type on the summary and the dashboard.
+	want := []TypeProblems{{Type: "cpu", Title: "CPU", Down: 1}, {Type: "disk", Title: "Disk", Down: 1},
+		{Type: "http", Title: "HTTP", Down: 1}, {Type: "memory", Title: "Memory", Warning: 1}}
+	var sum SummaryView
+	e.adminGet(t, "/api/v1/summary", &sum)
+	require.Equal(t, want, sum.ByType)
+	var dash DashboardView
+	e.adminGet(t, "/api/v1/dashboard?type=pm2&status=up", &dash)
+	require.Equal(t, want, dash.ByType, "by_type ignores the filters")
 }
 
 func TestCheckIncidentsList(t *testing.T) {
@@ -246,7 +412,7 @@ func TestIncidentHeldAndMutedFlags(t *testing.T) {
 	m.holdSite(t, "1h")
 	code, body := admin(t, http.MethodGet, m.url+"/api/v1/incidents?state=open", "")
 	require.Equal(t, http.StatusOK, code, body)
-	var l listResponse[IncidentView]
+	var l IncidentList
 	require.NoError(t, json.Unmarshal([]byte(body), &l))
 	require.Len(t, l.Items, 1)
 	require.True(t, l.Items[0].Held)
@@ -452,7 +618,7 @@ func TestIncidentLevelLabel(t *testing.T) {
 
 	code, body := get(t, hs.URL+"/api/v1/incidents", testToken)
 	require.Equal(t, http.StatusOK, code, body)
-	var l listResponse[IncidentView]
+	var l IncidentList
 	require.NoError(t, json.Unmarshal([]byte(body), &l))
 	byCheck := map[string]IncidentView{}
 	for _, v := range l.Items {
@@ -495,7 +661,7 @@ func TestIncidentLevelLabel(t *testing.T) {
 
 	code, body = get(t, hs.URL+"/api/v1/checks/app-01%3Adisk%3Avar/incidents", testToken)
 	require.Equal(t, http.StatusOK, code, body)
-	l = listResponse[IncidentView]{}
+	l = IncidentList{}
 	require.NoError(t, json.Unmarshal([]byte(body), &l))
 	require.Len(t, l.Items, 1)
 	require.Equal(t, "critical", l.Items[0].LevelLabel)

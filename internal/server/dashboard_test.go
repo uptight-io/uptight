@@ -653,10 +653,11 @@ func TestSummary(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &raw))
 	for _, k := range []string{"up", "down", "warning", "unknown", "muted", "flapping", "waiting", "agents_total",
 		"agents_silent", "open_incidents", "failed_deliveries", "retrying_deliveries", "config_ok", "delivery_channels",
-		"vulnerabilities"} {
+		"vulnerabilities", "by_type"} {
 		require.Contains(t, raw, k)
 	}
-	require.Len(t, raw, 15)
+	require.Len(t, raw, 16)
+	require.Equal(t, []TypeProblems{{Type: "http", Title: "HTTP", Down: 1}}, sum.ByType)
 }
 
 func TestPageOfNeverOverflows(t *testing.T) {
@@ -935,6 +936,42 @@ func TestTypeCounts(t *testing.T) {
 
 	require.NotNil(t, typeCounts(nil))
 	require.Empty(t, typeCounts(nil))
+}
+
+func TestTypeProblems(t *testing.T) {
+	got := typeProblems(typeCounts(typeFixture()))
+	require.Equal(t, []TypeProblems{
+		{Type: "disk", Title: "Disk", Down: 3, Warning: 1},
+		{Type: "http", Title: "HTTP", Down: 1},
+		{Type: "pm2", Title: "PM2", Down: 1},
+		{Type: "cpu", Title: "CPU", Warning: 1},
+	}, got, "most down, then most warning, then title; types with only up or unknown checks are left out")
+
+	// A type with more warnings beats one with fewer at the same down count,
+	// and the title breaks the remaining ties.
+	got = typeProblems([]TypeCount{
+		{Type: "b", Title: "B", Counts: StatusCounts{Down: 1, Warning: 1}},
+		{Type: "a", Title: "A", Counts: StatusCounts{Down: 1}},
+		{Type: "c", Title: "C", Counts: StatusCounts{Down: 1, Warning: 2}},
+		{Type: "z", Title: "A", Counts: StatusCounts{Down: 1}},
+		{Type: "u", Title: "U", Counts: StatusCounts{Unknown: 5, Up: 1}},
+	})
+	require.Equal(t, []string{"c", "b", "a", "z"}, func() []string {
+		var out []string
+		for _, p := range got {
+			out = append(out, p.Type)
+		}
+		return out
+	}())
+
+	require.NotNil(t, typeProblems(nil))
+	require.Empty(t, typeProblems(nil))
+
+	v := buildDashboard(typeFixture(), nil, nil, DashboardQuery{View: "all", Sort: "problems", Types: []string{"cpu"},
+		Statuses: []string{"up"}, Page: 1, PerPage: 50})
+	require.Equal(t, typeProblems(typeCounts(typeFixture())), v.ByType, "by_type covers every row, whatever the filters")
+	v = buildDashboard(nil, nil, nil, DashboardQuery{View: "server", Sort: "problems", Page: 1, PerPage: 50})
+	require.NotNil(t, v.ByType)
 }
 
 func TestBuildDashboardTypeView(t *testing.T) {

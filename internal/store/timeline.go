@@ -14,30 +14,73 @@ import (
 	"github.com/brandonmc21/uptight/internal/check"
 )
 
-// IncidentFilter selects incidents, newest (highest id) first. State is
-// "open", "recent" (open, or opened at or after Since) or "all" ("" is all).
-// Empty Check, Env and Severity match everything. BeforeID is a cursor and
-// Limit <= 0 means no limit.
+// The IncidentFilter sorts. "" is IncidentSortNewest, the default.
+const (
+	// IncidentSortNewest orders by id descending: newest opened first.
+	IncidentSortNewest = "newest"
+	// IncidentSortOldest orders by id ascending: oldest opened first.
+	IncidentSortOldest = "oldest"
+	// IncidentSortLevel puts down (critical) before warning before any
+	// other level, each level newest first.
+	IncidentSortLevel = "level"
+	// IncidentSortDuration puts the longest first: an open incident lasts
+	// until IncidentFilter.Now, a resolved one until it resolved. Ties are
+	// newest first.
+	IncidentSortDuration = "duration"
+)
+
+// IncidentFilter selects incidents. State is "open", "recent" (open, or
+// opened at or after Since) or "all" ("" is all). Empty Check, Env,
+// Severity, Types and HostPrefix match everything.
+//
+// Types lists check types (the check's current type, as IncidentSummary.Type
+// reports it); an incident matches any of them. HostPrefix matches the
+// start of IncidentSummary.Host, ignoring case. ExcludeIDs leaves those
+// incidents out.
+//
+// Sort is one of the IncidentSort constants ("" is IncidentSortNewest). Now
+// is where an open incident's duration ends for IncidentSortDuration (zero:
+// time.Now()). BeforeID is a cursor of IncidentSortNewest only (another
+// sort with a BeforeID is an error). Offset skips that many matching rows
+// in any sort, and Limit <= 0 means no limit.
 type IncidentFilter struct {
 	State                string
 	Check, Env, Severity string
+	Types                []string
+	HostPrefix           string
 	Since                time.Time
+	Sort                 string
+	Now                  time.Time
+	ExcludeIDs           []int64
 	BeforeID             int64
+	Offset               int
 	Limit                int
 }
 
 // IncidentSummary is an incident with its check's labels, for an agent
-// check its agent, and the kind, key and value of its alert group ("" when
-// none).
+// check its agent, the incident's host, and the kind, key and value of its
+// alert group ("" when none).
 type IncidentSummary struct {
 	Incident
 	Type, Env, Severity, AgentID, DisplayHost string
 	GroupKind, GroupKey, GroupValue           string
+	// Host is the server the incident is on (incidentHost): the agent's
+	// display host for an agent check, else the host tag the check had when
+	// the incident opened (a data source check's host); "" for neither.
+	Host string
 }
+
+// incidentHost is the SQL of IncidentSummary.Host. An agent check is on its
+// agent's current display host. The agent also sets that as the check's
+// host tag, but the tag an incident keeps can be stale after a display host
+// collision is resolved, so the agent wins. A data source check, or any
+// other check with a host tag, is on the host its tag named when the
+// incident opened.
+const incidentHost = `COALESCE(NULLIF(a.display_host, ''), NULLIF(i.tags->>'host', ''), '')`
 
 const summarySelect = `
 	SELECT i.*, c.type, c.env, c.severity, COALESCE(c.agent_id, ''), COALESCE(a.display_host, ''),
-		COALESCE(g.kind, ''), COALESCE(g.tag_key, ''), COALESCE(g.tag_value, '')
+		COALESCE(g.kind, ''), COALESCE(g.tag_key, ''), COALESCE(g.tag_value, ''), ` + incidentHost + `
 	FROM (SELECT ` + incidentCols + ` FROM incidents) i
 	JOIN checks c ON c.name = i.check_name
 	LEFT JOIN agents a ON a.id = c.agent_id
@@ -46,13 +89,35 @@ const summarySelect = `
 func scanSummary(row pgx.Row) (IncidentSummary, error) {
 	var sum IncidentSummary
 	inc, err := scanIncident(row, &sum.Type, &sum.Env, &sum.Severity, &sum.AgentID, &sum.DisplayHost,
-		&sum.GroupKind, &sum.GroupKey, &sum.GroupValue)
+		&sum.GroupKind, &sum.GroupKey, &sum.GroupValue, &sum.Host)
 	sum.Incident = inc
 	return sum, err
 }
 
-// ListIncidents returns the incidents matching f, strictly by id descending
-// for every state, so a before_id cursor never repeats or skips a row.
+// incidentOrder is the ORDER BY of sort; arg binds the duration's now.
+// Every order ends on the id, so it is total.
+func incidentOrder(sort string, now time.Time, arg func(any) string) (string, error) {
+	switch sort {
+	case IncidentSortNewest, "":
+		return "i.id DESC", nil
+	case IncidentSortOldest:
+		return "i.id ASC", nil
+	case IncidentSortLevel:
+		return fmt.Sprintf("CASE i.level WHEN %d THEN 0 WHEN %d THEN 1 ELSE 2 END, i.id DESC",
+			check.StatusDown, check.StatusWarning), nil
+	case IncidentSortDuration:
+		if now.IsZero() {
+			now = time.Now()
+		}
+		return "COALESCE(i.resolved_at, " + arg(now) + "::timestamptz) - i.opened_at DESC, i.id DESC", nil
+	}
+	return "", fmt.Errorf("invalid incident sort %q", sort)
+}
+
+// ListIncidents returns the incidents matching f in f.Sort order. Newest
+// is strictly by id descending for every state, so a before_id cursor never
+// repeats or skips a row. Offset pages of any sort repeat or skip a row
+// only when incidents open, resolve or change level between the pages.
 func (s *Store) ListIncidents(ctx context.Context, f IncidentFilter) ([]IncidentSummary, error) {
 	var where []string
 	var args []any
@@ -78,16 +143,35 @@ func (s *Store) ListIncidents(ctx context.Context, f IncidentFilter) ([]Incident
 	if f.Severity != "" {
 		where = append(where, "c.severity = "+arg(f.Severity))
 	}
+	if len(f.Types) > 0 {
+		where = append(where, "c.type = ANY("+arg(f.Types)+"::text[])")
+	}
+	if f.HostPrefix != "" {
+		where = append(where, "starts_with(lower("+incidentHost+"), lower("+arg(f.HostPrefix)+"))")
+	}
+	if len(f.ExcludeIDs) > 0 {
+		where = append(where, "NOT (i.id = ANY("+arg(f.ExcludeIDs)+"::bigint[]))")
+	}
 	if f.BeforeID > 0 {
+		if f.Sort != "" && f.Sort != IncidentSortNewest {
+			return nil, fmt.Errorf("incident cursor with sort %q", f.Sort)
+		}
 		where = append(where, "i.id < "+arg(f.BeforeID))
+	}
+	order, err := incidentOrder(f.Sort, f.Now, arg)
+	if err != nil {
+		return nil, err
 	}
 	q := summarySelect
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	q += " ORDER BY i.id DESC"
+	q += " ORDER BY " + order
 	if f.Limit > 0 {
 		q += " LIMIT " + arg(f.Limit)
+	}
+	if f.Offset > 0 {
+		q += " OFFSET " + arg(f.Offset)
 	}
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
