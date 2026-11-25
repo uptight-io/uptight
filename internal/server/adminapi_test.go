@@ -462,6 +462,7 @@ var adminAPIRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/api/v1/agents/" + agentID(1) + "/reset-key"},
 	{http.MethodPost, "/api/v1/agents/" + agentID(1) + "/upgrade"},
 	{http.MethodGet, "/api/v1/discovered"},
+	{http.MethodGet, "/api/v1/java"},
 	{http.MethodGet, "/api/v1/discovery/decisions"},
 	{http.MethodPost, "/api/v1/discovery/decisions"},
 	{http.MethodDelete, "/api/v1/discovery/decisions/1"},

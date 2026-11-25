@@ -420,8 +420,13 @@ func TestListAgentSummaries(t *testing.T) {
 	enroll(t, s, "bbbbbb1", "b", "kb")
 	enroll(t, s, "aaaaaa1", "a", "ka")
 	enroll(t, s, "cccccc1", "c", "kc")
-	items := []agentproto.InventoryItem{{Kind: "pm2", Identity: "x"}}
+	items := []agentproto.InventoryItem{{Kind: "pm2", Identity: "x"},
+		{Kind: "java", Identity: "a.jar", Vendor: "Azul\x00Zulu", Version: "17", VendorSource: "path"}}
 	require.NoError(t, s.SetInventory(ctx, "aaaaaa1", items, "hash"))
+	stored, serr := s.AgentByID(ctx, "aaaaaa1")
+	require.NoError(t, serr)
+	require.Equal(t, agentproto.InventoryItem{Kind: "java", Identity: "a.jar", Vendor: "Azul�Zulu", Version: "17", VendorSource: "path"},
+		stored.Inventory[1], "the java runtime is stored, cleaned")
 	require.NoError(t, s.TouchAgent(ctx, "aaaaaa1", t0, "2", "a", map[string]string{"role": "web"}))
 	require.NoError(t, s.SetAssignmentVersion(ctx, "aaaaaa1", "v1"))
 	require.NoError(t, s.RevokeAgent(ctx, "bbbbbb1", t0))

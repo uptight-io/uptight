@@ -258,7 +258,7 @@ var Tools = []Tool{
 	},
 	{
 		Name: "list_discovered", Title: "Discovered items", Route: "/api/v1/discovered",
-		Description: "Items the agents discovered (pm2 apps, Java and Node processes, systemd units, disks, and the cpu, memory and io of each host) that are waiting for approval (status=waiting, the default) or were ignored (status=ignored), grouped by kind and identity across hosts, with at most hosts_limit hosts per group (default 20 here, at most 500). Watched items are checks and appear in list_checks instead; list_decisions gives the watch and ignore decisions.",
+		Description: "Items the agents discovered (pm2 apps, Java and Node processes, systemd units, disks, and the cpu, memory and io of each host) that are waiting for approval (status=waiting, the default) or were ignored (status=ignored), grouped by kind and identity across hosts, with at most hosts_limit hosts per group (default 20 here, at most 500). A Java group's hosts carry the Java runtime their agent detected (vendor, version, vendor_source: release or path) and its vendors counts them. Watched items are checks and appear in list_checks instead; list_decisions gives the watch and ignore decisions.",
 		Params: []Param{
 			enum("status", "waiting (default) or ignored", "waiting", "ignored"),
 			clamped("hosts_limit", "maximum hosts listed per group (default 20 here, at most 500)", 20, 1, 500),

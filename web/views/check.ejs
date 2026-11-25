@@ -14,6 +14,10 @@
 <% if (disc && ['decision', 'rule', 'default', 'kept'].includes(disc.reason)) { -%>
 <p class="no-margin help-text" data-watch-reason><% if (disc.reason === 'decision') { %>Approved on <%= disc.decision_scope === 'all' ? 'all servers' : 'this server' %><% if (disc.decided_by) { %> by <%= disc.decided_by %><% } %><% if (disc.decided_at) { %> <%= view.ago(disc.decided_at, now) %><% } %><% } else if (disc.reason === 'rule') { %>Watched by discovery rule <% if (disc.rule_file === 'ui') { %><a href="/settings/discovery-rules/<%= encodeURIComponent(disc.rule) %>/edit"><%= disc.rule %></a><% } else { %><%= disc.rule %><% if (disc.rule_file) { %> (<%= disc.rule_file %>)<% } %><% } %><% } else if (disc.reason === 'default') { %>Watched by default (pm2, java, node, disk, cpu, memory and io are watched automatically)<% } else { %>Still watched because it was watched before; no rule or decision decides it now<% } %></p>
 <% } -%>
+<% const runtime = disc && disc.kind === 'java' ? javaRuntime.runtimeText(disc) : ''; -%>
+<% if (runtime) { -%>
+<p class="no-margin help-text" data-java-runtime title="<%= javaRuntime.sourceTitle(disc.vendor_source) %>">Java runtime: <%= runtime %> · <a href="/inventory/java?<%= view.qs({ q: disc.identity }) %>">all Java processes</a></p>
+<% } -%>
 </div>
 <% mutes.forEach(m => { -%>
 <div class="alert info">

@@ -69,7 +69,7 @@ test('the Servers and Disks pages share the inventory tabs; the nav keeps Server
   const { app } = await withApp(t);
   const disks = await get(app, '/inventory/disks');
   assert.equal(disks.status, 200);
-  assert.match(disks.body, /<nav class="tabs margin-bottom" aria-label="Inventory" data-inventory-tabs>\n<a href="\/servers">Servers<\/a>\n<a href="\/inventory\/disks" class="active" aria-current="page">Disks<\/a>/);
+  assert.match(disks.body, /<nav class="tabs margin-bottom" aria-label="Inventory" data-inventory-tabs>\n<a href="\/servers">Servers<\/a>\n<a href="\/inventory\/disks" class="active" aria-current="page">Disks<\/a>\n<a href="\/inventory\/java">Java<\/a>/);
   assert.match(disks.body, /<a href="\/servers" class="active" aria-current="page">Servers<\/a>/, 'nav marks Servers');
   assert.match(disks.body, /<title>[^<]*Disks/);
 

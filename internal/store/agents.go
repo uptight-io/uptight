@@ -136,6 +136,7 @@ func CleanInventory(items []agentproto.InventoryItem) []agentproto.InventoryItem
 		out = append(out, agentproto.InventoryItem{
 			Kind: check.CleanText(it.Kind), Identity: check.CleanText(it.Identity), Display: check.CleanText(it.Display),
 			User: check.CleanText(it.User), State: check.CleanText(it.State), Description: check.CleanText(it.Description),
+			Vendor: check.CleanText(it.Vendor), Version: check.CleanText(it.Version), VendorSource: check.CleanText(it.VendorSource),
 		})
 	}
 	return out

@@ -329,3 +329,11 @@ func TestPackagesLine(t *testing.T) {
 		Packages: []agentproto.Package{{Name: "a", Version: "1"}, {Name: "b", Version: "2"}}}))
 	require.Equal(t, "Packages: not reported: nix-store: not found", packagesLine(agentproto.PackageReport{OS: "nixos", Unsupported: "nix-store: not found"}))
 }
+
+func TestItemDescription(t *testing.T) {
+	require.Equal(t, "pid 7", itemDescription(agentproto.InventoryItem{Kind: "java", Description: "pid 7"}))
+	require.Equal(t, "pid 7 · Eclipse Temurin 17.0.9 (from release)", itemDescription(agentproto.InventoryItem{
+		Kind: "java", Description: "pid 7", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"}))
+	require.Equal(t, "pid 7 · 17", itemDescription(agentproto.InventoryItem{Kind: "java", Description: "pid 7", Version: "17"}))
+	require.Equal(t, "Azul Zulu (from path)", itemDescription(agentproto.InventoryItem{Kind: "java", Vendor: "Azul Zulu", VendorSource: "path"}))
+}

@@ -1,0 +1,51 @@
+<%- include('partials/top') %>
+<%- include('partials/inventory-tabs', { tab: 'java' }) %>
+<div class="margin-bottom">
+<h1 class="no-margin">Java</h1>
+<p class="help-text no-margin">Every Java process the agents discovered, one row per server and process, with the Java vendor and version the agent detected. The vendor comes from the JDK's release file when the agent can read it (<em>from release</em>), otherwise from where Java is installed (<em>from path</em>), which is a best guess.</p>
+</div>
+<% if (note) { -%>
+<p class="frame frame-section" data-java-note><%= note %></p>
+<% } else { -%>
+<div class="margin-bottom" data-vendor-chips>
+<% chips.forEach(c => { -%>
+<a class="button small<% if (c.active) { %> primary<% } %>" href="<%= c.href %>"<% if (c.active) { %> aria-current="true"<% } %>><%= c.text %> <span class="badge designation"><%= c.count %></span></a>
+<% }) -%>
+</div>
+<form method="get" action="/inventory/java" class="frame frame-section margin-bottom uptight-filters">
+<% if (filters.vendor) { -%>
+<input type="hidden" name="vendor" value="<%= filters.vendor %>">
+<% } -%>
+<label for="f-host">Host starts with</label>
+<input id="f-host" type="search" name="host" value="<%= filters.host %>" placeholder="web-" maxlength="256">
+<label for="f-q">Search</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q %>" placeholder="process, vendor, version or check" maxlength="256">
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="<%= clearHref %>">Clear</a>
+</form>
+<div class="frame">
+<div class="frame-section table-bar"><span><%= matched === total ? `${total} Java ${total === 1 ? 'process' : 'processes'}` : `${matched} of ${total} Java processes` %></span><%- pager %></div>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="java-table">
+<thead>
+<tr><th scope="col" class="nowrap">Host</th><th scope="col">Process</th><th scope="col" class="nowrap">Vendor</th><th scope="col" class="nowrap">Version</th><th scope="col" class="nowrap">Watched</th></tr>
+</thead>
+<tbody>
+<% rows.forEach(r => { const note = r.vendor ? java.sourceNote(r.vendor_source) : ''; -%>
+<tr data-server="<%= r.server_id %>" data-identity="<%= r.identity %>">
+<td class="nowrap"><a href="<%= serverHref(r.server_id) %>"><%= r.host %></a></td>
+<td class="word-break"><strong><%= r.display || r.identity %></strong><% if (r.description) { %><div class="help-text"><%= r.description %></div><% } %></td>
+<td><% if (r.vendor) { %><%= r.vendor %><% } else { %><span class="help-text">Unknown</span><% } %><% if (note) { %><div class="help-text" title="<%= java.sourceTitle(r.vendor_source) %>"><%= note %></div><% } %></td>
+<td class="nowrap"><% if (r.version) { %><%= r.version %><% } else { %><span class="help-text">–</span><% } %></td>
+<td><% if (r.watched) { %>Yes<% if (r.check) { %><div class="help-text"><a href="<%= view.checkHref(r.check) %>"><%= r.check %></a></div><% } %><% } else { %><span class="help-text"><%= verdictText(r) %></span><% } %></td>
+</tr>
+<% }) -%>
+<% if (!rows.length) { -%>
+<tr class="empty-row"><td colspan="5"><%= total ? 'No Java process matches these filters' : 'No Java processes discovered yet' %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<%- include('partials/bottom') %>

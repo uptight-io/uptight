@@ -242,6 +242,12 @@ type CheckDiscovery struct {
 	DecidedBy     string     `json:"decided_by"`
 	DecidedAt     *time.Time `json:"decided_at"`
 	WatchedOn     int        `json:"watched_on"` // live discovered checks of this kind+identity, all agents
+	// Vendor, Version and VendorSource are a java item's runtime as its
+	// agent reports it now (see GET /api/v1/java); omitted when empty, for
+	// other kinds, and while the agent no longer reports the item.
+	Vendor       string `json:"vendor,omitempty"`
+	Version      string `json:"version,omitempty"`
+	VendorSource string `json:"vendor_source,omitempty"`
 }
 
 // whyUnknown is the reason of a discovered check whose agent has no
@@ -256,6 +262,14 @@ func discoveryOf(lc LiveCheck, out agents.Output, ok bool) *CheckDiscovery {
 	d := &CheckDiscovery{AgentID: lc.AgentID, Kind: lc.Kind, Identity: lc.Identity, Reason: whyUnknown}
 	if !ok {
 		return d
+	}
+	if lc.Kind == "java" {
+		for _, it := range out.Java {
+			if it.Identity == lc.Identity {
+				d.Vendor, d.Version, d.VendorSource = it.Vendor, it.Version, it.VendorSource
+				break
+			}
+		}
 	}
 	why, found := out.Why[lc.Kind+"|"+lc.Identity]
 	if !found {

@@ -3,7 +3,7 @@
 // Inventory → Disks: every disk check across the fleet, from GET
 // /api/v1/inventory/disks, with its latest usage and the thresholds it is
 // held to and where they come from. It is a tab of the Servers area (a
-// "Servers | Disks" link row on both pages, views/partials/inventory-tabs.ejs),
+// "Servers | Disks | Java" tab row on each page, views/partials/inventory-tabs.ejs),
 // not a top-level nav item, so the nav keeps Servers marked. Read-only.
 //
 // Every helper here that returns markup escapes what it prints; the

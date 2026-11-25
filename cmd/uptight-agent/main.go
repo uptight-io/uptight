@@ -196,7 +196,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "KIND\tIDENTITY\tSTATE\tDESCRIPTION")
 	for _, it := range items {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Identity, it.State, it.Description)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Identity, it.State, itemDescription(it))
 	}
 	if err := tw.Flush(); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -219,6 +219,23 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Auto-upgrade: on, not supported: "+reason)
 	}
 	return 0
+}
+
+// itemDescription is an item's description for uptight-agent test, with
+// a java item's runtime appended when known: "pid 812 · Eclipse Temurin
+// 17.0.9 (from release)".
+func itemDescription(it agentproto.InventoryItem) string {
+	if it.Vendor == "" && it.Version == "" {
+		return it.Description
+	}
+	rt := strings.TrimSpace(it.Vendor + " " + it.Version)
+	if it.VendorSource != "" {
+		rt += " (from " + it.VendorSource + ")"
+	}
+	if it.Description == "" {
+		return rt
+	}
+	return it.Description + " · " + rt
 }
 
 // packagesLine describes a package report: "Packages: 10 dpkg packages
