@@ -60,6 +60,8 @@ mk uptlater 1.0-1
 mk uptlater 1.2-1
 mk uptdenied 1.0-1
 mk uptdenied 1.1-1
+mk uptstale 1.0-1
+mk uptstale 1.1-1
 
 # The repository has every version except uptdown 2.0-1, which is
 # installed by hand (newer than anything in the repository).
@@ -73,7 +75,7 @@ printf 'Package: uptdown\nPin: version 1.0-1\nPin-Priority: 1001\n' >/etc/apt/pr
 apt-get update -qq >/dev/null
 dpkg -i /build/uptfix_1.0-1_all.deb /build/uptdown_2.0-1_all.deb /build/uptheld_1.0-1_all.deb \
 	/build/uptvictim_1.0-1_all.deb /build/uptconf_1.0-1_all.deb /build/uptdep_1.0-1_all.deb \
-	/build/uptlater_1.0-1_all.deb /build/uptdenied_1.0-1_all.deb >/dev/null
+	/build/uptlater_1.0-1_all.deb /build/uptdenied_1.0-1_all.deb /build/uptstale_1.0-1_all.deb >/dev/null
 apt-mark hold uptheld >/dev/null
 rm -f /run/reboot-required
 
@@ -192,8 +194,28 @@ r=$(req 12 '[{"name":"uptconf","version":"1.0-1"}]')
 [ "$(field "$r" .state)" = refused ] && field "$r" .reason | grep -q "root-owned" || fail "12: $r"
 pass "world-writable agent.yaml: refused"
 
+# 13. apt-get update fails (the repository's index is gone, like a mirror
+# that is down): a candidate below the target is reported as stale lists,
+# retryable, not as "not in this host's apt sources".
+chmod 0600 /etc/uptight/agent.yaml
+mv /repo/Packages /repo/Packages.away
+r=$(req 13 '[{"name":"uptstale","version":"1.2-1"}]')
+mv /repo/Packages.away /repo/Packages
+[ "$(field "$r" .state)" = failed ] && [ "$(field "$r" '.packages[0].state')" = not_available ] || fail "13: $r"
+field "$r" '.packages[0].reason' | grep -q "may be stale" || fail "13: reason $r"
+[ "$(field "$r" .retryable)" = true ] || fail "13: retryable $r"
+[ "$(ver uptstale)" = 1.0-1 ] || fail "13: uptstale changed"
+pass "apt-get update failed: not_available with stale lists, retryable"
+
+# 14. The same with a working update: the host's sources lack the version.
+r=$(req 14 '[{"name":"uptstale","version":"1.2-1"}]')
+field "$r" '.packages[0].reason' | grep -q "not in this host's apt sources" || fail "14: $r"
+field "$r" '.packages[0].reason' | grep -q "stale" && fail "14: stale $r"
+[ "$(field "$r" .retryable)" != true ] || fail "14: retryable $r"
+pass "apt-get update fine: not_available, not retryable"
+
 # Never removed anything: every package installed at the start is still there.
-for p in uptfix uptdown uptheld uptvictim uptconf uptdep uptlater uptdenied; do
+for p in uptfix uptdown uptheld uptvictim uptconf uptdep uptlater uptdenied uptstale; do
 	dpkg-query -W -f='${db:Status-Abbrev}' "$p" | grep -q '^.i' || fail "$p no longer installed"
 done
 pass "no package was removed"

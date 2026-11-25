@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,12 @@ const (
 	// remHandledFor is how long an order id is remembered as handled, so
 	// a resent order is not run twice.
 	remHandledFor = 24 * time.Hour
+	// remMaxHandled caps the handled ids kept in memory (the oldest go).
+	remMaxHandled = 1024
+	// remMinInterval is the least time between two requests handed to the
+	// helper: an order that comes sooner waits (central resends it), so a
+	// central cannot make the host run apt-get update in a loop.
+	remMinInterval = 5 * time.Minute
 
 	reasonRemNotLinux = "remediation is supported on Debian and Ubuntu only (os: %s)"
 	reasonRemNoUnit   = "uptight-agent-remediate.service is not installed"
@@ -157,6 +164,15 @@ type remediator struct {
 	handled map[string]time.Time // order id -> when it was handled
 	seen    map[string]bool      // result ids already seen
 	lastBad string               // the last unreadable file logged
+	// memResults are refusals kept in memory only, oldest first, at most
+	// MaxRemediationResults: every refusal while remediation is off or
+	// unsupported (such a host never writes a file for central), and any
+	// refusal once MaxRemediationResults result files wait for central.
+	memResults []agentproto.RemediationResult
+	// lastAccepted is when a request was last handed to the helper.
+	lastAccepted time.Time
+	// lastDeferred is the order id last deferred by remMinInterval (logged once).
+	lastDeferred string
 }
 
 func newRemediator(cfg RemediationConfig, paths RemediationPaths, now func() time.Time) *remediator {
@@ -173,19 +189,27 @@ func (r *remediator) report() *agentproto.RemediationReport {
 	ok, reason := remediationSupported(r.paths)
 	rep := &agentproto.RemediationReport{Enabled: r.cfg.Enabled, Supported: ok, Reason: reason,
 		AllowKernel: r.cfg.AllowKernel}
-	if r.paths.Dir == "" {
-		r.mu.Unlock()
-		return rep
+	if r.paths.Dir != "" {
+		r.expireLocked()
+		rep.Running = r.runningLocked()
+		rep.Results = r.resultsLocked()
 	}
-	r.expireLocked()
-	rep.Running = r.runningLocked()
-	rep.Results = r.resultsLocked()
-	fresh := false
-	for _, res := range rep.Results {
-		if !r.seen[res.ID] {
-			r.seen[res.ID], fresh = true, true
+	for _, res := range r.memResults {
+		if len(rep.Results) >= agentproto.MaxRemediationResults {
+			break
 		}
+		rep.Results = append(rep.Results, res)
 	}
+	fresh := false
+	seen := make(map[string]bool, len(rep.Results))
+	for _, res := range rep.Results {
+		// A refusal changed nothing: no need to read the packages again.
+		if !r.seen[res.ID] && res.State != agentproto.RemediationRefused {
+			fresh = true
+		}
+		seen[res.ID] = true
+	}
+	r.seen = seen // only the ids still reported: bounded
 	r.mu.Unlock()
 	if fresh && r.onResult != nil {
 		r.onResult()
@@ -244,22 +268,59 @@ func (r *remediator) expireLocked() {
 	}
 }
 
-// resultsLocked reads the result files, oldest first, at most
-// MaxRemediationResults; files older than remResultMaxAge are deleted, and
-// an unreadable one is logged once and deleted.
-func (r *remediator) resultsLocked() []agentproto.RemediationResult {
+// resultFiles lists the result files (dir/results/*.json), oldest first
+// by modification time; files older than remResultMaxAge are deleted.
+func (r *remediator) resultFilesLocked() []os.DirEntry {
 	dir := filepath.Join(r.paths.Dir, remResultsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	now := r.now()
-	var out []agentproto.RemediationResult
+	type file struct {
+		e   os.DirEntry
+		mod time.Time
+	}
+	var files []file
 	for _, e := range entries {
 		name := e.Name()
 		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
 			continue
 		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(fi.ModTime()) > remResultMaxAge {
+			_ = os.Remove(filepath.Join(dir, name))
+			continue
+		}
+		files = append(files, file{e, fi.ModTime()})
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		if !files[i].mod.Equal(files[j].mod) {
+			return files[i].mod.Before(files[j].mod)
+		}
+		return files[i].e.Name() < files[j].e.Name()
+	})
+	out := make([]os.DirEntry, len(files))
+	for i, f := range files {
+		out[i] = f.e
+	}
+	return out
+}
+
+// resultsLocked reads the oldest result files, at most
+// MaxRemediationResults readable ones (never every file); an unreadable one
+// is logged once and deleted.
+func (r *remediator) resultsLocked() []agentproto.RemediationResult {
+	dir := filepath.Join(r.paths.Dir, remResultsDir)
+	var out []agentproto.RemediationResult
+	for _, e := range r.resultFilesLocked() {
+		if len(out) >= agentproto.MaxRemediationResults {
+			break
+		}
+		name := e.Name()
 		p := filepath.Join(dir, name)
 		res, err := readRemResult(p)
 		if err != nil || res.ID+".json" != name {
@@ -273,10 +334,6 @@ func (r *remediator) resultsLocked() []agentproto.RemediationResult {
 			_ = os.Remove(p)
 			continue
 		}
-		if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > remResultMaxAge {
-			_ = os.Remove(p)
-			continue
-		}
 		out = append(out, res)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -285,21 +342,22 @@ func (r *remediator) resultsLocked() []agentproto.RemediationResult {
 		}
 		return out[i].ID < out[j].ID
 	})
-	if len(out) > agentproto.MaxRemediationResults {
-		out = out[:agentproto.MaxRemediationResults]
-	}
 	return out
 }
 
 // ack deletes the results central recorded.
 func (r *remediator) ack(ids []string) {
-	if r.paths.Dir == "" || len(ids) == 0 {
+	if len(ids) == 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, id := range ids {
 		if !agentproto.ValidRemediationID(id) {
+			continue
+		}
+		r.memResults = slices.DeleteFunc(r.memResults, func(res agentproto.RemediationResult) bool { return res.ID == id })
+		if r.paths.Dir == "" {
 			continue
 		}
 		if err := os.Remove(filepath.Join(r.paths.Dir, remResultsDir, id+".json")); err == nil {
@@ -310,8 +368,15 @@ func (r *remediator) ack(ids []string) {
 
 // order acts on central's order: it writes the request file when every
 // check passes, or a refused result (reported on the next push) when one
-// does not. A resent or concurrent order is ignored. It reports whether
-// the request file was written.
+// does not. A resent or concurrent order is ignored, and an acceptable
+// order that comes within remMinInterval of the last one waits for central
+// to send it again. It reports whether the request file was written.
+//
+// A host with remediation off or unsupported writes nothing to disk: its
+// refusals are kept in memory (at most MaxRemediationResults). So are
+// refusals while MaxRemediationResults result files wait for central, and
+// no new request is accepted then: a central that never acknowledges
+// cannot fill the disk.
 func (r *remediator) order(o agentproto.RemediationOrder) bool {
 	if !agentproto.ValidRemediationID(o.ID) {
 		slog.Warn("ignoring a remediation order with an invalid id")
@@ -320,12 +385,12 @@ func (r *remediator) order(o agentproto.RemediationOrder) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	for id, at := range r.handled {
-		if now.Sub(at) > remHandledFor {
-			delete(r.handled, id)
-		}
-	}
+	r.pruneHandledLocked(now)
 	if _, ok := r.handled[o.ID]; ok {
+		return false
+	}
+	if slices.ContainsFunc(r.memResults, func(res agentproto.RemediationResult) bool { return res.ID == o.ID }) {
+		r.handled[o.ID] = now
 		return false
 	}
 	if r.paths.Dir != "" {
@@ -340,16 +405,38 @@ func (r *remediator) order(o agentproto.RemediationOrder) bool {
 			return false
 		}
 	}
+	reason, pkgs := r.refusalLocked(o)
+	pending := 0
+	if r.paths.Dir != "" {
+		pending = len(r.resultFilesLocked())
+	}
+	if reason == "" && pending >= agentproto.MaxRemediationResults {
+		reason = fmt.Sprintf("%d remediation results wait for central to record them; no new request until it does", pending)
+		pkgs = nil
+	}
+	if reason == "" && !r.lastAccepted.IsZero() && now.Sub(r.lastAccepted) < remMinInterval {
+		if r.lastDeferred != o.ID {
+			r.lastDeferred = o.ID
+			slog.Info("a remediation ran less than 5 minutes ago; central's order waits", "id", o.ID)
+		}
+		return false // not handled: accepted when central sends it again
+	}
 	r.handled[o.ID] = now
-	if reason, pkgs := r.refusalLocked(o); reason != "" {
+	if reason != "" {
 		slog.Info("refusing central's remediation order", "id", o.ID, "reason", reason)
-		if r.paths.Dir == "" {
-			return false // unsupported: the report says why
+		if pkgs == nil {
+			pkgs = []agentproto.RemediationPackageResult{}
 		}
 		res := agentproto.RemediationResult{ID: o.ID, State: agentproto.RemediationRefused, Reason: reason,
 			Packages: pkgs, At: now}
+		ok, _ := remediationSupported(r.paths)
+		if !r.cfg.Enabled || !ok || pending >= agentproto.MaxRemediationResults {
+			r.rememberLocked(res)
+			return false
+		}
 		if err := writeRemResult(r.paths.Dir, res); err != nil {
 			slog.Error("write the remediation result", "id", o.ID, "error", err)
+			r.rememberLocked(res)
 		}
 		return false
 	}
@@ -358,6 +445,7 @@ func (r *remediator) order(o agentproto.RemediationOrder) bool {
 		delete(r.handled, o.ID) // retried when central sends it again
 		return false
 	}
+	r.lastAccepted = now
 	names := make([]string, len(o.Packages))
 	for i, p := range o.Packages {
 		names[i] = p.Name + ">=" + p.Version
@@ -365,6 +453,34 @@ func (r *remediator) order(o agentproto.RemediationOrder) bool {
 	slog.Info("remediation requested by central; uptight-agent-remediate installs it", "id", o.ID,
 		"packages", strings.Join(names, " "))
 	return true
+}
+
+// pruneHandledLocked forgets handled ids older than remHandledFor, and the
+// oldest ones beyond remMaxHandled.
+func (r *remediator) pruneHandledLocked(now time.Time) {
+	for id, at := range r.handled {
+		if now.Sub(at) > remHandledFor {
+			delete(r.handled, id)
+		}
+	}
+	for len(r.handled) >= remMaxHandled {
+		oldest, at := "", time.Time{}
+		for id, t := range r.handled {
+			if oldest == "" || t.Before(at) {
+				oldest, at = id, t
+			}
+		}
+		delete(r.handled, oldest)
+	}
+}
+
+// rememberLocked keeps a refusal in memory, dropping the oldest beyond
+// MaxRemediationResults.
+func (r *remediator) rememberLocked(res agentproto.RemediationResult) {
+	r.memResults = append(r.memResults, res)
+	if n := len(r.memResults) - agentproto.MaxRemediationResults; n > 0 {
+		r.memResults = slices.Delete(r.memResults, 0, n)
+	}
 }
 
 // refusalLocked is why the order is refused, or "", with each package's

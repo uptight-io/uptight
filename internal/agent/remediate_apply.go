@@ -117,6 +117,11 @@ type remApply struct {
 	rootChecks bool
 
 	out bytes.Buffer // apt output kept for the result
+	// staleLists is why apt-get update did not refresh the package lists
+	// ("" when it did): a candidate below the target may then be stale.
+	staleLists string
+	// retryable marks the result as worth retrying soon (Retryable).
+	retryable bool
 }
 
 // RemediateApply runs the helper once with the real paths and commands:
@@ -290,6 +295,23 @@ func (r *remApply) remediate(o agentproto.RemediationOrder) agentproto.Remediati
 	r.note("apt-get update", out)
 	if err != nil || code != 0 {
 		fmt.Fprintf(&r.out, "apt-get update did not succeed (exit %d); using the package lists as they are\n", code)
+		r.staleLists = fmt.Sprintf("apt-get update failed (exit %d)", code)
+		if errors.Is(err, context.DeadlineExceeded) {
+			r.staleLists = "apt-get update timed out"
+		}
+		if aptLocked(out) {
+			r.staleLists = "apt is locked by another process (apt-daily or unattended-upgrades?)"
+		}
+	}
+	// notAvailable is a package's not_available reason: with stale lists,
+	// the fixed version may well be in the archive, so the result is
+	// worth retrying soon instead of a verdict on the host's sources.
+	notAvailable := func(why string) string {
+		if r.staleLists == "" {
+			return why
+		}
+		r.retryable = true
+		return why + "; but " + r.staleLists + ", so the package lists may be stale: try again later"
 	}
 
 	// Each package's candidate: newer than installed, at or above the target.
@@ -302,7 +324,7 @@ func (r *remApply) remediate(o agentproto.RemediationOrder) agentproto.Remediati
 		case err != nil:
 			pr.State, pr.Reason = agentproto.PkgFailed, err.Error()
 		case cand == "":
-			pr.State, pr.Reason = agentproto.PkgNotAvailable, "no installation candidate in this host's apt sources"
+			pr.State, pr.Reason = agentproto.PkgNotAvailable, notAvailable("no installation candidate in this host's apt sources")
 		default:
 			newer, err1 := r.dpkgCompare(cand, "gt", pr.From)
 			enough, err2 := r.dpkgCompare(cand, "ge", p.Version)
@@ -310,11 +332,11 @@ func (r *remApply) remediate(o agentproto.RemediationOrder) agentproto.Remediati
 			case err1 != nil || err2 != nil:
 				pr.State, pr.Reason = agentproto.PkgFailed, errors.Join(err1, err2).Error()
 			case !newer:
-				pr.State, pr.Reason = agentproto.PkgNotAvailable, "the apt candidate "+cand+
-					" is not newer than the installed version (never downgraded)"
+				pr.State, pr.Reason = agentproto.PkgNotAvailable, notAvailable("the apt candidate "+cand+
+					" is not newer than the installed version (never downgraded)")
 			case !enough:
-				pr.State, pr.Reason = agentproto.PkgNotAvailable, "the apt candidate "+cand+
-					" is below the target; the fixed version is not in this host's apt sources"
+				pr.State, pr.Reason = agentproto.PkgNotAvailable, notAvailable("the apt candidate "+cand+
+					" is below the target; the fixed version is not in this host's apt sources")
 			default:
 				pr.To = cand
 				args = append(args, p.Name+"="+cand)
@@ -359,8 +381,9 @@ func (r *remApply) remediate(o agentproto.RemediationOrder) agentproto.Remediati
 		installErr = "apt-get install could not run: " + err.Error()
 	case code != 0:
 		installErr = fmt.Sprintf("apt-get install failed (exit %d)", code)
-		if bytes.Contains(out, []byte("Could not get lock")) || bytes.Contains(out, []byte("Unable to acquire the dpkg frontend lock")) {
+		if aptLocked(out) {
 			installErr += ": dpkg is locked by another process"
+			r.retryable = true
 		}
 	}
 	// What is installed now decides each package's outcome.
@@ -402,7 +425,12 @@ func (r *remApply) finish(o agentproto.RemediationOrder, pkgs map[string]agentpr
 	}
 	if bad > 0 {
 		res.State = agentproto.RemediationFailed
-		res.Reason = cmpOr(reason, fmt.Sprintf("%d of %d packages not upgraded", bad, len(o.Packages)))
+		why := fmt.Sprintf("%d of %d packages not upgraded", bad, len(o.Packages))
+		if r.retryable && r.staleLists != "" {
+			why += " (" + r.staleLists + ": the package lists may be stale; worth retrying)"
+		}
+		res.Reason = cmpOr(reason, why)
+		res.Retryable = r.retryable
 	}
 	if r.paths.RebootRequired != "" {
 		if _, err := os.Stat(r.paths.RebootRequired); err == nil {
@@ -410,6 +438,17 @@ func (r *remApply) finish(o agentproto.RemediationOrder, pkgs map[string]agentpr
 		}
 	}
 	return res
+}
+
+// aptLocked reports whether apt's output says another process holds its
+// lists or dpkg lock.
+func aptLocked(out []byte) bool {
+	for _, m := range []string{"Could not get lock", "Unable to lock directory", "Unable to acquire the dpkg frontend lock"} {
+		if bytes.Contains(out, []byte(m)) {
+			return true
+		}
+	}
+	return false
 }
 
 // failAll fails every package that has no outcome yet with reason.

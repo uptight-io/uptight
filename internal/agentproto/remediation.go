@@ -94,8 +94,12 @@ type RemediationResult struct {
 	Reason         string                     `json:"reason,omitempty"`
 	Packages       []RemediationPackageResult `json:"packages"`
 	RebootRequired bool                       `json:"reboot_required"`
-	Output         string                     `json:"output,omitempty"`
-	At             time.Time                  `json:"at"`
+	// Retryable: the failure looks transient (apt locked by another
+	// process, or the package lists could not be refreshed), so trying
+	// again soon may well succeed.
+	Retryable bool      `json:"retryable,omitempty"`
+	Output    string    `json:"output,omitempty"`
+	At        time.Time `json:"at"`
 }
 
 // RemediationReport is what an agent (0.10.0+) reports about remediation

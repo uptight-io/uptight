@@ -1516,6 +1516,7 @@ func (m *Manager) Sweep(ctx context.Context) {
 		return
 	}
 	now, loadedAt := m.now(), m.loadTime()
+	m.expireRemediations(ctx, now)
 	for _, a := range list {
 		if ctx.Err() != nil {
 			return

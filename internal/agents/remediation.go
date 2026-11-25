@@ -29,18 +29,24 @@ var RemediationTimeouts = store.RemediationTimeouts{
 }
 
 // RemediationAuditKind is the audit target kind of remediations.
-const RemediationAuditKind = "remediation"
+const RemediationAuditKind = store.RemediationAuditKind
+
+// remediationExpireEvery is how often the leader's sweep fails the
+// remediations that waited too long, whatever the switches say and
+// whether or not their agents still push.
+const remediationExpireEvery = time.Minute
 
 // remediationStore is what remediation needs of the store. *store.Store
 // has it; a Store without it (a test fake) turns remediation off.
 type remediationStore interface {
 	SetAgentRemediation(ctx context.Context, agentID string, r store.AgentRemediation) error
 	NextRemediation(ctx context.Context, agentID string) (*store.Remediation, error)
-	MarkRemediationSent(ctx context.Context, id int64, at time.Time) error
+	MarkRemediationSent(ctx context.Context, id int64, at time.Time) (bool, error)
 	MarkRemediationRunning(ctx context.Context, agentID string, id int64, at time.Time) (bool, error)
 	FinishRemediation(ctx context.Context, agentID string, id int64, status, reason string,
 		result *agentproto.RemediationResult, at time.Time, audit *store.AuditEntry) (bool, error)
 	ExpireRemediations(ctx context.Context, agentID string, t store.RemediationTimeouts, now time.Time) (int64, error)
+	ForgetAgentRemediation(ctx context.Context, agentID string, at time.Time) (int64, error)
 }
 
 // remediationState is what the Manager remembers of each agent's
@@ -50,6 +56,39 @@ type remediationState struct {
 	mu      sync.Mutex
 	reports map[string]store.AgentRemediation // agent id -> last stored report (UpdatedAt zero)
 	running map[string]string                 // agent id -> the running id last recorded
+	// forgotten are the agents whose push carried no report and whose
+	// stored report and open remediations were cleared this process.
+	forgotten  map[string]bool
+	lastExpire time.Time // the sweep's last expiry
+}
+
+// expireRemediations fails, at most every remediationExpireEvery, every
+// agent's remediations that waited too long (and those of revoked or
+// retired agents), so none stays open forever: called by the leader's
+// sweep.
+func (m *Manager) expireRemediations(ctx context.Context, now time.Time) {
+	rs, ok := m.st.(remediationStore)
+	if !ok {
+		return
+	}
+	st := &m.rem
+	st.mu.Lock()
+	if now.Sub(st.lastExpire) < remediationExpireEvery {
+		st.mu.Unlock()
+		return
+	}
+	st.lastExpire = now
+	st.mu.Unlock()
+	n, err := rs.ExpireRemediations(ctx, "", RemediationTimeouts, now)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("expire remediations", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		slog.Warn("remediations failed for want of a report", "count", n)
+	}
 }
 
 // remediationPush handles the remediation part of a's push: the host
@@ -58,17 +97,44 @@ type remediationState struct {
 // The caller holds a's lock.
 func (m *Manager) remediationPush(ctx context.Context, cfg *config.Config, a store.Agent,
 	rep *agentproto.RemediationReport, resp *agentproto.PushResponse, now time.Time) {
-	if rep == nil {
-		return // an agent before 0.10.0
-	}
 	rs, ok := m.st.(remediationStore)
 	if !ok {
 		return
 	}
+	st := &m.rem
+	if rep == nil {
+		// An agent before 0.10.0, possibly downgraded from one that
+		// reported: once per process, its stored report goes (so Fix now
+		// is not offered) and its open remediations fail (it cannot run
+		// them).
+		st.mu.Lock()
+		done := st.forgotten[a.ID]
+		st.mu.Unlock()
+		if done {
+			return
+		}
+		n, err := rs.ForgetAgentRemediation(ctx, a.ID, now)
+		if err != nil {
+			slog.Error("clear the remediation state of an agent before 0.10.0", "agent", a.ID, "error", err)
+			return
+		}
+		if n > 0 {
+			slog.Warn("remediations failed: the agent no longer supports remediation", "agent", a.ID, "count", n)
+		}
+		st.mu.Lock()
+		if st.forgotten == nil {
+			st.forgotten = map[string]bool{}
+		}
+		st.forgotten[a.ID] = true
+		delete(st.reports, a.ID)
+		delete(st.running, a.ID)
+		st.mu.Unlock()
+		return
+	}
 	host := store.AgentRemediation{Enabled: rep.Enabled, Supported: rep.Supported,
 		Reason: truncate(check.CleanText(rep.Reason), maxUpgradeReason), AllowKernel: rep.AllowKernel}
-	st := &m.rem
 	st.mu.Lock()
+	delete(st.forgotten, a.ID)
 	if st.reports == nil {
 		st.reports, st.running = map[string]store.AgentRemediation{}, map[string]string{}
 	}
@@ -124,14 +190,19 @@ func (m *Manager) remediationPush(ctx context.Context, cfg *config.Config, a sto
 	last := st.running[a.ID]
 	st.mu.Unlock()
 	if rep.Running != last {
+		recorded := true
 		if id, ok := store.ParseRemediationID(rep.Running); ok {
 			if _, err := rs.MarkRemediationRunning(ctx, a.ID, id, now); err != nil {
+				// Not remembered: retried on the next push.
 				slog.Error("mark a remediation running", "agent", a.ID, "id", rep.Running, "error", err)
+				recorded = false
 			}
 		}
-		st.mu.Lock()
-		st.running[a.ID] = rep.Running
-		st.mu.Unlock()
+		if recorded {
+			st.mu.Lock()
+			st.running[a.ID] = rep.Running
+			st.mu.Unlock()
+		}
 	}
 
 	// The next order: only when both switches are on and nothing runs.
@@ -168,8 +239,14 @@ func (m *Manager) remediationPush(ctx context.Context, cfg *config.Config, a sto
 		return
 	}
 	if next.Status == store.RemediationQueued {
-		if err := rs.MarkRemediationSent(ctx, next.ID, now); err != nil {
+		// The queued -> sent transition decides: a remediation canceled
+		// or expired since it was read is not sent.
+		sent, err := rs.MarkRemediationSent(ctx, next.ID, now)
+		if err != nil {
 			slog.Error("mark a remediation sent", "agent", a.ID, "id", next.ID, "error", err)
+			return
+		}
+		if !sent {
 			return
 		}
 	}

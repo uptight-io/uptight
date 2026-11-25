@@ -176,7 +176,61 @@ func TestRemediatorOrder(t *testing.T) {
 		require.Equal(t, agentproto.RemediationRefused, res.State)
 		require.Contains(t, res.Reason, "remediation.enabled: true")
 		require.Equal(t, agentproto.PkgRefused, res.Packages[0].State)
+		require.NoDirExists(t, p.Dir, "a host with remediation off writes nothing")
+		r.ack([]string{"7"})
+		require.Empty(t, r.report().Results, "the in-memory refusal is forgotten once recorded")
+		require.False(t, r.order(order("7", "openssl", "3.0.13-0ubuntu3.2")), "and not refused again")
+		require.Empty(t, r.report().Results)
+	})
+
+	t.Run("off: a flood of orders stays in bounded memory", func(t *testing.T) {
+		p := remHost(t)
+		r := newRemediator(RemediationConfig{}, p, clock)
+		pkgs := []string{}
+		for i := range agentproto.MaxRemediationPackages {
+			pkgs = append(pkgs, fmt.Sprintf("pkg%d", i), "1.0")
+		}
+		for i := range 500 {
+			require.False(t, r.order(order(fmt.Sprintf("o%d", i), pkgs...)))
+		}
+		require.NoDirExists(t, p.Dir)
+		require.Len(t, r.memResults, agentproto.MaxRemediationResults)
+		require.LessOrEqual(t, len(r.handled), remMaxHandled)
+		rep := r.report()
+		require.Len(t, rep.Results, agentproto.MaxRemediationResults)
+		require.Equal(t, "o480", rep.Results[0].ID, "the newest refusals are kept")
+	})
+
+	t.Run("waits remMinInterval between two requests", func(t *testing.T) {
+		at := now
+		p := remHost(t)
+		r := newRemediator(on, p, func() time.Time { return at })
+		require.True(t, r.order(order("1", "openssl", "3.1")))
+		require.NoError(t, os.Remove(filepath.Join(p.Dir, remRequestFile)))
+		require.NoError(t, writeRemResult(p.Dir, agentproto.RemediationResult{ID: "1", State: agentproto.RemediationFailed,
+			Packages: []agentproto.RemediationPackageResult{}, At: at}))
+		at = at.Add(time.Minute)
+		require.False(t, r.order(order("2", "openssl", "3.1")), "too soon: waits")
 		require.NoFileExists(t, filepath.Join(p.Dir, remRequestFile))
+		require.Len(t, r.report().Results, 1, "no refusal: the order is not handled yet")
+		at = at.Add(remMinInterval)
+		require.True(t, r.order(order("2", "openssl", "3.1")), "resent later, it goes")
+	})
+
+	t.Run("no new request while results wait for central", func(t *testing.T) {
+		p := remHost(t)
+		r := newRemediator(on, p, clock)
+		for i := range agentproto.MaxRemediationResults + 5 {
+			require.NoError(t, writeRemResult(p.Dir, agentproto.RemediationResult{ID: fmt.Sprintf("r%d", i),
+				State: agentproto.RemediationFailed, Packages: []agentproto.RemediationPackageResult{}, At: now}))
+		}
+		require.False(t, r.order(order("new", "openssl", "3.1")))
+		require.NoFileExists(t, filepath.Join(p.Dir, remRequestFile))
+		require.NoFileExists(t, filepath.Join(p.Dir, remResultsDir, "new.json"), "kept in memory, not on disk")
+		rep := r.report()
+		require.Len(t, rep.Results, agentproto.MaxRemediationResults, "at most this many, files first")
+		require.Len(t, r.memResults, 1)
+		require.Contains(t, r.memResults[0].Reason, "wait for central")
 	})
 
 	t.Run("writes the request", func(t *testing.T) {
@@ -219,6 +273,8 @@ func TestRemediatorOrder(t *testing.T) {
 
 		r.ack([]string{"8", "../x", "nope"})
 		require.Empty(t, r.report().Results)
+		require.False(t, r.order(order("9", "openssl", "3.0.13-0ubuntu3.2")), "not within remMinInterval")
+		now = now.Add(remMinInterval)
 		require.True(t, r.order(order("9", "openssl", "3.0.13-0ubuntu3.2")), "the next order goes")
 	})
 
@@ -277,7 +333,18 @@ func TestRemediatorOrder(t *testing.T) {
 		require.True(t, rep.Enabled)
 		require.False(t, rep.Supported)
 		require.NotEmpty(t, rep.Reason)
-		require.Empty(t, rep.Results)
+		require.Len(t, rep.Results, 1, "the refusal is reported from memory")
+		require.Equal(t, agentproto.RemediationRefused, rep.Results[0].State)
+		r.ack([]string{"1"})
+		require.Empty(t, r.report().Results)
+
+		// A Linux host that is not a deb install: nothing on disk either.
+		p := remHost(t)
+		require.NoError(t, os.Remove(p.Unit))
+		r = newRemediator(on, p, clock)
+		require.False(t, r.order(order("2", "openssl", "3.1")))
+		require.NoDirExists(t, p.Dir)
+		require.Len(t, r.report().Results, 1)
 	})
 
 	t.Run("malformed package: the refusal still reaches central", func(t *testing.T) {
@@ -352,6 +419,8 @@ type fakeApt struct {
 	installRC  int
 	installOut string
 	noInstall  bool // the install exits installRC but changes nothing
+	updateRC   int
+	updateOut  string
 	calls      []string
 }
 
@@ -385,6 +454,9 @@ func (f *fakeApt) run(_ context.Context, env []string, name string, args ...stri
 	case "apt-get":
 		switch {
 		case args[0] == "update":
+			if f.updateRC != 0 {
+				return []byte(f.updateOut), f.updateRC, nil
+			}
 			return []byte("Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n"), 0, nil
 		case args[0] == "-s":
 			var out []string
@@ -501,7 +573,42 @@ func TestRemediateApply(t *testing.T) {
 		res, _ := runHelper(t, on, order("1", "openssl", "3.0.13-0ubuntu3.2"), f, false)
 		require.Equal(t, agentproto.PkgNotAvailable, pkgState(res, "openssl").State)
 		require.Contains(t, pkgState(res, "openssl").Reason, "below the target")
+		require.NotContains(t, pkgState(res, "openssl").Reason, "stale")
+		require.False(t, res.Retryable, "the lists are fresh: a verdict on the host's sources")
 		require.Empty(t, installCalls(f))
+	})
+
+	t.Run("candidate below the target with stale lists", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			rc   int
+			out  string
+			want string
+		}{
+			"locked":      {100, "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)\n", "apt is locked"},
+			"mirror down": {100, "E: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease\n", "apt-get update failed (exit 100)"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				f := newApt()
+				f.updateRC, f.updateOut = tc.rc, tc.out
+				f.candidates["openssl"] = "3.0.13-0ubuntu3.1a"
+				res, _ := runHelper(t, on, order("1", "openssl", "3.0.13-0ubuntu3.2"), f, false)
+				require.Equal(t, agentproto.RemediationFailed, res.State)
+				require.Equal(t, agentproto.PkgNotAvailable, pkgState(res, "openssl").State)
+				require.Contains(t, pkgState(res, "openssl").Reason, tc.want)
+				require.Contains(t, pkgState(res, "openssl").Reason, "may be stale")
+				require.Contains(t, res.Reason, "worth retrying")
+				require.True(t, res.Retryable)
+				require.Empty(t, installCalls(f))
+			})
+		}
+	})
+
+	t.Run("stale lists but the candidate is enough: installed", func(t *testing.T) {
+		f := newApt()
+		f.updateRC, f.updateOut = 100, "E: Failed to fetch x\n"
+		res, _ := runHelper(t, on, order("1", "openssl", "3.0.13-0ubuntu3.2"), f, false)
+		require.Equal(t, agentproto.RemediationSucceeded, res.State, res.Reason)
+		require.False(t, res.Retryable)
 	})
 
 	t.Run("no candidate", func(t *testing.T) {

@@ -46,7 +46,12 @@ func TestRemediationsLifecycle(t *testing.T) {
 	require.Equal(t, "web-1", next.Host)
 	require.Equal(t, agentproto.RemediationOrder{ID: r1.RequestID(), Packages: pkgs}, next.Order())
 
-	require.NoError(t, s.MarkRemediationSent(ctx, r1.ID, t0.Add(time.Minute)))
+	sent, err := s.MarkRemediationSent(ctx, r1.ID, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, sent)
+	sent, err = s.MarkRemediationSent(ctx, r1.ID, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.False(t, sent, "only a queued remediation moves to sent")
 	next, err = s.NextRemediation(ctx, "aaaaaa1")
 	require.NoError(t, err)
 	require.Equal(t, r1.ID, next.ID, "sent stays next until the agent takes it")
@@ -96,8 +101,11 @@ func TestRemediationsLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, r1.ID, list[0].ID)
 
-	// Cancel only while queued.
+	// Cancel only while queued; a canceled one is never sent.
 	require.NoError(t, s.CancelRemediation(ctx, r2.ID, t0, nil))
+	sent, err = s.MarkRemediationSent(ctx, r2.ID, t0)
+	require.NoError(t, err)
+	require.False(t, sent, "canceled after it was read: not sent")
 	require.ErrorIs(t, s.CancelRemediation(ctx, r2.ID, t0, nil), store.ErrRemediationNotFound)
 	require.ErrorIs(t, s.CancelRemediation(ctx, r1.ID, t0, nil), store.ErrRemediationNotFound)
 }
@@ -117,9 +125,10 @@ func TestExpireRemediations(t *testing.T) {
 	oldQueued := q("aaaaaa1", t0)
 	freshQueued := q("aaaaaa1", now.Add(-time.Hour))
 	sent := q("aaaaaa1", now.Add(-time.Hour))
-	require.NoError(t, s.MarkRemediationSent(ctx, sent.ID, now.Add(-30*time.Minute)))
+	_, err := s.MarkRemediationSent(ctx, sent.ID, now.Add(-30*time.Minute))
+	require.NoError(t, err)
 	running := q("bbbbbb1", now.Add(-time.Hour))
-	_, err := s.MarkRemediationRunning(ctx, "bbbbbb1", running.ID, now.Add(-30*time.Minute))
+	_, err = s.MarkRemediationRunning(ctx, "bbbbbb1", running.ID, now.Add(-30*time.Minute))
 	require.NoError(t, err)
 
 	to := store.RemediationTimeouts{Queued: 24 * time.Hour, Sent: 15 * time.Minute, Running: 2 * time.Hour}
@@ -138,6 +147,80 @@ func TestExpireRemediations(t *testing.T) {
 	r, err := s.Remediation(ctx, oldQueued.ID)
 	require.NoError(t, err)
 	require.Contains(t, r.Reason, "expired")
+	require.True(t, r.Expired)
+	audit, err := s.ListAudit(ctx, store.AuditFilter{TargetKind: store.RemediationAuditKind, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, audit, 2, "every expiry is audited")
+	for _, e := range audit {
+		require.Equal(t, "remediation.expired", e.Action)
+		require.Equal(t, store.RemediationAuditActor, e.Actor)
+	}
+
+	// The host's outcome arrives late: it replaces the expiry, audited.
+	res := &agentproto.RemediationResult{ID: sent.RequestID(), State: agentproto.RemediationSucceeded, RebootRequired: true,
+		Packages: []agentproto.RemediationPackageResult{}, At: now}
+	ok, err := s.FinishRemediation(ctx, "aaaaaa1", sent.ID, store.RemediationFailed, "no result", nil, now, nil)
+	require.NoError(t, err)
+	require.False(t, ok, "only a host outcome (with a result) replaces an expiry")
+	ok, err = s.FinishRemediation(ctx, "aaaaaa1", sent.ID, store.RemediationSucceeded, "", res, now.Add(time.Hour),
+		&store.AuditEntry{At: now, Actor: "agent:web-1", Action: "remediation.succeeded", TargetKind: store.RemediationAuditKind,
+			Target: sent.RequestID(), Detail: json.RawMessage(`{"agent_id":"aaaaaa1"}`)})
+	require.NoError(t, err)
+	require.True(t, ok)
+	r, err = s.Remediation(ctx, sent.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.RemediationSucceeded, r.Status)
+	require.True(t, r.RebootRequired)
+	require.True(t, r.Expired, "it stays marked: the outcome came after the expiry")
+	audit, err = s.ListAudit(ctx, store.AuditFilter{TargetKind: store.RemediationAuditKind, Target: sent.RequestID(), Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, audit, 2, "the expiry, then the late outcome")
+	require.Equal(t, "remediation.succeeded", audit[0].Action, "newest first")
+	require.JSONEq(t, `{"agent_id":"aaaaaa1","late":true}`, string(audit[0].Detail))
+	ok, err = s.FinishRemediation(ctx, "aaaaaa1", sent.ID, store.RemediationFailed, "", res, now, nil)
+	require.NoError(t, err)
+	require.False(t, ok, "once recorded, it stays")
+
+	// A revoked or retired agent's open remediations fail at once.
+	fresh := q("bbbbbb1", now)
+	require.NoError(t, s.RevokeAgent(ctx, "bbbbbb1", now))
+	n, err = s.ExpireRemediations(ctx, "", to, now)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n, "running and fresh of the revoked agent")
+	r, err = s.Remediation(ctx, fresh.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.RemediationFailed, r.Status)
+	require.Equal(t, "the agent was revoked or retired", r.Reason)
+}
+
+func TestForgetAgentRemediation(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	enroll(t, s, "aaaaaa1", "web-1", "k1")
+	enroll(t, s, "bbbbbb1", "web-2", "k2")
+	pkgs := []agentproto.RemediationPackage{{Name: "openssl", Version: "3.1"}}
+	for _, a := range []string{"aaaaaa1", "bbbbbb1"} {
+		require.NoError(t, s.SetAgentRemediation(ctx, a, store.AgentRemediation{Enabled: true, Supported: true, UpdatedAt: t0}))
+		_, err := s.QueueRemediation(ctx, store.Remediation{AgentID: a, Packages: pkgs, RequestedBy: "x", RequestedAt: t0}, nil)
+		require.NoError(t, err)
+	}
+	n, err := s.ForgetAgentRemediation(ctx, "aaaaaa1", t0)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	hosts, err := s.AgentRemediations(ctx)
+	require.NoError(t, err)
+	require.NotContains(t, hosts, "aaaaaa1")
+	require.Contains(t, hosts, "bbbbbb1")
+	list, err := s.ListRemediations(ctx, store.RemediationFilter{AgentID: "aaaaaa1"})
+	require.NoError(t, err)
+	require.Equal(t, store.RemediationFailed, list[0].Status)
+	require.Contains(t, list[0].Reason, "no longer supports remediation")
+	open, err := s.OpenRemediationAgents(ctx)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"bbbbbb1": true}, open)
+	n, err = s.ForgetAgentRemediation(ctx, "aaaaaa1", t0)
+	require.NoError(t, err)
+	require.Zero(t, n)
 }
 
 func TestAgentRemediations(t *testing.T) {
