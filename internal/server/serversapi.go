@@ -456,6 +456,9 @@ func (s *Server) handleServer(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	_, rows := s.liveRows(silent, open, now)
 	detail := buildServerDetail(host, withoutVulnChecks(rows), open, now)
+	for i := range detail.Incidents {
+		detail.Incidents[i].Value = s.incidentValue(detail.Incidents[i])
+	}
 	if err := s.fillServerHistory(r.Context(), detail.Checks, now); err != nil {
 		writeAdminError(w, r, err)
 		return

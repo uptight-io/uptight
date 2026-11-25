@@ -121,12 +121,12 @@ func kindParam() Param {
 var Tools = []Tool{
 	{
 		Name: "summary", Title: "Health summary", Route: "/api/v1/summary",
-		Description: "Fleet-wide health counts: checks up, down, warning (warning counts include checks with an INTERMITTENT warning), unknown, muted and flapping; discovered items waiting for approval; agents total and silent; open incidents; failed or retrying alert deliveries and their channels; and whether the live config is OK. Call this first to see whether anything is wrong, then drill down with list_checks, dashboard or list_incidents.",
+		Description: "Fleet-wide health counts: checks up, down, warning (warning counts include checks with an INTERMITTENT warning), unknown, muted and flapping; discovered items waiting for approval; agents total and silent; open incidents; failed or retrying alert deliveries and their channels; whether the live config is OK; and by_type, the check types with a down or warning check ({type, title, down, warning}; down includes critical), most down first. Call this first to see whether anything is wrong, then drill down with list_checks, dashboard or list_incidents.",
 		Narrow:      "this result is small; call dashboard or list_checks for detail",
 	},
 	{
 		Name: "dashboard", Title: "Dashboard", Route: "/api/v1/dashboard",
-		Description: "The dashboard: checks grouped by server (view=server, the default), by service (view=service), by check type (view=type: one group per type such as disk, cpu, memory, io, http, pm2 or systemd, keyed type:<type>) or as one flat list (view=all), with status counts and hosts_affected (servers with a check of the group that is not up) per group and, for each check, its status, status_label, message, owner, host, intermittent (true while an INTERMITTENT warning incident is open: some of the last runs failed although fail_threshold never confirmed the check down; status then reads warning) and history_24h (24 characters, oldest hour first: o up, w warning, d down, - no data). Each check's status_label and each group's status_label read critical for a down disk, cpu, memory or io check; counts.critical is how many of counts.down those are. type_counts lists every check type across all checks (whatever the view, filters or page) with its counts and hosts_affected, most issues first: use it for \"how many disk problems are there, on how many servers\". Sorted by problems first unless sort is set; sort=issues, critical, warning or hosts orders groups by their most problem rows, down rows, warning rows or hosts affected. Use it to see what is failing where. Paged with page and per_page (groups per page, or rows with view=all; default 10 here, at most 200).",
+		Description: "The dashboard: checks grouped by server (view=server, the default), by service (view=service), by check type (view=type: one group per type such as disk, cpu, memory, io, http, pm2 or systemd, keyed type:<type>) or as one flat list (view=all), with status counts and hosts_affected (servers with a check of the group that is not up) per group and, for each check, its status, status_label, message, owner, host, intermittent (true while an INTERMITTENT warning incident is open: some of the last runs failed although fail_threshold never confirmed the check down; status then reads warning) and history_24h (24 characters, oldest hour first: o up, w warning, d down, - no data). Each check's status_label and each group's status_label read critical for a down disk, cpu, memory or io check; counts.critical is how many of counts.down those are. type_counts lists every check type across all checks (whatever the view, filters or page) with its counts and hosts_affected, most issues first: use it for \"how many disk problems are there, on how many servers\". by_type is the short form: only the types with a down or warning check, as {type, title, down, warning} (down includes critical), most down first. Sorted by problems first unless sort is set; sort=issues, critical, warning or hosts orders groups by their most problem rows, down rows, warning rows or hosts affected. Use it to see what is failing where. Paged with page and per_page (groups per page, or rows with view=all; default 10 here, at most 200).",
 		Params: []Param{
 			enum("view", "grouping: server (default), service, type (check type), or all for one flat list", "server", "service", "type", "all"),
 			enum("sort", "order: problems first (default), name, type, most recent change, or groups with the most issues (down, warning and unknown), most down (critical), most warnings, or most hosts affected", "problems", "name", "type", "change", "issues", "critical", "warning", "hosts"),
@@ -189,16 +189,20 @@ var Tools = []Tool{
 	},
 	{
 		Name: "list_incidents", Title: "List incidents", Route: "/api/v1/incidents",
-		Description: "Incidents newest first, with check, type, env, severity, host, level, level_label (critical for a down disk, cpu, memory or io incident; level stays down; severity is the check's configured severity and is unrelated to level_label), opened and resolved times, duration, message, alert channels, ack, mute, alert group (storm or flapping) and kind (status, or intermittent for an INTERMITTENT warning opened because some of the check's last runs failed without the check going down). state is open (default), recent (last 7 days) or all; filter by exact check name, env or severity. Paged: pass next_cursor back as before_id.",
+		Description: "Incidents (newest first unless sort is set) with check, type, env, severity, host, level, level_label (critical for a down disk, cpu, memory or io incident; level stays down; severity is the check's configured severity and is unrelated to level_label), opened and resolved times, duration, message, alert channels, ack, mute, alert group (storm or flapping) and kind (status, or intermittent for an INTERMITTENT warning opened because some of the check's last runs failed without the check going down). host is the agent's display host, or the host a data source reports. value is the live % of an open disk, cpu, memory or io incident (used, or busy for cpu and io), else null. state is open (default), recent (last 7 days) or all; filter by exact check name, env or severity, by check type (comma list) or by host (a case-insensitive prefix). sort is newest (default), oldest, level (down/critical before warning), duration (longest first) or value (highest live % first; other incidents follow, newest first). Paged: with sort=newest pass next_cursor back as before_id; with any sort pass next_offset back as offset.",
 		Params: []Param{
 			enum("state", "open (default), recent (last 7 days) or all", "open", "recent", "all"),
 			str("check", "exact check name"),
 			str("env", "exact environment, such as prod"),
 			str("severity", "exact severity, such as critical"),
+			str("type", descType),
+			str("host", "host name prefix, case-insensitive, such as web or db-01"),
+			enum("sort", "order: newest (default), oldest, level (down before warning), duration (longest first) or value (highest live used or busy % of open disk, cpu, memory and io incidents first)", "newest", "oldest", "level", "duration", "value"),
 			limit(),
-			integer("before_id", descBeforeID),
+			integer("before_id", descBeforeID+" (sort=newest only; not with offset)"),
+			integer("offset", "items to skip: next_offset of the previous page (any sort; not with before_id)"),
 		},
-		Narrow: "use a smaller limit, state=open, or filter with check, env or severity",
+		Narrow: "use a smaller limit, state=open, or filter with check, env, severity, type or host",
 	},
 	{
 		Name: "get_incident", Title: "Incident detail", Route: "/api/v1/incidents/{id}",

@@ -21,6 +21,18 @@
 <option value="<%= value %>"<% if (severity === value) { %> selected<% } %>><%= text %></option>
 <% }) -%>
 </select>
+<label for="f-type">Type</label>
+<input id="f-type" type="text" name="type" value="<%= type %>" placeholder="disk, http, …" maxlength="64" autocomplete="off">
+<label for="f-host">Host</label>
+<input id="f-host" type="text" name="host" value="<%= host %>" placeholder="starts with…" maxlength="253" autocomplete="off">
+<label for="f-sort">Sort</label>
+<select id="f-sort" name="sort">
+<%# Newest is the default; its empty value keeps it out of the URL. Value orders open
+    disk, cpu, memory and io incidents by their live used or busy %. -%>
+<% sorts.forEach(([value, text]) => { -%>
+<option value="<%= value === 'newest' ? '' : value %>"<% if (sort === value) { %> selected<% } %>><%= text %></option>
+<% }) -%>
+</select>
 <button type="submit" class="button primary">Filter</button>
 <a class="button link" href="/incidents?state=<%= state %>">Clear</a>
 </form>

@@ -18,12 +18,12 @@ function inc(o = {}) {
 
 async function withApp(t, state = {}) {
   const s = {
-    items: [inc()], next: null, mutes: [], detail: { incident: inc(), timeline: [] },
+    items: [inc()], next: null, list: {}, summary: SUMMARY, mutes: [], detail: { incident: inc(), timeline: [] },
     escalation: { incident_id: 482, acked_by: '', chains: [] }, escalationStatus: 200, ...state,
   };
   const api = await startFakeApi({
-    'GET /api/v1/summary': () => [200, SUMMARY],
-    'GET /api/v1/incidents': () => [200, { items: s.items, next_cursor: s.next }],
+    'GET /api/v1/summary': () => [200, s.summary],
+    'GET /api/v1/incidents': () => [200, { items: s.items, next_cursor: s.next, ...s.list }],
     'GET /api/v1/incidents/482': () => [200, s.detail],
     'GET /api/v1/incidents/482/escalation': () => (s.escalationStatus === 200
       ? [200, s.escalation] : [s.escalationStatus, { error: 'not found' }]),
@@ -33,7 +33,7 @@ async function withApp(t, state = {}) {
   t.after(() => api.close());
   const app = await startApp(api.url);
   t.after(() => app.close());
-  return { api, app };
+  return { api, app, state: s };
 }
 
 async function get(app, path) {
@@ -481,4 +481,133 @@ test('incident page notes an intermittent incident', async t => {
   const pb = (await get(plain, '/incidents/482')).body;
   assert.ok(!pb.includes('data-intermittent'));
   assert.ok(!pb.includes('INTERMITTENT</span>'));
+});
+
+const lastCall = api => api.calls.filter(c => c.path === '/api/v1/incidents').pop();
+
+// pagerOf maps the paging links of body (data-page first, prev, next) to
+// their unescaped hrefs.
+function pagerOf(body) {
+  const out = {};
+  for (const m of body.matchAll(/<a href="([^"]*)" data-page="(first|prev|next)">([^<]*)<\/a>/g)) {
+    out[m[2]] = { href: m[1].replace(/&amp;/g, '&'), text: m[3] };
+  }
+  return out;
+}
+
+test('incidents type, host and sort filters', async t => {
+  const { api, app } = await withApp(t);
+  const { body } = await get(app, '/incidents?state=all&type=disk&host=%20web-0%20&sort=level');
+  let call = lastCall(api);
+  assert.equal(call.query.get('type'), 'disk');
+  assert.equal(call.query.get('host'), 'web-0', 'trimmed');
+  assert.equal(call.query.get('sort'), 'level');
+  assert.equal(call.query.get('before_id'), null);
+  assert.equal(call.query.get('offset'), null);
+  assert.match(body, /<input id="f-type" type="text" name="type" value="disk"/);
+  assert.match(body, /<input id="f-host" type="text" name="host" value="web-0"/);
+  assert.match(body, /<option value="level" selected>Level<\/option>/);
+  for (const text of ['Newest', 'Oldest', 'Level', 'Duration', 'Value']) assert.ok(body.includes(`>${text}</option>`), text);
+  assert.match(body, /<option value="">Newest<\/option>/, 'newest stays out of the URL');
+
+  // The default view sends none of them.
+  await get(app, '/incidents');
+  call = lastCall(api);
+  for (const k of ['type', 'host', 'sort', 'offset', 'before_id']) assert.equal(call.query.get(k), null, k);
+  assert.match((await get(app, '/incidents')).body, /<option value="" selected>Newest<\/option>/);
+
+  // Bad values are dropped, not sent.
+  await get(app, `/incidents?type=${encodeURIComponent('a b<')}&host=${'h'.repeat(254)}&sort=bogus&offset=-3`);
+  call = lastCall(api);
+  for (const k of ['type', 'host', 'sort', 'offset']) assert.equal(call.query.get(k), null, k);
+  await get(app, `/incidents?type=http-flow&host=${encodeURIComponent('db.example:5432')}&sort=newest`);
+  call = lastCall(api);
+  assert.equal(call.query.get('type'), 'http-flow');
+  assert.equal(call.query.get('host'), 'db.example:5432');
+  assert.equal(call.query.get('sort'), null, 'newest is the default');
+
+  // The filters are escaped.
+  const hostile = (await get(app, `/incidents?host=${encodeURIComponent('"><script>x</script>')}`)).body;
+  assert.ok(!hostile.includes('<script>x'));
+  assert.ok(hostile.includes('value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"'));
+});
+
+test('incidents offset paging for the other sorts', async t => {
+  const { api, app, } = await withApp(t, { next: null, list: { sort: 'duration', offset: 100, next_offset: 150, prev_offset: 50 } });
+  const { body } = await get(app, '/incidents?state=all&sort=duration&offset=100&before_id=9&type=disk');
+  const call = lastCall(api);
+  assert.equal(call.query.get('offset'), '100');
+  assert.equal(call.query.get('before_id'), null, 'a cursor only pages newest');
+  const p = pagerOf(body);
+  assert.deepEqual(p.first, { href: '/incidents?state=all&sort=duration&type=disk', text: 'First' });
+  assert.deepEqual(p.prev, { href: '/incidents?state=all&sort=duration&type=disk&offset=50', text: 'Previous' });
+  assert.deepEqual(p.next, { href: '/incidents?state=all&sort=duration&type=disk&offset=150', text: 'Next' });
+  assert.ok(!/>\s*Older\s*<\/a>/.test(body));
+
+  // The previous page of the second is the first: no offset in the URL.
+  const { app: second } = await withApp(t, { list: { sort: 'level', offset: 50, next_offset: null, prev_offset: 0 } });
+  const p2 = pagerOf((await get(second, '/incidents?sort=level&offset=50')).body);
+  assert.equal(p2.prev.href, '/incidents?sort=level');
+  assert.equal(p2.first.href, '/incidents?sort=level');
+  assert.equal(p2.next, undefined);
+
+  // The first page offers only Next; a single page has no links.
+  const { app: firstPage } = await withApp(t, { list: { sort: 'oldest', offset: 0, next_offset: 50, prev_offset: null } });
+  assert.deepEqual(Object.keys(pagerOf((await get(firstPage, '/incidents?sort=oldest')).body)), ['next']);
+  const { app: single } = await withApp(t, { list: { sort: 'oldest', offset: 0, next_offset: null, prev_offset: null } });
+  assert.ok(!(await get(single, '/incidents?sort=oldest')).body.includes('data-pager'));
+});
+
+test('incidents newest keeps Older and offers Newest once paged', async t => {
+  const { api, app } = await withApp(t, { next: '480' });
+  const first = (await get(app, '/incidents?state=open&offset=20')).body;
+  assert.equal(lastCall(api).query.get('offset'), null, 'newest pages with the cursor');
+  assert.deepEqual(pagerOf(first), {});
+  assert.ok(olderHref(first).includes('before_id=480'));
+  const paged = (await get(app, '/incidents?state=open&before_id=500')).body;
+  assert.deepEqual(pagerOf(paged), { first: { href: '/incidents?state=open', text: 'Newest' } });
+});
+
+test('incidents value sort shows the live value', async t => {
+  const { app } = await withApp(t, {
+    items: [
+      inc({ id: 3, check: 'web1:disk:/', type: 'disk', value: 93 }),
+      inc({ id: 2, check: 'web1:cpu', type: 'cpu', value: 88 }),
+      inc({ id: 1, check: 'site', type: 'http', value: null }),
+    ],
+  });
+  const body = (await get(app, '/incidents?sort=value')).body;
+  assert.match(body, /<th[^>]*>Now<\/th>/);
+  assert.ok(body.includes('93% used'));
+  assert.ok(body.includes('88% busy'));
+  // Other sorts have no Now column.
+  assert.ok(!/<th[^>]*>Now<\/th>/.test((await get(app, '/incidents?sort=level')).body));
+});
+
+test('incidents problems by type chips', async t => {
+  const byType = [{ type: 'disk', title: 'Disk', down: 2, warning: 1 }, { type: 'memory', title: 'Memory', down: 0, warning: 1 },
+    { type: '<x>', title: '<b>', down: 1, warning: 0 }];
+  const { app, state } = await withApp(t, { summary: { ...SUMMARY, by_type: byType } });
+  const { body } = await get(app, '/incidents?state=recent&env=prod&host=web&sort=level&offset=50');
+  const from = body.indexOf('<nav class="uptight-type-chips');
+  assert.ok(from > 0);
+  const chips = body.slice(from, body.indexOf('</nav>', from));
+  assert.ok(from < body.indexOf('<table'), 'above the table');
+  assert.match(chips, /<a class="badge danger" href="\/incidents\?state=recent&amp;env=prod&amp;type=disk&amp;host=web&amp;sort=level" data-type="disk" title="Show only Disk">Disk 2 down · 1 warning<\/a>/);
+  assert.match(chips, /<a class="badge warning" [^>]*>Memory 1 warning<\/a>/);
+  assert.ok(!chips.includes('<b>') && chips.includes('&lt;b&gt; 1 down'));
+  assert.ok(!chips.includes('data-clear-type'));
+
+  const active = (await get(app, '/incidents?state=recent&type=disk')).body;
+  assert.match(active, /<a class="badge danger active" href="\/incidents\?state=recent" data-type="disk" aria-current="true"/);
+  assert.match(active, /<a class="help-text" href="\/incidents\?state=recent" data-clear-type>× all types<\/a>/);
+
+  // In the polled partial too, but not on the Muted tab.
+  assert.ok((await get(app, '/incidents?partial=1')).body.includes('data-type-chips'));
+  assert.ok(!(await get(app, '/incidents?state=muted')).body.includes('data-type-chips'));
+  // No problems, or an older central: no chips.
+  state.summary = { ...SUMMARY, by_type: [] };
+  assert.ok(!(await get(app, '/incidents')).body.includes('data-type-chips'));
+  state.summary = SUMMARY;
+  assert.ok(!(await get(app, '/incidents')).body.includes('data-type-chips'));
 });

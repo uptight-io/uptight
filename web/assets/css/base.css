@@ -769,6 +769,24 @@ details > summary { cursor: pointer; }
 .uptight-type-summary th a.active { color: var(--text-strong); text-decoration: underline; }
 .uptight-type-summary tr.dim > td { color: var(--muted); }
 
+/* Problems by type (Dashboard, Incidents): one coloured badge link per check
+   type with problems; the active one (the page's type filter) is outlined. */
+
+.uptight-type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.uptight-type-chips a.badge { text-decoration: none; }
+.uptight-type-chips a.badge:hover { text-decoration: underline; }
+.uptight-type-chips a.badge.active {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+  font-weight: 700;
+}
+
 /* History bars: one <i> per bucket. */
 
 .hist {
