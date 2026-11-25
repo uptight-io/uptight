@@ -8,6 +8,10 @@
 set -eu
 PROJECT="${1:-uptight}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# Use a Node install under ~/.local when npx is not on the PATH.
+if ! command -v npx >/dev/null; then
+  for d in "$HOME"/.local/node-*/bin; do [ -x "$d/npx" ] && PATH="$d:$PATH"; done
+fi
 command -v npx >/dev/null || { echo "needs Node.js (npx)" >&2; exit 1; }
 cd "$ROOT"
 npx --yes wrangler@4 pages deploy site --project-name "$PROJECT" --branch main --commit-dirty=true
