@@ -1,0 +1,14 @@
+#!/bin/sh
+# Publishes the Uptight website and docs (site/) to Cloudflare Pages, a free
+# static host. The live demo is an app and stays on Fly (deploy/fly-demo).
+#   deploy/cloudflare-pages/deploy.sh [project-name]
+# First time: npx wrangler login (opens your browser). The project is
+# created on the first deploy; add a custom domain in the Cloudflare
+# dashboard under Workers & Pages → <project> → Custom domains.
+set -eu
+PROJECT="${1:-uptight-site}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+command -v npx >/dev/null || { echo "needs Node.js (npx)" >&2; exit 1; }
+cd "$ROOT"
+npx --yes wrangler@4 pages deploy site --project-name "$PROJECT" --branch main --commit-dirty=true
+echo "Website: https://$PROJECT.pages.dev"
