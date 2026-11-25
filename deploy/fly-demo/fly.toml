@@ -26,6 +26,8 @@ primary_region = "iad"
     path = "/healthz"
     timeout = "5s"
 
+# The whole demo uses about 100 MB; 512 MB leaves room for PostgreSQL's
+# cache. About $3-4 a month always on (check fly.io/pricing).
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "1gb"
+  memory = "512mb"

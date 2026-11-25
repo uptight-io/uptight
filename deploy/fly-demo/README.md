@@ -19,8 +19,9 @@ deploy/fly-demo/deploy.sh                 # app uptight-demo in iad
 deploy/fly-demo/deploy.sh my-demo         # another app name (region: primary_region in fly.toml)
 ```
 
-Cost: one `shared-cpu-1x` machine with 1 GB, always on, is a few dollars a
-month. To pay only while someone looks, set `auto_stop_machines = "stop"`
+Cost: one `shared-cpu-1x` machine with 512 MB, always on: about $3-4 a
+month (the demo uses about 100 MB; check fly.io/pricing for current rates).
+The demo keeps 48 hours of raw results and 30 days of hourly summaries. To pay only while someone looks, set `auto_stop_machines = "stop"`
 and `min_machines_running = 0` in `fly.toml` (the first visit then waits a
 few seconds and starts with empty history).
 

@@ -35,6 +35,10 @@ config:
   dir: /etc/uptight/config
   poll: 1h
 secrets_file: /etc/uptight/secrets.yaml
+# A demo machine may run for months: keep its database small.
+retention:
+  raw: 48h
+  hourly: 720h
 agents:
   enrollment_tokens:
     - name: demo
