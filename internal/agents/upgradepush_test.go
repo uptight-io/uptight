@@ -192,6 +192,82 @@ func TestSanitizeUpgradeReport(t *testing.T) {
 		out = sanitizeUpgradeReport(&agentproto.UpgradeReport{Last: &agentproto.UpgradeOutcome{Version: "1.2.3", State: st}})
 		require.NotNil(t, out.Last, st)
 	}
+	require.NotNil(t, sanitizeUpgradeReport(&agentproto.UpgradeReport{
+		Last: &agentproto.UpgradeOutcome{Version: "1.2.3", State: "rolled_back"}}).Last)
+
+	// Only the known methods are kept.
+	for method, want := range map[string]string{"apt": "apt", "self": "self", "": "", "curl|sh": "", "SELF": ""} {
+		require.Equal(t, want, sanitizeUpgradeReport(&agentproto.UpgradeReport{Method: method}).Method, method)
+	}
+}
+
+// TestPushStoresUpgradeMethod: a self-updating agent's method is stored,
+// shown in the rollout, and a change of method alone is a new report.
+func TestPushStoresUpgradeMethod(t *testing.T) {
+	st := &upgradeCountingStore{Store: openTestStore(t)}
+	clk := newFakeClock()
+	m := loadUpgradeManager(t, st, newUpCfg(), clk, "0.8.1")
+	id := agentTestID(1)
+	key := upEnroll(t, m, id, "mac-01", "0.8.0")
+	rep := &agentproto.UpgradeReport{Auto: true, Supported: false, Method: agentproto.UpgradeMethodSelf,
+		Reason: "this build has no release key"}
+	upPush(t, m, clk, key, id, "mac-01", "0.8.0", rep)
+	u := agentRow(t, st, id).Upgrade
+	require.Equal(t, "self", u.Method)
+	require.EqualValues(t, 1, st.reports.Load())
+
+	clk.Advance(15 * time.Second)
+	rep.Supported, rep.Reason = true, ""
+	upPush(t, m, clk, key, id, "mac-01", "0.8.0", rep)
+	require.True(t, agentRow(t, st, id).Upgrade.Supported)
+	require.EqualValues(t, 2, st.reports.Load())
+
+	clk.Advance(15 * time.Second)
+	rep.Method = agentproto.UpgradeMethodApt
+	upPush(t, m, clk, key, id, "mac-01", "0.8.0", rep)
+	require.Equal(t, "apt", agentRow(t, st, id).Upgrade.Method)
+	require.EqualValues(t, 3, st.reports.Load(), "a changed method alone is stored")
+
+	list, err := m.Agents(t.Context())
+	require.NoError(t, err)
+	ro := m.RolloutOf(list)
+	require.Equal(t, "apt", ro.Agents[id].Method)
+	require.Equal(t, "0.8.1", ro.Agents[id].UpgradeNowVersion, "a supported agent may be upgraded now, whatever its method")
+}
+
+// TestPushRollbackAfterNewVersionSeen: central sees the new version once
+// (the request is marked Done), then the agent rolls back and reports
+// rolled_back from the old version: the manual upgrade shows as failed.
+func TestPushRollbackAfterNewVersionSeen(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	clk := newFakeClock()
+	m := loadUpgradeManager(t, st, newUpCfg(), clk, "0.10.1")
+	id := agentTestID(1)
+	key := upEnroll(t, m, id, "mac-01", "0.10.0")
+	rep := &agentproto.UpgradeReport{Auto: true, Supported: true, Method: agentproto.UpgradeMethodSelf}
+	upPush(t, m, clk, key, id, "mac-01", "0.10.0", rep)
+	_, _, err := m.RequestUpgrade(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, &agentproto.UpgradeOrder{Version: "0.10.1"}, upPush(t, m, clk, key, id, "mac-01", "0.10.0", rep).Upgrade)
+
+	// The new binary's push reaches central, but its own side fails.
+	clk.Advance(time.Minute)
+	upPush(t, m, clk, key, id, "mac-01", "0.10.1", rep)
+	require.True(t, agentRow(t, st, id).UpgradeRequested.Done)
+	require.Equal(t, UpgradeNone, rolloutOf(t, m).Agents[id].State)
+
+	// Ten minutes later it rolls back and reports so.
+	clk.Advance(10 * time.Minute)
+	rb := *rep
+	rb.Last = &agentproto.UpgradeOutcome{Version: "0.10.1", State: "rolled_back", At: clk.Now(),
+		Error: "0.10.1 did not reach central within 10m0s; rolled back to 0.10.0"}
+	require.Nil(t, upPush(t, m, clk, key, id, "mac-01", "0.10.0", &rb).Upgrade, "not ordered again by itself")
+	got := rolloutOf(t, m).Agents[id]
+	require.Equal(t, UpgradeFailed, got.State)
+	require.Equal(t, "manual upgrade to 0.10.1 failed: rolled_back", got.Reason)
+	require.Equal(t, "rolled_back", got.Last.State)
+	require.Equal(t, "0.10.1", got.Last.Version)
 }
 
 func TestPushStoresUpgradeReport(t *testing.T) {

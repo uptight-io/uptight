@@ -59,10 +59,19 @@ enrollment_token: "REPLACE-WITH-ENROLLMENT-TOKEN"
 #aws_metadata: true
 
 # Let central upgrade this agent (agent_upgrades rings in central's
-# config decide when). Only a .deb install can, through the
-# uptight-agent-upgrade unit; `apt-mark hold uptight-agent` also stops it.
+# config decide when). A .deb install upgrades through the
+# uptight-agent-upgrade unit (apt); `apt-mark hold uptight-agent` also stops
+# it. Any other install (macOS, Windows, FreeBSD, a Linux binary) replaces
+# its own binary with a release signed by the key built into it (0.10.0).
 # (uptight-agent 0.8.0 or later; older agents reject this key.)
 #auto_upgrade: false
+
+# Where a self-updating agent downloads releases from, instead of the URL
+# built into it: <upgrade_url>/<version>/uptight-agent-<version>-<os>-<arch>
+# and the same name plus ".sig". Must be https:// unless allow_insecure_http
+# is true. Only the signature decides what is installed: a mirror cannot
+# change it. Not used by .deb installs. (uptight-agent 0.10.0 or later.)
+#upgrade_url: https://downloads.example.com/uptight-agent
 
 # Report this host's installed OS packages (dpkg on Ubuntu and Debian, the
 # system closure via `nix-store --query --requisites` on NixOS) so central

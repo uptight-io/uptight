@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/brandonmc21/uptight/internal/agent/discover"
+	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
 	"github.com/brandonmc21/uptight/internal/agentproto"
 	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/brandonmc21/uptight/internal/scheduler"
@@ -95,6 +96,10 @@ type Deps struct {
 	// and status files live. The zero value means unsupported;
 	// withDefaults leaves it zero.
 	Upgrade UpgradePaths
+	// SelfUpdate updates a non-deb install with signed releases
+	// (NewSelfUpdater). nil means a non-deb install never upgrades;
+	// withDefaults leaves it nil. The caller runs its Boot before New.
+	SelfUpdate *selfupdate.Updater
 	// PackagesRoot is the filesystem root installed packages are read
 	// under (packages.go). Empty means no packages are collected and no
 	// packages_hash is sent; withDefaults leaves it empty.
@@ -215,6 +220,11 @@ type Agent struct {
 	// redetectHost asks the next observe pass to detect the host
 	// measurement source again (set by every discovery pass).
 	redetectHost atomic.Bool
+
+	// restarting is set when Run stops so that the service manager starts
+	// another binary (a self-update or its rollback); Run then returns
+	// selfupdate.ErrRestart.
+	restarting atomic.Bool
 }
 
 // New prepares an agent: identity, client, local secrets and result buffer.
@@ -257,6 +267,7 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 		// Configs built in Go (tests) leave AutoUpgrade nil: on.
 		upg: newUpgrader(cfg.AutoUpgrade == nil || *cfg.AutoUpgrade, deps.Upgrade, version, deps.Now),
 	}
+	a.upg.self = deps.SelfUpdate
 	privileged := os.Geteuid() == 0
 	if deps.PingPrivileged != nil {
 		privileged = *deps.PingPrivileged
@@ -274,8 +285,15 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 func (a *Agent) ID() string { return a.id }
 
 // Run observes once, resumes the saved assignment, discovers and pushes, and
-// then keeps observing, discovering and pushing until ctx is done.
+// then keeps observing, discovering and pushing until ctx is done. It
+// returns selfupdate.ErrRestart when it stopped by itself so that the
+// service manager starts another binary: after a self-update swapped in a
+// new one, or after a rollback restored the previous one.
 func (a *Agent) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a.upg.bind(ctx, func() { a.stopForRestart(cancel) })
+
 	// The first observe pass feeds the checkers before any saved check runs,
 	// so checking resumes before central answers.
 	a.observe(ctx)
@@ -286,6 +304,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	wg.Go(func() { a.scanLoop(ctx) })
 	wg.Go(func() { a.packagesLoop(ctx) })
 	wg.Go(func() { a.pruneLoop(ctx) })
+	if su := a.deps.SelfUpdate; su != nil {
+		wg.Go(func() { a.selfUpdateWatch(ctx, su, cancel) })
+	}
 	a.pushLoop(ctx)
 	wg.Wait()
 	a.runs.Wait()
@@ -293,7 +314,36 @@ func (a *Agent) Run(ctx context.Context) error {
 	// Every result the scheduler hands over is already in the buffer; Stop
 	// waits for in-flight runs.
 	a.sched.Stop()
+	if a.restarting.Load() {
+		return selfupdate.ErrRestart
+	}
 	return nil
+}
+
+// stopForRestart stops Run so that it returns selfupdate.ErrRestart.
+func (a *Agent) stopForRestart(cancel context.CancelFunc) {
+	a.restarting.Store(true)
+	cancel()
+}
+
+// selfUpdateWatch rolls back an unconfirmed self-update when its deadline
+// passes without a push central accepted, and then stops Run for the
+// restart into the previous binary. It returns at once when nothing is
+// pending, and when ctx ends.
+func (a *Agent) selfUpdateWatch(ctx context.Context, su *selfupdate.Updater, cancel context.CancelFunc) {
+	deadline, ok := su.Deadline()
+	if !ok {
+		return
+	}
+	t := time.NewTimer(time.Until(deadline))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+		if su.CheckDeadline() {
+			a.stopForRestart(cancel)
+		}
+	}
 }
 
 func (a *Agent) scanLoop(ctx context.Context) {
@@ -989,6 +1039,7 @@ func (a *Agent) pushCycle(ctx context.Context, st *pushState) time.Duration {
 		switch {
 		case err == nil:
 			a.ack(cur)
+			a.upg.pushed()
 			a.apply(resp, sent)
 			if len(resp.RunNow) > 0 {
 				// After apply, so a new assignment in the same response is

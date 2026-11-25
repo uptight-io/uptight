@@ -68,7 +68,18 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptig
 <li><b>Java and Node processes</b> that keep running.</li>
 <li>The agent id comes from the machine's <code>MachineGuid</code>.</li>
 </ul>
-<div class="note"><p>Not on Windows yet: Windows services as checks, package reports and automatic upgrades. The agent only needs outbound HTTPS to central; open no inbound port.</p></div>
+<div class="note"><p>Not on Windows yet: Windows services as checks and package reports. The agent only needs outbound HTTPS to central (and to the release download host for upgrades); open no inbound port.</p></div>
+
+<h2 id="upgrades">Automatic upgrades</h2>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<ol>
+<li>It downloads that version's <code>.exe</code> for your architecture, over HTTPS.</li>
+<li>It checks the release's Ed25519 signature against the release key built into the agent, and the file's checksum. Anything else is refused, and so is any version not newer than the one running.</li>
+<li>Before the swap it runs the verified <code>.exe</code> once as <code>uptight-agent.exe version</code>; a release that does not start on this server (say one built for a newer Windows) is refused and the running version stays.</li>
+<li>It renames the running <code>uptight-agent.exe</code> to <code>uptight-agent.exe.previous</code> (Windows lets a running program be renamed, not replaced), puts the new one in its place and ends. The service's recovery actions, set by <code>service install</code>, start the new one 5 seconds later.</li>
+<li>The new version must reach central within 10 minutes. If it cannot, keeps crashing after it starts, or refuses agent.yaml, the previous <code>.exe</code> is put back and Fleet shows <i>rolled back</i>. A binary that passed step 3 but then dies before it starts, on every start, is not rolled back: rename <code>uptight-agent.exe.previous</code> back by hand.</li>
+</ol>
+<p>Central can only choose among releases signed with the offline release key, so it cannot make the server run anything else. It is on by default for agents built with a release key. Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>uptight-agent.exe test</code> prints whether it works on this server, and if not, why. Run from a console it cannot check that the agent runs as the service; Fleet shows the running agent's own answer.</p>
 
 <h2 id="verify">Check it worked</h2>
 <p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>

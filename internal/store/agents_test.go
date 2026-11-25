@@ -512,12 +512,12 @@ func TestSetUpgradeReportAndRequest(t *testing.T) {
 
 	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
 	require.NoError(t, s.SetUpgradeReport(ctx, "aaaaaa1", store.UpgradeState{
-		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a\x00b",
+		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a\x00b", Method: "self",
 			Last: &agentproto.UpgradeOutcome{Version: "0.8.1", State: "failed", Error: "E\x00x", At: t1}},
 		LastSeenAt: &t2,
 	}))
 	want := &store.UpgradeState{
-		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a�b",
+		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a�b", Method: "self",
 			Last: &agentproto.UpgradeOutcome{Version: "0.8.1", State: "failed", Error: "E�x", At: t1}},
 		LastSeenAt: &t2,
 	}

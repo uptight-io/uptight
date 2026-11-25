@@ -59,7 +59,8 @@
 <tr><td><code>discovery_interval</code></td><td><code>60s</code></td><td>How often processes, disks and units are inventoried.</td></tr>
 <tr><td><code>long_running</code></td><td><code>5m</code></td><td>A Java or Node process enters the inventory only after running this long.</td></tr>
 <tr><td><code>aws_metadata</code></td><td><code>true</code></td><td>Read EC2 instance metadata for region, instance id and tags.</td></tr>
-<tr><td><code>auto_upgrade</code></td><td><code>false</code></td><td>Let central upgrade the agent (deb installs only).</td></tr>
+<tr><td><code>auto_upgrade</code></td><td><code>true</code></td><td>Let central upgrade the agent: a deb install through apt, any other install by <a href="agent-linux.html#upgrades">signed self-update</a>.</td></tr>
+<tr><td><code>upgrade_url</code></td><td>built into the agent</td><td>Where a self-updating agent downloads signed releases from (HTTPS). The signature decides what is installed, so any mirror will do.</td></tr>
 <tr><td><code>report_packages</code></td><td><code>false</code></td><td><span class="pro">Pro</span> Report installed packages for vulnerability matching (Ubuntu, Debian, NixOS).</td></tr>
 <tr><td><code>probes</code></td><td>open</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code>, <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>.</td></tr>
 </tbody>

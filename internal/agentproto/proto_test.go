@@ -243,7 +243,18 @@ func TestUpgradeWireNames(t *testing.T) {
 	var out PushRequest
 	require.NoError(t, json.Unmarshal(b, &out))
 	require.Equal(t, in, out)
-	require.Equal(t, []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid"}, UpgradeStates)
+	require.Equal(t, []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid", "rolled_back"}, UpgradeStates)
+
+	// method is omitted when empty (agents before 0.10.0 never send it).
+	require.NotContains(t, string(b), `"method"`)
+	b, err = json.Marshal(UpgradeReport{Auto: true, Supported: true, Method: UpgradeMethodSelf})
+	require.NoError(t, err)
+	require.Equal(t, `{"auto":true,"supported":true,"method":"self"}`, string(b))
+	var old struct {
+		Auto, Supported bool
+	}
+	require.NoError(t, json.Unmarshal(b, &old), "a report with method still decodes where method is unknown")
+	require.Equal(t, "apt", UpgradeMethodApt)
 }
 
 func lower(in []string) []string {

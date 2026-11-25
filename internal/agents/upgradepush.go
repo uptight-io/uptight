@@ -67,13 +67,16 @@ func tail(s string, n int) string {
 }
 
 // sanitizeUpgradeReport returns a cleaned copy of r: Reason cleaned and cut
-// to maxUpgradeReason bytes; Last dropped when its version is not strict
-// x.y.z or its state is not one of agentproto.UpgradeStates; Last.Error
-// cleaned and cut to its last maxUpgradeError bytes (the tail of the apt
-// output). r is not modified.
+// to maxUpgradeReason bytes; Method kept only when it is apt or self; Last
+// dropped when its version is not strict x.y.z or its state is not one of
+// agentproto.UpgradeStates; Last.Error cleaned and cut to its last
+// maxUpgradeError bytes (the tail of the apt output). r is not modified.
 func sanitizeUpgradeReport(r *agentproto.UpgradeReport) *agentproto.UpgradeReport {
 	out := &agentproto.UpgradeReport{Auto: r.Auto, Supported: r.Supported,
 		Reason: truncate(check.CleanText(r.Reason), maxUpgradeReason)}
+	if r.Method == agentproto.UpgradeMethodApt || r.Method == agentproto.UpgradeMethodSelf {
+		out.Method = r.Method
+	}
 	if l := r.Last; l != nil {
 		if _, ok := agentproto.ParseStrictVersion(l.Version); ok && slices.Contains(agentproto.UpgradeStates, l.State) {
 			out.Last = &agentproto.UpgradeOutcome{Version: l.Version, State: l.State,
@@ -98,7 +101,7 @@ func (m *Manager) noteUpgradeReport(ctx context.Context, a *store.Agent, r *agen
 	r = sanitizeUpgradeReport(r)
 	old := a.Upgrade
 	if old != nil && old.Auto == r.Auto && old.Supported == r.Supported && old.Reason == r.Reason &&
-		sameOutcome(old.Last, r.Last) {
+		old.Method == r.Method && sameOutcome(old.Last, r.Last) {
 		return nil
 	}
 	st := store.UpgradeState{UpgradeReport: *r}

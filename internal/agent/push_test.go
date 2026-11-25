@@ -382,7 +382,7 @@ func TestPushAppliesUpgradeOrder(t *testing.T) {
 	a.pushCycle(context.Background(), &st)
 	reqs := got()
 	require.Len(t, reqs, 1)
-	require.Equal(t, &agentproto.UpgradeReport{Auto: true, Supported: true}, reqs[0].Upgrade)
+	require.Equal(t, &agentproto.UpgradeReport{Auto: true, Supported: true, Method: "apt"}, reqs[0].Upgrade)
 	raw, err := os.ReadFile(filepath.Join(p.Dir, "request"))
 	require.NoError(t, err)
 	require.Equal(t, "0.8.1\n", string(raw))

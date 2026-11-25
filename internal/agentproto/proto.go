@@ -191,11 +191,26 @@ const (
 	MaxPackageArch  = 32
 )
 
-// UpgradeStates are the states the agent's upgrade script writes.
-var UpgradeStates = []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid"}
+// UpgradeStates are the outcome states of an upgrade: the states the deb's
+// upgrade script writes, and rolled_back, written by a self-updating agent
+// (0.10.0) whose new version did not reach central in time or kept failing
+// to start. A self-update also writes ok, failed, invalid (a refused order,
+// or a release whose signature, version, OS or architecture does not check
+// out) and not_in_repo (the release is not published at the download URL).
+// Centrals before 0.10.0 drop an outcome in rolled_back.
+var UpgradeStates = []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid", "rolled_back"}
+
+// Upgrade methods an agent reports (UpgradeReport.Method).
+const (
+	// UpgradeMethodApt is a deb install: the deb's upgrade unit runs apt.
+	UpgradeMethodApt = "apt"
+	// UpgradeMethodSelf is any other install: the agent replaces its own
+	// binary with a release signed by the key compiled into it.
+	UpgradeMethodSelf = "self"
+)
 
 // UpgradeOutcome is the last result of the host's upgrade script
-// (status.json). At is the agent's clock.
+// (status.json), or of the agent's self-update. At is the agent's clock.
 type UpgradeOutcome struct {
 	Version string    `json:"version"`
 	State   string    `json:"state"`
@@ -206,13 +221,20 @@ type UpgradeOutcome struct {
 // UpgradeReport is what an agent (0.8.0+) reports about upgrading itself.
 type UpgradeReport struct {
 	Auto      bool            `json:"auto"`      // agent.yaml auto_upgrade
-	Supported bool            `json:"supported"` // a deb install with the upgrade units
+	Supported bool            `json:"supported"` // Method works on this host now
 	Reason    string          `json:"reason,omitempty"`
 	Last      *UpgradeOutcome `json:"last,omitempty"`
+	// Method is how this agent upgrades: UpgradeMethodApt,
+	// UpgradeMethodSelf, or "" for an install the agent never upgrades
+	// itself (Nix, containers). Reason says why when Supported is false.
+	// Agents before 0.10.0 never send it (they upgrade only by apt);
+	// centrals before 0.10.0 ignore it.
+	Method string `json:"method,omitempty"`
 }
 
 // UpgradeOrder asks the agent to install Version (strict x.y.z) through
-// the host's upgrade unit. The agent applies its own checks (including
+// the host's upgrade unit, or (0.10.0, UpgradeMethodSelf) by replacing its
+// own binary with that version's signed release. The agent applies its own checks (including
 // its 1h backoff) to every order alike. Agents before 0.8.0 never
 // receive one.
 type UpgradeOrder struct {

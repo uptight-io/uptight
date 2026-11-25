@@ -54,13 +54,17 @@ type RolloutAgent struct {
 
 // AgentUpgrade is one agent's place in the rollout (GET /api/v1/agents).
 type AgentUpgrade struct {
-	Ring      string                     `json:"ring"`
-	Target    string                     `json:"target"`
-	State     string                     `json:"state"`
-	Reason    string                     `json:"reason"`
-	Canary    bool                       `json:"canary"`
-	Auto      *bool                      `json:"auto"`      // nil: no report
-	Supported *bool                      `json:"supported"` // nil: no report
+	Ring      string `json:"ring"`
+	Target    string `json:"target"`
+	State     string `json:"state"`
+	Reason    string `json:"reason"`
+	Canary    bool   `json:"canary"`
+	Auto      *bool  `json:"auto"`      // nil: no report
+	Supported *bool  `json:"supported"` // nil: no report
+	// Method is how the agent upgrades: "apt" (a deb install), "self"
+	// (signed self-update), or "" (no report, an agent before 0.10.0, or
+	// an install it never upgrades itself: Nix, containers).
+	Method    string                     `json:"method"`
 	Last      *agentproto.UpgradeOutcome `json:"last"`
 	Requested *store.UpgradeRequest      `json:"requested"`
 	// UpgradeNowVersion is central's version when Upgrade now is allowed
@@ -181,17 +185,25 @@ type reqOutcome struct {
 // outcome is the outcome of the agent's last request at now. A reported
 // failure belongs to the request only when central first saw it at or after
 // the request (Judgment e).
+//
+// An agent below the requested version that reported a failure for it is
+// failed even when Done is set: a self-updating agent may have pushed once
+// at the new version (setting Done) and then rolled back to the previous
+// one (rolled_back), as when the new version's pushes kept failing on the
+// agent's side. Done alone would hide that rollback.
 func outcome(a RolloutAgent, now time.Time) reqOutcome {
 	q := a.Requested
 	if q == nil {
 		return reqOutcome{}
 	}
-	if t, ok := agentproto.ParseStrictVersion(q.Version); q.Done || (ok && atLeast(a.Version, t)) {
-		return reqOutcome{kind: outcomeSucceeded}
-	}
-	if r := a.Report; r != nil && r.Last != nil && r.Last.Version == q.Version && r.Last.State != upgradeStateOK &&
+	t, ok := agentproto.ParseStrictVersion(q.Version)
+	reached := ok && atLeast(a.Version, t)
+	if r := a.Report; !reached && r != nil && r.Last != nil && r.Last.Version == q.Version && r.Last.State != upgradeStateOK &&
 		r.LastSeenAt != nil && !r.LastSeenAt.Before(q.At) {
 		return reqOutcome{kind: outcomeFailed, state: r.Last.State, at: *r.LastSeenAt}
+	}
+	if q.Done || reached {
+		return reqOutcome{kind: outcomeSucceeded}
 	}
 	if deadline := q.At.Add(upgradeNoReport); !now.Before(deadline) {
 		return reqOutcome{kind: outcomeFailed, state: upgradeStateNoReport, at: deadline}
@@ -204,7 +216,7 @@ func outcome(a RolloutAgent, now time.Time) reqOutcome {
 func baseUpgrade(a RolloutAgent) AgentUpgrade {
 	up := AgentUpgrade{Requested: a.Requested}
 	if r := a.Report; r != nil {
-		up.Auto, up.Supported, up.Last = new(r.Auto), new(r.Supported), r.Last
+		up.Auto, up.Supported, up.Method, up.Last = new(r.Auto), new(r.Supported), r.Method, r.Last
 	}
 	return up
 }

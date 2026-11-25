@@ -26,7 +26,9 @@
   </array>
   <key>RunAtLoad</key>
   <true/>
-  <!-- Restart after a crash, but not after a clean exit or a config error (exit 78). -->
+  <!-- Restart after any non-zero exit: a crash, a config error (exit 78; fix agent.yaml and it
+       recovers on the next start) and exit 75, a signed self-update (or its rollback) asking to be
+       started again on the binary now at /usr/local/bin/uptight-agent. Not after a clean exit. -->
   <key>KeepAlive</key>
   <dict>
     <key>SuccessfulExit</key>
