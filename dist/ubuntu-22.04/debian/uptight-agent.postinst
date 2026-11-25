@@ -23,6 +23,28 @@ upgrade_units_postinst() {
 }
 # END upgrade_units_postinst
 
+# BEGIN remediate_units_postinst
+# remediate_units_postinst <systemd-run-dir> <remediate-dir>: the same for
+# uptight-agent-remediate.path, whose service runs apt-get as well. The path
+# unit is enabled on every host; it does nothing unless agent.yaml sets
+# remediation.enabled, because the agent never writes a request otherwise
+# (and the helper refuses one).
+remediate_units_postinst() {
+	[ -d "${2%/*}" ] || install -d -m 0700 "${2%/*}"
+	install -d -m 0700 "$2"
+	deb-systemd-helper unmask 'uptight-agent-remediate.path' >/dev/null || true
+	if deb-systemd-helper --quiet was-enabled 'uptight-agent-remediate.path'; then
+		deb-systemd-helper enable 'uptight-agent-remediate.path' >/dev/null || true
+	else
+		deb-systemd-helper update-state 'uptight-agent-remediate.path' >/dev/null || true
+	fi
+	if [ -d "$1" ]; then
+		systemctl --system daemon-reload >/dev/null || true
+		deb-systemd-invoke start 'uptight-agent-remediate.path' >/dev/null || true
+	fi
+}
+# END remediate_units_postinst
+
 case "$1" in
 configure)
 	# Create agent.yaml and agent.env when missing; existing ones (or
@@ -36,6 +58,7 @@ configure)
 		install -m 0600 -o root -g root /usr/share/uptight-agent/agent.env.example /etc/uptight/agent.env
 	fi
 	upgrade_units_postinst /run/systemd/system /var/lib/uptight-agent/upgrade
+	remediate_units_postinst /run/systemd/system /var/lib/uptight-agent/remediate
 	;;
 esac
 

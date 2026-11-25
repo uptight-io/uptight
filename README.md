@@ -32,7 +32,7 @@ The web build needs Node 20.9+ or 22 (npm 10 or later) and HTTPS access to regis
 The build makes two packages for every release, `uptight_<VERSION>-0uptight<PKGVER>~<release>_<arch>.deb` and `uptight-agent_…`, plus `uptight-web_<VERSION>-0uptight<PKGVER>~<release>_all.deb` for 24.04 (noble) and 22.04 (jammy) only. `VERSION` is set in the Makefile; bump it or `PKGVER` for each release. The debian files live in `dist/ubuntu-<release>/debian` and `dist/web-ubuntu-<release>/debian` (keep the copies identical; `go test ./cmd/uptight` checks it, and runs the postinst's server.yaml generation on `dist/templates/server.example.yaml`, so a template edit it no longer matches fails the build) and the packaged config templates in `dist/templates`.
 
 - **uptight** installs `/usr/bin/uptight`, creates the `uptight` system user and installs `uptight.service`. Templates are in `/usr/share/uptight/`: `server.example.yaml`, `secrets.example.yaml`, `env.example`, `starter.yaml` and `examples/config/`.
-- **uptight-agent** installs `/usr/bin/uptight-agent` and `uptight-agent.service`. The templates are `/usr/share/uptight-agent/agent.example.yaml` and `agent.env.example`. From 0.8.0 it also ships `/usr/lib/uptight-agent/uptight-agent-upgrade` and the units `uptight-agent-upgrade.service` and `uptight-agent-upgrade.path` (enabled on install, see [Agent upgrades](#agent-upgrades)).
+- **uptight-agent** installs `/usr/bin/uptight-agent` and `uptight-agent.service`. The templates are `/usr/share/uptight-agent/agent.example.yaml` and `agent.env.example`. From 0.8.0 it also ships `/usr/lib/uptight-agent/uptight-agent-upgrade` and the units `uptight-agent-upgrade.service` and `uptight-agent-upgrade.path` (enabled on install, see [Agent upgrades](#agent-upgrades)). From 0.10.0 it also ships `uptight-agent-remediate.service` and `uptight-agent-remediate.path` (enabled on install, inert until agent.yaml sets `remediation.enabled: true`; see [Vulnerability remediation](#vulnerability-remediation-fix-now)). `scripts/check-agent-deb.sh` checks every such package, and `scripts/check-remediate-helper.sh` tests the remediation helper against a real apt in a throwaway Debian or Ubuntu container.
 
 Each package creates its config files on first install, so you only fill in values. It never overwrites a file that exists (a symlink counts, even a broken one), so upgrades keep your edits.
 
@@ -1331,6 +1331,7 @@ uptight-agent version
 - The agent runs as root so it can read every process in `/proc` and run `pm2 jlist` as each pm2 daemon's user. A pm2 daemon running as root is used only when its `pm2`, that directory and `PM2_HOME` are root-owned and not group- or world-writable.
 - It runs only fixed commands: `pm2 jlist`, `systemctl list-units` and `systemctl show`, and on NixOS `nix-store --query --requisites /run/current-system` (0.9.0, for [vulnerabilities](#vulnerabilities); resolved only from `/run/current-system/sw/bin` or the default Nix profile, 60s timeout). Nothing in the protocol carries a command, so central cannot make it run anything else. It also makes the tcp and http probes it is assigned.
 - [Agent upgrades](#agent-upgrades): on a deb install the agent's only new action is writing a validated version string to `/var/lib/uptight-agent/upgrade/request`; it runs no new command (the deb's separate root unit does the install). Elsewhere ([signed self-update](#signed-self-update)) it downloads the ordered version and replaces its own binary only when the release's Ed25519 signature verifies with the key compiled into it; it runs no shell or installer. The only thing it executes itself is that verified file, once, as `<file> version` before the swap (to refuse a release that cannot start on the host); the new binary is then started by the service manager.
+- [Vulnerability remediation](#vulnerability-remediation-fix-now) (0.10.0, off unless agent.yaml sets `remediation.enabled: true`): the agent's only action is writing validated package names and versions to `/var/lib/uptight-agent/remediate/request`; it runs no apt itself (the deb's separate root unit does, and checks everything again).
 - [run_from](#running-outside-checks-from-agents-run_from) probes use the same checker code as central, run no commands, and are bound by `probes:` on every connection (each flow step and redirect included); loopback and the host's own addresses are refused unless `probes.allow_loopback: true`.
 - [Run now](#test-now-and-run-now) only names checks the agent already has: the agent runs nothing new, still runs only `pm2 jlist`, `systemctl list-units` and `systemctl show`, ignores names it does not know, and pushes early at most about once a second.
 - For disks it reads `/proc/self/mountinfo` and calls `stat(2)` and `statfs(2)`, each with a timeout, only on mount points that table lists and never on automount points. It runs no `df` and reads no file below a mount point.
@@ -1720,6 +1721,65 @@ curl -sS -X DELETE -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded
 
 **Retire terminated hosts** (for example scaled-in EC2 instances, `DELETE /api/v1/agents/<id>`): a server that only went silent still counts and keeps its alerts open (its rows read `last seen <ago>`).
 
+### Vulnerability remediation (Fix now)
+
+> **Pro edition.** **Fix now**, the remediation API and the automatic policy are Pro. The open source build ships the mechanism they use (the agent's `remediation` switch, its root helper and the delivery in the push), reads `vulnerability_remediation`, and never queues a remediation by itself.
+
+From 0.10.0 Uptight can upgrade a vulnerable package for you: **Fix now** on a Security row, **Fix on all eligible servers** on a CVE, or an automatic policy. It is the first thing central asks an agent to *change*, so it is off twice by default: it needs **both** central's switch and the host's own switch.
+
+**Central** (config repository, one file, git only, read-only in uptight-web, checked by `uptight validate`):
+
+```yaml
+vulnerability_remediation:
+  enabled: true          # default false: no Fix now, and the API answers 409
+  auto:                  # optional, off by default
+    enabled: false
+    min: kev             # kev (default): known exploited only; critical: and critical; high: and high
+    envs: [staging]      # empty: every env (servers without an env tag are env none)
+```
+
+**Each host** (agent.yaml, uptight-agent 0.10.0 or later; older agents reject the key):
+
+```yaml
+remediation:
+  enabled: true                      # default false
+  packages: ["openssl", "libssl*"]   # optional allow-list of globs (empty: any package)
+  deny: ["postgresql*", "mysql-*"]   # optional; wins over packages
+  allow_kernel: false                # kernel packages (linux-*) only when true
+```
+
+**How it works.** Central sends data only: a request id and a list of `{package, version}` pairs, at most 50, each a Debian package name (`^[a-z0-9][a-z0-9+.-]+$`) and a Debian version (letters, digits and `. + ~ - :` only). The version is a floor: the host installs its apt candidate when it is newer than what is installed and at or above that version.
+
+1. The agent refuses unless `remediation.enabled` is true and **every** package passes `packages` and `deny`, is not a kernel package (unless `allow_kernel`), is not Uptight's own, and is installed. A refusal comes back to central as `refused` with the reason per package. A host with remediation off (or unsupported) never writes anything to disk for central's orders: the refusal is kept in memory (at most 20) until central records it.
+2. Otherwise it writes the request to `/var/lib/uptight-agent/remediate/request` (directory 0700, file 0600, written atomically) and runs nothing. The deb's `uptight-agent-remediate.path` sees the file and starts `uptight-agent-remediate.service` (root, oneshot, at most 1 hour), which runs `uptight-agent remediate-apply`.
+3. The helper reads the request (a root-owned regular file of at most 16 KiB), records its id and deletes it, and checks everything again: the order's shape, agent.yaml's switch and lists, and each package's installed version (`dpkg-query`). It skips held packages (`apt-mark hold`) and packages already at or above their target, runs `apt-get update` (5 minutes at most), takes each package's apt candidate (`apt-cache policy`, so your pins count) and keeps it only when `dpkg --compare-versions` says it is newer than installed and at or above the target. It simulates the install and refuses the whole request when apt would remove any package, or install or upgrade a denied, kernel (without `allow_kernel`) or Uptight package as a dependency. Then it runs `apt-get install -y --only-upgrade --no-remove --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold <package>=<candidate>...` with `DEBIAN_FRONTEND=noninteractive` and `NEEDRESTART_SUSPEND=1`, and writes a result: each package's outcome, the tail of apt's output, and whether `/run/reboot-required` exists.
+4. The agent reports the result on its next push; central records it, writes the audit log (`remediation.succeeded|failed|refused`) and acknowledges it. The agent reads its packages again at once, so the vulnerability's rows resolve on the next recompute.
+
+One request runs at a time per server; the others wait in the queue. The agent also hands the helper at most one request every 5 minutes (a sooner order waits for central to send it again), and accepts none while 20 results wait for central to record them, so a central cannot make a host run apt in a loop or fill its disk. **Statuses:** `queued` → `sent` (in a push response) → `running` (the helper took it) → `succeeded`, `failed`, `refused` (by the host), or `canceled` (before it was sent). A request still queued after 24 hours (the server is offline, or its remediation is off), sent but not started after 15 minutes, or running after 2 hours fails with the reason (the leader checks every minute, whatever the switches say, and writes `remediation.expired` to the audit log); so do the open requests of a revoked or retired server, and of a server whose agent was downgraded below 0.10.0. If the host's own outcome arrives after such an expiry (it was cut off from central while apt ran), central still records it, with its reboot flag, and audits it with `"late": true`: a package change on a host is never left unrecorded. **Package outcomes:** `upgraded`, `up_to_date` (already at or above the target: nothing installed), `refused`, `held`, `not_available` (no candidate at or above the target in the host's apt sources: an unattached Ubuntu Pro host for an ESM fix, say) and `failed`. When `apt-get update` could not refresh the package lists (apt locked by apt-daily or unattended-upgrades, a mirror down), a package whose stale candidate is below the target says so (*the package lists may be stale*) instead of blaming the host's sources, and the result is marked `retryable`.
+
+**Fix now and the API** (admin token; the user is taken from `X-Forwarded-User` and recorded as `requested_by`, and audited as `vulnerability.remediate`):
+
+```sh
+curl -sS -X POST -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded-User: alice" \
+  -H 'Content-Type: application/json' -d '{"agents":["<agent id>"]}' \
+  https://uptight.example.com/api/v1/vulnerabilities/CVE-2024-6387/remediate
+# 202 {"queued":[{"id":17,"agent_id":"…","host":"web-1","packages":[{"name":"openssh-server","version":"1:9.6p1-3ubuntu13.3"}]}],
+#      "skipped":[{"agent_id":"…","host":"web-2","reason":"remediation is off on this host: set remediation.enabled: true in agent.yaml"}]}
+# Without "agents": every eligible server of the CVE.
+curl -sS -H "Authorization: Bearer $UPTIGHT_API_TOKEN" 'https://uptight.example.com/api/v1/remediations?cve=CVE-2024-6387'
+curl -sS -X DELETE -H "Authorization: Bearer $UPTIGHT_API_TOKEN" https://uptight.example.com/api/v1/remediations/17   # cancel a queued one
+```
+
+A server row is eligible when both switches are on, the server runs a deb install of 0.10.0 or later on Ubuntu or Debian, the row is `fix_available` or `pro_only` with a known fixed version and a valid package name, and no remediation of that CVE is open on the server. Kernel rows need `allow_kernel: true` and upgrade the installed kernel meta-package (`linux-image-<flavour>` or `linux-<flavour>`) to the fixed ABI; the server still needs a reboot, which Uptight **never** does: after the fix the row shows *reboot needed*. Rows of a server with remediation off say so (*turn it on in agent.yaml*), and so does the page when central's switch is off.
+
+**Automatic remediation** (`auto.enabled`), evaluated with the alerts every 5 minutes on the leader, queues one request per server for its open, not accepted, `fix_available` rows at or above `min` in `envs`, under the same eligibility, with `requested_by: auto`. A CVE whose last remediation on a server failed or was refused is not retried automatically for 24 hours (Fix now still works); one that failed only because apt was locked or the package lists were stale (`retryable`) is retried after 1 hour.
+
+**What runs as root, and why it is safe.** The agent runs no new command and never runs apt: it writes validated package names and versions to a root-only file. The root helper is the agent binary's `remediate-apply` subcommand rather than a shell script, so the request is checked by exactly the agent's code, and apt runs from an argv, never through a shell: nothing in the request is ever interpreted by a shell, and every name and version handed to apt has passed the Debian character checks. It re-reads agent.yaml itself (root-owned, not group- or world-writable, as the agent requires), never trusts the request, never downgrades or re-installs, honours `apt-mark hold`, never removes a package (`--no-remove`, and a simulation first), keeps changed configuration files, never restarts other services through needrestart, never reboots, and is not part of uptight-agent's lifecycle. Central never sends a command, a URL, a path or a repository, and never connects to agents.
+
+**Threat model.** Someone who controls central (or its API token) can at most ask a host to upgrade packages that are already installed to newer versions from **the host's own apt sources, verified with apt's own signatures** (a source marked `[trusted=yes]` is not verified), and only on hosts whose agent.yaml allows it, within their `packages` and `deny` lists. They cannot install a new package of their choosing (only dependencies apt itself requires), remove one, downgrade one, choose a repository, run a command or reboot. An upgrade can still restart the service it belongs to (its package's own maintainer scripts do) or bring a regression in that package, so keep `deny` for packages whose upgrades you schedule, use `envs` to keep the automatic policy to the environments you choose, and `systemctl disable --now uptight-agent-remediate.path` (or `remediation.enabled: false`) stops it on a host at once.
+
+**Limits.** Debian and Ubuntu deb installs only; on macOS, Windows, FreeBSD, NixOS, Docker images and plain binaries the agent reports remediation unsupported with the reason. Services keep running the old library until restarted (`needrestart` lists them). Kernel fixes take effect only after a reboot you schedule.
+
 ### The API
 
 - `GET /api/v1/vulnerabilities`: one item per CVE (title, severity, KEV, EPSS, packages, fix states, fixed versions, servers by env, accepted servers, the first server rows), with filters `kev`, `severity`, `fix`, `env`, `agent`, `accepted` (`0` default, `1` accepted only, `all`), `actionable`, `q`, `limit`, `offset`, plus `summary` (the four card counts and servers scanned by OS) and `feeds`.
@@ -1728,6 +1788,7 @@ curl -sS -X DELETE -H "Authorization: Bearer $UPTIGHT_API_TOKEN" -H "X-Forwarded
 - `GET /api/v1/agents/{id}/vulnerabilities`; `GET /api/v1/vulnerability-feeds` (per feed: status, error, fetched and checked times, record count, next refresh, `refresh` (`running`, `queued` or empty) and `last_manual`, the newest manual refresh that queued it: `at`, `by`, `feeds`). The list's top level also has `refreshing` and the newest `last_manual`.
 - `POST /api/v1/vulnerability-feeds/refresh` (optional `{"feeds":[...]}`; 202; see [Refresh feeds now](#refresh-feeds-now)).
 - `GET /api/v1/summary` and `GET /api/v1/agents` carry the counts (`vulnerabilities`). The MCP tools `list_vulnerabilities` and `get_vulnerability` are read-only.
+- `POST /api/v1/vulnerabilities/{cve}/remediate`, `GET /api/v1/remediations` (filters `agent`, `cve`, `status`, `open=1`, `limit`, `before`) and `DELETE /api/v1/remediations/{id}`: see [Vulnerability remediation](#vulnerability-remediation-fix-now). Every server row of the CVE and per-agent endpoints has `remediation`: whether Fix now is possible (`eligible`, or the `reason` it is not), the `packages` it would upgrade and the server's latest remediation of that CVE (`last`).
 
 ### Egress, proxy and storage
 

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Asserts the contents and maintainer scripts of a uptight-agent .deb: the
-# upgrade script and units are shipped next to uptight-agent.service, and no
-# maintainer script ever starts, stops or restarts the upgrade service (it
-# may be running the install). Usage: check-agent-deb.sh <deb>
+# upgrade script and the upgrade and remediation units are shipped next to
+# uptight-agent.service, and no maintainer script ever starts, stops or
+# restarts the upgrade or remediation service (either may be running the
+# install). Usage: check-agent-deb.sh <deb>
 # Prints the first failure and exits 1; silent on success.
 set -u
 
@@ -19,7 +20,8 @@ echo "$listing" | awk -v p="$script" '$6 == p && $1 == "-rwxr-xr-x" && $2 == "ro
 # debhelper installs units under /lib (11, 12) or /usr/lib (13, merged-usr);
 # all three must be in the same directory.
 unitdir=
-for u in uptight-agent.service uptight-agent-upgrade.service uptight-agent-upgrade.path; do
+for u in uptight-agent.service uptight-agent-upgrade.service uptight-agent-upgrade.path \
+	uptight-agent-remediate.service uptight-agent-remediate.path; do
 	p=$(echo "$paths" | grep -xE "\./(usr/)?lib/systemd/system/${u//./\\.}") || fail "missing ./lib/systemd/system/$u"
 	[ "$(echo "$p" | wc -l)" -eq 1 ] || fail "$u is shipped more than once: $p"
 	d=${p%/*}
@@ -35,7 +37,14 @@ for s in postinst prerm postrm; do
 	if grep -n 'uptight-agent-upgrade\.service' "$ctrl/$s" >&2; then
 		fail "$s names uptight-agent-upgrade.service"
 	fi
+	if grep -n 'uptight-agent-remediate\.service' "$ctrl/$s" >&2; then
+		fail "$s names uptight-agent-remediate.service"
+	fi
 done
+grep -qE "deb-systemd-invoke start '?uptight-agent-remediate\.path'?" "$ctrl/postinst" ||
+	fail "postinst does not start uptight-agent-remediate.path"
+grep -qE "deb-systemd-invoke stop '?uptight-agent-remediate\.path'?" "$ctrl/prerm" ||
+	fail "prerm does not stop uptight-agent-remediate.path"
 grep -qE "deb-systemd-invoke start '?uptight-agent-upgrade\.path'?" "$ctrl/postinst" ||
 	fail "postinst does not start uptight-agent-upgrade.path"
 grep -qE "deb-systemd-invoke .*'?uptight-agent\.service'?" "$ctrl/postinst" ||

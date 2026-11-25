@@ -104,6 +104,10 @@ type Deps struct {
 	// under (packages.go). Empty means no packages are collected and no
 	// packages_hash is sent; withDefaults leaves it empty.
 	PackagesRoot string
+	// Remediation is where remediation support is detected and its
+	// request and result files live (remediate.go). The zero value means
+	// unsupported; withDefaults leaves it zero.
+	Remediation RemediationPaths
 }
 
 // DefaultDeps returns the real host dependencies.
@@ -125,6 +129,7 @@ func DefaultDeps() Deps {
 		ResRoot:       "/",
 		Upgrade:       DefaultUpgradePaths(),
 		PackagesRoot:  "/",
+		Remediation:   DefaultRemediationPaths(),
 	}
 }
 
@@ -181,6 +186,8 @@ type Agent struct {
 	pushNow chan struct{}
 	jitter  func() float64
 	upg     *upgrader
+	rem     *remediator
+	pkgNow  chan struct{} // asks packagesLoop to read the packages now
 
 	// obsMu is held for the whole of observe, so the scan loop's, discover's
 	// and run-now's passes never interleave. discover must not hold it.
@@ -265,7 +272,17 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 		jitter:    func() float64 { return rand.Float64()*0.4 - 0.2 },
 		pushEvery: defaultPushInterval,
 		// Configs built in Go (tests) leave AutoUpgrade nil: on.
-		upg: newUpgrader(cfg.AutoUpgrade == nil || *cfg.AutoUpgrade, deps.Upgrade, version, deps.Now),
+		upg:    newUpgrader(cfg.AutoUpgrade == nil || *cfg.AutoUpgrade, deps.Upgrade, version, deps.Now),
+		rem:    newRemediator(cfg.Remediation, deps.Remediation, deps.Now),
+		pkgNow: make(chan struct{}, 1),
+	}
+	// A remediation result changed the installed packages: report them
+	// on the next push instead of after packages_interval.
+	a.rem.onResult = func() {
+		select {
+		case a.pkgNow <- struct{}{}:
+		default:
+		}
 	}
 	a.upg.self = deps.SelfUpdate
 	privileged := os.Geteuid() == 0
@@ -1050,6 +1067,10 @@ func (a *Agent) pushCycle(ctx context.Context, st *pushState) time.Duration {
 			if resp.Upgrade != nil {
 				a.upg.order(*resp.Upgrade)
 			}
+			a.rem.ack(resp.RemediationAck)
+			if resp.Remediation != nil && a.rem.order(*resp.Remediation) {
+				a.signalPush()
+			}
 			a.noteConnected(st)
 			st.attempt, st.lastClass = 0, ""
 			if !full {
@@ -1098,12 +1119,13 @@ func (a *Agent) send(ctx context.Context, batch []agentproto.ResultMsg) (agentpr
 	}
 	tags := a.tags()
 	up := a.upg.report() // file reads: not under a.mu
+	rem := a.rem.report()
 	now := a.deps.Now()
 	a.mu.Lock()
 	req := agentproto.PushRequest{
 		AgentID: a.id, Hostname: a.host, Version: a.version, Tags: tags,
 		AssignmentVersion: a.assignVer, InventoryHash: a.invHash, Results: batch,
-		Upgrade: up,
+		Upgrade: up, Remediation: rem,
 	}
 	sent := sentPush{invHash: a.invHash, withInv: a.invHash != a.ackedInvHash || a.needInv}
 	if a.invTooLarge != "" && a.invHash == a.invTooLarge {

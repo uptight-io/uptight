@@ -61,6 +61,7 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <li><b>Containers</b>: in a container the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
 <li><b>pm2 apps</b> are discovered with their restart counts.</li>
 <li><b>Packages</b> <span class="pro">Pro</span>: with <code>report_packages: true</code> on Ubuntu, Debian and NixOS, installed packages are matched against vulnerability feeds.</li>
+<li><b>Vulnerability fixes</b> <span class="pro">Pro</span>: a deb install can upgrade vulnerable packages when you allow it (<a href="#remediation">below</a>).</li>
 </ul>
 
 <h2 id="upgrades">Automatic upgrades</h2>
@@ -70,6 +71,16 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <li><b>Binary installs</b> (agents built with a release key) upgrade by <b>signed self-update</b>: the agent downloads the new version, checks its Ed25519 signature against the release key built into it and the binary's checksum, runs it once as <code>uptight-agent version</code> to make sure it starts on this host, swaps it in next to itself, and exits so systemd starts the new one. The new version must reach central within 10 minutes, or the previous binary is put back automatically (one that dies before it starts, on every start, is not: rename <code>uptight-agent.previous</code> back by hand). It never downgrades, and central cannot make it run anything that was not signed with the offline release key.</li>
 </ul>
 <p>The shipped <code>uptight-agent.service</code> allows the agent to replace <code>/usr/local/bin/uptight-agent</code> (<code>ReadWritePaths=-/usr/local/bin</code>) and restarts it after the update (<code>Restart=always</code>). <code>sudo uptight-agent test</code> prints whether upgrades work on this host, and if not, why (Fleet shows the same reason; for a binary install, <code>test</code> run from a shell cannot check that systemd runs the agent, and says so). Agents in Docker or Kubernetes and NixOS hosts are upgraded by rebuilding the image or with Nix.</p>
+
+<h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
+<p>Off by default, on two switches: central's <code>vulnerability_remediation.enabled</code> and this host's <code>remediation.enabled</code> in agent.yaml (<a href="agent-config.html#remediation">settings</a>). Ubuntu and Debian package installs only; other installs report it as unsupported.</p>
+<ol>
+<li>Central asks for package names and minimum versions, nothing else. The agent refuses unless remediation is on and every package is installed and allowed by your <code>packages</code>, <code>deny</code> and <code>allow_kernel</code> settings.</li>
+<li>The agent never runs apt. It writes the request to <code>/var/lib/uptight-agent/remediate/request</code> (root only), and the package's <code>uptight-agent-remediate.path</code> unit starts <code>uptight-agent-remediate.service</code>, which runs <code>uptight-agent remediate-apply</code> as root.</li>
+<li>That helper checks everything again, skips held packages, runs <code>apt-get update</code>, and installs each package's apt candidate only when it is newer than what is installed: <code>apt-get install --only-upgrade --no-remove</code>, keeping your configuration files. It refuses the whole request if apt would remove anything. It never reboots: the result says when <code>/run/reboot-required</code> asks for one.</li>
+<li>The result appears on the Security page and in the audit log, and the fixed rows clear once the agent reports its new package versions.</li>
+</ol>
+<p>Stop it on a host at any time with <code>remediation.enabled: false</code> or <code>sudo systemctl disable --now uptight-agent-remediate.path</code>. Check a host with <code>sudo uptight-agent test</code>, which prints <code>Remediation: on, supported</code> or why not.</p>
 
 <h2 id="images">Cloned machines and images</h2>
 <p>The agent id comes from <code>/etc/machine-id</code>. In image builds, truncate it (<code>truncate -s 0 /etc/machine-id</code>) and never bake <code>/var/lib/uptight-agent</code> into the image, so each instance enrolls as itself. A clone that gets <code>409 agent already enrolled</code> needs a new machine id: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>.</p>

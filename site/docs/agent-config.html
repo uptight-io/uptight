@@ -62,9 +62,19 @@
 <tr><td><code>auto_upgrade</code></td><td><code>true</code></td><td>Let central upgrade the agent: a deb install through apt, any other install by <a href="agent-linux.html#upgrades">signed self-update</a>.</td></tr>
 <tr><td><code>upgrade_url</code></td><td>built into the agent</td><td>Where a self-updating agent downloads signed releases from (HTTPS). The signature decides what is installed, so any mirror will do.</td></tr>
 <tr><td><code>report_packages</code></td><td><code>false</code></td><td><span class="pro">Pro</span> Report installed packages for vulnerability matching (Ubuntu, Debian, NixOS).</td></tr>
+<tr><td><code>remediation</code></td><td>off</td><td><span class="pro">Pro</span> Let central upgrade vulnerable packages on this host (Ubuntu and Debian deb installs, 0.10.0 or later). See <a href="#remediation">below</a>.</td></tr>
 <tr><td><code>probes</code></td><td>open</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code>, <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>.</td></tr>
 </tbody>
 </table>
+
+<h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
+<p>Off unless you turn it on here <em>and</em> central's <code>vulnerability_remediation.enabled</code> is true. Then <b>Fix now</b> on the Security page (or the automatic policy) can upgrade a vulnerable package on this host:</p>
+<pre><code>remediation:
+  enabled: true
+  packages: ["openssl", "libssl*"]   # optional: only these (globs)
+  deny: ["postgresql*"]              # optional: never these; wins over packages
+  allow_kernel: false                # kernel packages (linux-*) only when true</code></pre>
+<p>Central sends package names and minimum versions only, never a command. The host upgrades only packages that are installed, to newer versions from its own apt sources, never removes or downgrades one, honours <code>apt-mark hold</code> and never reboots. Anything outside these lists is refused by the host, and central shows the reason. See <a href="agent-linux.html#remediation">how it runs on Linux</a>.</p>
 
 <h2 id="proxy">Behind a proxy</h2>
 <p>The agent honours <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. A proxy in front of central must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> and a read timeout over 45 seconds. When central is unreachable the agent keeps results on disk and sends them when it is back.</p>

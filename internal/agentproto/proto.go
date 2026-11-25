@@ -139,6 +139,10 @@ type PushRequest struct {
 	// 0.9.0 never send them; centrals before 0.9.0 ignore them.
 	PackagesHash string         `json:"packages_hash,omitempty"`
 	Packages     *PackageReport `json:"packages,omitempty"`
+	// Remediation is what the agent reports about vulnerability
+	// remediation (remediation.go). Agents before 0.10.0 never send it;
+	// centrals before 0.10.0 ignore it.
+	Remediation *RemediationReport `json:"remediation,omitempty"`
 }
 
 type PushResponse struct {
@@ -158,6 +162,13 @@ type PushResponse struct {
 	// next push. Centrals before 0.9.0 never send it; agents before 0.9.0
 	// ignore it.
 	NeedPackages bool `json:"need_packages,omitempty"`
+	// Remediation asks the agent to upgrade packages through the host's
+	// remediation unit, and RemediationAck names the results central has
+	// recorded (the agent then forgets them). Central sends them only to
+	// agents that send a RemediationReport; agents before 0.10.0 ignore
+	// them.
+	Remediation    *RemediationOrder `json:"remediation,omitempty"`
+	RemediationAck []string          `json:"remediation_ack,omitempty"`
 }
 
 // Package is one installed OS package. Keys are short: a host reports

@@ -189,6 +189,8 @@ type Manager struct {
 	upgradeErrAt  time.Time // last snapshot error logged
 	// centralVersion is central's own build version (SetCentralVersion).
 	centralVersion atomic.Pointer[string]
+	// rem is the remediation reports last recorded (remediation.go).
+	rem remediationState
 }
 
 // seenKey identifies one agent result: its check and the time on the agent's
@@ -1275,6 +1277,7 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 	if supportsUpgrade(a.Version) {
 		resp.Upgrade = m.upgradeOrder(ctx, cfg, a, now)
 	}
+	m.remediationPush(ctx, cfg, a, req.Remediation, &resp, now)
 	return resp, nil
 }
 
@@ -1527,6 +1530,7 @@ func (m *Manager) Sweep(ctx context.Context) {
 		return
 	}
 	now, loadedAt := m.now(), m.loadTime()
+	m.expireRemediations(ctx, now)
 	for _, a := range list {
 		if ctx.Err() != nil {
 			return
