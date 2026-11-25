@@ -25,6 +25,11 @@ type Process struct {
 	UID, GID                int
 	StartedAt               time.Time
 	HasTTY                  bool
+	// Root is the directory the process's own paths (Exe, Cwd) resolve
+	// under: /proc/<pid>/root when read from /proc, so a containerised
+	// process's files are found in its own filesystem; "" when they
+	// resolve under the agent's root (the native listing of other OSes).
+	Root string
 }
 
 // ProcFS reads a /proc tree.
@@ -132,6 +137,7 @@ func (f ProcFS) read(pid int, boot time.Time) (Process, bool) {
 		Comm:      stat[open+1 : closeIdx],
 		HasTTY:    tty != 0,
 		StartedAt: boot.Add(time.Duration(start) * time.Second / time.Duration(f.ticks())),
+		Root:      filepath.Join(dir, "root"),
 	}
 	// After an in-place upgrade of the runtime (or a deploy that replaced the
 	// working directory) the links end in " (deleted)"; the process is the same.
@@ -272,7 +278,30 @@ var jenkinsAgentJars = map[string]bool{"agent.jar": true, "remoting.jar": true}
 // maxAncestorHops bounds the walk up the process tree.
 const maxAncestorHops = 32
 
-func isJava(p Process) bool { return filepath.Base(p.Exe) == "java" || p.Comm == "java" }
+// isJava reports whether p runs a java launcher: java, or on Windows
+// java.exe or javaw.exe (the native listing names a Windows process by its
+// file name, .exe included).
+func isJava(p Process) bool {
+	return javaName(exeBase(p.Exe)) || javaName(p.Comm)
+}
+
+// javaName reports whether name is java, or java.exe or javaw.exe in any
+// case.
+func javaName(name string) bool {
+	if name == "java" {
+		return true
+	}
+	n := strings.ToLower(name)
+	return n == "java.exe" || n == "javaw.exe"
+}
+
+// exeBase is the file name of exe, whether its separators are / or \.
+func exeBase(exe string) string {
+	if i := strings.LastIndexAny(exe, `/\`); i >= 0 {
+		return exe[i+1:]
+	}
+	return exe
+}
 
 // Scanner turns a /proc scan into inventory items and watchable processes.
 type Scanner struct {
@@ -391,10 +420,17 @@ func (s Scanner) Scan() (items []agentproto.InventoryItem, procs map[string][]Pr
 		if kind == "java" && agentproto.IsBuiltinIgnoredJava(id) {
 			state = agentproto.StateIgnoredBuiltin
 		}
-		items = append(items, agentproto.InventoryItem{
+		it := agentproto.InventoryItem{
 			Kind: kind, Identity: id, Display: id, User: user, State: state,
 			Description: fmt.Sprintf("pid %s", strings.Join(pids, " ")),
-		})
+		}
+		if kind == "java" {
+			// The lowest PID speaks for the identity: processes of one
+			// identity on different runtimes are rare.
+			rt := javaRuntimeOf(ps[0])
+			it.Vendor, it.Version, it.VendorSource = rt.Vendor, rt.Version, rt.Source
+		}
+		items = append(items, it)
 	}
 	return items, procs, nil
 }

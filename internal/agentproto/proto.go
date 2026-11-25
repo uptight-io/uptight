@@ -55,7 +55,32 @@ type InventoryItem struct {
 	User        string `json:"user,omitempty"`
 	State       string `json:"state"`
 	Description string `json:"description,omitempty"`
+	// Vendor, Version and VendorSource describe the Java runtime of a java
+	// item (that of the identity's lowest-PID process): Vendor is a label
+	// such as "Eclipse Temurin" ("" when unknown), Version its Java
+	// version when known, and VendorSource how the vendor was found
+	// (VendorSourceRelease, VendorSourcePath, or "" when unknown). They
+	// are omitted when empty, so an item without them hashes as before.
+	// Agents 0.9.2 and older never set them; centrals 0.9.2 and older
+	// ignore them, and later centrals drop them on other kinds.
+	Vendor       string `json:"vendor,omitempty"`
+	Version      string `json:"version,omitempty"`
+	VendorSource string `json:"vendor_source,omitempty"`
 }
+
+// The VendorSource values of a java InventoryItem.
+const (
+	// VendorSourceRelease: the JDK's release file named the implementor
+	// (the install path may refine the label, such as Oracle JDK rather
+	// than Oracle).
+	VendorSourceRelease = "release"
+	// VendorSourcePath: only the java executable's install path told.
+	VendorSourcePath = "path"
+)
+
+// MaxRuntimeField is the longest Vendor or Version of an InventoryItem, in
+// bytes; the agent cuts them and central drops longer ones.
+const MaxRuntimeField = 64
 
 // StateIgnoredBuiltin is the State of an inventory item the agent never
 // watches (a build-tool daemon or uptight-agent's own upgrade unit).

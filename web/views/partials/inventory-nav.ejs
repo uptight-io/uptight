@@ -1,0 +1,6 @@
+<%# The inventory pages reachable from the Servers page; `inventory` names the current one. -%>
+<div class="tabs margin-bottom" data-inventory-nav>
+<% [['servers', '/servers', 'Servers'], ['java', '/inventory/java', 'Java']].forEach(([key, href, text]) => { -%>
+<a href="<%= href %>"<% if (locals.inventory === key) { %> class="active" aria-current="page"<% } %>><%= text %></a>
+<% }) -%>
+</div>

@@ -1058,12 +1058,26 @@ func sanitizeDisk(d *check.DiskInfo) *check.DiskInfo {
 	return &out
 }
 
-// truncateItems returns items with Display and Description cut to their limits.
+// truncateItems returns items with Display and Description cut to their
+// limits, and the Java runtime fields kept only where they mean something:
+// on java items, Vendor and Version cut to agentproto.MaxRuntimeField and
+// VendorSource one of the known sources ("" otherwise, and whenever Vendor
+// is "").
 func truncateItems(items []agentproto.InventoryItem) []agentproto.InventoryItem {
 	out := slices.Clone(items)
 	for i := range out {
-		out[i].Display = truncate(out[i].Display, maxDisplay)
-		out[i].Description = truncate(out[i].Description, maxDescription)
+		it := &out[i]
+		it.Display = truncate(it.Display, maxDisplay)
+		it.Description = truncate(it.Description, maxDescription)
+		if it.Kind != "java" {
+			it.Vendor, it.Version, it.VendorSource = "", "", ""
+			continue
+		}
+		it.Vendor = truncate(it.Vendor, agentproto.MaxRuntimeField)
+		it.Version = truncate(it.Version, agentproto.MaxRuntimeField)
+		if it.Vendor == "" || (it.VendorSource != agentproto.VendorSourceRelease && it.VendorSource != agentproto.VendorSourcePath) {
+			it.VendorSource = ""
+		}
 	}
 	return out
 }

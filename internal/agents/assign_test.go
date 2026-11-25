@@ -52,6 +52,26 @@ func find(t *testing.T, o Output, name string) CheckDef {
 	return CheckDef{}
 }
 
+// Output.Java lists every java item with its runtime, watched or not, and
+// Ignored keeps the runtime too.
+func TestComputeJavaRuntime(t *testing.T) {
+	temurin := inv("java", "billing.jar")
+	temurin.Vendor, temurin.Version, temurin.VendorSource = "Eclipse Temurin", "17.0.9", "release"
+	zulu := inv("java", "orders.jar")
+	zulu.Vendor, zulu.VendorSource = "Azul Zulu", "path"
+	dup := zulu
+	dup.Vendor = "Other"
+	o := Compute(&config.Config{}, AgentInput{ID: "a", DisplayHost: "h", Inventory: []agentproto.InventoryItem{
+		temurin, zulu, dup, inv("node", "/srv/a.js"),
+	}}, []Decision{{Kind: "java", Identity: "orders.jar", Action: "ignore"}})
+	require.Equal(t, []WaitingItem{
+		{Kind: "java", Identity: "billing.jar", Display: "billing.jar", State: "running", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"},
+		{Kind: "java", Identity: "orders.jar", Display: "orders.jar", State: "running", Vendor: "Azul Zulu", VendorSource: "path"},
+	}, o.Java)
+	require.Equal(t, "watch", o.Why["java|billing.jar"].Action)
+	require.Equal(t, []WaitingItem{o.Java[1]}, o.Ignored)
+}
+
 func TestComputeTagPrecedence(t *testing.T) {
 	cfg := &config.Config{TagRules: []config.TagRule{{
 		Match: tm("app-*", nil), Tags: map[string]string{"env": "prod", "role": "web"},

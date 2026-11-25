@@ -1250,6 +1250,21 @@ test('discovered check offers stop monitoring on its server only', async t => {
   assert.ok(!body.includes('It is watched on'), 'no watched_on text');
 });
 
+test('a discovered java check names its Java runtime, escaped', async t => {
+  const java = discovery({ kind: 'java', identity: 'orders.jar', vendor: '<b>Eclipse Temurin</b>', version: '17.0.9', vendor_source: 'release' });
+  const { app, state } = await withDisk(t, { detail: diskDetail({ discovery: java }) });
+  let body = (await get(app, '/checks/app-01%3Adisk%3Avar')).body;
+  assert.ok(body.includes('<p class="no-margin help-text" data-java-runtime title="Read from the JDK&#39;s release file (IMPLEMENTOR)">'
+    + 'Java runtime: &lt;b&gt;Eclipse Temurin&lt;/b&gt; 17.0.9 (from release) · <a href="/inventory/java?q=orders.jar">all Java processes</a></p>'), body);
+  // no line for another kind, nor without a runtime (an older agent or central)
+  state.detail = diskDetail({ discovery: discovery({ vendor: 'X' }) });
+  body = (await get(app, '/checks/app-01%3Adisk%3Avar')).body;
+  assert.ok(!body.includes('data-java-runtime'));
+  state.detail = diskDetail({ discovery: discovery({ kind: 'java', identity: 'orders.jar' }) });
+  body = (await get(app, '/checks/app-01%3Adisk%3Avar')).body;
+  assert.ok(!body.includes('data-java-runtime'));
+});
+
 test('stop monitoring names the agent id when the check has no host', async t => {
   const { app } = await withDisk(t, { detail: diskDetail({ check: { host: '' }, discovery: discovery() }) });
   const [here] = stopForms((await get(app, '/checks/app-01%3Adisk%3Avar')).body);

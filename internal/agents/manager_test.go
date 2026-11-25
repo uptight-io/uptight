@@ -447,6 +447,25 @@ func TestSanitizeInventoryDisk(t *testing.T) {
 	require.Contains(t, dropped, `item "x": invalid kind "docker"`)
 }
 
+func TestTruncateItemsJavaRuntime(t *testing.T) {
+	long := strings.Repeat("v", 100)
+	got := truncateItems([]agentproto.InventoryItem{
+		{Kind: "java", Identity: "a.jar", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"},
+		{Kind: "java", Identity: "b.jar", Vendor: long, Version: long, VendorSource: "path"},
+		{Kind: "java", Identity: "c.jar", Vendor: "Azul Zulu", VendorSource: "guess"},
+		{Kind: "java", Identity: "d.jar", Version: "21", VendorSource: "path"},
+		{Kind: "node", Identity: "/srv/a.js", Vendor: "x", Version: "1", VendorSource: "path"},
+	})
+	require.Equal(t, agentproto.InventoryItem{Kind: "java", Identity: "a.jar", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"}, got[0])
+	require.Len(t, got[1].Vendor, agentproto.MaxRuntimeField)
+	require.Len(t, got[1].Version, agentproto.MaxRuntimeField)
+	require.Equal(t, "path", got[1].VendorSource)
+	require.Equal(t, "", got[2].VendorSource, "an unknown source is dropped")
+	require.Equal(t, "Azul Zulu", got[2].Vendor)
+	require.Equal(t, agentproto.InventoryItem{Kind: "java", Identity: "d.jar", Version: "21"}, got[3], "no source without a vendor")
+	require.Equal(t, agentproto.InventoryItem{Kind: "node", Identity: "/srv/a.js"}, got[4], "only java items carry a runtime")
+}
+
 func TestSanitizeDisk(t *testing.T) {
 	require.Nil(t, sanitizeDisk(nil))
 	in := &check.DiskInfo{Mount: "/" + strings.Repeat("m", 2000), FSType: strings.Repeat("f", 100),

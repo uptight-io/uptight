@@ -65,15 +65,25 @@ type CheckDef struct {
 	File string
 }
 
-// WaitingItem is an inventory item without a watch/ignore verdict.
-type WaitingItem struct{ Kind, Identity, Display, State, Description string }
+// WaitingItem is an inventory item as Output lists it: in Waiting (no
+// watch/ignore verdict), Ignored or Java. Vendor, Version and VendorSource
+// are a java item's runtime (see agentproto.InventoryItem); "" for other
+// kinds and for agents that do not report them.
+type WaitingItem struct {
+	Kind, Identity, Display, State, Description string
+	Vendor, Version, VendorSource               string
+}
 
 // Output is the computed state of one agent.
 type Output struct {
-	Tags       map[string]string
-	Checks     []CheckDef // sorted by Name
-	Waiting    []WaitingItem
-	Ignored    []WaitingItem
+	Tags    map[string]string
+	Checks  []CheckDef // sorted by Name
+	Waiting []WaitingItem
+	Ignored []WaitingItem
+	// Java is every java item of the inventory, whatever its verdict, in
+	// inventory order (first report of an identity only). Why and Checks
+	// tell whether each is watched.
+	Java       []WaitingItem
 	Assignment agentproto.Assignment
 	// Why holds the verdict of every inventory item and every kept-watched
 	// missing item, keyed "kind|identity". It is never nil.
@@ -221,7 +231,11 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		}
 		out.Why[key] = why
 		action := why.Action
-		w := WaitingItem{Kind: it.Kind, Identity: it.Identity, Display: it.Display, State: it.State, Description: it.Description}
+		w := WaitingItem{Kind: it.Kind, Identity: it.Identity, Display: it.Display, State: it.State, Description: it.Description,
+			Vendor: it.Vendor, Version: it.Version, VendorSource: it.VendorSource}
+		if it.Kind == "java" {
+			out.Java = append(out.Java, w)
+		}
 		switch action {
 		case "watch":
 			watched = append(watched, disc{it.Kind, it.Identity, rule})

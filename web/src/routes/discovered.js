@@ -2,6 +2,7 @@
 
 const { ApiError, apiPath } = require('../api');
 const { flashURL } = require('../flash');
+const javaRuntime = require('../javaruntime');
 const { parseTags } = require('../tags');
 const view = require('../view');
 
@@ -228,6 +229,17 @@ function pageURL(req, tab) {
   return `${base}${base.includes('?') ? '&' : '?'}tab=${tab}`;
 }
 
+// javaVendors is a java group's runtime line, "Java: Eclipse Temurin (2),
+// Azul Zulu (1)", linking the Inventory → Java page for the item; '' for
+// other kinds and when no host's vendor is known (an older agent or
+// central).
+function javaVendors(g) {
+  if (g.kind !== 'java') return '';
+  const text = javaRuntime.vendorSummary(g.vendors);
+  if (!text) return '';
+  return `<div class="help-text" data-java-vendors>Java: <a href="/inventory/java?${view.esc(view.qs({ q: g.identity }))}">${view.esc(text)}</a></div>`;
+}
+
 function table(req, groups, tab, csrf, nowMs, more) {
   const page = Math.max(1, Number.parseInt([].concat(req.query.page || '1')[0], 10) || 1);
   const rows = groups.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -245,7 +257,8 @@ function table(req, groups, tab, csrf, nowMs, more) {
       return [
         `${g.kind}:${g.identity}`,
         `<strong>${view.esc(g.identity)}</strong>`
-          + (g.description ? `<div class="help-text">${view.esc(g.description)}</div>` : ''),
+          + (g.description ? `<div class="help-text">${view.esc(g.description)}</div>` : '')
+          + javaVendors(g),
         g.kind,
         `${view.esc(g.count)} ${g.count === 1 ? 'server' : 'servers'}<div class="help-text">`
           + `${g.count === 0 ? 'No server ignores it now' : `${hs}${extra}`}</div>`,
@@ -366,4 +379,4 @@ function register(app, { api }) {
   });
 }
 
-module.exports = { register, slug };
+module.exports = { register, slug, javaVendors };
