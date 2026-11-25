@@ -68,7 +68,10 @@ func (h *selfHost) publish(version string, bin []byte) {
 func (h *selfHost) updater(version, stateDir string) *selfupdate.Updater {
 	return &selfupdate.Updater{Version: version, StateDir: stateDir, BaseURL: h.rel.URL, Key: h.key,
 		Executable: func() (string, error) { return h.exe, nil }, Client: h.rel.Client(),
-		Supervised: func() bool { return true }}
+		Supervised: func() bool { return true },
+		// The fake binaries are text, so the trial run before the swap
+		// is faked too (the real one: cmd/uptight-release's end-to-end test).
+		Probe: func(context.Context, string, string) error { return nil }}
 }
 
 func (h *selfHost) binary(t *testing.T) string {

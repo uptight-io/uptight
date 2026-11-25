@@ -27,7 +27,11 @@ function badge(u) {
     }
     case 'failed':
     case 'gave_up': {
-      const last = u.last && typeof u.last === 'object' ? u.last : null;
+      // The agent's last outcome explains the failure only when it is for
+      // the version that failed: an older one (say a rollback of the
+      // previous release) may still be reported after a no_report.
+      const want = (u.requested && str(u.requested.version)) || str(u.target);
+      const last = u.last && typeof u.last === 'object' && want !== '' && str(u.last.version) === want ? u.last : null;
       const parts = [u.state, (last && str(last.state)) || reason];
       if (last && str(last.error)) parts.push(str(last.error));
       // A self-updating agent whose new version did not reach central put

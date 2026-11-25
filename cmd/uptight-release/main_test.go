@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -182,6 +185,27 @@ func TestSignAndVerify(t *testing.T) {
 		require.Equal(t, 1, code)
 		require.Contains(t, errOut, "is not x.y.z")
 	})
+	t.Run("sign refuses a binary stamped with another version", func(t *testing.T) {
+		d := t.TempDir()
+		other := filepath.Join(d, selfupdate.BinaryName("0.0.3", runtime.GOOS, runtime.GOARCH))
+		require.NoError(t, os.WriteFile(other, data, 0o755))
+		code, _, errOut := runCmd("sign", "-key", key, "-version", "0.0.3", other)
+		require.Equal(t, 1, code)
+		require.Contains(t, errOut, `the new binary says "uptight-agent 0.0.2", not "uptight-agent 0.0.3"`)
+		require.NoFileExists(t, other+".sig")
+
+		// For another platform it cannot run; the version string must at
+		// least be in the binary.
+		goos := "linux"
+		if runtime.GOOS == "linux" {
+			goos = "freebsd"
+		}
+		note, err := checkVersion(t.Context(), other, data, selfupdate.Release{Version: "0.0.2", GOOS: goos, GOARCH: runtime.GOARCH})
+		require.NoError(t, err)
+		require.Contains(t, note, "version not run here (built for "+goos+"/")
+		_, err = checkVersion(t.Context(), other, data, selfupdate.Release{Version: "9.8.7", GOOS: goos, GOARCH: runtime.GOARCH})
+		require.ErrorContains(t, err, "the version 9.8.7 is nowhere in it: it was not built with -X main.Version=9.8.7")
+	})
 	t.Run("sign refuses a key that does not match -pub", func(t *testing.T) {
 		_, otherPub := keygenIn(t, t.TempDir(), "other.key")
 		code, _, errOut := runCmd("sign", "-key", key, "-pub", otherPub, "-version", "0.0.2", cp)
@@ -202,6 +226,25 @@ func TestSignAndVerify(t *testing.T) {
 		require.Equal(t, 1, code)
 		require.Contains(t, errOut, "not a Go binary")
 	})
+}
+
+func TestLdflagVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"-s -w -X main.Version=0.10.0 -X x.ReleaseKey=k": "0.10.0",
+		"-X=main.Version=0.10.1":                         "0.10.1",
+		"--X main.Version=0.10.2":                        "0.10.2",
+		"-X 'main.Version=0.10.3'":                       "0.10.3",
+		`-X main.Version="0.10.4"`:                       "0.10.4",
+		"-X main.Version=0.1.0 -X main.Version=0.2.0":    "0.2.0",
+	} {
+		got, ok := ldflagVersion(in)
+		require.True(t, ok, in)
+		require.Equal(t, want, got, in)
+	}
+	for _, in := range []string{"", "-s -w", "-X other.Version=1.0.0", "-X", "-X main.Versionx=1"} {
+		_, ok := ldflagVersion(in)
+		require.False(t, ok, in)
+	}
 }
 
 // fakeClock is a settable clock.
@@ -268,6 +311,32 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 
 	// The installed 0.0.2 refuses to go back to 0.0.1.
 	require.ErrorContains(t, updater("0.0.2").Apply(context.Background(), "0.0.1"), "not newer")
+
+	// A release correctly signed as 0.0.3 whose binary does not run as
+	// 0.0.3 (here: it is 0.0.2) is refused by the trial run before the
+	// swap; the installed binary is untouched.
+	bad, err := os.ReadFile(v2)
+	require.NoError(t, err)
+	sum := sha256.Sum256(bad)
+	rel := selfupdate.Release{Version: "0.0.3", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, SHA256: hex.EncodeToString(sum[:])}
+	priv, err := readKey(key)
+	require.NoError(t, err)
+	relDir := filepath.Join(dir, "0.0.3")
+	require.NoError(t, os.MkdirAll(relDir, 0o755))
+	name := selfupdate.BinaryName("0.0.3", runtime.GOOS, runtime.GOARCH)
+	require.NoError(t, os.WriteFile(filepath.Join(relDir, name), bad, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(relDir, name+".sig"), selfupdate.FormatSig(rel, ed25519.Sign(priv, rel.Message())), 0o644))
+	srv3 := httptest.NewTLSServer(http.StripPrefix("/agent/", http.FileServer(http.Dir(dir))))
+	t.Cleanup(srv3.Close)
+	u3 := updater("0.0.2")
+	u3.BaseURL, u3.Client = srv3.URL+"/agent", srv3.Client()
+	err = u3.Apply(context.Background(), "0.0.3")
+	require.ErrorContains(t, err, `0.0.3 was not installed: the new binary says "uptight-agent 0.0.2", not "uptight-agent 0.0.3"`)
+	require.Equal(t, "uptight-agent 0.0.2\n", agentVersion(t, exe))
+	require.NoFileExists(t, exe+".previous")
+	o, err = u3.LastOutcome()
+	require.NoError(t, err)
+	require.Equal(t, "failed", o.State)
 }
 
 // agentVersion runs `<exe> version`.

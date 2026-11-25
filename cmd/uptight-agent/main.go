@@ -176,7 +176,9 @@ func runAgentCtx(ctx context.Context, path, logFile string, stdout io.Writer) in
 // failStart rolls back an unconfirmed self-update when the new version
 // cannot start (reason): it reports whether it did, so the agent exits
 // with selfupdate.ExitRestart. Without a loaded config the state is looked
-// for in the default state directory.
+// for in the default state directory and then in the one the swap recorded
+// next to the executable (a custom state_dir in an agent.yaml this version
+// refuses).
 func failStart(cfg *agent.Config, reason string) bool {
 	if cfg == nil {
 		cfg = &agent.Config{StateDir: agent.DefaultStateDir}
@@ -242,10 +244,34 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, packagesLine(*res.Packages))
 	}
 	if testDeps == nil {
-		d.SelfUpdate = agent.NewSelfUpdater(cfg, Version)
+		d.SelfUpdate = shellSelfUpdater(cfg)
 	}
-	fmt.Fprintln(stdout, upgradeLine(agent.UpgradeSupport(cfg, d)))
+	auto, ok, method, reason := agent.UpgradeSupport(cfg, d)
+	fmt.Fprintln(stdout, upgradeLine(auto, ok, method, reason))
+	if note := supervisorNote(auto, ok, method); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 	return 0
+}
+
+// shellSelfUpdater is the self-updater `test` reports on. `test` is run
+// from a shell, never by the service manager, so the check that a service
+// manager restarts the agent would always fail here: it is skipped, and
+// supervisorNote says so. The running agent checks it and reports it to
+// central (Fleet).
+func shellSelfUpdater(cfg *agent.Config) *selfupdate.Updater {
+	su := agent.NewSelfUpdater(cfg, Version)
+	su.Supervised = func() bool { return true }
+	return su
+}
+
+// supervisorNote is the line `test` adds when signed self-update is
+// otherwise supported: what it could not check from a shell.
+func supervisorNote(auto, ok bool, method string) string {
+	if !auto || !ok || method != agentproto.UpgradeMethodSelf {
+		return ""
+	}
+	return "  (not checked from a shell: that the agent runs under its service manager, systemd, launchd, daemon(8) or the Windows service, which starts the new version; Fleet shows the running agent's answer)"
 }
 
 // upgradeLine describes the agent's upgrade support for `test`.

@@ -13,7 +13,10 @@
 // therefore only choose among releases signed with the offline release key,
 // and never downgrade: it cannot make a host run anything else.
 //
-// After the swap the agent exits with ExitRestart, and the service manager
+// Before the swap the verified download is run once as `<file> version`
+// (RunVersion), so a signed release that cannot start on this host is
+// refused while the running binary can still say so. After the swap the
+// agent exits with ExitRestart, and the service manager
 // (systemd, launchd, daemon(8) or the Windows service manager) starts the
 // new binary. The new binary must reach central within ConfirmWindow, and
 // within MaxStarts starts; otherwise the previous binary is put back.

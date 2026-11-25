@@ -15,6 +15,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -168,7 +169,8 @@ func releaseOf(path, version string) (selfupdate.Release, error) {
 }
 
 // checkBinary checks that data is an uptight-agent Go binary built for
-// rel's OS and architecture, from its embedded build information.
+// rel's OS and architecture, from its embedded build information, and
+// that it was built as rel's version (-X main.Version; see checkVersion).
 func checkBinary(name string, data []byte, rel selfupdate.Release) error {
 	bi, err := buildinfo.Read(bytes.NewReader(data))
 	if err != nil {
@@ -185,6 +187,83 @@ func checkBinary(name string, data []byte, rel selfupdate.Release) error {
 		return fmt.Errorf("%s: built for %s/%s, but its name says %s/%s", name, settings["GOOS"], settings["GOARCH"], rel.GOOS, rel.GOARCH)
 	}
 	return nil
+}
+
+// checkVersion checks that the binary at path (data) was built as rel's
+// version. A binary stamped with another version would start as the old
+// one after a self-update; the agents refuse it anyway (they run `version`
+// on a download before they swap it in), but it is better caught here.
+//
+// Three checks, the first that applies:
+//   - the -ldflags build setting (absent from -trimpath builds, such as
+//     make build-agents) names main.Version;
+//   - the binary is for this host's OS and architecture: it is run with
+//     `version` (as the agent does) and must print "uptight-agent <version>";
+//   - otherwise the version string must at least appear in the binary
+//     (-X stores it verbatim), and note says what was not checked.
+func checkVersion(ctx context.Context, path string, data []byte, rel selfupdate.Release) (note string, err error) {
+	name := filepath.Base(path)
+	bi, err := buildinfo.Read(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("%s: not a Go binary with build information: %w", name, err)
+	}
+	for _, st := range bi.Settings {
+		if st.Key != "-ldflags" {
+			continue
+		}
+		switch v, ok := ldflagVersion(st.Value); {
+		case !ok:
+			return "", fmt.Errorf("%s: not built with -ldflags \"-X main.Version=%s\" (use make release-agents)", name, rel.Version)
+		case v != rel.Version:
+			return "", fmt.Errorf("%s: built as version %s (-X main.Version), not %s", name, v, rel.Version)
+		}
+		return "", nil
+	}
+	if rel.GOOS == runtime.GOOS && rel.GOARCH == runtime.GOARCH {
+		if err := selfupdate.RunVersion(ctx, path, rel.Version); err != nil {
+			return "", fmt.Errorf("%s: %w", name, err)
+		}
+		return "", nil
+	}
+	if !bytes.Contains(data, []byte(rel.Version)) {
+		return "", fmt.Errorf("%s: the version %s is nowhere in it: it was not built with -X main.Version=%s", name, rel.Version, rel.Version)
+	}
+	return fmt.Sprintf("; version not run here (built for %s/%s), the agents check it before installing", rel.GOOS, rel.GOARCH), nil
+}
+
+// ldflagVersion is the value the -ldflags build setting gives main.Version
+// (the last -X main.Version=…), and whether it sets one. It accepts
+// "-X main.Version=v", "-X=main.Version=v" and either with "--", and
+// quotes around a value as `go build` records them.
+func ldflagVersion(ldflags string) (string, bool) {
+	unquote := func(s string) string {
+		if len(s) >= 2 && (s[0] == '\'' || s[0] == '"') && s[len(s)-1] == s[0] {
+			return s[1 : len(s)-1]
+		}
+		return s
+	}
+	fields := strings.Fields(ldflags)
+	version, found := "", false
+	for i := 0; i < len(fields); i++ {
+		f := strings.TrimPrefix(fields[i], "-")
+		var arg string
+		switch {
+		case f == "-X" || f == "X":
+			if i+1 >= len(fields) {
+				continue
+			}
+			i++
+			arg = fields[i]
+		case strings.HasPrefix(f, "-X=") || strings.HasPrefix(f, "X="):
+			_, arg, _ = strings.Cut(f, "=")
+		default:
+			continue
+		}
+		if v, ok := strings.CutPrefix(unquote(arg), "main.Version="); ok {
+			version, found = unquote(v), true
+		}
+	}
+	return version, found
 }
 
 // sign writes <binary>.sig for every binary.
@@ -237,6 +316,10 @@ func sign(args []string, stdout, stderr io.Writer) error {
 		if err := checkBinary(filepath.Base(path), data, rel); err != nil {
 			return err
 		}
+		note, err := checkVersion(context.Background(), path, data, rel)
+		if err != nil {
+			return err
+		}
 		if *pubFlag != "" && !bytes.Contains(data, []byte(pubB64)) {
 			return fmt.Errorf("%s was not built with this release key (RELEASE_PUBKEY): it could not update itself again", path)
 		}
@@ -246,7 +329,7 @@ func sign(args []string, stdout, stderr io.Writer) error {
 		if err := writeFile(path+".sig", sig); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "signed %s (%s/%s, sha256 %s)\n", filepath.Base(path), rel.GOOS, rel.GOARCH, rel.SHA256)
+		fmt.Fprintf(stdout, "signed %s (%s/%s, sha256 %s%s)\n", filepath.Base(path), rel.GOOS, rel.GOARCH, rel.SHA256, note)
 	}
 	return nil
 }

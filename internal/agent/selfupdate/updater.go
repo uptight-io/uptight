@@ -87,6 +87,9 @@ type Updater struct {
 	Writable      func(dir string) error
 	ConfirmWindow time.Duration // 0: DefaultConfirmWindow
 	MaxStarts     int           // 0: DefaultMaxStarts
+	// Probe runs the verified download once before the swap and fails
+	// when it does not start here as the expected version. nil: RunVersion.
+	Probe ProbeFunc
 
 	maxBinary int64 // 0: MaxBinaryBytes (tests set less)
 
@@ -376,7 +379,12 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 		return "invalid", fmt.Errorf("%s.sig: %w", fileURL, err)
 	}
 
-	f, err := os.CreateTemp(filepath.Dir(exe), tempPrefix+"*")
+	// On Windows the download ends in .exe, so that it can be run (Probe).
+	pattern := tempPrefix + "*"
+	if u.windows() {
+		pattern += ".exe"
+	}
+	f, err := os.CreateTemp(filepath.Dir(exe), pattern)
 	if err != nil {
 		return "failed", fmt.Errorf("create the download file next to %s: %w", exe, err)
 	}
@@ -411,14 +419,31 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 	if err := f.Close(); err != nil {
 		return "failed", err
 	}
+	// A signed release that cannot even start here (a toolchain that
+	// dropped this OS version, a newer CPU baseline, a panic at start, a
+	// wrong version stamp) would die before it could roll itself back.
+	probe := u.Probe
+	if probe == nil {
+		probe = RunVersion
+	}
+	if err := probe(ctx, tmp, version); err != nil {
+		return "failed", fmt.Errorf("%s was not installed: %w", version, err)
+	}
 
 	now := u.now()
 	p := Pending{From: u.Version, To: version, At: now, Deadline: now.Add(u.confirmWindow())}
 	if err := writeAtomic(filepath.Join(u.StateDir, pendingFile), p); err != nil {
 		return "failed", fmt.Errorf("write %s: %w", pendingFile, err)
 	}
-	if err := swap(u.fs(), u.windows(), exe, tmp); err != nil {
+	// The new binary may refuse agent.yaml before it knows state_dir; the
+	// pointer next to the executable tells FailStart where the swap is
+	// recorded.
+	if err := writePointer(exe, u.StateDir); err != nil {
 		_ = removeIfExists(osFS{}, filepath.Join(u.StateDir, pendingFile))
+		return "failed", fmt.Errorf("write %s: %w", filepath.Base(exe+pointerSuffix), err)
+	}
+	if err := swap(u.fs(), u.windows(), exe, tmp); err != nil {
+		u.clearPending(exe)
 		return "failed", err
 	}
 	keep = true
@@ -465,17 +490,21 @@ func (u *Updater) LastOutcome() (*agentproto.UpgradeOutcome, error) {
 func (u *Updater) Boot() (restart bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if exe, err := u.exePath(); err == nil {
+	exe, exeErr := u.exePath()
+	if exeErr == nil {
 		removeLeftovers(u.fs(), exe)
 	}
 	p, err := readPending(u.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
+		if exeErr == nil {
+			dropStalePointer(exe)
+		}
 		return false
 	}
 	file := filepath.Join(u.StateDir, pendingFile)
 	if err != nil {
 		slog.Warn("self-update: ignoring an invalid state file", "file", file, "error", err)
-		_ = removeIfExists(osFS{}, file)
+		u.clearPending(exe)
 		return false
 	}
 	switch u.Version {
@@ -498,14 +527,14 @@ func (u *Updater) Boot() (restart bool) {
 			"from", p.From, "to", p.To, "start", p.Starts, "deadline", p.Deadline.UTC().Format(time.RFC3339))
 		return false
 	case p.From:
-		_ = removeIfExists(osFS{}, file)
+		u.clearPending(exe)
 		if o, _ := readOutcome(u.StateDir); o == nil || o.Version != p.To || o.State != StateRolledBack {
 			u.record(p.To, "failed", fmt.Sprintf("the agent started again on %s before %s ran", p.From, p.To))
 		}
 		return false
 	default:
 		slog.Info("self-update: dropping the state of a swap to another version", "from", p.From, "to", p.To, "running", u.Version)
-		_ = removeIfExists(osFS{}, file)
+		u.clearPending(exe)
 		return false
 	}
 }
@@ -516,12 +545,29 @@ const StateRolledBack = "rolled_back"
 // FailStart is called when the agent cannot start at all (a config error
 // the new version refuses): when this binary is an unconfirmed new version
 // it rolls back at once and returns true (exit with ExitRestart).
+//
+// The agent may not have been able to read state_dir from agent.yaml, so
+// when StateDir holds no swap of this version, FailStart also looks in the
+// state directory recorded next to the executable by the swap (and from
+// then on uses that directory as StateDir).
 func (u *Updater) FailStart(reason string) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	p, err := readPending(u.StateDir)
 	if err != nil || p.To != u.Version {
-		return false
+		exe, xerr := u.exePath()
+		if xerr != nil {
+			return false
+		}
+		dir, perr := readPointer(exe)
+		if perr != nil || filepath.Clean(dir) == filepath.Clean(u.StateDir) {
+			return false
+		}
+		if p, err = readPending(dir); err != nil || p.To != u.Version {
+			return false
+		}
+		slog.Info("self-update: found the swap through the state directory recorded next to the executable", "state_dir", dir)
+		u.StateDir = dir
 	}
 	return u.rollbackLocked(p, fmt.Sprintf("%s could not start: %s", p.To, reason))
 }
@@ -547,15 +593,14 @@ func (u *Updater) Confirm() {
 	if p == nil {
 		return
 	}
-	if exe, err := u.exePath(); err == nil {
+	exe, err := u.exePath()
+	if err == nil {
 		if err := removeIfExists(u.fs(), exe+previousSuffix); err != nil {
 			slog.Warn("self-update: remove the previous binary", "file", exe+previousSuffix, "error", err)
 		}
 	}
 	u.record(p.To, "ok", "")
-	if err := removeIfExists(osFS{}, filepath.Join(u.StateDir, pendingFile)); err != nil {
-		slog.Error("self-update: remove the state file", "error", err)
-	}
+	u.clearPending(exe)
 	u.pending = nil
 	slog.Info("self-update: confirmed; the new version reached central", "from", p.From, "to", p.To)
 }
@@ -578,17 +623,29 @@ func (u *Updater) CheckDeadline() (restart bool) {
 // new version keeps running and the failure is recorded.
 func (u *Updater) rollbackLocked(p Pending, reason string) bool {
 	u.pending = nil
-	file := filepath.Join(u.StateDir, pendingFile)
 	exe, err := u.exePath()
 	if err == nil {
 		err = restore(u.fs(), u.windows(), exe)
 	}
 	if err != nil {
-		_ = removeIfExists(osFS{}, file)
+		u.clearPending(exe)
 		u.record(p.To, "failed", reason+"; the rollback to "+p.From+" failed: "+err.Error())
 		return false
 	}
 	u.record(p.To, StateRolledBack, reason+"; rolled back to "+p.From)
-	_ = removeIfExists(osFS{}, file)
+	u.clearPending(exe)
 	return true
+}
+
+// clearPending removes self-update.json and, when exe is known (not ""),
+// the state directory pointer next to it. Errors are logged.
+func (u *Updater) clearPending(exe string) {
+	if err := removeIfExists(osFS{}, filepath.Join(u.StateDir, pendingFile)); err != nil {
+		slog.Error("self-update: remove the state file", "file", filepath.Join(u.StateDir, pendingFile), "error", err)
+	}
+	if exe != "" {
+		if err := removeIfExists(osFS{}, exe+pointerSuffix); err != nil {
+			slog.Warn("self-update: remove the state directory pointer", "file", exe+pointerSuffix, "error", err)
+		}
+	}
 }

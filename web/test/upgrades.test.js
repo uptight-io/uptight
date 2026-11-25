@@ -119,8 +119,19 @@ test('upgrades helpers', () => {
     { cls: 'negative', text: 'upgrade failed', title: 'gave_up: no_report' });
   assert.deepEqual(u.badge({ state: 'too_old', reason: 'install 0.8.0 once by hand' }),
     { cls: 'designation', text: 'manual', title: 'install 0.8.0 once by hand' });
-  assert.deepEqual(u.badge({ state: 'failed', reason: 'r', last: { state: 'rolled_back', error: '0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' } }),
+  assert.deepEqual(u.badge({ state: 'failed', reason: 'r', target: '0.10.1', last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' } }),
     { cls: 'negative', text: 'rolled back', title: 'failed: rolled_back: 0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' });
+  // A manual upgrade outside any ring: the requested version names it.
+  assert.equal(u.badge({ state: 'failed', reason: 'r', target: '', requested: { version: '0.10.1' }, last: { version: '0.10.1', state: 'rolled_back' } }).text,
+    'rolled back');
+  // A stale outcome (0.10.1 rolled back last week) does not explain a
+  // 0.10.2 failure.
+  assert.deepEqual(u.badge({
+    state: 'failed', reason: 'manual upgrade to 0.10.2 failed: no_report', target: '', requested: { version: '0.10.2' },
+    last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' },
+  }), { cls: 'negative', text: 'upgrade failed', title: 'failed: manual upgrade to 0.10.2 failed: no_report' });
+  assert.equal(u.badge({ state: 'failed', reason: 'r', last: { version: '0.10.1', state: 'rolled_back' } }).text, 'upgrade failed',
+    'no version to match');
   assert.equal(u.methodText({ supported: true, method: 'apt' }), 'upgrades via apt');
   assert.equal(u.methodText({ supported: true, method: 'self' }), 'upgrades by signed self-update');
   assert.equal(u.methodText({ supported: false, method: 'self' }), '', 'the manual badge gives the reason');
@@ -179,7 +190,8 @@ test('fleet shows the upgrade method and self-update rollbacks', async t => {
         id: 'id-r',
         display_host: 'r',
         upgrade: upg({
-          method: 'self', state: 'failed', reason: 'manual upgrade to 0.10.1 failed: rolled_back',
+          method: 'self', state: 'failed', reason: 'manual upgrade to 0.10.1 failed: rolled_back', target: '',
+          requested: { version: '0.10.1', at: MIN_AGO, attempt: 1, manual: true, canary: false, done: true },
           last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 started 3 times without reaching central; rolled back to 0.10.0', at: MIN_AGO },
         }),
       }),

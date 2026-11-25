@@ -28,6 +28,11 @@ const (
 	maxStateBytes = 16 << 10
 	// maxErrorBytes caps an outcome's error text.
 	maxErrorBytes = 2048
+	// pointerSuffix names the file next to the executable that holds the
+	// state directory of an unconfirmed swap (see writePointer).
+	pointerSuffix = ".self-update-state"
+	// maxPointerBytes caps the pointer file.
+	maxPointerBytes = 4096
 )
 
 // Pending is self-update.json: a swap from From to To that the new binary
@@ -170,4 +175,77 @@ func cleanError(s string) string {
 		s = s[1:]
 	}
 	return s
+}
+
+// writePointer records dir, the state directory that holds
+// self-update.json, in exe+".self-update-state" (mode 0600, through a temp
+// file and a rename). A new binary that refuses agent.yaml cannot read
+// state_dir from it; FailStart then finds the swap through this file. It
+// sits next to the executable, in a directory only the agent's own account
+// may write (Status checks it), so it is trusted like the binary itself.
+func writePointer(exe, dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(exe), tempPrefix+"state-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	err = f.Chmod(0o600)
+	if err == nil {
+		_, err = f.WriteString(abs + "\n")
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, exe+pointerSuffix)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
+// readPointer reads the state directory recorded by writePointer: one
+// absolute path on one line, without control characters.
+func readPointer(exe string) (string, error) {
+	f, err := os.Open(exe + pointerSuffix)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxPointerBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxPointerBytes {
+		return "", fmt.Errorf("%s is larger than %d bytes", exe+pointerSuffix, maxPointerBytes)
+	}
+	dir := strings.TrimSuffix(string(raw), "\n")
+	if dir == "" || !filepath.IsAbs(dir) || !utf8.ValidString(dir) || strings.IndexFunc(dir, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("%s does not hold an absolute path", exe+pointerSuffix)
+	}
+	return dir, nil
+}
+
+// dropStalePointer removes the pointer next to exe when the directory it
+// names holds no valid swap (one confirmed or rolled back by a build that
+// left it behind).
+func dropStalePointer(exe string) {
+	dir, err := readPointer(exe)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err == nil {
+		if _, err = readPending(dir); err == nil {
+			return
+		}
+	}
+	_ = os.Remove(exe + pointerSuffix)
 }

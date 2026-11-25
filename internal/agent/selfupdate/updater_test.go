@@ -102,6 +102,10 @@ type fixture struct {
 	clock *fakeClock
 	fs    FS
 	goos  string
+	// probeErr is what the fake Probe returns; probed lists its calls as
+	// "<path> <version>".
+	probeErr error
+	probed   []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -124,6 +128,17 @@ func (f *fixture) updater(version string) *Updater {
 		Executable: func() (string, error) { return f.exe, nil },
 		Now:        f.clock.Now, Client: f.srv.Client(), FS: f.fs, GOOS: f.goos, GOARCH: "amd64",
 		Supervised: func() bool { return true },
+		// The fake binaries are text: the trial run checks the download is
+		// complete and in the executable's directory, then answers probeErr.
+		Probe: func(_ context.Context, path, version string) error {
+			f.probed = append(f.probed, filepath.Base(path)+" "+version)
+			require.Equal(f.t, f.dir, filepath.Dir(path))
+			f.srv.mu.Lock()
+			want := f.srv.files["/rel/"+version+"/"+BinaryName(version, f.goos, "amd64")]
+			f.srv.mu.Unlock()
+			require.Equal(f.t, string(want), f.read(path), "probed after the download is verified")
+			return f.probeErr
+		},
 	}
 }
 
@@ -496,6 +511,88 @@ func TestFailStartRollsBack(t *testing.T) {
 	require.False(t, f.updater("1.0.1").FailStart("again"), "nothing pending any more")
 }
 
+// TestApplyProbesBeforeSwap: a signed release that does not start on this
+// host (or says another version) is never swapped in: it would die before
+// it could roll itself back.
+func TestApplyProbesBeforeSwap(t *testing.T) {
+	f := newFixture(t)
+	f.publish("1.0.1", []byte("new binary 1.0.1"))
+	f.probeErr = errors.New("the new binary does not run on this host: signal: illegal instruction")
+	u := f.updater("1.0.0")
+	err := u.Apply(context.Background(), "1.0.1")
+	require.ErrorContains(t, err, "1.0.1 was not installed: the new binary does not run on this host: signal: illegal instruction")
+	require.Len(t, f.probed, 1)
+	require.True(t, strings.HasPrefix(f.probed[0], tempPrefix), f.probed[0])
+	require.Equal(t, "old binary 1.0.0", f.read(f.exe))
+	require.NoFileExists(t, f.exe+previousSuffix)
+	require.NoFileExists(t, filepath.Join(f.state, pendingFile))
+	require.NoFileExists(t, f.exe+pointerSuffix)
+	f.noTemps()
+	o := f.outcome()
+	require.Equal(t, "1.0.1", o.Version)
+	require.Equal(t, "failed", o.State)
+	require.Contains(t, o.Error, "illegal instruction")
+}
+
+// TestPointerFollowsTheSwap: the swap records its state directory next to
+// the executable; confirming or rolling back removes it, and a stale one
+// is dropped at start.
+func TestPointerFollowsTheSwap(t *testing.T) {
+	f := applied(t)
+	dir, err := readPointer(f.exe)
+	require.NoError(t, err)
+	require.Equal(t, f.state, dir)
+	fi, err := os.Stat(f.exe + pointerSuffix)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	u := f.updater("1.0.1")
+	require.False(t, u.Boot())
+	require.FileExists(t, f.exe+pointerSuffix, "kept while the swap is unconfirmed")
+	u.Confirm()
+	require.NoFileExists(t, f.exe+pointerSuffix)
+
+	f = applied(t)
+	u = f.updater("1.0.1")
+	require.False(t, u.Boot())
+	f.clock.Advance(time.Hour)
+	require.True(t, u.CheckDeadline())
+	require.NoFileExists(t, f.exe+pointerSuffix)
+
+	// A pointer to a directory without a swap is dropped by the next start.
+	require.NoError(t, writePointer(f.exe, t.TempDir()))
+	require.False(t, f.updater("1.0.0").Boot())
+	require.NoFileExists(t, f.exe+pointerSuffix)
+	require.NoError(t, os.WriteFile(f.exe+pointerSuffix, []byte("relative/dir\n"), 0o600))
+	_, err = readPointer(f.exe)
+	require.ErrorContains(t, err, "does not hold an absolute path")
+	require.False(t, f.updater("1.0.0").Boot())
+	require.NoFileExists(t, f.exe+pointerSuffix)
+}
+
+// TestFailStartFindsACustomStateDir: the new version refuses agent.yaml,
+// so it does not know the configured state_dir and looks in the default
+// one; the pointer next to the executable leads it to the swap.
+func TestFailStartFindsACustomStateDir(t *testing.T) {
+	f := applied(t) // the swap is recorded in f.state, the custom state_dir
+	u := f.updater("1.0.1")
+	u.StateDir = t.TempDir() // the default state directory: nothing there
+	require.True(t, u.FailStart("agent.yaml: unknown key \"new_key\""))
+	require.Equal(t, f.state, u.StateDir)
+	require.Equal(t, "old binary 1.0.0", f.read(f.exe))
+	o := f.outcome()
+	require.Equal(t, StateRolledBack, o.State)
+	require.Equal(t, "1.0.1 could not start: agent.yaml: unknown key \"new_key\"; rolled back to 1.0.0", o.Error)
+	require.NoFileExists(t, filepath.Join(f.state, pendingFile))
+	require.NoFileExists(t, f.exe+pointerSuffix)
+
+	// The old binary (or any other version) finds nothing to roll back.
+	f = applied(t)
+	old := f.updater("1.0.0")
+	old.StateDir = t.TempDir()
+	require.False(t, old.FailStart("x"))
+	require.Equal(t, "new binary 1.0.1", f.read(f.exe))
+}
+
 func TestBootOldVersionAfterSwap(t *testing.T) {
 	f := applied(t)
 	// The service manager started the old binary again (say it was
@@ -614,6 +711,8 @@ func TestWindowsSwapConfirmAndRollback(t *testing.T) {
 
 	f.publish("1.0.1", []byte("new binary 1.0.1"))
 	require.NoError(t, f.updater("1.0.0").Apply(context.Background(), "1.0.1"))
+	require.Len(t, f.probed, 1)
+	require.True(t, strings.HasSuffix(f.probed[0], ".exe 1.0.1"), "Windows runs only .exe files: %s", f.probed[0])
 	require.Equal(t, "new binary 1.0.1", f.read(f.exe))
 	require.Equal(t, "old binary 1.0.0", f.read(f.exe+previousSuffix))
 	require.Equal(t, f.exe+previousSuffix, w.running, "the running binary was moved aside")

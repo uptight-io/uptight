@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -332,6 +334,27 @@ func TestUpgradeLine(t *testing.T) {
 		upgradeLine(true, false, "self", "this build has no release key"))
 	require.Equal(t, "Auto-upgrade: on, not supported: installed by Nix: upgrade it with Nix",
 		upgradeLine(true, false, "", "installed by Nix: upgrade it with Nix"))
+}
+
+// TestTestSkipsTheSupervisorCheck: `test` runs from a shell, where the
+// supervisor check always fails; it is skipped there and a note says so.
+func TestTestSkipsTheSupervisorCheck(t *testing.T) {
+	selfupdate.ReleaseKey = base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	selfupdate.DefaultBaseURL = "https://downloads.example.com/uptight-agent"
+	t.Cleanup(func() { selfupdate.ReleaseKey, selfupdate.DefaultBaseURL = "", "" })
+	cfg := &agent.Config{StateDir: t.TempDir()}
+	if !selfupdate.Supervised() {
+		st := agent.NewSelfUpdater(cfg, "0.10.0").Status()
+		require.Equal(t, selfupdate.ReasonUnsupervised, st.Reason, "what the shell sees")
+	}
+	auto, ok, method, reason := agent.UpgradeSupport(cfg, agent.Deps{SelfUpdate: shellSelfUpdater(cfg)})
+	require.True(t, ok, reason)
+	require.Equal(t, "Auto-upgrade: on, supported (signed self-update)", upgradeLine(auto, ok, method, reason))
+	require.Contains(t, supervisorNote(auto, ok, method), "not checked from a shell: that the agent runs under its service manager")
+
+	require.Empty(t, supervisorNote(true, true, agentproto.UpgradeMethodApt))
+	require.Empty(t, supervisorNote(true, false, agentproto.UpgradeMethodSelf), "the reason line says enough")
+	require.Empty(t, supervisorNote(false, true, agentproto.UpgradeMethodSelf))
 }
 
 // TestRestartStatusIsNotConfigError: the self-update restart status must

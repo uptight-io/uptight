@@ -72,10 +72,11 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</
 <ol>
 <li>It downloads that version for macOS and your Mac's architecture, over HTTPS.</li>
 <li>It checks the release's Ed25519 signature against the release key built into the agent, and the binary's checksum. Anything else is refused, and so is any version not newer than the one running.</li>
+<li>Before the swap it runs the verified binary once as <code>uptight-agent version</code>; a release that does not start on this Mac (say one built for a newer macOS) is refused and the running version stays.</li>
 <li>It swaps the new binary in at <code>/usr/local/bin/uptight-agent</code>, keeping the old one as <code>uptight-agent.previous</code>, and exits. launchd starts the new one (the plist restarts the agent after any non-zero exit).</li>
-<li>The new version must reach central within 10 minutes. If it cannot, or keeps crashing, the previous binary is put back and Fleet shows <i>rolled back</i>.</li>
+<li>The new version must reach central within 10 minutes. If it cannot, keeps crashing after it starts, or refuses agent.yaml, the previous binary is put back and Fleet shows <i>rolled back</i>. A binary that passed step 3 but then dies before it starts, on every start, is not rolled back: rename <code>uptight-agent.previous</code> back by hand.</li>
 </ol>
-<p>Central can only choose among releases signed with the offline release key, so it cannot make your Mac run anything else. It is on by default for agents built with a release key. Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>sudo uptight-agent test</code> prints whether it works on this Mac, and if not, why.</p>
+<p>Central can only choose among releases signed with the offline release key, so it cannot make your Mac run anything else. It is on by default for agents built with a release key. Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>sudo uptight-agent test</code> prints whether it works on this Mac, and if not, why. Run from a shell it cannot check that launchd runs the agent; Fleet shows the running agent's own answer.</p>
 
 <h2 id="verify">Check it worked</h2>
 <p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
