@@ -46,6 +46,10 @@ var geteuid = os.Geteuid
 func LoadConfig(path string) (*Config, error) {
 	asRoot := geteuid() == 0
 	if asRoot {
+		// A missing file says so, not that it is not root-owned.
+		if _, err := os.Stat(path); err != nil {
+			return nil, err
+		}
 		if err := rootOwned(path); err != nil {
 			return nil, err
 		}
