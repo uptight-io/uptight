@@ -15,5 +15,6 @@ if ! fly apps list --json | grep -q "\"$APP\""; then
 fi
 cd "$ROOT"
 fly deploy --app "$APP" --config "$CONF" --dockerfile deploy/fly-demo/Dockerfile \
-  --env "UPTIGHT_DEMO_URL=https://$APP.fly.dev" --ha=false .
+  --env "UPTIGHT_DEMO_URL=${UPTIGHT_DEMO_URL:-https://demo.uptight.io}" --ha=false .
 echo "Demo: https://$APP.fly.dev"
+echo "For demo.uptight.io: fly certs add demo.uptight.io --app $APP, then a DNS-only CNAME demo -> $APP.fly.dev in Cloudflare."

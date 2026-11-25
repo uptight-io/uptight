@@ -2322,7 +2322,7 @@ Two small Fly.io apps, each deployed with one script once `flyctl` is installed 
 | `uptight-site` | `deploy/fly-site/deploy.sh` | The website and docs (`site/`), served by Caddy; the machine sleeps while nobody visits. |
 | (Cloudflare Pages) | `deploy/cloudflare-pages/deploy.sh` | The same website on Cloudflare Pages instead: free and static, no machine. Needs `npx wrangler login` once. Use one or the other. |
 
-The website's "Try the live demo" buttons point at `https://uptight-demo.fly.dev`; if the demo gets another app name, change them in `site/index.html` and `site/docs/index.html`. For a custom domain, `fly certs add <domain> --app uptight-site` and create the DNS records it prints.
+The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflare-pages/deploy.sh`) and its "Try the live demo" buttons point at `https://demo.uptight.io`, a CNAME to the Fly demo (`fly certs add demo.uptight.io --app uptight-demo`). `deploy/GO-LIVE.md` is the step-by-step checklist.
 
 **Demo mode.** `UPTIGHT_WEB_DEMO=1` makes uptight-web a public, read-only demo: a banner on every page, and every request that is not GET or HEAD refused before it reaches a route (a form goes back with a note, a script request gets 403), so nothing can be changed and no test or channel send reaches central.
 

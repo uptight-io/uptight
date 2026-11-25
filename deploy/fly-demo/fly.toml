@@ -7,7 +7,7 @@ primary_region = "iad"
   dockerfile = "Dockerfile"
 
 [env]
-  UPTIGHT_DEMO_URL = "https://uptight-demo.fly.dev"
+  UPTIGHT_DEMO_URL = "https://demo.uptight.io"
 
 [http_service]
   internal_port = 8080

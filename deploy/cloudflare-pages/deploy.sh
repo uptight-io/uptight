@@ -3,10 +3,10 @@
 # static host. The live demo is an app and stays on Fly (deploy/fly-demo).
 #   deploy/cloudflare-pages/deploy.sh [project-name]
 # First time: npx wrangler login (opens your browser). The project is
-# created on the first deploy; add a custom domain in the Cloudflare
-# dashboard under Workers & Pages → <project> → Custom domains.
+# created on the first deploy. Then, in the Cloudflare dashboard, Workers &
+# Pages → <project> → Custom domains: add uptight.io and www.uptight.io.
 set -eu
-PROJECT="${1:-uptight-site}"
+PROJECT="${1:-uptight}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 command -v npx >/dev/null || { echo "needs Node.js (npx)" >&2; exit 1; }
 cd "$ROOT"
