@@ -119,6 +119,15 @@ test('upgrades helpers', () => {
     { cls: 'negative', text: 'upgrade failed', title: 'gave_up: no_report' });
   assert.deepEqual(u.badge({ state: 'too_old', reason: 'install 0.8.0 once by hand' }),
     { cls: 'designation', text: 'manual', title: 'install 0.8.0 once by hand' });
+  assert.deepEqual(u.badge({ state: 'failed', reason: 'r', last: { state: 'rolled_back', error: '0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' } }),
+    { cls: 'negative', text: 'rolled back', title: 'failed: rolled_back: 0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' });
+  assert.equal(u.methodText({ supported: true, method: 'apt' }), 'upgrades via apt');
+  assert.equal(u.methodText({ supported: true, method: 'self' }), 'upgrades by signed self-update');
+  assert.equal(u.methodText({ supported: false, method: 'self' }), '', 'the manual badge gives the reason');
+  assert.equal(u.methodText({ supported: true, method: '' }), '', 'agents before 0.10.0 do not say');
+  assert.equal(u.methodText({ supported: true, method: 'toString' }), '');
+  assert.equal(u.methodText({ supported: true }), '');
+  assert.equal(u.methodText(null), '');
   assert.equal(u.gateText(ring()), '—');
   assert.equal(u.gateText(ring({ after: { ring: 'qa', soak_s: 86400, satisfied: true, not_counted: [], reason: '' } })),
     'after qa + 1d: ready');
@@ -158,6 +167,33 @@ test('fleet shows upgrade badges', async t => {
   for (const h of ['d', 'm', 'o']) assert.deepEqual([b(h).cls, b(h).text], ['designation', 'manual'], h);
   for (const h of ['c', 'n', 'x']) assert.equal(b(h), null, h);
   assert.ok(rowOf(res.body, 'c').includes('<td>0.8.0'), 'version still shown');
+});
+
+test('fleet shows the upgrade method and self-update rollbacks', async t => {
+  const { app } = await withApp(t, {
+    agents: [
+      agent({ id: 'id-s', display_host: 's', upgrade: upg({ method: 'self' }) }),
+      agent({ id: 'id-a', display_host: 'deb', upgrade: upg({ method: 'apt' }) }),
+      agent({ id: 'id-k', display_host: 'k', upgrade: upg({ state: 'unmanaged', supported: false, method: 'self', reason: 'this build has no release key' }) }),
+      agent({
+        id: 'id-r',
+        display_host: 'r',
+        upgrade: upg({
+          method: 'self', state: 'failed', reason: 'manual upgrade to 0.10.1 failed: rolled_back',
+          last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 started 3 times without reaching central; rolled back to 0.10.0', at: MIN_AGO },
+        }),
+      }),
+    ],
+  });
+  const res = await get(app, '/settings?tab=fleet');
+  assert.equal(res.status, 200);
+  assert.ok(rowOf(res.body, 's').includes('<div class="help-text">upgrades by signed self-update</div>'));
+  assert.ok(rowOf(res.body, 'deb').includes('<div class="help-text">upgrades via apt</div>'));
+  assert.ok(!rowOf(res.body, 'k').includes('upgrades by'));
+  assert.deepEqual(badgeOf(rowOf(res.body, 'k')), { cls: 'designation', text: 'manual', title: 'this build has no release key' });
+  const r = badgeOf(rowOf(res.body, 'r'));
+  assert.deepEqual([r.cls, r.text], ['negative', 'rolled back']);
+  assert.equal(r.title, 'failed: rolled_back: 0.10.1 started 3 times without reaching central; rolled back to 0.10.0');
 });
 
 test('fleet upgrade badge titles carry reason and error', async t => {

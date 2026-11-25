@@ -317,6 +317,7 @@ func (s *Store) TouchAgent(ctx context.Context, id string, at time.Time, version
 // pass through check.CleanText.
 func (s *Store) SetUpgradeReport(ctx context.Context, id string, u UpgradeState) error {
 	u.Reason = check.CleanText(u.Reason)
+	u.Method = check.CleanText(u.Method)
 	if u.Last != nil {
 		last := *u.Last
 		last.Version = check.CleanText(last.Version)

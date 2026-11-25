@@ -30,12 +30,25 @@ function badge(u) {
       const last = u.last && typeof u.last === 'object' ? u.last : null;
       const parts = [u.state, (last && str(last.state)) || reason];
       if (last && str(last.error)) parts.push(str(last.error));
-      return { cls: 'negative', text: 'upgrade failed', title: parts.filter(Boolean).join(': ') };
+      // A self-updating agent whose new version did not reach central put
+      // its previous binary back.
+      const text = last && last.state === 'rolled_back' ? 'rolled back' : 'upgrade failed';
+      return { cls: 'negative', text, title: parts.filter(Boolean).join(': ') };
     }
     default:
       if (MANUAL.includes(u.state)) return { cls: 'designation', text: 'manual', title: reason };
       return null;
   }
+}
+
+const METHODS = { apt: 'upgrades via apt', self: 'upgrades by signed self-update' };
+
+// methodText is how an agent that can upgrade does it ("upgrades via apt",
+// "upgrades by signed self-update"), or '' when it cannot (the manual
+// badge then gives the reason) or did not say (agents before 0.10.0).
+function methodText(u) {
+  if (!u || typeof u !== 'object' || u.supported !== true) return '';
+  return Object.hasOwn(METHODS, u.method) ? METHODS[u.method] : '';
 }
 
 // hhmm is "HH:MM" of an ISO time in UTC, or '' when it does not parse.
@@ -116,4 +129,4 @@ function ringState(r) {
   return { cls: 'positive', text: 'active', title: '' };
 }
 
-module.exports = { badge, windowText, gateText, canaryText, countsText, ringState };
+module.exports = { badge, methodText, windowText, gateText, canaryText, countsText, ringState };

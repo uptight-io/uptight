@@ -19,6 +19,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/brandonmc21/uptight/internal/agent"
+	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
 	"github.com/brandonmc21/uptight/internal/agentproto"
 	"github.com/brandonmc21/uptight/internal/logging"
 	"github.com/brandonmc21/uptight/internal/secrets"
@@ -136,21 +137,51 @@ func runAgentCtx(ctx context.Context, path, logFile string, stdout io.Writer) in
 		}
 	}
 	if err != nil {
+		// A new version that a self-update just put in place and that
+		// refuses this agent.yaml rolls back instead of staying stopped.
+		if testDeps == nil && failStart(cfg, "agent.yaml: "+err.Error()) {
+			return selfupdate.ExitRestart
+		}
 		slog.Error("agent config error: "+err.Error()+"; fix "+path+", then restart uptight-agent", "file", path)
 		return exitConfig
 	}
-	a, err := agent.New(cfg, Version, deps())
+	d := deps()
+	if testDeps == nil {
+		d.SelfUpdate = agent.NewSelfUpdater(cfg, Version)
+		if d.SelfUpdate.Boot() {
+			slog.Warn("uptight-agent exiting so its service manager starts the previous version", "exit_status", selfupdate.ExitRestart)
+			return selfupdate.ExitRestart
+		}
+	}
+	a, err := agent.New(cfg, Version, d)
 	if err != nil {
+		if d.SelfUpdate != nil && d.SelfUpdate.FailStart(err.Error()) {
+			return selfupdate.ExitRestart
+		}
 		slog.Error("start agent", "error", err)
 		return 1
 	}
 	slog.Info("uptight-agent starting", "version", Version, "agent_id", a.ID(), "central_url", cfg.CentralURL)
-	if err := a.Run(ctx); err != nil {
+	if err := a.Run(ctx); errors.Is(err, selfupdate.ErrRestart) {
+		slog.Info("uptight-agent exiting so its service manager starts the other binary", "exit_status", selfupdate.ExitRestart)
+		return selfupdate.ExitRestart
+	} else if err != nil {
 		slog.Error("agent failed", "error", err)
 		return 1
 	}
 	slog.Info("uptight-agent stopped")
 	return 0
+}
+
+// failStart rolls back an unconfirmed self-update when the new version
+// cannot start (reason): it reports whether it did, so the agent exits
+// with selfupdate.ExitRestart. Without a loaded config the state is looked
+// for in the default state directory.
+func failStart(cfg *agent.Config, reason string) bool {
+	if cfg == nil {
+		cfg = &agent.Config{StateDir: agent.DefaultStateDir}
+	}
+	return agent.NewSelfUpdater(cfg, Version).FailStart(reason)
 }
 
 // runTest implements `uptight-agent test`: one discovery pass, printed. It
@@ -210,15 +241,25 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if res.Packages != nil {
 		fmt.Fprintln(stdout, packagesLine(*res.Packages))
 	}
-	switch auto, ok, reason := agent.UpgradeSupport(cfg, d); {
-	case !auto:
-		fmt.Fprintln(stdout, "Auto-upgrade: off (auto_upgrade: false)")
-	case ok:
-		fmt.Fprintln(stdout, "Auto-upgrade: on, supported")
-	default:
-		fmt.Fprintln(stdout, "Auto-upgrade: on, not supported: "+reason)
+	if testDeps == nil {
+		d.SelfUpdate = agent.NewSelfUpdater(cfg, Version)
 	}
+	fmt.Fprintln(stdout, upgradeLine(agent.UpgradeSupport(cfg, d)))
 	return 0
+}
+
+// upgradeLine describes the agent's upgrade support for `test`.
+func upgradeLine(auto, ok bool, method, reason string) string {
+	how := map[string]string{agentproto.UpgradeMethodApt: " (apt, through uptight-agent-upgrade)",
+		agentproto.UpgradeMethodSelf: " (signed self-update)"}[method]
+	switch {
+	case !auto:
+		return "Auto-upgrade: off (auto_upgrade: false)"
+	case ok:
+		return "Auto-upgrade: on, supported" + how
+	default:
+		return "Auto-upgrade: on, not supported" + how + ": " + reason
+	}
 }
 
 // packagesLine describes a package report: "Packages: 10 dpkg packages

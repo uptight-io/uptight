@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/brandonmc21/uptight/internal/agent"
+	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
 )
 
 // serviceName is the Windows service's name; serviceDisplay what the
@@ -63,6 +64,17 @@ func (h *winService) Execute(_ []string, req <-chan svc.ChangeRequest, status ch
 		select {
 		case code := <-done:
 			h.code = code
+			if code == selfupdate.ExitRestart {
+				// A self-update (or its rollback) put another binary in
+				// place. Exit without reporting the service stopped: the
+				// service manager sees the process end unexpectedly and
+				// runs the recovery actions installService sets (restart
+				// after 5 s), which start the binary now at the service's
+				// path. A reported stop with an exit code restarts only
+				// with the non-crash-failures flag, which would restart a
+				// config error (78) too.
+				os.Exit(selfupdate.ExitRestart)
+			}
 			// A non-zero code is service-specific: the service manager
 			// records it and applies the recovery actions.
 			return code != 0, uint32(code)
@@ -123,8 +135,10 @@ func runService(args []string, stdout, stderr io.Writer) int {
 }
 
 // installService registers the agent as an automatic service running as
-// LocalSystem, restarted 5 s, 30 s and 60 s after a failure. It creates the
-// config's and the log's directories so the first start can write them.
+// LocalSystem, restarted 5 s, 30 s and 60 s after a failure (the failure
+// count resets after a day without one). A self-update relies on the first
+// of these: the agent exits as a failure to run its new binary. It creates
+// the config's and the log's directories so the first start can write them.
 func installService(cfg, logFile string) error {
 	exe, err := os.Executable()
 	if err != nil {

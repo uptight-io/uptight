@@ -24,6 +24,7 @@ import (
 	"github.com/brandonmc21/uptight/internal/agent"
 	"github.com/brandonmc21/uptight/internal/agent/discover"
 	"github.com/brandonmc21/uptight/internal/agent/discover/proctest"
+	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
 	"github.com/brandonmc21/uptight/internal/agentproto"
 )
 
@@ -321,6 +322,35 @@ func TestRunTestPrintsPackages(t *testing.T) {
 		require.Equal(t, 0, run([]string{"test", "-c", cfgPath}, &stdout, &stderr), stderr.String())
 		require.Contains(t, stdout.String(), tc.want)
 	}
+}
+
+func TestUpgradeLine(t *testing.T) {
+	require.Equal(t, "Auto-upgrade: off (auto_upgrade: false)", upgradeLine(false, true, "self", ""))
+	require.Equal(t, "Auto-upgrade: on, supported (apt, through uptight-agent-upgrade)", upgradeLine(true, true, "apt", ""))
+	require.Equal(t, "Auto-upgrade: on, supported (signed self-update)", upgradeLine(true, true, "self", ""))
+	require.Equal(t, "Auto-upgrade: on, not supported (signed self-update): this build has no release key",
+		upgradeLine(true, false, "self", "this build has no release key"))
+	require.Equal(t, "Auto-upgrade: on, not supported: installed by Nix: upgrade it with Nix",
+		upgradeLine(true, false, "", "installed by Nix: upgrade it with Nix"))
+}
+
+// TestRestartStatusIsNotConfigError: the self-update restart status must
+// differ from 78, which the units and the plist treat as "do not restart".
+func TestRestartStatusIsNotConfigError(t *testing.T) {
+	require.Equal(t, 75, selfupdate.ExitRestart)
+	require.NotEqual(t, exitConfig, selfupdate.ExitRestart)
+	unit, err := os.ReadFile(filepath.Join("..", "..", "deploy", "uptight-agent.service"))
+	require.NoError(t, err)
+	require.Contains(t, string(unit), "Restart=always", "systemd restarts the agent after exit 75")
+	require.Contains(t, string(unit), "RestartPreventExitStatus=78\n")
+	require.Contains(t, string(unit), "ReadWritePaths=-/usr/local/bin", "the self-update may replace /usr/local/bin/uptight-agent")
+	plist, err := os.ReadFile(filepath.Join("..", "..", "deploy", "macos", "com.uptight.agent.plist"))
+	require.NoError(t, err)
+	require.Contains(t, string(plist), "<key>SuccessfulExit</key>\n    <false/>", "launchd restarts the agent after a non-zero exit")
+	rc, err := os.ReadFile(filepath.Join("..", "..", "deploy", "freebsd", "uptight_agent"))
+	require.NoError(t, err)
+	require.Contains(t, string(rc), "daemon(8)")
+	require.Contains(t, string(rc), `command_args="-r `, "daemon -r restarts the agent after any exit")
 }
 
 func TestPackagesLine(t *testing.T) {

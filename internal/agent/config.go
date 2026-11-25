@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
+	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
 	"github.com/brandonmc21/uptight/internal/config"
 )
 
@@ -27,6 +28,10 @@ type Config struct {
 	LongRunning       config.Duration   `yaml:"long_running"`
 	AWSMetadata       *bool             `yaml:"aws_metadata"`
 	AutoUpgrade       *bool             `yaml:"auto_upgrade"` // default true; see upgrade.go
+	// UpgradeURL overrides the release download URL built into the agent
+	// (selfupdate.DefaultBaseURL); https unless AllowInsecureHTTP. Only
+	// self-updating installs use it.
+	UpgradeURL string `yaml:"upgrade_url"`
 	// ReportPackages sends the installed OS packages to central (default
 	// true); PackagesInterval is how often they are read (default 1h, at
 	// least 10m). See packages.go.
@@ -114,6 +119,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if !c.AllowInsecureHTTP && !strings.HasPrefix(strings.ToLower(c.CentralURL), "https://") {
 		return nil, errors.New("central_url must use https (set allow_insecure_http: true to override)")
+	}
+	if c.UpgradeURL != "" {
+		if _, err := selfupdate.ValidateBaseURL(c.UpgradeURL, c.AllowInsecureHTTP); err != nil {
+			return nil, err
+		}
 	}
 	for _, d := range []struct {
 		key string

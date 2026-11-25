@@ -27,8 +27,8 @@
 <% const tags = a.tags || {}; const sys = [tags.kernel, tags.arch].filter(Boolean).join(' · '); -%>
 <td data-filterable><%= view.osLabel(a.tags) %><% if (sys) { %><div class="help-text"><%= sys %></div><% } %></td><td data-filterable><%= view.platformLabel(a.tags) %></td>
 <td data-filterable><% Object.keys(tags).filter(k => !view.FACT_KEYS.includes(k)).sort().forEach(k => { %><span class="badge designation"><%= `${k}=${tags[k]}` %></span> <% }) %></td>
-<% const b = upgrades.badge(a.upgrade); -%>
-<td><%= a.version || '' %><% if (b) { %> <span class="badge <%= b.cls %>" title="<%= b.title %>"><%= b.text %></span><% } %></td>
+<% const b = upgrades.badge(a.upgrade); const how = upgrades.methodText(a.upgrade); -%>
+<td><%= a.version || '' %><% if (b) { %> <span class="badge <%= b.cls %>" title="<%= b.title %>"><%= b.text %></span><% } %><% if (how) { %><div class="help-text"><%= how %></div><% } %></td>
 <td><%= view.ago(a.last_seen_at, now) %></td>
 <td data-filterable><span class="badge <%= STATUS_CLASS[a.status] %>"><%= a.status %></span></td>
 <td><%= Number(a.check_count) || 0 %></td>

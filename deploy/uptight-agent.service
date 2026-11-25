@@ -13,12 +13,17 @@ LogsDirectory=uptight-agent
 Restart=always
 RestartSec=5
 # Exit 78 (EX_CONFIG) means agent.yaml needs editing (the log names the key):
-# fix it, then systemctl restart uptight-agent.
+# fix it, then systemctl restart uptight-agent. Exit 75 is a signed
+# self-update (or its rollback) asking to be started again: restarted.
 RestartPreventExitStatus=78
 # Creates /var/lib/uptight-agent (agent.key, assignment.json, buffer/).
 StateDirectory=uptight-agent
 StateDirectoryMode=0700
 ProtectSystem=full
+# Signed self-update replaces /usr/local/bin/uptight-agent (README "Agent
+# upgrades"). With auto_upgrade: false in agent.yaml, delete this line to
+# keep /usr read-only for the agent.
+ReadWritePaths=-/usr/local/bin
 # Must stay off: the agent switches to the pm2 daemon's user for pm2 jlist.
 NoNewPrivileges=no
 # Optional: UPTIGHT_ENROLLMENT_TOKEN, UPTIGHT_SECRET_* variables.

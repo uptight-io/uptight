@@ -50,18 +50,11 @@ func NewClient(cfg *Config, version string) (*Client, error) {
 		return nil, errors.New("central_url must use https (set allow_insecure_http: true to override)")
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.CAFile != "" {
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
-		}
-		pemBytes, err := os.ReadFile(cfg.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("ca_file: %w", err)
-		}
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			return nil, fmt.Errorf("ca_file %s: no certificates found", cfg.CAFile)
-		}
+	pool, err := caPool(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if pool != nil {
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
 	return &Client{
@@ -77,6 +70,26 @@ func NewClient(cfg *Config, version string) (*Client, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
+}
+
+// caPool is the system roots plus ca_file's certificates, or nil without
+// a ca_file.
+func caPool(cfg *Config) (*x509.CertPool, error) {
+	if cfg.CAFile == "" {
+		return nil, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	pemBytes, err := os.ReadFile(cfg.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("ca_file: %w", err)
+	}
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, fmt.Errorf("ca_file %s: no certificates found", cfg.CAFile)
+	}
+	return pool, nil
 }
 
 // Enroll exchanges the enrollment token for an agent key.

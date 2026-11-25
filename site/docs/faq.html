@@ -42,7 +42,7 @@
 <h2 id="data">What leaves my network?</h2>
 <p>Nothing, unless you configure it. Agents talk to your central; alerts go to the channels you set up. Pro's vulnerability detection downloads public CVE feeds. The agent reads cloud instance metadata (<code>aws_metadata</code>) only on the host itself.</p>
 <h2 id="upgrade">How do I upgrade?</h2>
-<p>Upgrade central first (its restart applies database migrations), then the web UI, then agents. Deb-installed agents can be upgraded by central in rings (<code>agent_upgrades</code>).</p>
+<p>Upgrade central first (its restart applies database migrations), then the web UI, then agents. Central can upgrade agents for you: deb installs through apt, and macOS, Windows, FreeBSD and Linux binary installs by signed self-update. Use <b>Upgrade now</b> per server, or rings (<code>agent_upgrades</code>) <span class="pro">Pro</span>.</p>
 <h2 id="ai">Can an AI assistant read it?</h2>
 <p>Yes: central has a read-only MCP server. Give an assistant an MCP token and it can answer "what is down and who is on call" from live data.</p>
 </main>

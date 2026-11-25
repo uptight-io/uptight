@@ -54,13 +54,17 @@ type RolloutAgent struct {
 
 // AgentUpgrade is one agent's place in the rollout (GET /api/v1/agents).
 type AgentUpgrade struct {
-	Ring      string                     `json:"ring"`
-	Target    string                     `json:"target"`
-	State     string                     `json:"state"`
-	Reason    string                     `json:"reason"`
-	Canary    bool                       `json:"canary"`
-	Auto      *bool                      `json:"auto"`      // nil: no report
-	Supported *bool                      `json:"supported"` // nil: no report
+	Ring      string `json:"ring"`
+	Target    string `json:"target"`
+	State     string `json:"state"`
+	Reason    string `json:"reason"`
+	Canary    bool   `json:"canary"`
+	Auto      *bool  `json:"auto"`      // nil: no report
+	Supported *bool  `json:"supported"` // nil: no report
+	// Method is how the agent upgrades: "apt" (a deb install), "self"
+	// (signed self-update), or "" (no report, an agent before 0.10.0, or
+	// an install it never upgrades itself: Nix, containers).
+	Method    string                     `json:"method"`
 	Last      *agentproto.UpgradeOutcome `json:"last"`
 	Requested *store.UpgradeRequest      `json:"requested"`
 	// UpgradeNowVersion is central's version when Upgrade now is allowed
@@ -204,7 +208,7 @@ func outcome(a RolloutAgent, now time.Time) reqOutcome {
 func baseUpgrade(a RolloutAgent) AgentUpgrade {
 	up := AgentUpgrade{Requested: a.Requested}
 	if r := a.Report; r != nil {
-		up.Auto, up.Supported, up.Last = new(r.Auto), new(r.Supported), r.Last
+		up.Auto, up.Supported, up.Method, up.Last = new(r.Auto), new(r.Supported), r.Method, r.Last
 	}
 	return up
 }

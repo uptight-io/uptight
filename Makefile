@@ -18,7 +18,7 @@ endif
 
 SOURCES := go.mod go.sum scripts/build.sh $(shell find cmd internal -name '*.go' -o -name '*.sql')
 
-.PHONY: ubuntu web web-test ubuntu-web clean distclean build build-linux build-agents docker up down up-ha validate-examples test test-short lint nix-hashes
+.PHONY: ubuntu web web-test ubuntu-web clean distclean build build-linux build-agents release-agents docker up down up-ha validate-examples test test-short lint nix-hashes
 
 # Packages: make clean; make uptight; make distclean;
 # make ubuntu SIGN=no PKGVER=N DISTROVER=24.04
@@ -93,17 +93,42 @@ build-linux:
 AGENT_PLATFORMS = linux/amd64 linux/arm64 linux/arm linux/386 darwin/amd64 darwin/arm64 \
 	windows/amd64 windows/arm64 freebsd/amd64 freebsd/arm64
 
+# Signed self-update (README "Agent upgrades"). RELEASE_PUBKEY is the base64
+# public key from `uptight-release keygen`; agents built without it never
+# update themselves. AGENT_UPGRADE_URL is where they download releases from
+# (<url>/<version>/uptight-agent-<version>-<os>-<arch>[.exe] and .sig);
+# agent.yaml upgrade_url overrides it. RELEASE_KEY is the private key file,
+# used only by release-agents, on the offline signing host.
+RELEASE_PUBKEY ?=
+AGENT_UPGRADE_URL ?=
+RELEASE_KEY ?=
+SELFUPDATE_PKG = github.com/brandonmc21/uptight/internal/agent/selfupdate
+AGENT_LDFLAGS = -s -w -X main.Version=$(VERSION) -X $(SELFUPDATE_PKG).ReleaseKey=$(RELEASE_PUBKEY) -X $(SELFUPDATE_PKG).DefaultBaseURL=$(AGENT_UPGRADE_URL)
+
 # Cross-builds the agent for every platform into bin/agents/, with a
 # SHA256SUMS file (each build overwrites its own file).
 build-agents:
 	mkdir -p bin/agents
+	@[ -n "$(RELEASE_PUBKEY)" ] || echo "note: RELEASE_PUBKEY is not set; these agents never update themselves"
 	@for p in $(AGENT_PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; ext=; [ "$$os" = windows ] && ext=.exe; \
 		out=bin/agents/uptight-agent-$(VERSION)-$$os-$$arch$$ext; \
 		echo "build $$out"; \
-		GOOS=$$os GOARCH=$$arch GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$(VERSION)" -o $$out ./cmd/uptight-agent || exit 1; \
+		GOOS=$$os GOARCH=$$arch GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags "$(AGENT_LDFLAGS)" -o $$out ./cmd/uptight-agent || exit 1; \
 	done
-	cd bin/agents && (command -v sha256sum >/dev/null && sha256sum uptight-agent-$(VERSION)-* || shasum -a 256 uptight-agent-$(VERSION)-*) > SHA256SUMS
+	cd bin/agents && (command -v sha256sum >/dev/null && sha256sum $$(ls uptight-agent-$(VERSION)-* | grep -v '\.sig$$') || shasum -a 256 $$(ls uptight-agent-$(VERSION)-* | grep -v '\.sig$$')) > SHA256SUMS
+
+# Builds every agent with the release key and download URL compiled in, then
+# signs each binary (<binary>.sig) and checks the signatures. Publish
+# bin/agents/uptight-agent-$(VERSION)-* (binaries and .sig files) under
+# $(AGENT_UPGRADE_URL)/$(VERSION)/ before central moves to $(VERSION).
+#   make release-agents RELEASE_KEY=/media/offline/release.key RELEASE_PUBKEY=<base64> AGENT_UPGRADE_URL=https://downloads.example.com/uptight-agent
+release-agents:
+	@[ -n "$(RELEASE_KEY)" ] && [ -n "$(RELEASE_PUBKEY)" ] && [ -n "$(AGENT_UPGRADE_URL)" ] || \
+		{ echo "set RELEASE_KEY (private key file), RELEASE_PUBKEY (base64) and AGENT_UPGRADE_URL"; exit 1; }
+	$(MAKE) build-agents
+	go run ./cmd/uptight-release sign -key "$(RELEASE_KEY)" -pub "$(RELEASE_PUBKEY)" -version $(VERSION) $$(ls bin/agents/uptight-agent-$(VERSION)-* | grep -v '\.sig$$')
+	go run ./cmd/uptight-release verify -pub "$(RELEASE_PUBKEY)" $$(ls bin/agents/uptight-agent-$(VERSION)-* | grep -v '\.sig$$')
 
 docker:
 	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t uptight:$(VERSION) .

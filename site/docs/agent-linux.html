@@ -31,7 +31,7 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Agent</p>
 <h1>Install the agent on Linux</h1>
-<p class="lead">On Ubuntu and Debian, use the package: it installs a systemd unit and can upgrade itself. Anywhere else, the static binary with the systemd unit does the same.</p>
+<p class="lead">On Ubuntu and Debian, use the package: it installs a systemd unit and upgrades through apt. Anywhere else, the static binary with the systemd unit does the same, and upgrades itself with signed releases.</p>
 <p>Builds: <code>linux-amd64</code>, <code>linux-arm64</code>, <code>linux-arm</code> (ARMv7: Raspberry Pi 2 and later on a 32-bit OS) and <code>linux-386</code>.</p>
 
 <h2 id="package">With the package (Ubuntu, Debian)</h2>
@@ -61,8 +61,15 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <li><b>Containers</b>: in a container the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
 <li><b>pm2 apps</b> are discovered with their restart counts.</li>
 <li><b>Packages</b> <span class="pro">Pro</span>: with <code>report_packages: true</code> on Ubuntu, Debian and NixOS, installed packages are matched against vulnerability feeds.</li>
-<li><b>Upgrades</b>: a deb install can be upgraded by central (<code>auto_upgrade: true</code> and agent upgrade rings).</li>
 </ul>
+
+<h2 id="upgrades">Automatic upgrades</h2>
+<p>Central decides when each agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. <code>auto_upgrade: true</code> is the default; set it to <code>false</code> in agent.yaml to opt a host out.</p>
+<ul>
+<li><b>Package installs</b> upgrade through apt: the package's own upgrade unit installs exactly that version from the host's apt sources, with apt's signature checks. <code>apt-mark hold uptight-agent</code> also stops it.</li>
+<li><b>Binary installs</b> (agents built with a release key) upgrade by <b>signed self-update</b>: the agent downloads the new version, checks its Ed25519 signature against the release key built into it and the binary's checksum, swaps it in next to itself, and exits so systemd starts the new one. The new version must reach central within 10 minutes, or the previous binary is put back automatically. It never downgrades, and central cannot make it run anything that was not signed with the offline release key.</li>
+</ul>
+<p>The shipped <code>uptight-agent.service</code> allows the agent to replace <code>/usr/local/bin/uptight-agent</code> (<code>ReadWritePaths=-/usr/local/bin</code>) and restarts it after the update (<code>Restart=always</code>). <code>sudo uptight-agent test</code> prints whether upgrades work on this host, and if not, why (Fleet shows the same reason). Agents in Docker or Kubernetes and NixOS hosts are upgraded by rebuilding the image or with Nix.</p>
 
 <h2 id="images">Cloned machines and images</h2>
 <p>The agent id comes from <code>/etc/machine-id</code>. In image builds, truncate it (<code>truncate -s 0 /etc/machine-id</code>) and never bake <code>/var/lib/uptight-agent</code> into the image, so each instance enrolls as itself. A clone that gets <code>409 agent already enrolled</code> needs a new machine id: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>.</p>

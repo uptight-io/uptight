@@ -57,7 +57,17 @@ service uptight_agent start</code></pre>
 <li>CPU, memory and disk IO, UFS and ZFS filesystems (space and inodes), and long-running Java and Node processes.</li>
 <li>The agent id comes from the host.s <code>kern.hostuuid</code>.</li>
 </ul>
-<div class="note"><p>Not on FreeBSD: systemd units, pm2 apps, package reports and automatic upgrades. After a config error the agent exits and daemon(8) keeps restarting it every 10 seconds; fix agent.yaml and run <code>service uptight_agent restart</code>.</p></div>
+<div class="note"><p>Not on FreeBSD: systemd units, pm2 apps and package reports. After a config error the agent exits and daemon(8) keeps restarting it every 10 seconds; fix agent.yaml and run <code>service uptight_agent restart</code>.</p></div>
+
+<h2 id="upgrades">Automatic upgrades</h2>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<ol>
+<li>It downloads that version for FreeBSD and your architecture, over HTTPS.</li>
+<li>It checks the release's Ed25519 signature against the release key built into the agent, and the binary's checksum. Anything else is refused, and so is any version not newer than the one running.</li>
+<li>It swaps the new binary in at <code>/usr/local/bin/uptight-agent</code>, keeping the old one as <code>uptight-agent.previous</code>, and exits. daemon(8) starts the new one 10 seconds later.</li>
+<li>The new version must reach central within 10 minutes. If it cannot, or keeps crashing, the previous binary is put back and Fleet shows <i>rolled back</i>.</li>
+</ol>
+<p>Central can only choose among releases signed with the offline release key, so it cannot make the host run anything else. It is on by default for agents built with a release key, when the agent runs under the rc.d script's daemon(8). Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>uptight-agent test</code> prints whether it works on this host, and if not, why.</p>
 
 <h2 id="verify">Check it worked</h2>
 <p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
