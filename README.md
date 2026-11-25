@@ -2265,12 +2265,36 @@ Unprivileged ICMP needs the process group inside `net.ipv4.ping_group_range`. Do
 
 ## Roadmap
 
-| Plan | Delivers |
+### Done
+
+| Plan | Delivered |
 |---|---|
-| 1 (done) | Core server: config (git/dir), secrets, outside checks, evaluation, incidents, routing, channels, outbox, CLI, single-node server, packaging |
-| 2 (done) | Agent (`uptight-agent`): enrollment, discovery, local checks, push protocol, buffering. Central side: ingest, assignments and silent-agent incidents. Also services, tag rules and discovery rules |
-| 3 (done) | `uptight-web` (Node/Express): dashboard, checks, discovered, incidents, settings. API for UI-owned config objects and ownership rules, plus ack and mute endpoints |
-| **4 (this)** | HA (leader election, multi-node, follower forwarding), dead-man's switch, maintenance windows, public status pages, storm grouping, flapping |
+| 1 | Core server: config (git/dir), secrets, outside checks, evaluation, incidents, routing, channels, outbox, CLI, single-node server, packaging |
+| 2 | Agent: enrollment, discovery, local checks, push protocol, buffering; central ingest, assignments and silent-agent incidents; services, tag rules and discovery rules |
+| 3 | `uptight-web`: dashboard, checks, discovered, incidents, settings; UI-owned config objects, ack and mute |
+| 4 | HA (Pro), dead-man's switch, maintenance and deploy windows, status pages, storm grouping, flapping |
+| 5 | Data sources (push in Community; Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances in Pro), issues by type, quiet after a config change, Servers inventory, On call now, How this check works, Security how to fix (Pro) |
+| 6 | The agent on macOS, Windows and FreeBSD (and ARMv7 and x86 Linux); website agent and data source sections; the docs wiki |
+
+### Next
+
+| Item | What |
+|---|---|
+| Problems by type everywhere | A chip strip of problems per check type on the Dashboard and Incidents pages, and `by_type` on `/api/v1/summary` and `/api/v1/dashboard` |
+| Incidents filters and sorts | Type and host filters; sort by oldest, level, duration or live value; page through any sort |
+| Inventory → Disks | Every watched mount across the fleet, sortable by % used or free space, with each one's thresholds and where they came from; `GET /api/v1/inventory/disks` and the MCP `list_disks` tool |
+| Inventory → Java | The vendor and version of every Java process (from the JDK's `release` file or its install path), a vendor filter and counts |
+| Public demo | A read-only demo mode for uptight-web and a one-command Fly.io deployment with sample data |
+
+### Later
+
+| Item | What |
+|---|---|
+| Uptight Cloud | A hosted edition: one isolated Fly.io app and database per customer, provisioned from the website |
+| Agent packages | A signed macOS installer package, a Windows MSI and a FreeBSD port; signed and notarised binaries |
+| Platform services | Windows services and macOS launchd jobs as watched checks, like systemd units on Linux |
+| SNMPv3 | Authenticated and encrypted SNMP for the snmp data source |
+| Business edition | Single sign-on and role-based access |
 
 ## License
 
