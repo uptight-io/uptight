@@ -87,8 +87,12 @@ type Updater struct {
 	Writable      func(dir string) error
 	ConfirmWindow time.Duration // 0: DefaultConfirmWindow
 	MaxStarts     int           // 0: DefaultMaxStarts
+	// ConfigPath is the agent.yaml the running agent was started with: the
+	// default Probe runs the new binary's selftest against it.
+	ConfigPath string
 	// Probe runs the verified download once before the swap and fails
-	// when it does not start here as the expected version. nil: RunVersion.
+	// when it does not start here as the expected version. nil:
+	// RunSelftest with ConfigPath.
 	Probe ProbeFunc
 
 	maxBinary int64 // 0: MaxBinaryBytes (tests set less)
@@ -421,10 +425,13 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 	}
 	// A signed release that cannot even start here (a toolchain that
 	// dropped this OS version, a newer CPU baseline, a panic at start, a
-	// wrong version stamp) would die before it could roll itself back.
+	// wrong version stamp, an agent.yaml it refuses) might die before it
+	// could roll itself back.
 	probe := u.Probe
 	if probe == nil {
-		probe = RunVersion
+		probe = func(ctx context.Context, path, version string) error {
+			return RunSelftest(ctx, path, version, u.ConfigPath)
+		}
 	}
 	if err := probe(ctx, tmp, version); err != nil {
 		return "failed", fmt.Errorf("%s was not installed: %w", version, err)
@@ -483,9 +490,11 @@ func (u *Updater) LastOutcome() (*agentproto.UpgradeOutcome, error) {
 //     MaxStarts unconfirmed starts, or past the deadline, the previous
 //     binary is restored and Boot returns true: exit with ExitRestart.
 //     Otherwise the swap waits for Confirm (or CheckDeadline).
-//   - this binary is the old version: the new one never ran (the swap
-//     failed after self-update.json was written, or the service manager
-//     started the old binary): recorded as failed.
+//   - this binary is the old version: the new one never reached central
+//     (the swap failed after self-update.json was written, the service
+//     manager started the old binary, or the previous binary was put back
+//     by hand after the new one kept dying before Boot): recorded as
+//     rolled_back, since the previous version runs again.
 //   - any other version (installed by hand since): the file is dropped.
 func (u *Updater) Boot() (restart bool) {
 	u.mu.Lock()
@@ -527,9 +536,13 @@ func (u *Updater) Boot() (restart bool) {
 			"from", p.From, "to", p.To, "start", p.Starts, "deadline", p.Deadline.UTC().Format(time.RFC3339))
 		return false
 	case p.From:
+		// The previous binary runs again although the new one never
+		// reached central: the swap's last step failed, the service
+		// manager started the old file, or someone put it back by hand
+		// (say after the new one died on every start before Boot).
 		u.clearPending(exe)
 		if o, _ := readOutcome(u.StateDir); o == nil || o.Version != p.To || o.State != StateRolledBack {
-			u.record(p.To, "failed", fmt.Sprintf("the agent started again on %s before %s ran", p.From, p.To))
+			u.record(p.To, StateRolledBack, fmt.Sprintf("%s never reached central (it did not start, or exited before start-up); back on %s", p.To, p.From))
 		}
 		return false
 	default:

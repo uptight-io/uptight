@@ -148,6 +148,41 @@ func TestOutcomeRollbackAfterDone(t *testing.T) {
 	}
 }
 
+// TestPlanUnmatchedSaysWhyNot: an agent in no ring (every agent in the
+// open source build) that reported it will not upgrade by itself is
+// disabled or unmanaged with the reasons a ring gives (Pro preGate), so
+// Fleet shows *manual* and why; anything else in no ring is none.
+func TestPlanUnmatchedSaysWhyNot(t *testing.T) {
+	failed := store.UpgradeRequest{Version: "0.10.1", At: upT0.Add(-time.Hour), Attempt: 1, Manual: true}
+	pending := store.UpgradeRequest{Version: "0.10.1", At: upT0.Add(-time.Minute), Attempt: 1, Manual: true}
+	for name, tc := range map[string]struct {
+		a    RolloutAgent
+		want wantUp
+	}{
+		"auto_upgrade off": {upAgent("a", "0.10.0", aAutoOff),
+			wantUp{State: UpgradeDisabled, Reason: "auto_upgrade: false in agent.yaml"}},
+		"off and unsupported": {upAgent("a", "0.10.0", aAutoOff, aUnsupported("this build has no release key")),
+			wantUp{State: UpgradeDisabled, Reason: "auto_upgrade: false in agent.yaml"}},
+		"unsupported": {upAgent("a", "0.10.0", aUnsupported("not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)")),
+			wantUp{State: UpgradeUnmanaged, Reason: "not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)"}},
+		"unsupported without a reason": {upAgent("a", "0.10.0", aUnsupported("")),
+			wantUp{State: UpgradeUnmanaged, Reason: "upgrades are not supported on this host"}},
+		"unsupported after a failed manual upgrade": {upAgent("a", "0.10.0", aUnsupported("this build has no release key"), aRequested(failed)),
+			wantUp{State: UpgradeUnmanaged, Reason: "this build has no release key"}},
+		"failed manual upgrade": {upAgent("a", "0.10.0", aRequested(failed)),
+			wantUp{State: UpgradeFailed, Reason: "manual upgrade to 0.10.1 failed: no_report"}},
+		"pending wins": {upAgent("a", "0.10.0", aAutoOff, aRequested(pending)),
+			wantUp{State: UpgradeUpgrading, Reason: upgradingReason(&pending), Send: "0.10.1"}},
+		"revoked":   {upAgent("a", "0.10.0", aAutoOff, aRevoked), wantUp{State: UpgradeNone, Reason: "revoked"}},
+		"no report": {upAgent("a", "0.10.0", aNoReport), wantUp{State: UpgradeNone, Reason: "in no agent_upgrades ring"}},
+		"can upgrade": {upAgent("a", "0.10.0"),
+			wantUp{State: UpgradeNone, Reason: "in no agent_upgrades ring"}},
+	} {
+		up := planUnmatched(tc.a, upT0)
+		require.Equal(t, tc.want, wantUp{State: up.State, Reason: up.Reason, Send: up.Send, New: up.New}, name)
+	}
+}
+
 func TestPlanRolloutKeepsInputOrder(t *testing.T) {
 	in := []RolloutAgent{upAgent("c", "0.8.0"), upAgent("a", "0.8.0"), upAgent("b", "0.8.0")}
 	PlanRollout([]config.AgentUpgradeRing{upRing("qa")}, "0.8.1", in, upT0)

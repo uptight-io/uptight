@@ -279,13 +279,36 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 
 	clock := &fakeClock{t: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)}
 	state := t.TempDir()
+	// The installed agent's agent.yaml, which the new binary's selftest
+	// loads before the swap: an enrolled agent (agent.key, no token).
+	require.NoError(t, os.WriteFile(filepath.Join(state, "agent.key"), []byte("k"), 0o600))
+	cfgPath := filepath.Join(t.TempDir(), "agent.yaml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("central_url: https://central.invalid\nstate_dir: "+state+"\n"), 0o600))
 	updater := func(version string) *selfupdate.Updater {
 		return &selfupdate.Updater{Version: version, StateDir: state, BaseURL: srv.URL + "/agent", Key: pub,
 			Executable: func() (string, error) { return exe, nil }, Now: clock.Now, Client: srv.Client(),
-			Supervised: func() bool { return true }}
+			Supervised: func() bool { return true }, ConfigPath: cfgPath}
 	}
 	u1 := updater("0.0.1")
 	require.True(t, u1.Status().OK, u1.Status().Reason)
+
+	// A signed release whose selftest refuses this host's agent.yaml (here
+	// a key no version knows) is never swapped in.
+	badCfg := filepath.Join(t.TempDir(), "agent.yaml")
+	require.NoError(t, os.WriteFile(badCfg, []byte("central_url: https://central.invalid\nstate_dir: "+state+"\nnew_key: 1\n"), 0o600))
+	refused := updater("0.0.1")
+	refused.ConfigPath = badCfg
+	err = refused.Apply(context.Background(), "0.0.2")
+	require.ErrorContains(t, err, "0.0.2 was not installed: the new binary failed `selftest` (it would not start here): exit status 78: agent config error: ")
+	require.ErrorContains(t, err, "new_key")
+	require.Equal(t, "uptight-agent 0.0.1\n", agentVersion(t, exe), "the installed binary is untouched")
+	require.NoFileExists(t, exe+".previous")
+	o, err := refused.LastOutcome()
+	require.NoError(t, err)
+	require.Equal(t, "failed", o.State)
+
+	// The same release, with an agent.yaml it accepts, is installed.
+	clock.t = clock.t.Add(time.Hour)
 	require.NoError(t, u1.Apply(context.Background(), "0.0.2"))
 	require.Equal(t, "uptight-agent 0.0.2\n", agentVersion(t, exe), "the new binary is in place and runs")
 	require.Equal(t, "uptight-agent 0.0.1\n", agentVersion(t, exe+".previous"))
@@ -296,7 +319,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	clock.t = clock.t.Add(selfupdate.DefaultConfirmWindow)
 	require.True(t, u2.CheckDeadline())
 	require.Equal(t, "uptight-agent 0.0.1\n", agentVersion(t, exe), "the previous binary is back")
-	o, err := u2.LastOutcome()
+	o, err = u2.LastOutcome()
 	require.NoError(t, err)
 	require.Equal(t, "rolled_back", o.State)
 

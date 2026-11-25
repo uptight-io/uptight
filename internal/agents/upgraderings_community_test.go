@@ -25,3 +25,19 @@ func TestPlanRolloutIgnoresRings(t *testing.T) {
 		require.Empty(t, up.Send, id)
 	}
 }
+
+// TestPlanRolloutCommunityManual: the open source build's Fleet shows why
+// an agent does not upgrade by itself.
+func TestPlanRolloutCommunityManual(t *testing.T) {
+	now := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	ro := PlanRollout(nil, "0.10.1", []RolloutAgent{
+		upAgent("off", "0.10.0", aAutoOff),
+		upAgent("nokey", "0.10.0", aUnsupported("this build has no release key")),
+		upAgent("ok", "0.10.0"),
+	}, now)
+	require.Equal(t, UpgradeDisabled, ro.Agents["off"].State)
+	require.Equal(t, "auto_upgrade: false in agent.yaml", ro.Agents["off"].Reason)
+	require.Equal(t, UpgradeUnmanaged, ro.Agents["nokey"].State)
+	require.Equal(t, "this build has no release key", ro.Agents["nokey"].Reason)
+	require.Equal(t, UpgradeNone, ro.Agents["ok"].State)
+}

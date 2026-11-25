@@ -216,6 +216,76 @@ func TestRunConfigErrorsExit78(t *testing.T) {
 	}
 }
 
+// TestSelftest: the hidden `selftest` a self-update runs on a new release
+// before the swap goes through start-up without side effects, prints the
+// version and exits 0; an agent.yaml it refuses exits non-zero with the
+// reason on stderr.
+func TestSelftest(t *testing.T) {
+	t.Setenv("UPTIGHT_ENROLLMENT_TOKEN", "")
+	dir := t.TempDir()
+	write := func(name, yaml string) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(yaml), 0o600))
+		return p
+	}
+	selftest := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"selftest"}, args...), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+
+	// Enrolled (agent.key) without a token, as a self-updating agent is.
+	enrolled := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(enrolled, "agent.key"), []byte("k"), 0o600))
+	good := write("good.yaml", "central_url: https://c.example.com\nstate_dir: "+enrolled+"\n")
+	code, out, errOut := selftest("-c", good)
+	require.Equal(t, 0, code, errOut)
+	require.Equal(t, "uptight-agent "+Version+"\n", out)
+	entries, err := os.ReadDir(enrolled)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no agent-id, buffer or self-update state is written")
+
+	fresh := filepath.Join(t.TempDir(), "state")
+	code, out, errOut = selftest("-c", write("fresh.yaml", "central_url: https://c.example.com\nenrollment_token: t\nstate_dir: "+fresh+"\n"))
+	require.Equal(t, 0, code, errOut)
+	require.Equal(t, "uptight-agent "+Version+"\n", out)
+	require.NoDirExists(t, fresh, "run would create it; selftest does not")
+
+	for _, tc := range []struct{ name, yaml, want string }{
+		{"unknown key", "central_url: https://c.example.com\nenrollment_token: t\nstate_dir: " + enrolled + "\nnew_key: 1\n", "new_key"},
+		{"http central", "central_url: http://c.example.com\nenrollment_token: t\n", "central_url must use https"},
+		{"not enrolled", "central_url: https://c.example.com\nstate_dir: " + t.TempDir() + "\n", "enrollment_token is required until the agent has enrolled"},
+		{"bad ca_file", "central_url: https://c.example.com\nstate_dir: " + enrolled + "\nca_file: " + filepath.Join(dir, "nope.pem") + "\n", "ca_file: "},
+	} {
+		code, out, errOut := selftest("-c", write(strings.ReplaceAll(tc.name, " ", "-")+".yaml", tc.yaml))
+		require.Equal(t, exitConfig, code, tc.name)
+		require.Empty(t, out, tc.name)
+		require.Contains(t, errOut, "agent config error: ", tc.name)
+		require.Contains(t, errOut, tc.want, tc.name)
+	}
+	code, _, errOut = selftest("-c", filepath.Join(dir, "missing.yaml"))
+	require.Equal(t, exitConfig, code)
+	require.Contains(t, errOut, "no such file")
+
+	// agent.New would fail: the state directory is a file.
+	notDir := filepath.Join(dir, "state-file")
+	require.NoError(t, os.WriteFile(notDir, nil, 0o600))
+	code, out, errOut = selftest("-c", write("statefile.yaml", "central_url: https://c.example.com\nenrollment_token: t\nstate_dir: "+notDir+"\n"))
+	require.Equal(t, 1, code)
+	require.Empty(t, out)
+	require.Contains(t, errOut, "start agent: mkdir "+notDir+": not a directory")
+
+	code, _, errOut = selftest("-c", good, "extra")
+	require.Equal(t, 2, code)
+	require.Contains(t, errOut, "usage: uptight-agent selftest [-c agent.yaml]")
+	code, _, _ = selftest("-log-file", "x")
+	require.Equal(t, 2, code, "only -c")
+
+	var stdout, stderr bytes.Buffer
+	run(nil, &stdout, &stderr)
+	require.NotContains(t, stderr.String(), "selftest", "hidden from the usage")
+}
+
 // Every commented-out setting in the packaged agent.yaml is written as
 // "#key:" (nested lines "#  key:"), so deleting only the "#" gives a valid
 // line: the QA lines uncommented that way load with the token intact.
@@ -344,7 +414,7 @@ func TestTestSkipsTheSupervisorCheck(t *testing.T) {
 	t.Cleanup(func() { selfupdate.ReleaseKey, selfupdate.DefaultBaseURL = "", "" })
 	cfg := &agent.Config{StateDir: t.TempDir()}
 	if !selfupdate.Supervised() {
-		st := agent.NewSelfUpdater(cfg, "0.10.0").Status()
+		st := agent.NewSelfUpdater(cfg, "0.10.0", "").Status()
 		require.Equal(t, selfupdate.ReasonUnsupervised, st.Reason, "what the shell sees")
 	}
 	auto, ok, method, reason := agent.UpgradeSupport(cfg, agent.Deps{SelfUpdate: shellSelfUpdater(cfg)})

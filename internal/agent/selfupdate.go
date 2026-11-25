@@ -2,6 +2,7 @@ package agent
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -12,7 +13,15 @@ import (
 // cfg's state directory, cfg's upgrade_url (else the URL built in), the
 // release key built in, and cfg's ca_file for the downloads. A ca_file that
 // does not load is left out here (agent.New refuses it anyway).
-func NewSelfUpdater(cfg *Config, version string) *selfupdate.Updater {
+// configPath is the agent.yaml cfg was loaded from, which a download's
+// trial run (selftest) checks; "" where nothing is applied (an Apply then
+// fails before the swap).
+func NewSelfUpdater(cfg *Config, version, configPath string) *selfupdate.Updater {
+	if configPath != "" {
+		if abs, err := filepath.Abs(configPath); err == nil {
+			configPath = abs
+		}
+	}
 	base := cfg.UpgradeURL
 	if base == "" {
 		base = selfupdate.DefaultBaseURL
@@ -32,6 +41,7 @@ func NewSelfUpdater(cfg *Config, version string) *selfupdate.Updater {
 		Client:     selfupdate.NewHTTPClient(pool),
 		Container:  runtime.GOOS == "linux" && inImageContainer("/"),
 		Supervised: func() bool { return supervised },
+		ConfigPath: configPath,
 	}
 }
 

@@ -596,12 +596,23 @@ func TestFailStartFindsACustomStateDir(t *testing.T) {
 func TestBootOldVersionAfterSwap(t *testing.T) {
 	f := applied(t)
 	// The service manager started the old binary again (say it was
-	// restored by hand): the swap is recorded as failed.
+	// restored by hand after 1.0.1 died on every start before Boot): the
+	// previous version runs again, so the swap is recorded as rolled back.
 	require.False(t, f.updater("1.0.0").Boot())
 	require.NoFileExists(t, filepath.Join(f.state, pendingFile))
 	o := f.outcome()
-	require.Equal(t, "failed", o.State)
-	require.Equal(t, "the agent started again on 1.0.0 before 1.0.1 ran", o.Error)
+	require.Equal(t, StateRolledBack, o.State)
+	require.Equal(t, "1.0.1 never reached central (it did not start, or exited before start-up); back on 1.0.0", o.Error)
+
+	// An outcome the new binary recorded when it rolled itself back is
+	// kept: it says why.
+	f = applied(t)
+	u := f.updater("1.0.1")
+	require.False(t, u.Boot())
+	require.True(t, u.FailStart("agent.yaml: unknown key"))
+	require.NoError(t, writeAtomic(filepath.Join(f.state, pendingFile), Pending{From: "1.0.0", To: "1.0.1", At: f.clock.Now(), Deadline: f.clock.Now()}))
+	require.False(t, f.updater("1.0.0").Boot())
+	require.Equal(t, "1.0.1 could not start: agent.yaml: unknown key; rolled back to 1.0.0", f.outcome().Error)
 }
 
 func TestBootOtherVersionDropsState(t *testing.T) {

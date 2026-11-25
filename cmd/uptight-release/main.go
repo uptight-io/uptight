@@ -191,14 +191,16 @@ func checkBinary(name string, data []byte, rel selfupdate.Release) error {
 
 // checkVersion checks that the binary at path (data) was built as rel's
 // version. A binary stamped with another version would start as the old
-// one after a self-update; the agents refuse it anyway (they run `version`
-// on a download before they swap it in), but it is better caught here.
+// one after a self-update; the agents refuse it anyway (they run
+// `selftest`, which prints the version, on a download before they swap it
+// in), but it is better caught here.
 //
 // Three checks, the first that applies:
 //   - the -ldflags build setting (absent from -trimpath builds, such as
 //     make build-agents) names main.Version;
 //   - the binary is for this host's OS and architecture: it is run with
-//     `version` (as the agent does) and must print "uptight-agent <version>";
+//     `version` (relative paths made absolute first) and must print
+//     "uptight-agent <version>";
 //   - otherwise the version string must at least appear in the binary
 //     (-X stores it verbatim), and note says what was not checked.
 func checkVersion(ctx context.Context, path string, data []byte, rel selfupdate.Release) (note string, err error) {

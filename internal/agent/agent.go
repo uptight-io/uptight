@@ -236,6 +236,20 @@ type Agent struct {
 
 // New prepares an agent: identity, client, local secrets and result buffer.
 func New(cfg *Config, version string, deps Deps) (*Agent, error) {
+	return prepare(cfg, version, deps, false)
+}
+
+// Selftest goes through New without side effects (`uptight-agent
+// selftest`, the trial run of a self-update): the same steps and checks,
+// except that it creates neither the state directory, nor an agent id, nor
+// the result buffer. It contacts nothing and starts nothing.
+func Selftest(cfg *Config, version string, deps Deps) error {
+	_, err := prepare(cfg, version, deps, true)
+	return err
+}
+
+// prepare is New; dry is Selftest: it writes nothing.
+func prepare(cfg *Config, version string, deps Deps, dry bool) (*Agent, error) {
 	deps = deps.withDefaults()
 	if cfg.StateDir == "" {
 		return nil, errors.New("state_dir is required")
@@ -252,16 +266,31 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secrets_file: %w", err)
 	}
-	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
-		return nil, err
-	}
-	id, err := AgentID(deps.MachineIDPath, cfg.StateDir)
-	if err != nil {
-		return nil, fmt.Errorf("agent id: %w", err)
-	}
-	buf, err := OpenBuffer(filepath.Join(cfg.StateDir, "buffer"), bufferMaxAge, bufferMaxBytes, deps.Now)
-	if err != nil {
-		return nil, fmt.Errorf("result buffer: %w", err)
+	var (
+		id  string
+		buf *Buffer
+	)
+	if dry {
+		// New would create a missing state directory; anything else in
+		// its way fails there too.
+		if fi, err := os.Stat(cfg.StateDir); err == nil && !fi.IsDir() {
+			return nil, fmt.Errorf("mkdir %s: not a directory", cfg.StateDir)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if id, err = PeekAgentID(deps.MachineIDPath, cfg.StateDir); err != nil {
+			return nil, fmt.Errorf("agent id: %w", err)
+		}
+	} else {
+		if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+			return nil, err
+		}
+		if id, err = AgentID(deps.MachineIDPath, cfg.StateDir); err != nil {
+			return nil, fmt.Errorf("agent id: %w", err)
+		}
+		if buf, err = OpenBuffer(filepath.Join(cfg.StateDir, "buffer"), bufferMaxAge, bufferMaxBytes, deps.Now); err != nil {
+			return nil, fmt.Errorf("result buffer: %w", err)
+		}
 	}
 	a := &Agent{
 		cfg: cfg, version: version, deps: deps, id: id, host: host,

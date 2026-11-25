@@ -208,6 +208,36 @@ test('fleet shows the upgrade method and self-update rollbacks', async t => {
   assert.equal(r.title, 'failed: rolled_back: 0.10.1 started 3 times without reaching central; rolled back to 0.10.0');
 });
 
+// The open source build plans no ring: an agent that will not upgrade by
+// itself comes as disabled or unmanaged with the reason (planUnmatched).
+test('community fleet shows why an agent cannot self-update', async t => {
+  const community = o => upg({ ring: '', target: '', upgrade_now_version: '', ...o });
+  const { app } = await withApp(t, {
+    rollouts: { central_version: '0.10.1', rings: [], unmatched: 3 },
+    agents: [
+      agent({ id: 'id-o', display_host: 'off', version: '0.10.0', upgrade: community({ state: 'disabled', auto: false, method: 'self', reason: 'auto_upgrade: false in agent.yaml' }) }),
+      agent({
+        id: 'id-u',
+        display_host: 'orphan',
+        version: '0.10.0',
+        upgrade: community({
+          state: 'unmanaged', supported: false, method: 'self',
+          reason: 'not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)',
+        }),
+      }),
+      agent({ id: 'id-s', display_host: 'selfok', version: '0.10.0', upgrade: community({ state: 'none', method: 'self', reason: 'in no agent_upgrades ring', upgrade_now_version: '0.10.1' }) }),
+    ],
+  });
+  const res = await get(app, '/settings?tab=fleet');
+  assert.equal(res.status, 200);
+  assert.deepEqual(badgeOf(rowOf(res.body, 'off')), { cls: 'designation', text: 'manual', title: 'auto_upgrade: false in agent.yaml' });
+  assert.deepEqual(badgeOf(rowOf(res.body, 'orphan')),
+    { cls: 'designation', text: 'manual', title: 'not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)' });
+  assert.ok(!rowOf(res.body, 'orphan').includes('upgrades by'), 'the manual badge gives the reason instead');
+  assert.equal(badgeOf(rowOf(res.body, 'selfok')), null);
+  assert.ok(rowOf(res.body, 'selfok').includes('<div class="help-text">upgrades by signed self-update</div>'));
+});
+
 test('fleet upgrade badge titles carry reason and error', async t => {
   const { app } = await withApp(t, {
     agents: [
