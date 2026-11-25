@@ -36,6 +36,9 @@ const FLASH = Object.freeze({
   feeds_busy: ['warning', 'Feeds are already refreshing.'],
   feeds_recent: ['warning', 'Feeds were refreshed less than 5 minutes ago.'],
   feeds_none: ['warning', 'No feeds to refresh.'],
+  remediation_queued: ['success', 'Fix queued; each server applies it on its next push'],
+  remediation_none: ['warning', 'Nothing queued'],
+  remediation_canceled: ['success', 'Fix canceled'],
   error: ['danger', 'Action failed'],
 });
 

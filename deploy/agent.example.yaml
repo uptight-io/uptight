@@ -72,6 +72,25 @@ enrollment_token: "REPLACE-WITH-ENROLLMENT-TOKEN"
 # How often installed packages are read (at least 10m).
 #packages_interval: 1h
 
+# Vulnerability remediation (Uptight Pro's Fix now; off by default). When
+# enabled, and central's vulnerability_remediation is on as well, central
+# may ask this host to upgrade installed packages to a fixed version. Only
+# a .deb install on Debian or Ubuntu can, through the root
+# uptight-agent-remediate unit: it upgrades installed packages only, to
+# newer versions from this host's own apt sources (--only-upgrade
+# --no-remove), honours `apt-mark hold`, and never reboots. Central sends
+# package names and versions only, never a command.
+# (uptight-agent 0.10.0 or later; older agents reject this key.)
+#remediation:
+#  enabled: true
+#  # Only packages matching these globs may be upgraded (empty: any).
+#  packages: ["openssl", "libssl*", "openssh-*"]
+#  # Never upgrade these (wins over packages).
+#  deny: ["postgresql*", "mysql-*"]
+#  # Kernel packages (linux-*) too. The host still needs a reboot, which
+#  # Uptight never does.
+#  allow_kernel: false
+
 # Limits on the tcp and http probes central assigns to this agent. The same
 # policy covers outside checks central runs from this agent (run_from, 0.5.0):
 # every connection they make, including each http-flow step, each redirect,

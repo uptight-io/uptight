@@ -31,6 +31,8 @@ type fileDoc struct {
 
 	VulnerabilityAlerts *VulnerabilityAlerts `yaml:"vulnerability_alerts,omitempty"`
 
+	VulnerabilityRemediation *VulnerabilityRemediation `yaml:"vulnerability_remediation,omitempty"`
+
 	Sources []Source `yaml:"sources,omitempty"`
 }
 
@@ -63,7 +65,8 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 		Maintenance: doc.Maintenance, StatusPages: doc.StatusPages,
 		Escalations: doc.Escalations, OnCall: doc.OnCall,
 		MaintenanceAnnounce: doc.MaintenanceAnnounce, AgentUpgrades: doc.AgentUpgrades,
-		VulnerabilityAlerts: doc.VulnerabilityAlerts, Sources: doc.Sources}
+		VulnerabilityAlerts: doc.VulnerabilityAlerts, Sources: doc.Sources,
+		VulnerabilityRemediation: doc.VulnerabilityRemediation}
 	if doc.Defaults != nil {
 		cfg.Defaults = *doc.Defaults
 	}
@@ -106,6 +109,9 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 	if cfg.VulnerabilityAlerts != nil {
 		cfg.VulnerabilityAlerts.File = rel
 	}
+	if cfg.VulnerabilityRemediation != nil {
+		cfg.VulnerabilityRemediation.File = rel
+	}
 	if doc.Discovery != nil {
 		cfg.Discovery = *doc.Discovery
 		for i := range cfg.Discovery.Rules {
@@ -120,6 +126,7 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 func LoadDir(dir string) (*Config, error) {
 	out := &Config{}
 	defaultsFile, severityFile, diskFile, announceFile, upgradesFile, vulnFile := "", "", "", "", "", ""
+	remediationFile := ""
 	hostFile := map[string]string{} // host kind -> the file defining discovery.<kind>
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -172,6 +179,13 @@ func LoadDir(dir string) (*Config, error) {
 			}
 			vulnFile = rel
 			out.VulnerabilityAlerts = cfg.VulnerabilityAlerts
+		}
+		if cfg.VulnerabilityRemediation != nil {
+			if remediationFile != "" {
+				return fmt.Errorf("vulnerability_remediation defined in both %s and %s", remediationFile, rel)
+			}
+			remediationFile = rel
+			out.VulnerabilityRemediation = cfg.VulnerabilityRemediation
 		}
 		if hasDiscovery {
 			if len(cfg.Discovery.Severity) > 0 {

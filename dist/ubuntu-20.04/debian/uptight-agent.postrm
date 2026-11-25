@@ -26,6 +26,31 @@ upgrade_units_postrm() {
 }
 # END upgrade_units_postrm
 
+# BEGIN remediate_units_postrm
+# remediate_units_postrm <action> <systemd-run-dir> <remediate-dir>: the same
+# for uptight-agent-remediate.path; purge removes the remediation directory
+# (requests and unreported results).
+remediate_units_postrm() {
+	if [ -d "$2" ]; then
+		systemctl --system daemon-reload >/dev/null || true
+	fi
+	if command -v deb-systemd-helper >/dev/null; then
+		case "$1" in
+		remove)
+			deb-systemd-helper mask 'uptight-agent-remediate.path' >/dev/null || true
+			;;
+		purge)
+			deb-systemd-helper purge 'uptight-agent-remediate.path' >/dev/null || true
+			deb-systemd-helper unmask 'uptight-agent-remediate.path' >/dev/null || true
+			;;
+		esac
+	fi
+	if [ "$1" = purge ]; then
+		rm -rf "$3"
+	fi
+}
+# END remediate_units_postrm
+
 # Purge removes the agent.yaml uptight-agent.postinst creates.
 if [ "$1" = purge ]; then
 	rm -f /etc/uptight/agent.yaml
@@ -37,6 +62,7 @@ if [ "$1" = purge ]; then
 fi
 
 upgrade_units_postrm "$1" /run/systemd/system /var/lib/uptight-agent/upgrade
+remediate_units_postrm "$1" /run/systemd/system /var/lib/uptight-agent/remediate
 
 #DEBHELPER#
 

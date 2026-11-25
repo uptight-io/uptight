@@ -16,11 +16,15 @@ override_dh_shlibdeps:
 # uptight-agent-upgrade.service: it runs apt-get, and a restart from the
 # postinst it is running would kill the install. uptight-agent.postinst,
 # .prerm and .postrm handle uptight-agent-upgrade.path by hand.
+# The remediation units are installed the same way and for the same reason
+# (uptight-agent-remediate.service runs apt-get too).
 # Next to uptight-agent.service: /lib on debhelper 11/12, /usr/lib on 24.04's
 # debhelper 13 (merged /usr), never split across the two.
 override_dh_installdeb:
 	d=debian/uptight-agent/lib/systemd/system; \
 	[ -e debian/uptight-agent/usr/lib/systemd/system/uptight-agent.service ] && d=debian/uptight-agent/usr/lib/systemd/system; \
 	install -D -m 0644 debian/uptight-agent-upgrade.service $$d/uptight-agent-upgrade.service && \
-	install -D -m 0644 debian/uptight-agent-upgrade.path $$d/uptight-agent-upgrade.path
+	install -D -m 0644 debian/uptight-agent-upgrade.path $$d/uptight-agent-upgrade.path && \
+	install -D -m 0644 debian/uptight-agent-remediate.service $$d/uptight-agent-remediate.service && \
+	install -D -m 0644 debian/uptight-agent-remediate.path $$d/uptight-agent-remediate.path
 	dh_installdeb

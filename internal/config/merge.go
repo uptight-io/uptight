@@ -151,7 +151,8 @@ type Superseded struct{ Kind, Name, GitFile string }
 // Merge returns a new Config holding the git items followed by the UI items
 // whose (kind, name) git does not define. Defaults, discovery severities,
 // discovery.disk, discovery.cpu, discovery.memory, discovery.io, agent
-// checks, maintenance_announce, agent_upgrades and vulnerability_alerts come
+// checks, maintenance_announce, agent_upgrades, vulnerability_alerts and
+// vulnerability_remediation come
 // from git only. No
 // slice aliases git or ui.
 func Merge(git, ui *Config) (*Config, []Superseded) {
@@ -165,6 +166,7 @@ func Merge(git, ui *Config) (*Config, []Superseded) {
 		Discovery: Discovery{Severity: git.Discovery.Severity, Disk: git.Discovery.Disk,
 			CPU: git.Discovery.CPU, Memory: git.Discovery.Memory, IO: git.Discovery.IO},
 	}
+	out.VulnerabilityRemediation = cloneVulnerabilityRemediation(git.VulnerabilityRemediation)
 	var sup []Superseded
 	clash := func(kind string, gitCfg *Config) map[string]string {
 		m := map[string]string{}

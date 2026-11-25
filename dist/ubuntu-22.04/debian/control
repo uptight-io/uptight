@@ -26,6 +26,8 @@ Description: Uptight monitoring agent
  runs the checks Uptight central assigns to it and pushes the results. Runs
  as root and executes only pm2 jlist and systemctl; its separate
  uptight-agent-upgrade unit installs the uptight-agent version central asks
- for from this host's apt sources. The first install creates
+ for from this host's apt sources, and its uptight-agent-remediate unit
+ upgrades vulnerable packages central asks for, only when agent.yaml sets
+ remediation.enabled (off by default). The first install creates
  /etc/uptight/agent.yaml; set central_url and enrollment_token, then restart
  uptight-agent.

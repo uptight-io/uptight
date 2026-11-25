@@ -13,7 +13,19 @@ upgrade_units_prerm() {
 }
 # END upgrade_units_prerm
 
+# BEGIN remediate_units_prerm
+# remediate_units_prerm <action> <systemd-run-dir>: stops
+# uptight-agent-remediate.path when the package is removed; the remediation
+# service itself is never stopped, started or restarted from here.
+remediate_units_prerm() {
+	if [ "$1" = remove ] && [ -d "$2" ]; then
+		deb-systemd-invoke stop 'uptight-agent-remediate.path' >/dev/null || true
+	fi
+}
+# END remediate_units_prerm
+
 upgrade_units_prerm "$1" /run/systemd/system
+remediate_units_prerm "$1" /run/systemd/system
 
 #DEBHELPER#
 

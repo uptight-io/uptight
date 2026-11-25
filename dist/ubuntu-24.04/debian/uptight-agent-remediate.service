@@ -1,0 +1,19 @@
+[Unit]
+Description=Uptight agent vulnerability remediation (upgrades the packages central asked for, when agent.yaml allows it)
+Documentation=https://github.com/brandonmc21/uptight
+# Started only by uptight-agent-remediate.path. Not tied to
+# uptight-agent.service: the agent writes the request and never runs apt.
+# The helper re-checks the request against agent.yaml (remediation.enabled,
+# packages, deny, allow_kernel) and dpkg, installs only newer versions of
+# installed packages from this host's apt sources (--only-upgrade
+# --no-remove), honours apt-mark hold and never reboots.
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/uptight-agent remediate-apply -c /etc/uptight/agent.yaml
+TimeoutStartSec=1h
+# On timeout stop only the helper: apt-get and dpkg run to completion, so
+# no package is left half-installed. The agent reports the request failed.
+KillMode=process
+Environment=DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C

@@ -33,6 +33,9 @@ type Config struct {
 	ReportPackages   *bool           `yaml:"report_packages"`
 	PackagesInterval config.Duration `yaml:"packages_interval"`
 	Probes           ProbeConfig     `yaml:"probes"`
+	// Remediation lets central upgrade vulnerable packages (default off);
+	// see remediate.go.
+	Remediation RemediationConfig `yaml:"remediation"`
 }
 
 // geteuid is os.Geteuid; tests replace it.
@@ -129,6 +132,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.PackagesInterval.Duration < minPackagesInterval {
 		return nil, errors.New("packages_interval must be at least 10m")
+	}
+	if err := c.Remediation.validate(); err != nil {
+		return nil, err
 	}
 	for k := range c.Tags {
 		if lk := strings.ToLower(k); lk == "host" || lk == "agent" {

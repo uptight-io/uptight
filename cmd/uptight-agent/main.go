@@ -43,7 +43,10 @@ commands:
   run [-c %[1]s]   run the agent
   test [-c %[1]s]  run discovery once and print the inventory (contacts no central server)
   service install|uninstall|start|stop [-c agent.yaml] [-log-file path]
-                    manage the agent's Windows service (elsewhere: systemd, launchd or rc.d; see the docs)`
+                    manage the agent's Windows service (elsewhere: systemd, launchd or rc.d; see the docs)
+  remediate-apply [-c agent.yaml]
+                    root helper of uptight-agent-remediate.service: apply central's
+                    remediation request (Debian/Ubuntu deb installs; see the docs)`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -61,6 +64,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return runTest(args[1:], stdout, stderr)
 		case "service":
 			return runService(args[1:], stdout, stderr)
+		case "remediate-apply":
+			return runRemediateApply(args[1:], stderr)
 		}
 	}
 	fmt.Fprintf(stderr, usage+"\n", agent.DefaultConfigPath)
@@ -210,6 +215,7 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if res.Packages != nil {
 		fmt.Fprintln(stdout, packagesLine(*res.Packages))
 	}
+	fmt.Fprintln(stdout, remediationLine(agent.RemediationSupport(cfg, d)))
 	switch auto, ok, reason := agent.UpgradeSupport(cfg, d); {
 	case !auto:
 		fmt.Fprintln(stdout, "Auto-upgrade: off (auto_upgrade: false)")
@@ -247,4 +253,28 @@ func printTags(w io.Writer, title string, tags map[string]string) {
 	for _, k := range slices.Sorted(maps.Keys(tags)) {
 		fmt.Fprintf(w, "  %s=%s\n", k, tags[k])
 	}
+}
+
+// remediationLine describes the host's remediation switch and support.
+func remediationLine(enabled, supported bool, reason string) string {
+	switch {
+	case !enabled && supported:
+		return "Remediation: off (remediation.enabled: false), supported"
+	case !enabled:
+		return "Remediation: off (remediation.enabled: false), not supported: " + reason
+	case supported:
+		return "Remediation: on, supported"
+	}
+	return "Remediation: on, not supported: " + reason
+}
+
+// runRemediateApply implements `uptight-agent remediate-apply`, the root
+// helper uptight-agent-remediate.service runs (internal/agent/remediate_apply.go).
+func runRemediateApply(args []string, stderr io.Writer) int {
+	path, _, ok := configFlag("remediate-apply", args, stderr)
+	if !ok {
+		return 2
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
+	return agent.RemediateApply(path, stderr)
 }
