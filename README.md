@@ -2263,6 +2263,19 @@ Agents use `POST /agent/v1/enroll` (enrollment token) and `POST /agent/v1/push` 
 
 Unprivileged ICMP needs the process group inside `net.ipv4.ping_group_range`. Docker's default allows this, so the compose setup uses `ping_privileged: false`. On hosts where the uptight group is excluded (for example RHEL/Rocky 8), set `ping_privileged: true`; the systemd unit grants `CAP_NET_RAW` for that.
 
+## Public demo and website (Fly.io)
+
+Two small Fly.io apps, each deployed with one script once `flyctl` is installed and logged in (`brew install flyctl`, `fly auth login`):
+
+| App | Script | What |
+|---|---|---|
+| `uptight-demo` | `deploy/fly-demo/deploy.sh` | The read-only live demo: PostgreSQL, central, uptight-web with `UPTIGHT_WEB_DEMO=1`, an agent watching the machine and a feeder pushing six made-up hosts, on one always-on machine. It starts fresh on every restart. See `deploy/fly-demo/README.md`. |
+| `uptight-site` | `deploy/fly-site/deploy.sh` | The website and docs (`site/`), served by Caddy; the machine sleeps while nobody visits. |
+
+The website's "Try the live demo" buttons point at `https://uptight-demo.fly.dev`; if the demo gets another app name, change them in `site/index.html` and `site/docs/index.html`. For a custom domain, `fly certs add <domain> --app uptight-site` and create the DNS records it prints.
+
+**Demo mode.** `UPTIGHT_WEB_DEMO=1` makes uptight-web a public, read-only demo: a banner on every page, and every request that is not GET or HEAD refused before it reaches a route (a form goes back with a note, a script request gets 403), so nothing can be changed and no test or channel send reaches central.
+
 ## Roadmap
 
 ### Done
