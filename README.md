@@ -2298,6 +2298,8 @@ The website's "Try the live demo" buttons point at `https://uptight-demo.fly.dev
 | Inventory → Disks | Every watched mount across the fleet, sortable by % used or free space, with each one's thresholds and where they came from; `GET /api/v1/inventory/disks` and the MCP `list_disks` tool |
 | Inventory → Java | The vendor and version of every Java process (from the JDK's `release` file or its install path), a vendor filter and counts |
 | Public demo | A read-only demo mode for uptight-web and a one-command Fly.io deployment with sample data |
+| Agent self-update | Automatic upgrades on macOS, Windows, FreeBSD and Linux binary installs: the agent downloads a release signed with an offline key, swaps itself and rolls back if the new version does not report in |
+| Vulnerability remediation (Pro) | Fix vulnerable packages from the Security pages, or by policy: off by default, and only on hosts whose owner turned it on in agent.yaml; upgrades installed apt packages to newer versions from the host's own sources, never removes, never reboots |
 
 ### Later
 
@@ -2306,6 +2308,7 @@ The website's "Try the live demo" buttons point at `https://uptight-demo.fly.dev
 | Uptight Cloud | A hosted edition: one isolated Fly.io app and database per customer, provisioned from the website |
 | Agent packages | A signed macOS installer package, a Windows MSI and a FreeBSD port; signed and notarised binaries |
 | Platform services | Windows services and macOS launchd jobs as watched checks, like systemd units on Linux |
+| OS update checks for macOS and Windows (Pro) | Flag hosts missing OS security updates: the macOS version against Apple's security releases, the Windows build and updates against Microsoft's security update API |
 | SNMPv3 | Authenticated and encrypted SNMP for the snmp data source |
 | Business edition | Single sign-on and role-based access |
 
