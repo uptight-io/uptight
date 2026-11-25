@@ -49,6 +49,9 @@ function loadConfig(env = process.env) {
     publicOrigin,
     statusHost,
     statusPort,
+    // demo makes the UI a read-only public demo (UPTIGHT_WEB_DEMO=1): see
+    // demo.js.
+    demo: /^(1|true|yes|on)$/i.test((env.UPTIGHT_WEB_DEMO || '').trim()),
   };
 }
 

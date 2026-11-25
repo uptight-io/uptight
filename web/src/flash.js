@@ -21,6 +21,7 @@ const FLASH = Object.freeze({
   dismissed: ['success', 'Notice dismissed'],
   reloaded: ['success', 'Configuration reloaded'],
   reload_rejected: ['danger', 'Configuration revision rejected'],
+  demo_readonly: ['info', 'This is a read-only demo: changes are turned off. Install Uptight to try them'],
   test_sent: ['success', 'Test notification sent'],
   note_posted: ['success', 'Incident note posted'],
   note_cleared: ['success', 'Incident note cleared'],
