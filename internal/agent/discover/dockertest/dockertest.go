@@ -136,6 +136,10 @@ func (e *Engine) Close() {
 // refused, as when dockerd died.
 func (e *Engine) Refuse() {
 	e.ln.SetUnlinkOnClose(false)
+	// Close the listener itself: srv.Close does not close one its Serve
+	// goroutine has not registered yet, and a connect to that listener
+	// would then read EOF instead of being refused.
+	e.ln.Close()
 	e.srv.Close()
 	e.srv = nil
 }
