@@ -1,0 +1,23 @@
+{
+  "kind": "container",
+  "identity": "shop/web",
+  "display": "shop/web",
+  "state": "running",
+  "container": {
+    "runtime": "docker",
+    "image": "registry.example.com/shop/web:1.4.2",
+    "project": "shop",
+    "service": "web",
+    "watch": "true",
+    "replicas": [
+      {
+        "name": "shop-web-1",
+        "restart_policy": "unless-stopped"
+      },
+      {
+        "name": "shop-web-2",
+        "restart_policy": "unless-stopped"
+      }
+    ]
+  }
+}

@@ -207,6 +207,8 @@ func TestNoCommandFields(t *testing.T) {
 		reflect.TypeOf(HostSpec{}), reflect.TypeOf(check.HostInfo{}),
 		reflect.TypeOf(UpgradeReport{}), reflect.TypeOf(UpgradeOutcome{}), reflect.TypeOf(UpgradeOrder{}),
 		reflect.TypeOf(Package{}), reflect.TypeOf(PackageReport{}),
+		reflect.TypeOf(ContainerItem{}), reflect.TypeOf(ContainerReplica{}), reflect.TypeOf(ContainerSpec{}),
+		reflect.TypeOf(check.ContainerInfo{}), reflect.TypeOf(check.ContainerReplicaInfo{}),
 	}
 	require.Equal(t, []string{"assignment", "version"}, lower(splitCamel("AssignmentVersion")))
 	for _, ty := range types {

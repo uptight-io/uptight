@@ -1,0 +1,7 @@
+{
+  "assignment_version": "v1",
+  "push_interval_ms": 15000,
+  "capabilities": [
+    "containers"
+  ]
+}
