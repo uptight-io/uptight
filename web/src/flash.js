@@ -13,6 +13,7 @@ const FLASH = Object.freeze({
   rewatched: ['success', 'Watching again'],
   rule_created: ['success', 'Rule created'],
   saved: ['success', 'Saved'],
+  saved_not_running: ['warning', 'Saved, but not running: escalation and on-call need an Uptight Team licence (alert rules still notify their own channels)'],
   deleted: ['success', 'Deleted'],
   retired: ['success', 'Agent retired'],
   revoked: ['success', 'Agent revoked'],
