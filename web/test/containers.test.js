@@ -3,7 +3,8 @@
 // Inventory → Containers, the container check detail, the server page's
 // Containers section and the container check type modules. Everything a
 // container reports (names, labels, images, health output) is attacker
-// text: the XSS cases feed it markup and check it comes out escaped.
+// text: the XSS cases feed it markup and check it comes out escaped. The
+// fake API answers in central's shapes (internal/server/containersapi.go).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,27 +25,28 @@ function row(o = {}) {
   return {
     server_id: ID1, host: 'app-01', identity: 'shop/web', project: 'shop', service: 'web', image: 'nginx:1.25.4',
     state: 'running', health: 'healthy', running: 3, total: 3, restarts: 0, status: 'up', status_label: 'up',
-    message: 'running 3/3 · healthy · nginx:1.25.4 · up 2d', verdict: 'watch', reason: 'restart policy always or unless-stopped',
+    message: 'running 3/3 · healthy · nginx:1.25.4 · up 2d', verdict: 'watch', reason: 'default', note: 'restart policy always or unless-stopped',
     watched: true, check: 'app-01:container:shop-web', ...o,
   };
 }
 
 const ROWS = [
   row(),
-  row({ identity: 'shop/worker', service: 'worker', image: 'shop/worker:7', health: '', running: 1, total: 2, restarts: 4,
+  row({ identity: 'shop/worker', service: 'worker', image: 'shop/worker:7', health: 'none', running: 1, total: 2, restarts: 4,
     status: 'warning', status_label: 'warning', message: 'running 1/2', check: 'app-01:container:shop-worker' }),
   row({ server_id: ID2, host: 'app-02', identity: 'redis', project: '', service: '', image: 'redis:7', state: 'stopped',
-    health: '', running: 0, total: 1, status: '', status_label: '', message: '', verdict: 'waiting', reason: '', watched: false, check: '' }),
+    health: 'unknown', running: null, total: null, restarts: null, status: '', status_label: '', message: '', verdict: 'waiting',
+    reason: 'default', note: '', watched: false, check: '' }),
   row({ server_id: ID2, host: 'app-02', identity: 'review/app', project: 'review', service: 'app', image: 'review:pr-12',
-    status: '', status_label: '', message: '', verdict: 'ignore', reason: 'decision', watched: false, check: '' }),
+    status: '', status_label: '', message: '', health: 'unknown', verdict: 'ignore', reason: 'decision', note: '', watched: false, check: '' }),
 ];
 
 function body(rows, o = {}) {
   return {
-    page: 1, per_page: 100, total: rows.length, matched: rows.length,
-    states: [{ state: 'running', count: 3 }, { state: 'stopped', count: 1 }],
-    healths: [{ health: 'healthy', count: 2 }, { health: '', count: 2 }],
-    rows, ...o,
+    sort: 'status', page: 1, per_page: 100, total: rows.length, matched: rows.length,
+    states: { removed: 0, running: 3, stopped: 1 },
+    healths: { healthy: 1, none: 1, starting: 0, unhealthy: 0, unknown: 2 },
+    containers: rows, ...o,
   };
 }
 
@@ -174,8 +176,12 @@ test('the filters reach the API, unknown values are dropped, and the chips toggl
   assert.match(states, /href="\/inventory\/containers\?host=app-&amp;q=web&amp;project=shop&amp;image=nginx&amp;state=stopped&amp;health=none&amp;verdict=watch&amp;sort=restarts">Stopped <span class="badge designation">1<\/span>/);
   assert.match(states, />All <span class="badge designation">4<\/span>/);
   const healths = section(html, 'data-health-chips');
-  assert.match(healths, /class="button small primary"[^>]*aria-current="true">No health check <span class="badge designation">2<\/span>/);
-  assert.match(healths, /health=healthy[^"]*">Healthy <span class="badge designation">2<\/span>/);
+  assert.match(healths, /class="button small primary"[^>]*aria-current="true">No health check <span class="badge designation">1<\/span>/);
+  assert.match(healths, /health=healthy[^"]*">Healthy <span class="badge designation">1<\/span>/);
+  assert.match(healths, /health=unknown[^"]*">Unknown <span class="badge designation">2<\/span>/);
+  // central sends every value; one no row has is not a chip
+  assert.doesNotMatch(healths, /Starting|Unhealthy/);
+  assert.doesNotMatch(states, /Removed/);
 
   // Unknown or malformed filters never reach the API.
   await get(app, '/inventory/containers?sort=evil&verdict=maybe&state=%3Cb%3E&health=x%20y&page=-1&group=zone&host=' + 'h'.repeat(300));
@@ -189,6 +195,9 @@ test('facets sent as maps work too, and malformed facet values are dropped', () 
   assert.deepEqual(containers.facetList([{ health: 'Healthy', count: 1 }, { health: 'healthy', count: 9 }, { health: null, count: 2 }, 'x', null], 'health'),
     [{ value: 'healthy', count: 1 }, { value: '', count: 2 }]);
   assert.deepEqual(containers.facetList('running', 'state'), []);
+  // central's map comes in key order; the strip orders the known values
+  assert.deepEqual(containers.facetList({ none: 1, healthy: 2, new: 3, unknown: 4 }, 'health',
+    ['healthy', 'unhealthy', 'starting', 'none', 'unknown']).map(e => e.value), ['healthy', 'none', 'unknown', 'new']);
   assert.deepEqual(containers.readFilters({ sort: ['host', 'name'], page: '0' }).sort, 'host');
   assert.equal(containers.readFilters({ page: '0' }).page, 1);
   assert.equal(containers.pageHref(containers.readFilters({})), '/inventory/containers');

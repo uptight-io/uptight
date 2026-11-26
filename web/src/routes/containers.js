@@ -33,12 +33,20 @@ const GROUP_TEXT = { server: 'Server', project: 'Project' };
 const VERDICTS = ['watch', 'waiting', 'ignore'];
 const VERDICT_TEXT = { watch: 'Watched', waiting: 'Waiting for approval', ignore: 'Ignored' };
 const ACTIONS = ['watch', 'ignore'];
-// NO_HEALTH is the health filter of the containers without a health check
-// (central's health "").
+// NO_HEALTH is the health of the containers without a health check (an
+// older shape's "" reads as it too); UNKNOWN_HEALTH that of a row with no
+// latest result (not watched, or no result since central started).
 const NO_HEALTH = 'none';
-const STATE_LABEL = { running: 'Running', stopped: 'Stopped' };
-const STATE_CLASS = { running: 'positive', stopped: 'negative' };
-const HEALTH_LABEL = { healthy: 'Healthy', unhealthy: 'Unhealthy', starting: 'Starting', [NO_HEALTH]: 'No health check' };
+const UNKNOWN_HEALTH = 'unknown';
+// STATES and HEALTHS order the chip strips; a value central adds later
+// follows them.
+const STATES = ['running', 'stopped', 'removed'];
+const HEALTHS = ['healthy', 'unhealthy', 'starting', NO_HEALTH, UNKNOWN_HEALTH];
+const STATE_LABEL = { running: 'Running', stopped: 'Stopped', removed: 'Removed' };
+const STATE_CLASS = { running: 'positive', stopped: 'negative', removed: 'negative' };
+const HEALTH_LABEL = {
+  healthy: 'Healthy', unhealthy: 'Unhealthy', starting: 'Starting', [NO_HEALTH]: 'No health check', [UNKNOWN_HEALTH]: 'Unknown',
+};
 const HEALTH_CLASS = { healthy: 'positive', unhealthy: 'negative', starting: 'actionable' };
 const PAGE = /^\d{1,7}$/;
 // AGENT_ID is an agent id as central issues them (32 hex digits).
@@ -120,10 +128,11 @@ function pageHref(f) {
   return q ? `${PATH}?${q}` : PATH;
 }
 
-// facetList reads a facet central sent as [{<key>, count}] or as
-// {value: count}; "" (or null) becomes empty, which the health strip shows
-// as NO_HEALTH. It keeps entries with a well-formed value and a count.
-function facetList(v, key) {
+// facetList reads a facet central sent as {value: count} (every value, in
+// key order) or as [{<key>, count}]; "" (or null) becomes empty, which the
+// health strip shows as NO_HEALTH. It keeps entries with a well-formed value
+// and a count, the values of order first in that order.
+function facetList(v, key, order = []) {
   let entries = [];
   if (Array.isArray(v)) {
     entries = v.filter(e => e && typeof e === 'object').map(e => [e[key] ?? e.value ?? '', e.count]);
@@ -139,7 +148,11 @@ function facetList(v, key) {
     seen.add(name);
     out.push({ value: name, count: n });
   }
-  return out;
+  const rank = e => {
+    const i = order.indexOf(e.value === '' && order.includes(NO_HEALTH) ? NO_HEALTH : e.value);
+    return i < 0 ? order.length : i;
+  };
+  return out.map((e, i) => [e, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([e]) => e);
 }
 
 function stateLabel(s) {
@@ -151,7 +164,7 @@ function healthLabel(h) {
 }
 
 // chips is one chip strip (key 'state' or 'health'): All first, then each
-// value with its count in central's order. The active chip is marked;
+// value with a row, in STATES or HEALTHS order. The active chip is marked;
 // choosing it again clears its filter. Every other filter is kept and the
 // page goes back to the first.
 function chips(list, key, filters, label) {
@@ -162,9 +175,26 @@ function chips(list, key, filters, label) {
   for (const e of list) {
     const value = key === 'health' && e.value === '' ? NO_HEALTH : e.value;
     const on = active === value;
+    // Central sends every value, most with no row: show a value only when
+    // a row has it or it is the active filter.
+    if (e.count === 0 && !on) continue;
     out.push({ text: label(value), count: e.count, active: on, href: pageHref({ ...base, [key]: on ? '' : value }) });
   }
   return out;
+}
+
+// whyText says what decided a row's verdict: central's note ("restart
+// policy always or unless-stopped"), else its reason (decision, rule, kept;
+// default without a note says nothing).
+function whyText(r) {
+  const note = str(r.note);
+  if (note) return note;
+  switch (r.reason) {
+    case 'decision': return 'decision';
+    case 'rule': return str(r.rule) ? `rule ${r.rule}` : 'discovery rule';
+    case 'kept': return 'watched before';
+    default: return '';
+  }
 }
 
 // cleanRow keeps a row central sent when it names a server and an identity,
@@ -187,7 +217,7 @@ function cleanRow(r) {
     status_label: str(r.status_label),
     message: str(r.message),
     verdict: oneOf(r.verdict, VERDICTS) || 'waiting',
-    reason: str(r.reason),
+    reason: whyText(r),
     watched: r.watched === true,
     check: str(r.check),
   };
@@ -262,7 +292,8 @@ function replicasCell(r) {
 }
 
 function healthCell(r) {
-  if (!r.health) return '<span class="help-text">None</span>';
+  if (!r.health || r.health === NO_HEALTH) return '<span class="help-text">None</span>';
+  if (r.health === UNKNOWN_HEALTH) return '<span class="help-text">–</span>';
   return `<span class="badge ${own(HEALTH_CLASS, r.health) || 'designation'}">${view.esc(healthLabel(r.health))}</span>`;
 }
 
@@ -363,12 +394,12 @@ async function page(req, res, api) {
     throw err;
   }
   const d = data && typeof data === 'object' ? data : {};
-  locals.rows = cleanRows(d.rows);
+  locals.rows = cleanRows(d.containers);
   locals.groups = groups(locals.rows, filters.group);
   locals.total = count(d.total) ?? locals.rows.length;
   locals.matched = count(d.matched) ?? locals.rows.length;
-  locals.stateChips = chips(facetList(d.states, 'state'), 'state', filters, stateLabel);
-  locals.healthChips = chips(facetList(d.healths, 'health'), 'health', filters, healthLabel);
+  locals.stateChips = chips(facetList(d.states, 'state', STATES), 'state', filters, stateLabel);
+  locals.healthChips = chips(facetList(d.healths, 'health', HEALTHS), 'health', filters, healthLabel);
   const perPage = Number.isSafeInteger(d.per_page) && d.per_page > 0 ? d.per_page : 100;
   if (locals.matched > perPage) {
     locals.pager = res.locals.ui.pagination({ total: locals.matched, perPage, link: view.selfURL(req) });
