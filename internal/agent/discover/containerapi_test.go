@@ -28,6 +28,7 @@ func TestEngineAllowlist(t *testing.T) {
 		"/v1.54/containers/json",
 		"/v1.43/containers/json?all=1",
 		"/v1.47/containers/" + testID + "/json",
+		"/v1.54/events?filters=%7B%22event%22%3A%5B%22oom%22%5D%2C%22type%22%3A%5B%22container%22%5D%7D&since=1795729800&until=1795729860",
 	}
 	for _, p := range allowed {
 		req, err := http.NewRequest(http.MethodGet, "http://docker"+p, nil)
@@ -61,6 +62,16 @@ func TestEngineAllowlist(t *testing.T) {
 		{http.MethodGet, "http://docker/v1.54/images/json"},
 		{http.MethodGet, "http://docker/v1.54/info"},
 		{http.MethodGet, "http://docker/v1.54/events"},
+		// events: only the oom filter, between two times (never a stream
+		// left open), nothing else
+		{http.MethodGet, "http://docker/v1.54/events?filters=%7B%22event%22%3A%5B%22oom%22%5D%2C%22type%22%3A%5B%22container%22%5D%7D&since=1795729800"},
+		{http.MethodGet, "http://docker/v1.54/events?filters=%7B%22event%22%3A%5B%22oom%22%5D%2C%22type%22%3A%5B%22container%22%5D%7D&since=1795729800&until=1795729860&x=1"},
+		{http.MethodGet, "http://docker/v1.54/events?filters=%7B%22event%22%3A%5B%22exec_start%22%5D%7D&since=1&until=2"},
+		{http.MethodGet, "http://docker/v1.54/events?filters=%7B%7D&since=1&until=2"},
+		{http.MethodGet, "http://docker/v1.54/events?since=1&until=2"},
+		{http.MethodGet, "http://docker/v1.54/events?until=2&since=1&filters=%7B%22event%22%3A%5B%22oom%22%5D%2C%22type%22%3A%5B%22container%22%5D%7D"},
+		{http.MethodGet, "http://docker/v1.54/events?filters=%7B%22event%22%3A%5B%22oom%22%5D%2C%22type%22%3A%5B%22container%22%5D%7D&since=-1&until=2"},
+		{http.MethodGet, "http://docker/events?filters=%7B%22event%22%3A%5B%22oom%22%5D%2C%22type%22%3A%5B%22container%22%5D%7D&since=1&until=2"},
 		{http.MethodGet, "http://docker/v1.54/secrets"},
 		{http.MethodGet, "http://docker/v1.54/system/df"},
 		{http.MethodGet, "http://docker/_ping?x=1"},
@@ -307,4 +318,33 @@ func TestEngineUnreachable(t *testing.T) {
 		var ee *discover.EngineError
 		require.True(t, errors.As(err, &ee))
 	})
+}
+
+func TestEngineOOMEvents(t *testing.T) {
+	now := time.Unix(1795729800, 0)
+	clock := now
+	eng := dockertest.New(t, "1.54", "29.5.2", func() time.Time { return clock })
+	c, err := discover.NewEngineClient(eng.Socket, time.Second)
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	ctx := context.Background()
+	eng.OOM(testID)
+	clock = now.Add(30 * time.Second)
+	eng.OOM(dockertest.ID("other"))
+	evs, err := c.OOMEvents(ctx, "1.54", now.Add(-time.Second), now.Add(10*time.Second))
+	require.NoError(t, err)
+	require.Equal(t, []discover.OOMEvent{{ID: testID, At: now}}, evs)
+	evs, err = c.OOMEvents(ctx, "1.54", now.Add(time.Second), now.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, evs, 1)
+	require.Equal(t, dockertest.ID("other"), evs[0].ID)
+	evs, err = c.OOMEvents(ctx, "1.54", now, now.Add(-time.Second))
+	require.NoError(t, err)
+	require.Empty(t, evs, "until before since asks nothing")
+	_, err = c.OOMEvents(ctx, "9", now, now)
+	require.Error(t, err)
+	eng.Fail(http.StatusInternalServerError, `{"message":"secret body"}`)
+	_, err = c.OOMEvents(ctx, "1.54", now, now)
+	require.ErrorContains(t, err, "HTTP 500")
+	require.NotContains(t, err.Error(), "secret body")
 }

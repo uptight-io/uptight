@@ -31,6 +31,8 @@ import (
 // containersEvery) or all of them (every containersAllEvery), and inspects
 // a container when it is new, its state or health changed, it started
 // since its last inspect, or that inspect is older than inspectMaxAge.
+// When a container started again, it reads the engine's oom events since
+// (the inspect of a restarted container no longer says OOMKilled).
 // Kubernetes, swarm, CI, dev-container, one-off, --rm, generated-name and
 // the agent's own containers are never inspected for an item: they are
 // only counted (PushRequest.BuiltinCounts).
@@ -119,9 +121,14 @@ type ctrEntry struct {
 	// restartBase is the restart count at a daemon restart: increments up
 	// to it are the daemon's, not the container's.
 	restartBase int
-	// oomAt is when the container's last out-of-memory exit finished (the
-	// engine clears OOMKilled when it restarts the container).
+	// oomAt is when the container's last out-of-memory kill happened: an
+	// inspect that caught OOMKilled, or the engine's oom event (the engine
+	// clears OOMKilled when it restarts the container, often within a
+	// fraction of a second, so an inspect rarely sees it).
 	oomAt time.Time
+	// prevInspected is when the container was inspected before it was
+	// seen to have started again (zero otherwise).
+	prevInspected time.Time
 }
 
 // identEntry is one identity the pass tracks.
@@ -371,6 +378,9 @@ func (w *containerWatch) pass(ctx context.Context) {
 	// passes missed starts containers again without raising it, while
 	// containers crash-looping together raise it (and must count, however
 	// many of the host's containers they are).
+	if len(restarted) > 0 && !recovered {
+		w.noteOOMs(ctx, api, restarted, now)
+	}
 	if len(restarted) > 0 && recovered {
 		for _, e := range restarted {
 			e.restartBase = e.in.RestartCount
@@ -424,6 +434,7 @@ func (w *containerWatch) refresh(ctx context.Context, api string, list []discove
 			e = &ctrEntry{}
 			w.ctrs[sum.ID] = e
 		} else if !e.in.State.StartedAt.IsZero() && in.State.StartedAt.After(e.in.State.StartedAt) {
+			e.prevInspected = e.inspected
 			restarted = append(restarted, e)
 		}
 		if in.State.OOMKilled {
@@ -495,6 +506,30 @@ func (e *ctrEntry) needsInspect(sum discover.ContainerSummary, now time.Time) bo
 	age := now.Sub(e.inspected)
 	return e.sum.State != sum.State || e.sum.HealthStatus() != sum.HealthStatus() || age >= inspectMaxAge ||
 		(sum.State == "running" && sum.StartedWithin(age))
+}
+
+// noteOOMs asks the engine for the oom events since the containers that
+// started again were last inspected, and marks each container an event
+// names with its time: what tells an out-of-memory restart from another
+// one, the inspect having lost OOMKilled. A failure is logged and changes
+// nothing (the engine answered the pass).
+func (w *containerWatch) noteOOMs(ctx context.Context, api string, restarted []*ctrEntry, now time.Time) {
+	since := now
+	for _, e := range restarted {
+		if !e.prevInspected.IsZero() && e.prevInspected.Before(since) {
+			since = e.prevInspected
+		}
+	}
+	evs, err := w.client.OOMEvents(ctx, api, since.Add(-time.Second), now)
+	if err != nil {
+		slog.Debug("containers: oom events", "socket", w.socket, "error", discover.DescribeEngineError(err))
+		return
+	}
+	for _, ev := range evs {
+		if e := w.ctrs[ev.ID]; e != nil && e.builtin == "" && ev.At.After(e.oomAt) {
+			e.oomAt = ev.At
+		}
+	}
 }
 
 func isHTTPError(err error) bool {

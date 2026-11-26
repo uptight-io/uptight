@@ -22,8 +22,9 @@ import (
 // pointed at it too); UPTIGHT_TEST_DOCKER_IMAGE is an image already pulled
 // that has sh and sleep (default debian:12; nothing is pulled). It starts
 // a compose-labelled service of two replicas, an unhealthy container, a
-// crash loop, an exited one, a --rm one and a compose run one-off, all
-// named uptight-it-<pid>-*, and removes them at the end.
+// crash loop, a container the kernel kills for memory and Docker restarts,
+// an exited one, a --rm one and a compose run one-off, all named
+// uptight-it-<pid>-*, and removes them at the end.
 func TestContainersRealDocker(t *testing.T) {
 	sock := os.Getenv("UPTIGHT_TEST_DOCKER_SOCKET")
 	if sock == "" {
@@ -69,6 +70,8 @@ func TestContainersRealDocker(t *testing.T) {
 	docker(append(runArgs("sick", "--restart", "always", "--label", "uptight.name="+prefix+"/billing",
 		"--health-cmd", "echo password="+secret+"; exit 1", "--health-interval", "1s", "--health-retries", "1"), "sleep", "600")...)
 	docker(append(runArgs("loop", "--restart", "always"), "sh", "-c", "sleep 1; exit 1")...)
+	docker(append(runArgs("oom", "--restart", "always", "--memory", "16m", "--memory-swap", "16m"),
+		"sh", "-c", "sleep 4; tail /dev/zero")...)
 	docker(append(runArgs("exit"), "sh", "-c", "exit 3")...)
 	docker(append(runArgs("rm", "--rm"), "sleep", "600")...)
 	docker(append(runArgs("oneoff", append(compose("web", 1), "--label", "com.docker.compose.oneoff=True")...), "sleep", "600")...)
@@ -83,15 +86,17 @@ func TestContainersRealDocker(t *testing.T) {
 		require.True(t, ok)
 		return c
 	}
-	web, sick, exit, loop := chk("container", project+"/web"), chk("container", prefix+"/billing"),
-		chk("container", prefix+"-exit"), chk("container", prefix+"-loop")
-	var rWeb, rSick, rExit, rLoop check.Result
+	web, sick, exit, loop, oom := chk("container", project+"/web"), chk("container", prefix+"/billing"),
+		chk("container", prefix+"-exit"), chk("container", prefix+"-loop"), chk("container", prefix+"-oom")
+	var rWeb, rSick, rExit, rLoop, rOOM check.Result
 	require.Eventually(t, func() bool {
 		w.pass(ctx)
-		rWeb, rSick, rExit, rLoop = web.Run(ctx), sick.Run(ctx), exit.Run(ctx), loop.Run(ctx)
+		rWeb, rSick, rExit, rLoop, rOOM = web.Run(ctx), sick.Run(ctx), exit.Run(ctx), loop.Run(ctx), oom.Run(ctx)
 		return rWeb.Status == check.StatusUp && rWeb.Container.Health == "healthy" &&
-			rSick.Status == check.StatusDown && rLoop.Container != nil && rLoop.Container.Runs >= loopWarn
-	}, 60*time.Second, 2500*time.Millisecond, "web %q sick %q loop %q", rWeb.Message, rSick.Message, rLoop.Message)
+			rSick.Status == check.StatusDown && rLoop.Container != nil && rLoop.Container.Runs >= loopWarn &&
+			rOOM.Container != nil && rOOM.Container.OOMKilled
+	}, 90*time.Second, 2500*time.Millisecond, "web %q sick %q loop %q oom %q", rWeb.Message, rSick.Message,
+		rLoop.Message, rOOM.Message)
 
 	require.Equal(t, 2, rWeb.Container.Total)
 	require.Contains(t, rWeb.Message, "running 2/2 · healthy · "+image)
@@ -100,6 +105,7 @@ func TestContainersRealDocker(t *testing.T) {
 	require.Equal(t, check.StatusDown, rExit.Status)
 	require.Contains(t, rExit.Message, "exited (code 3)")
 	require.NotEqual(t, check.StatusUp, rLoop.Status, rLoop.Message)
+	require.NotEqual(t, check.StatusUp, rOOM.Status, rOOM.Message)
 
 	items := map[string]agentproto.InventoryItem{}
 	for _, it := range w.Inventory() {
@@ -116,7 +122,7 @@ func TestContainersRealDocker(t *testing.T) {
 	require.GreaterOrEqual(t, req.BuiltinCounts[agentproto.BuiltinContainerAutoRemove], 1)
 	require.GreaterOrEqual(t, req.BuiltinCounts[agentproto.BuiltinContainerOneOff], 1)
 
-	out, err := json.Marshal([]any{w.Inventory(), req, rWeb, rSick, rExit, rLoop})
+	out, err := json.Marshal([]any{w.Inventory(), req, rWeb, rSick, rExit, rLoop, rOOM})
 	require.NoError(t, err)
 	require.NotContains(t, string(out), secret)
 	t.Log(w.Summary()[0])

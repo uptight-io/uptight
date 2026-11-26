@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -62,6 +63,13 @@ type Engine struct {
 	body       string // and this body
 	fixture    string // a fixture directory served instead of containers
 	stopHang   chan struct{}
+	ooms       []oomEvent
+}
+
+// oomEvent is one container oom event the engine saw.
+type oomEvent struct {
+	id string
+	at time.Time
 }
 
 // New starts an engine speaking API api (such as "1.54") as Docker
@@ -197,6 +205,15 @@ func (e *Engine) Remove(ids ...string) {
 	}
 }
 
+// OOM records an oom event for container id now, as a real engine does
+// when the kernel kills one of its processes for memory: the event stays
+// in the engine's buffer after a restart clears State.OOMKilled.
+func (e *Engine) OOM(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.ooms = append(e.ooms, oomEvent{id: id, at: e.now()})
+}
+
 // Requests returns the requests received ("GET /path?query"), and
 // forgets them.
 func (e *Engine) Requests() []string {
@@ -219,6 +236,7 @@ func ID(seed string) string {
 var (
 	listRe    = regexp.MustCompile(`^/v1\.[0-9]+/containers/json$`)
 	inspectRe = regexp.MustCompile(`^/v1\.[0-9]+/containers/([0-9a-f]{64})/json$`)
+	eventsRe  = regexp.MustCompile(`^/v1\.[0-9]+/events$`)
 )
 
 func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
@@ -275,9 +293,37 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, out)
+	case eventsRe.MatchString(r.URL.Path):
+		e.serveEvents(w, r)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprint(w, `{"message":"page not found"}`)
+	}
+}
+
+// serveEvents answers the oom events from since to until (unix seconds,
+// both inclusive), one JSON object per line, as a real engine does for a
+// query of past events.
+func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	since, err1 := strconv.ParseInt(q.Get("since"), 10, 64)
+	until, err2 := strconv.ParseInt(q.Get("until"), 10, 64)
+	if err1 != nil || err2 != nil || !strings.Contains(q.Get("filters"), `"oom"`) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	e.mu.Lock()
+	ooms := append([]oomEvent(nil), e.ooms...)
+	e.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	for _, ev := range ooms {
+		if s := ev.at.Unix(); s < since || s > until {
+			continue
+		}
+		enc.Encode(map[string]any{"Type": "container", "Action": "oom",
+			"Actor": map[string]any{"ID": ev.id, "Attributes": map[string]string{"name": "x", "secret": "label"}},
+			"scope": "local", "time": ev.at.Unix(), "timeNano": ev.at.UnixNano()})
 	}
 }
 

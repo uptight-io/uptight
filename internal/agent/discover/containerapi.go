@@ -1,6 +1,7 @@
 package discover
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,10 +26,14 @@ import (
 //	/version
 //	/v<api>/containers/json         (optionally ?all=1)
 //	/v<api>/containers/<64 hex>/json
+//	/v<api>/events?filters=<the oom filter>&since=<unix>&until=<unix>
 //
-// No exec, attach, logs, events, image, volume, network or system path, no
-// other method, no request body, no redirect, and only a unix socket: the
-// agent never reads DOCKER_HOST and never dials TCP.
+// The events path takes exactly one query: the container oom events
+// between two times in the past, which the engine answers from its event
+// buffer and then closes (never a stream that stays open). No exec,
+// attach, logs, image, volume, network or system path, no other method,
+// no request body, no redirect, and only a unix socket: the agent never
+// reads DOCKER_HOST and never dials TCP.
 
 const (
 	// EngineTimeout bounds every request to the engine, from dial to the
@@ -50,6 +55,18 @@ var apiVersionRe = regexp.MustCompile(`^1\.[0-9]{1,3}$`)
 
 // containerPathRe is a versioned container path: the list or one inspect.
 var containerPathRe = regexp.MustCompile(`^/v1\.[0-9]{1,3}/containers/(json|[0-9a-f]{64}/json)$`)
+
+// oomFilter is the events query's filters: container oom events only.
+var oomFilter = url.QueryEscape(`{"event":["oom"],"type":["container"]}`)
+
+// eventsPathRe is the events path, and eventsQueryRe its only query.
+var (
+	eventsPathRe  = regexp.MustCompile(`^/v1\.[0-9]{1,3}/events$`)
+	eventsQueryRe = regexp.MustCompile(`^filters=` + regexp.QuoteMeta(oomFilter) + `&since=[0-9]{1,12}&until=[0-9]{1,12}$`)
+)
+
+// maxOOMEvents caps the events OOMEvents keeps.
+const maxOOMEvents = 1000
 
 // EngineClient is a read-only Docker Engine API client over a unix socket.
 // Its errors name the socket and the request path but never carry a byte
@@ -162,6 +179,9 @@ func engineAllowedPath(path, query string) bool {
 	switch path {
 	case "/_ping", "/version":
 		return query == ""
+	}
+	if eventsPathRe.MatchString(path) {
+		return eventsQueryRe.MatchString(query)
 	}
 	m := containerPathRe.FindStringSubmatch(path)
 	if m == nil {
@@ -287,6 +307,58 @@ func (c *EngineClient) Inspect(ctx context.Context, api, id string) (ContainerIn
 	var out ContainerInspect
 	if err := c.getJSON(ctx, "/v"+api+"/containers/"+id+"/json", true, &out); err != nil {
 		return ContainerInspect{}, err
+	}
+	return out, nil
+}
+
+// OOMEvent is one container's out-of-memory kill.
+type OOMEvent struct {
+	ID string    // the container's full ID
+	At time.Time // when the engine saw it
+}
+
+// OOMEvents returns the containers' out-of-memory kills the engine saw
+// from since to until (whole seconds, both in the past), oldest first, at
+// most maxOOMEvents. The engine keeps a bounded buffer of recent events,
+// so older ones may be gone. An OOM kill survives this way what the
+// inspect loses: an engine restarting the container clears OOMKilled.
+func (c *EngineClient) OOMEvents(ctx context.Context, api string, since, until time.Time) ([]OOMEvent, error) {
+	if !apiVersionRe.MatchString(api) {
+		return nil, fmt.Errorf("docker API version %q refused", cutBytes(api, 20))
+	}
+	s, u := since.Unix(), until.Unix()
+	if s < 0 || u < s {
+		return nil, nil
+	}
+	path := fmt.Sprintf("/v%s/events?filters=%s&since=%d&until=%d", api, oomFilter, s, u)
+	body, _, err := c.get(ctx, path, false)
+	if err != nil {
+		return nil, err
+	}
+	var out []OOMEvent
+	dec := json.NewDecoder(bytes.NewReader(body))
+	for len(out) < maxOOMEvents {
+		var ev struct {
+			Type     string              `json:"Type"`
+			Action   string              `json:"Action"`
+			Actor    struct{ ID string } `json:"Actor"`
+			Time     int64               `json:"time"`
+			TimeNano int64               `json:"timeNano"`
+		}
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return out, &EngineError{Socket: c.socket, Path: "/v" + api + "/events", Err: errors.New("malformed JSON response")}
+		}
+		if ev.Type != "container" || ev.Action != "oom" || !IsContainerID(ev.Actor.ID) {
+			continue
+		}
+		at := time.Unix(ev.Time, 0)
+		if ev.TimeNano > 0 {
+			at = time.Unix(0, ev.TimeNano)
+		}
+		out = append(out, OOMEvent{ID: ev.Actor.ID, At: at})
 	}
 	return out, nil
 }

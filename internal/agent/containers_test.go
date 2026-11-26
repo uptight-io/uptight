@@ -686,29 +686,77 @@ func TestContainersCrashLoopTogether(t *testing.T) {
 	require.Equal(t, 6, rb.Container.Runs)
 }
 
-// TestContainersOOM: the engine clears OOMKilled when it restarts the
-// container; a pass that saw the OOM exit keeps it for the warning.
+// TestContainersOOM: an out-of-memory kill the engine restarted is a
+// warning. A real engine restarts the container within a fraction of a
+// second and clears OOMKilled, so a pass almost never sees it: the oom
+// event, read when a container started again, says so. A pass that does
+// catch the restarting state with OOMKilled counts too.
 func TestContainersOOM(t *testing.T) {
-	h := newCtrHarness(t, ContainersAuto)
-	c := composeCtr("a", "shop", "web", 1, func(c *dockertest.Container) { c.RestartPolicy = "on-failure" })
-	h.eng.Add(c)
-	h.step(0)
-	chk := h.checker("container", "shop/web", 0)
-	require.Equal(t, check.StatusUp, h.run(chk).Status)
-	h.eng.Update(c.ID, func(c *dockertest.Container) {
-		c.State, c.ExitCode, c.OOMKilled, c.FinishedAt = "restarting", 137, true, h.clk.now()
+	t.Run("restarted between passes", func(t *testing.T) {
+		h := newCtrHarness(t, ContainersAuto)
+		c := composeCtr("a", "shop", "web", 1, func(c *dockertest.Container) { c.RestartPolicy = "always" })
+		h.eng.Add(c)
+		h.step(0)
+		chk := h.checker("container", "shop/web", 0)
+		require.Equal(t, check.StatusUp, h.run(chk).Status)
+		h.eng.Requests()
+		h.step(10 * time.Second)
+		for _, r := range h.eng.Requests() {
+			require.NotContains(t, r, "/events", "no restart, no events query")
+		}
+		h.clk.add(4 * time.Second)
+		h.eng.OOM(c.ID)
+		h.eng.Update(c.ID, func(c *dockertest.Container) {
+			// What the next inspect sees: running again, OOMKilled cleared.
+			c.FinishedAt, c.StartedAt = h.clk.now(), h.clk.now().Add(120*time.Millisecond)
+			c.RestartCount, c.ExitCode, c.OOMKilled = 1, 0, false
+		})
+		h.step(6 * time.Second)
+		r := h.run(chk)
+		require.Equal(t, check.StatusWarning, r.Status, r.Message)
+		require.Contains(t, r.Message, "restarted after an out-of-memory kill")
+		require.True(t, r.Container.OOMKilled)
+		require.Equal(t, 1, r.Container.Runs)
+		h.step(11 * time.Minute)
+		require.Equal(t, check.StatusUp, h.run(chk).Status)
 	})
-	h.step(10 * time.Second)
-	h.eng.Update(c.ID, func(c *dockertest.Container) {
-		c.State, c.ExitCode, c.OOMKilled, c.RestartCount, c.StartedAt = "running", 0, false, 1, h.clk.now()
+	t.Run("restarting seen", func(t *testing.T) {
+		h := newCtrHarness(t, ContainersAuto)
+		c := composeCtr("a", "shop", "web", 1, func(c *dockertest.Container) { c.RestartPolicy = "on-failure" })
+		h.eng.Add(c)
+		h.step(0)
+		chk := h.checker("container", "shop/web", 0)
+		require.Equal(t, check.StatusUp, h.run(chk).Status)
+		h.eng.Update(c.ID, func(c *dockertest.Container) {
+			c.State, c.ExitCode, c.OOMKilled, c.FinishedAt = "restarting", 137, true, h.clk.now()
+		})
+		h.step(10 * time.Second)
+		h.eng.Update(c.ID, func(c *dockertest.Container) {
+			c.State, c.ExitCode, c.OOMKilled, c.RestartCount, c.StartedAt = "running", 0, false, 1, h.clk.now()
+		})
+		h.step(10 * time.Second)
+		r := h.run(chk)
+		require.Equal(t, check.StatusWarning, r.Status, r.Message)
+		require.Contains(t, r.Message, "restarted after an out-of-memory kill")
+		require.True(t, r.Container.OOMKilled)
+		h.step(11 * time.Minute)
+		require.Equal(t, check.StatusUp, h.run(chk).Status)
 	})
-	h.step(10 * time.Second)
-	r := h.run(chk)
-	require.Equal(t, check.StatusWarning, r.Status, r.Message)
-	require.Contains(t, r.Message, "restarted after an out-of-memory kill")
-	require.True(t, r.Container.OOMKilled)
-	h.step(11 * time.Minute)
-	require.Equal(t, check.StatusUp, h.run(chk).Status)
+	t.Run("another restart", func(t *testing.T) {
+		h := newCtrHarness(t, ContainersAuto)
+		c := composeCtr("a", "shop", "web", 1, func(c *dockertest.Container) { c.RestartPolicy = "always" })
+		other := composeCtr("b", "shop", "api", 1)
+		h.eng.Add(c, other)
+		h.step(0)
+		chk := h.checker("container", "shop/web", 0)
+		h.run(chk)
+		h.eng.OOM(other.ID) // another container's oom
+		h.eng.Update(c.ID, func(c *dockertest.Container) { c.RestartCount, c.StartedAt = 1, h.clk.now() })
+		h.step(10 * time.Second)
+		r := h.run(chk)
+		require.Equal(t, check.StatusUp, r.Status, r.Message)
+		require.False(t, r.Container.OOMKilled)
+	})
 }
 
 func TestContainersUptightNameConflict(t *testing.T) {
