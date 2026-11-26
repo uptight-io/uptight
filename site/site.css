@@ -1,18 +1,19 @@
 :root {
-  --bg: #0D1117;
-  --bg-alt: #10151C;
-  --panel: #161B22;
-  --panel-2: #1C222B;
-  --border: #262C36;
-  --text: #E6EDF3;
-  --muted: #9AA4B2;
-  --accent: #3FB950;
-  --accent-ink: #06140A;
-  --accent-soft: rgba(63, 185, 80, .14);
-  --bad: #F85149;
-  --warn: #D29922;
-  --info: #58A6FF;
-  --shadow: 0 30px 80px rgba(0, 0, 0, .55);
+  /* Precision Ops: carbon green surfaces, emerald accent. */
+  --bg: #090D0B;
+  --bg-alt: #0C120F;
+  --panel: #101714;
+  --panel-2: #16201B;
+  --border: #1E2D26;
+  --text: #ECFDF5;
+  --muted: #9CAEA5;
+  --accent: #22C55E;
+  --accent-ink: #052E14;
+  --accent-soft: rgba(34, 197, 94, .14);
+  --bad: #EF4444;
+  --warn: #F59E0B;
+  --info: #38BDF8;
+  --shadow: 0 30px 80px rgba(0, 0, 0, .6);
   --display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -26,9 +27,9 @@
     --border: #D8DEE4;
     --text: #1F2328;
     --muted: #59636E;
-    --accent: #1A7F37;
+    --accent: #15803D;
     --accent-ink: #FFFFFF;
-    --accent-soft: rgba(26, 127, 55, .10);
+    --accent-soft: rgba(21, 128, 61, .10);
     --bad: #CF222E;
     --warn: #9A6700;
     --info: #0969DA;
@@ -141,6 +142,11 @@ h3 { font-size: 18px; font-weight: 600; }
 
 /* pricing */
 .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 40px; align-items: stretch; }
+.plans.four { grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.plans.four .plan { padding: 24px 20px; }
+.plans.four .price { flex-wrap: wrap; row-gap: 6px; }
+.plans.four .price span { flex-basis: 100%; }
+@media (max-width: 1200px) { .plans.four { grid-template-columns: repeat(2, 1fr); } }
 .plan { position: relative; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); padding: 28px; }
 .plan.featured { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
 .badge { position: absolute; top: -12px; left: 28px; background: var(--accent); color: var(--accent-ink); font: 600 12px/1 var(--body); padding: 6px 10px; border-radius: 999px; }
@@ -200,7 +206,7 @@ h3 { font-size: 18px; font-weight: 600; }
   .nav-in { gap: 18px; }
   .nav-links { gap: 16px; font-size: 14px; }
   .hero-in, .split { grid-template-columns: 1fr; gap: 40px; }
-  .pillars, .plans { grid-template-columns: 1fr; }
+  .pillars, .plans, .plans.four { grid-template-columns: 1fr; }
   .grid { grid-template-columns: repeat(2, 1fr); }
   .platforms, .sources { grid-template-columns: repeat(2, 1fr); }
   .hero { padding: 52px 0 64px; }
@@ -222,3 +228,12 @@ h3 { font-size: 18px; font-weight: 600; }
   html { scroll-behavior: auto; }
   .btn { transition: none; }
 }
+
+/* Collapsible "everything else" lists on the homepage. */
+.more-feats { margin-top: 34px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.more-feats > summary { cursor: pointer; padding: 16px 20px; font: 600 15px/1.3 var(--display); list-style: none; display: flex; align-items: center; gap: 10px; }
+.more-feats > summary::-webkit-details-marker { display: none; }
+.more-feats > summary::before { content: "+"; font: 600 16px/1 var(--mono); color: var(--accent); width: 14px; }
+.more-feats[open] > summary::before { content: "−"; }
+.more-feats > .grid { margin: 6px 20px 24px; }
+.more-feats > .matrix-wrap { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 14px 14px; }

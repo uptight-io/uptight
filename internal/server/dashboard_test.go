@@ -653,10 +653,10 @@ func TestSummary(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &raw))
 	for _, k := range []string{"up", "down", "warning", "unknown", "muted", "flapping", "waiting", "agents_total",
 		"agents_silent", "open_incidents", "failed_deliveries", "retrying_deliveries", "config_ok", "delivery_channels",
-		"vulnerabilities", "by_type"} {
+		"vulnerabilities", "by_type", "edition"} {
 		require.Contains(t, raw, k)
 	}
-	require.Len(t, raw, 16)
+	require.Len(t, raw, 17)
 	require.Equal(t, []TypeProblems{{Type: "http", Title: "HTTP", Down: 1}}, sum.ByType)
 }
 

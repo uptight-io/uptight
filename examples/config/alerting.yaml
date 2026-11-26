@@ -31,7 +31,9 @@ alert_rules:
   - name: prod-critical
     match: { env: prod, severity: critical }
     channels: [email-ops, slack-alerts-prod, pushover-oncall]
-    escalation: prod-critical
+    # Uptight Team: page the on-call rotation while it stays unacknowledged
+    # (uncomment with the escalations: and oncall: blocks below).
+    # escalation: prod-critical
   - name: staging-quiet
     match: { env: staging }
     channels: [slack-staging]
@@ -43,39 +45,43 @@ alert_rules:
   #   channels: [security-slack]
   #   replace: true
 
+# Uptight Team: escalation and on-call. On the Community edition this
+# config loads with a warning and is not run (alert rules still notify
+# their own channels), so the blocks below are commented out.
+#
 # Escalations page more people while an incident stays unacknowledged. The
 # rule's channels are notified at open as usual; each step is an additional
 # notification `after` the incident reached one of `levels` (default [down]).
 # A notify entry is a channel or oncall:<rotation>, resolved to whoever is on
 # call when the step is sent. Acknowledging or resolving the incident stops
 # the chain; repeat_last_every re-sends the last step until then.
-escalations:
-  - name: prod-critical
-    steps:
-      - after: 0m
-        notify: [slack-alerts-prod, oncall:sre-primary]
-      - after: 15m
-        notify: [oncall:sre-secondary]
-      - after: 30m
-        notify: [email-ops]
-    repeat_last_every: 30m
-
+# escalations:
+#   - name: prod-critical
+#     steps:
+#       - after: 0m
+#         notify: [slack-alerts-prod, oncall:sre-primary]
+#       - after: 15m
+#         notify: [oncall:sre-secondary]
+#       - after: 30m
+#         notify: [email-ops]
+#     repeat_last_every: 30m
+#
 # On-call rotations hand over daily (every: 1d) or weekly (every: 1w) at
 # handoff.at in timezone; rotation[0] is on call from start (for 1w, start
 # must fall on handoff.day). Overrides are added in the web UI or the API.
-oncall:
-  - name: sre-primary
-    timezone: America/Los_Angeles
-    every: 1w
-    handoff: { day: monday, at: "10:00" }
-    start: 2026-11-16
-    rotation: [pushover-oncall, email-ops]
-  - name: sre-secondary
-    timezone: America/Los_Angeles
-    every: 1w
-    handoff: { day: monday, at: "10:00" }
-    start: 2026-11-16
-    rotation: [email-ops, pushover-oncall]
+# oncall:
+#   - name: sre-primary
+#     timezone: America/Los_Angeles
+#     every: 1w
+#     handoff: { day: monday, at: "10:00" }
+#     start: 2026-11-16
+#     rotation: [pushover-oncall, email-ops]
+#   - name: sre-secondary
+#     timezone: America/Los_Angeles
+#     every: 1w
+#     handoff: { day: monday, at: "10:00" }
+#     start: 2026-11-16
+#     rotation: [email-ops, pushover-oncall]
 
 # Vulnerability alerts (0.9.0): one central-owned check per actionable CVE
 # and environment, vuln:<env>:<CVE>. Leaving the key out is also off. Commit

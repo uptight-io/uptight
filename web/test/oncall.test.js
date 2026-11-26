@@ -266,3 +266,39 @@ test('on-call edit link only for UI rotations', async t => {
   const git = await withApp(t, { items: [rotation({ file: 'oncall.yaml' })] });
   assert.ok(!(await get(git.app, '/oncall')).body.includes('Edit rotation'));
 });
+
+const NOT_RUNNING = 'escalation and on-call need an Uptight Team licence';
+
+test('on-call page says when rotations are not running and hides the add form', async t => {
+  const { app } = await withApp(t, { items: [rotation({ not_running: NOT_RUNNING })] });
+  const res = await get(app, '/oncall');
+  assert.equal(res.status, 200);
+  const callout = between(res.body, 'data-oncall-not-running', '</div>');
+  assert.ok(callout.includes('On-call rotations are configured but not running: they need an Uptight Team licence.'), callout);
+  assert.ok(callout.includes("Alerts still go to each rule&#39;s channels."), callout);
+  assert.ok(res.body.includes('sre-primary'), 'the schedule still shows');
+  assert.ok(res.body.includes('Next 4 weeks'));
+  assert.ok(!res.body.includes('<h4>Add override</h4>'));
+  assert.ok(!res.body.includes('action="/oncall/sre-primary/overrides"'), 'no add form');
+  assert.ok(res.body.includes('action="/oncall/sre-primary/overrides/7/delete"'), 'overrides can still be deleted');
+});
+
+test('on-call page without not_running shows no callout', async t => {
+  const { app } = await withApp(t);
+  const res = await get(app, '/oncall');
+  assert.ok(!res.body.includes('data-oncall-not-running'));
+  assert.ok(res.body.includes('<h4>Add override</h4>'));
+});
+
+test('override form reports a 403 from central as a licence notice', async t => {
+  const { app } = await withApp(t, {}, {
+    'POST /api/v1/oncall/sre-primary/overrides': () => [403, { error: NOT_RUNNING, needs: 'escalations' }],
+  });
+  const res = await post(app, '/oncall/sre-primary/overrides', {
+    channel: 'pushover-bob', starts_at: '2026-12-01T10:00', ends_at: '2026-12-02T10:00',
+  });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), `/oncall?flash=needs_licence&subject=${encodeURIComponent(NOT_RUNNING)}`);
+  const page = await get(app, res.headers.get('location'));
+  assert.ok(page.body.includes(`Not available in this edition: ${NOT_RUNNING}`));
+});

@@ -1,12 +1,16 @@
 <%
   const vulns = locals.summary && locals.summary.vulnerabilities;
+  // A Pro build without a licence for vulnerabilities has the page but not
+  // the feature: no Security entry. An older central (no edition) keeps it.
+  const edition = locals.summary && locals.summary.edition;
+  const vulnsLicensed = !(edition && Array.isArray(edition.features)) || edition.features.includes('vulnerabilities');
   const nav = [
     { key: 'dashboard', href: '/', text: 'Dashboard' },
-    { key: 'servers', href: '/servers', text: 'Servers' },
+    { key: 'servers', href: '/servers', text: 'Inventory' },
     { key: 'checks', href: '/checks', text: 'Checks' },
     { key: 'discovered', href: '/discovered', text: 'Discovered', badge: locals.summary && locals.summary.waiting > 0 ? locals.summary.waiting : 0 },
     // Security is a page of the Pro edition (src/routes/pro.js).
-    locals.hasSecurity && { key: 'security', href: '/security', text: 'Security', badge: vulns && vulns.enabled === true && Number(vulns.actionable) > 0 ? vulns.actionable : 0, badgeClass: 'danger' },
+    locals.hasSecurity && vulnsLicensed && { key: 'security', href: '/security', text: 'Security', badge: vulns && vulns.enabled === true && Number(vulns.actionable) > 0 ? vulns.actionable : 0, badgeClass: 'danger' },
     { key: 'incidents', href: '/incidents', text: 'Incidents' },
     { key: 'oncall', href: '/oncall', text: 'On-call' },
     { key: 'status-pages', href: '/status-pages', text: 'Status Pages' },

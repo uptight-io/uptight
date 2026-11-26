@@ -3,7 +3,7 @@
 // Inventory → Disks: every disk check across the fleet, from GET
 // /api/v1/inventory/disks, with its latest usage and the thresholds it is
 // held to and where they come from. It is a tab of the Servers area (a
-// "Servers | Disks | Java" tab row on each page, views/partials/inventory-tabs.ejs),
+// "Servers | Disks | Java | Packages" tab row on each page, views/partials/inventory-tabs.ejs),
 // not a top-level nav item, so the nav keeps Servers marked. Read-only.
 //
 // Every helper here that returns markup escapes what it prints; the
@@ -191,7 +191,7 @@ async function disks(req, res, api) {
   const rawPage = first(req.query.page);
   const page = rawPage && PAGE.test(rawPage) && Number(rawPage) > 0 ? Number(rawPage) : 1;
   const locals = {
-    view, active: 'servers', title: 'Disks', filters: { q, status, sort }, statusText: STATUS_TEXT,
+    view, active: 'servers', title: 'Disks · Inventory', filters: { q, status, sort }, statusText: STATUS_TEXT,
     statuses: STATUSES, rows: [], note: '', total: 0, matched: 0, counts: {}, pager: '',
     sortHeader: (key, title) => sortHeader(req, sort, key, title),
     statusCell, hostCell, mountCell, usageCell, inodesCell, freeCell, thresholdsCell,

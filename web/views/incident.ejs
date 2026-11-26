@@ -33,7 +33,7 @@ Opened <%= view.fmtTime(i.opened_at) %><% if (i.resolved_at) { %> · Resolved <%
 <% } -%>
 <a class="button" href="<%= href %>">Open check</a>
 </div>
-<% if (escalation.chains.length) { -%>
+<% if (escalation.chains.length || escalation.notRunning) { -%>
 <%- include('partials/escalation') %>
 <% } -%>
 <h3>Timeline</h3>

@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install the agent on Windows · Uptight docs</title>
 <meta name="description" content="Install the Uptight agent on Windows Server or Windows as a service with one PowerShell script or by hand.">
+<link rel="canonical" href="https://uptight.io/docs/agent-windows">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Install the agent on Windows · Uptight docs">
+<meta property="og:description" content="Install the Uptight agent on Windows Server or Windows as a service with one PowerShell script or by hand.">
+<meta property="og:url" content="https://uptight.io/docs/agent-windows">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,7 +26,7 @@
 <body>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -72,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptig
 <div class="note"><p>Not on Windows yet: Windows services as checks and package reports. The agent only needs outbound HTTPS to central (and to the release download host for upgrades); open no inbound port.</p></div>
 
 <h2 id="upgrades">Automatic upgrades</h2>
-<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Team</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
 <ol>
 <li>It downloads that version's <code>.exe</code> for your architecture, over HTTPS.</li>
 <li>It checks the release's Ed25519 signature against the release key built into the agent, and the file's checksum. Anything else is refused, and so is any version not newer than the one running.</li>
@@ -90,12 +101,12 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptig
 <p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. Windows has no systemd units, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Inventory</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. Windows has no systemd units, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

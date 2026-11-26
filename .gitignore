@@ -8,3 +8,5 @@ bin/
 /result-*
 .devenv/
 .direnv/
+.wrangler/
+.claude/

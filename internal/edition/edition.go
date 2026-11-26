@@ -21,7 +21,28 @@ const (
 	StatusPages      Feature = "status_pages"
 	// PullSources runs the prometheus and influxdb data sources.
 	PullSources Feature = "pull_sources"
+	// Escalations runs escalation chains and on-call rotations (oncall:
+	// notify entries and overrides). Without it, alert rules still notify
+	// their own channels.
+	Escalations Feature = "escalations"
+	// AuditLog shows the audit log (API, MCP, web). Audit entries are
+	// recorded in every edition.
+	AuditLog Feature = "audit_log"
 )
+
+// needs is the user-facing text for a feature the running edition lacks.
+var needs = map[Feature]string{
+	Escalations: "escalation and on-call need an Uptight Team licence",
+	AuditLog:    "the audit log needs an Uptight Team licence",
+}
+
+// Needs says, for a person, that f needs a paid licence.
+func Needs(f Feature) string {
+	if s, ok := needs[f]; ok {
+		return s
+	}
+	return string(f) + " needs an Uptight Team licence"
+}
 
 // Community is the edition of the open source build.
 const Community = "community"
@@ -36,6 +57,11 @@ type Info struct {
 	// Notice is a message for the administrator, such as a licence that
 	// has expired or could not be read.
 	Notice string `json:"notice,omitempty"`
+	// Plan is the licence's plan as signed (for example "team", or the
+	// legacy "pro"); Edition is the normalised tier.
+	Plan string `json:"plan,omitempty"`
+	// MaxHosts is how many hosts the licence covers; 0 is unlimited.
+	MaxHosts int `json:"max_hosts,omitempty"`
 }
 
 var (

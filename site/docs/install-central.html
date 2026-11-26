@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install central · Uptight docs</title>
 <meta name="description" content="Install the Uptight server, its PostgreSQL database and the web UI with Docker, Ubuntu packages or Nix.">
+<link rel="canonical" href="https://uptight.io/docs/install-central">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Install central · Uptight docs">
+<meta property="og:description" content="Install the Uptight server, its PostgreSQL database and the web UI with Docker, Ubuntu packages or Nix.">
+<meta property="og:url" content="https://uptight.io/docs/install-central">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,7 +26,7 @@
 <body>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -119,14 +130,14 @@ alert_rules:
 </ul>
 <p>For the agent module, see <a href="agent-linux.html#nixos">the agent on NixOS</a>.</p>
 
-<h2 id="pro">Upgrading to Pro</h2>
-<p>Pro is a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
-<p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>. The web UI does not show it. An expired licence keeps working for 14 days.</p>
+<h2 id="pro">Upgrading to a paid plan</h2>
+<p>Team, Business and Enterprise run the Pro build, a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
+<p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>, and the web UI shows a notice. An expired licence keeps working for 14 days. The licence is checked again every day, so a renewed key takes effect without a restart (high availability and vulnerability scanning change at the next restart).</p>
 </main>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

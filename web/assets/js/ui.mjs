@@ -97,12 +97,47 @@ function applyFilter(input) {
   }
 }
 
+// DISMISS_MS is how long a dismissed licence strip (data-dismiss-key) stays
+// hidden in this browser.
+const DISMISS_MS = 7 * 24 * 3600 * 1000;
+
+function dismissedAt(key) {
+  try {
+    return Number(window.localStorage.getItem(`uptight.dismissed.${key}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+// initDismissed hides the strips dismissed in the last DISMISS_MS.
+function initDismissed() {
+  const now = Date.now();
+  for (const el of document.querySelectorAll('[data-dismiss-key]')) {
+    if (now - dismissedAt(el.getAttribute('data-dismiss-key')) < DISMISS_MS) el.remove();
+  }
+}
+
 export function initUI() {
   initTabs();
   initCollapses();
+  initDismissed();
   window.addEventListener('hashchange', initTabs);
 
   document.addEventListener('click', event => {
+    const dismiss = closest(event, '[data-dismiss-banner]');
+    if (dismiss) {
+      const strip = dismiss.closest('[data-dismiss-key]');
+      if (strip) {
+        try {
+          window.localStorage.setItem(`uptight.dismissed.${strip.getAttribute('data-dismiss-key')}`, String(Date.now()));
+        } catch {
+          // Storage is off: the strip comes back on the next page.
+        }
+        strip.remove();
+      }
+      return;
+    }
+
     const tab = closest(event, '[data-tabs] a[href^="#"]');
     if (tab) {
       event.preventDefault();

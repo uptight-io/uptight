@@ -11,7 +11,11 @@ const SHOWN = 3;
 // oncallNow picks, in API order (by rotation name), the rotations whose
 // current shift names a channel: shown holds at most three, more counts the
 // rest. A rotation with no shift has current.channel "" and is left out.
+// When the rotations are not running (the API's not_running: central's
+// edition pages nobody from them) it is null and the line is hidden.
 function oncallNow(items) {
+  if ((Array.isArray(items) ? items : []).some(r => r && typeof r === 'object'
+    && typeof r.not_running === 'string' && r.not_running !== '')) return null;
   const all = (Array.isArray(items) ? items : [])
     .filter(r => r && typeof r === 'object' && typeof r.name === 'string' && r.name !== ''
       && r.current && typeof r.current === 'object' && typeof r.current.channel === 'string' && r.current.channel !== '')

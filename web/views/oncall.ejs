@@ -5,6 +5,9 @@
 <% } else if (!rotations.length) { -%>
 <p class="help-text">No on-call rotations. <a href="/settings?tab=oncall">Define a rotation in Settings</a>.</p>
 <% } -%>
+<% if (notRunning) { -%>
+<div class="alert warning margin-bottom" data-oncall-not-running><span class="alert-content"><%= notRunning %></span></div>
+<% } -%>
 <% rotations.forEach((r, ri) => { -%>
 <section class="frame frame-section margin-bottom">
 <div class="clearfix">
@@ -51,6 +54,7 @@
 </tbody>
 </table>
 </div>
+<% if (!r.notRunning) { -%>
 <h4>Add override</h4>
 <form method="post" action="<%= r.action %>" class="uptight-filters">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
@@ -77,6 +81,7 @@
 <input id="ov-reason-<%= ri %>" type="text" name="reason" maxlength="500">
 <button type="submit" class="button primary">Add override</button>
 </form>
+<% } -%>
 </section>
 <% }) -%>
 <%- include('partials/bottom') %>

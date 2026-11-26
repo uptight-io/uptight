@@ -90,6 +90,50 @@
 </table>
 </div>
 </div>
+<% const pk = packages; -%>
+<h2 id="packages">Packages<% if (pk.reported && pk.format) { %> <span class="badge designation" data-package-count><%= pk.count %></span><% } %></h2>
+<% if (pk.note) { -%>
+<p class="frame frame-section margin-bottom" data-packages-note><%= pk.note %></p>
+<% } else { -%>
+<% if (pk.reported) { -%>
+<p class="help-text margin-bottom" data-packages-report><% if (pk.format) { %>Reported through <%= formatLabel(pk.format) %><% if (pk.os) { %> on <%= [pk.os, pk.release, pk.codename ? `(${pk.codename})` : ''].filter(Boolean).join(' ') %><% } %> · list stored <span title="<%= view.fmtTime(pk.reportedAt) %>"><%= view.ago(pk.reportedAt, now) %></span>; the agent sends it again when it changes and confirms it on every push.<% if (pk.truncated) { %> The agent cut its list to 20,000 packages.<% } %> <a href="/inventory/packages">All servers' packages</a><% } else { %>Report received <span title="<%= view.fmtTime(pk.reportedAt) %>"><%= view.ago(pk.reportedAt, now) %></span><% } %></p>
+<% } -%>
+<% if (pk.reported && pk.format && pk.count > 0) { -%>
+<form method="get" action="<%= pk.action %>" class="frame frame-section margin-bottom uptight-filters" data-packages-filter>
+<label for="f-pkg">Filter</label>
+<input id="f-pkg" type="search" name="pkg" value="<%= pk.q %>" placeholder="name, version or source package" maxlength="256">
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="<%= pk.clearHref %>">Clear</a>
+</form>
+<% } -%>
+<div class="frame margin-bottom">
+<% if (pk.rows.length) { const from = (pk.page - 1) * pk.perPage + 1; -%>
+<div class="frame-section table-bar"><span><%= pk.q ? `${pk.matched} of ${pk.count} packages match “${pk.q}”` : `${pk.matched} ${pk.matched === 1 ? 'package' : 'packages'}` %><% if (pk.matched > pk.perPage) { %> · <%= from %>–<%= from + pk.rows.length - 1 %><% } %></span>
+<% if (pk.prevHref || pk.nextHref) { -%>
+<div class="button-group"><% if (pk.prevHref) { %><a class="button" href="<%= pk.prevHref %>" aria-label="Previous packages">«</a><% } else { %><span class="button disabled" aria-disabled="true">«</span><% } %><% if (pk.nextHref) { %><a class="button" href="<%= pk.nextHref %>" aria-label="Next packages">»</a><% } else { %><span class="button disabled" aria-disabled="true">»</span><% } %></div>
+<% } -%>
+</div>
+<% } -%>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="server-packages">
+<thead><tr><th scope="col" class="nowrap">Package</th><th scope="col" class="nowrap">Version</th><th scope="col" class="nowrap">Arch</th><th scope="col" class="nowrap">Source package</th></tr></thead>
+<tbody>
+<% pk.rows.forEach(p => { -%>
+<tr data-package="<%= p.name %>">
+<td class="word-break"><a href="/inventory/packages?<%= view.qs({ q: p.name }) %>" title="Every server with <%= p.name %>"><%= p.name %></a></td>
+<td class="word-break"><%= p.version %></td>
+<td class="nowrap"><%= p.arch || '–' %></td>
+<td class="word-break"><% if (p.source) { %><%= p.source %><% if (p.sourceVersion) { %> <span class="help-text"><%= p.sourceVersion %></span><% } %><% } else { %><span class="help-text">–</span><% } %></td>
+</tr>
+<% }) -%>
+<% if (!pk.rows.length) { -%>
+<tr class="empty-row"><td colspan="4" data-packages-empty><%= packagesEmpty(pk, !!agent) %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
 <% if (agent) { -%>
 <%- include('partials/mute-panel') %>
 <% } -%>

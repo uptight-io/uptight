@@ -144,3 +144,16 @@ test('oncallNow keeps rotations with a current channel, three at most', () => {
   assert.deepEqual(oncallNow([null, 'x', { name: 'r', current: noShift }, { name: 'r', current: { channel: 5 } },
     { name: '', current: { channel: 'a' } }, { name: 'r', current: null }]), { shown: [], more: 0 });
 });
+
+test('rotations that are not running show no on call now line', async t => {
+  const off = { not_running: 'escalation and on-call need an Uptight Team licence' };
+  const { app } = await withApp(t, { oncall: [rotation('db', 'pushover-carol', off), rotation('sre-primary', 'pushover-alice', off)] });
+  for (const path of ['/', '/incidents']) {
+    const { status, body } = await get(app, path);
+    assert.equal(status, 200, path);
+    assert.ok(!body.includes('data-oncall-now'), path);
+  }
+  const { oncallNow } = require('../src/oncallnow');
+  assert.equal(oncallNow([rotation('db', 'pushover-carol', off)]), null);
+  assert.deepEqual(oncallNow([rotation('db', 'pushover-carol', { not_running: '' })]).shown, [{ who: 'pushover-carol', rotation: 'db' }]);
+});

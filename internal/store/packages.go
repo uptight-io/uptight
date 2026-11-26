@@ -39,7 +39,8 @@ func (p PackageSummary) Stale() bool {
 }
 
 // SetAgentPackages stores the agent's package report and its hash, in one
-// transaction with agents.packages_hash. An unknown id is ErrAgentNotFound.
+// transaction with agents.packages_hash and the report's
+// agent_package_items rows. An unknown id is ErrAgentNotFound.
 func (s *Store) SetAgentPackages(ctx context.Context, id string, r agentproto.PackageReport, hash string, at time.Time) error {
 	if r.Packages == nil {
 		r.Packages = []agentproto.Package{}
@@ -64,12 +65,16 @@ func (s *Store) SetAgentPackages(ctx context.Context, id string, r agentproto.Pa
 				release = EXCLUDED.release, codename = EXCLUDED.codename, kernel = EXCLUDED.kernel,
 				unsupported = EXCLUDED.unsupported, truncated = EXCLUDED.truncated, count = EXCLUDED.count`,
 			id, hash, b, at, r.Format, r.OS, r.Release, r.Codename, r.Kernel, r.Unsupported, r.Truncated, len(r.Packages))
-		return err
+		if err != nil {
+			return err
+		}
+		return syncPackageItems(ctx, tx, id)
 	})
 }
 
-// DeleteAgentPackages deletes the agent's package report and clears its
-// packages_hash (a downgrade below 0.9.0, a retire or a revoke).
+// DeleteAgentPackages deletes the agent's package report (its
+// agent_package_items rows go with it) and clears its packages_hash (a
+// downgrade below 0.9.0, a retire or a revoke).
 func (s *Store) DeleteAgentPackages(ctx context.Context, id string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM agent_packages WHERE agent_id = $1`, id); err != nil {

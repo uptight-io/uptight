@@ -14,6 +14,7 @@ import (
 
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -39,6 +40,13 @@ type ConfigObjectView struct {
 	// Channels only; Target is always present, "" when unknown.
 	Target string             `json:"target"`
 	Health *ChannelHealthView `json:"health,omitempty"`
+
+	// Create and update only. Warnings are the dry run's warnings about the
+	// object written (what Validate would show). NotRunning says why it
+	// will not run, when it is an escalation, an on-call rotation or an
+	// alert rule with an escalation and the running edition lacks them.
+	Warnings   []string `json:"warnings,omitempty"`
+	NotRunning string   `json:"not_running,omitempty"`
 }
 
 // ChannelHealthView is a channel's delivery health.
@@ -188,18 +196,19 @@ func (s *Server) clash(w http.ResponseWriter, k config.Kind, name string) bool {
 	return false
 }
 
-// dryRunOK runs dryRun and answers 422 on a problem. The caller holds applyMu.
-func (s *Server) dryRunOK(ctx context.Context, w http.ResponseWriter, r *http.Request, k config.Kind, upsert *config.Config, remove string) bool {
+// dryRunOK runs dryRun and answers 422 on a problem. Without one it returns
+// the warnings and true. The caller holds applyMu.
+func (s *Server) dryRunOK(ctx context.Context, w http.ResponseWriter, r *http.Request, k config.Kind, upsert *config.Config, remove string) ([]string, bool) {
 	problems, warnings, err := s.dryRun(ctx, k, upsert, remove)
 	if err != nil {
 		writeAdminError(w, r, err)
-		return false
+		return nil, false
 	}
 	if len(problems) > 0 {
 		writeProblems(w, problems, warnings)
-		return false
+		return nil, false
 	}
-	return true
+	return warnings, true
 }
 
 // applyOrRevert runs applyUI after a UI write. When this node stopped leading
@@ -413,10 +422,22 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 
 // writeUIView answers code with the view of row.
 func (s *Server) writeUIView(w http.ResponseWriter, r *http.Request, k config.Kind, row store.UIObject, code int) {
+	s.writeWrittenView(w, r, k, row, code, nil, nil)
+}
+
+// writeWrittenView is writeUIView for a create or an update: with the dry
+// run's warnings and, when upsert is about escalation or on-call that the
+// running edition does not run, not_running.
+func (s *Server) writeWrittenView(w http.ResponseWriter, r *http.Request, k config.Kind, row store.UIObject, code int,
+	upsert *config.Config, warnings []string) {
 	health, err := s.channelHealth(r.Context(), k)
 	if err == nil {
 		var v ConfigObjectView
 		if v, err = uiView(k, row, health); err == nil {
+			v.Warnings = warnings
+			if upsert != nil && gatedByEdition(k, upsert) {
+				v.NotRunning = notRunning(edition.Escalations)
+			}
 			writeJSON(w, code, v)
 			return
 		}
@@ -461,7 +482,8 @@ func (s *Server) handleConfigCreate(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
-	if !s.dryRunOK(ctx, w, r, k, upsert, "") {
+	warnings, ok := s.dryRunOK(ctx, w, r, k, upsert, "")
+	if !ok {
 		return
 	}
 	spec, err := config.ObjectYAML(obj.Value)
@@ -482,7 +504,7 @@ func (s *Server) handleConfigCreate(w http.ResponseWriter, r *http.Request) {
 	if !s.applyOrRevert(ctx, w, r, k, store.UIRevert{Action: "config.create", Cur: row, By: who}) {
 		return
 	}
-	s.writeUIView(w, r, k, row, http.StatusCreated)
+	s.writeWrittenView(w, r, k, row, http.StatusCreated, upsert, warnings)
 }
 
 func (s *Server) handleConfigUpdate(w http.ResponseWriter, r *http.Request) {
@@ -528,7 +550,8 @@ func (s *Server) handleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keepStored(k, upsert, &obj, prev)
-	if !s.dryRunOK(ctx, w, r, k, upsert, name) {
+	warnings, ok := s.dryRunOK(ctx, w, r, k, upsert, name)
+	if !ok {
 		return
 	}
 	spec, err := config.ObjectYAML(obj.Value)
@@ -553,7 +576,7 @@ func (s *Server) handleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	if !s.applyOrRevert(ctx, w, r, k, store.UIRevert{Action: "config.update", Cur: row, Prev: prev, By: who}) {
 		return
 	}
-	s.writeUIView(w, r, k, row, http.StatusOK)
+	s.writeWrittenView(w, r, k, row, http.StatusOK, upsert, warnings)
 }
 
 func (s *Server) handleConfigDelete(w http.ResponseWriter, r *http.Request) {
@@ -583,7 +606,7 @@ func (s *Server) handleConfigDelete(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
-	if !s.dryRunOK(ctx, w, r, k, nil, name) {
+	if _, ok := s.dryRunOK(ctx, w, r, k, nil, name); !ok {
 		return
 	}
 	if err := s.st.DeleteUIObject(ctx, k.DB, name, who, time.Now(), fence); err != nil {

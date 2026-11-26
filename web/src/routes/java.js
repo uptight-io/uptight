@@ -85,7 +85,7 @@ async function page(req, res, api) {
   const rawPage = first(req.query.page);
   const pageNo = rawPage && PAGE.test(rawPage) && Number(rawPage) > 0 ? Number(rawPage) : 1;
   const locals = {
-    view, java, active: 'servers', title: 'Java', filters, note: '', rows: [], chips: [], total: 0, matched: 0,
+    view, java, active: 'servers', title: 'Java · Inventory', filters, note: '', rows: [], chips: [], total: 0, matched: 0,
     pager: '', serverHref, verdictText,
     clearHref: '/inventory/java',
   };

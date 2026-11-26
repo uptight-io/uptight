@@ -104,6 +104,8 @@ type Server struct {
 	// it (see sources.go).
 	sourceChecks atomic.Pointer[sourceCheckSet]
 	sources      sourceState
+	// hostLimit is the host limit state the leader last logged.
+	hostLimit hostLimitLog
 
 	// mutes is the set of active mutes, reloaded on mute create and end.
 	mutes atomic.Pointer[MuteSet]
@@ -139,8 +141,13 @@ type Server struct {
 	// by applyMu.
 	lastRejected string
 	// warnings are the validation warnings of the live config. Guarded by
-	// applyMu.
+	// applyMu. The edition warning is not among them: it depends on the
+	// licence, which can change at runtime, so the status view adds it when
+	// read.
 	warnings []string
+	// escLogged is the escalations feature as last logged (escOn, escOff,
+	// or 0 before any), so the sweep logs a runtime licence change once.
+	escLogged atomic.Int32
 	// status is the outcome of the last reload, read without a lock.
 	status atomic.Pointer[configStatus]
 	// applyHook, when set (tests only), runs first in applyUI; a non-nil
@@ -192,6 +199,9 @@ type Server struct {
 
 	// history caches the per-service histories of status pages.
 	history historyCache
+
+	// pkgItems wakes packageItemsLoop (packagesapi.go).
+	pkgItems packageItemsSync
 
 	// probeLocs returns a run_from check's locations (the Manager's
 	// ProbeLocations); a field so tests can fake the location set.
@@ -643,6 +653,7 @@ func (s *Server) load(ctx context.Context, dir, rev string) (problems, warnings 
 	for _, w := range warnings {
 		slog.Warn("config warning", "revision", rev, "warning", w)
 	}
+	s.logEditionWarnings(merged, rev)
 	if problems = append(problems, vp...); len(problems) > 0 {
 		return problems, warnings, nil
 	}
@@ -768,6 +779,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { s.pollLoop(bg) })
+	wg.Go(func() { s.packageItemsLoop(bg) })
 
 	// ReadTimeout bounds a slow upload of a 14 MiB agent push body.
 	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second}
@@ -926,6 +938,10 @@ func (s *Server) pollLoop(ctx context.Context) {
 func (s *Server) maintainLoop(ctx context.Context) {
 	t := time.NewTicker(maintainInterval)
 	defer t.Stop()
+	// maintainLoop runs once per leadership term: forget the state the last
+	// term logged, so the new leader's log says where the host count stands.
+	s.hostLimit.swap("")
+	s.maintainHostLimit(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -934,7 +950,15 @@ func (s *Server) maintainLoop(ctx context.Context) {
 			if err := s.st.Maintain(ctx, time.Now(), s.retention()); err != nil && ctx.Err() == nil {
 				slog.Error("maintain", "error", err)
 			}
+			s.maintainHostLimit(ctx)
 		}
+	}
+}
+
+// maintainHostLimit is checkHostLimit with its error logged.
+func (s *Server) maintainHostLimit(ctx context.Context) {
+	if err := s.checkHostLimit(ctx, time.Now()); err != nil && ctx.Err() == nil {
+		slog.Error("host limit check", "error", err)
 	}
 }
 

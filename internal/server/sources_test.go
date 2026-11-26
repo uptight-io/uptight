@@ -178,7 +178,9 @@ func TestSourceStatus(t *testing.T) {
 	prom := config.Source{Name: "prom", Type: config.SourcePrometheus, Env: "prod", URL: "http://p.example"}
 	v = s.sourceStatusLocked(prom, set)
 	require.False(t, v.Running, "no puller, or no licence")
-	require.Contains(t, v.NotRunning, "Uptight Pro")
+	// Community: "needs the Uptight Pro build with a Team licence"; a Pro
+	// build without one: "needs an Uptight Team licence".
+	require.Contains(t, v.NotRunning, "Team licence")
 	require.Equal(t, 60, v.IntervalS)
 	require.Empty(t, v.PushPath)
 	require.Equal(t, 0, v.Checks)

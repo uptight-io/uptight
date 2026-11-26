@@ -92,7 +92,8 @@ func appendItems(dst, src *config.Config) {
 }
 
 // validate checks cfg with a fresh secrets resolver and strict secrets. A
-// validation failure is returned as problems, not as err.
+// validation failure is returned as problems, not as err. The warnings
+// leave out editionWarnings, which can change without a reload.
 func (s *Server) validate(cfg *config.Config) (problems, warnings []string, err error) {
 	res, err := secrets.NewResolver(s.sc.SecretsFile)
 	if err != nil {
@@ -136,6 +137,7 @@ func (s *Server) applyUI(ctx context.Context) error {
 	for _, w := range warnings {
 		slog.Warn("config warning", "revision", rt.Revision, "warning", w)
 	}
+	s.logEditionWarnings(merged, rt.Revision)
 	if err := s.apply(ctx, merged, rt.Revision, rt.GitConfig, ui); err != nil {
 		return err
 	}
@@ -190,7 +192,23 @@ func (s *Server) dryRun(ctx context.Context, k config.Kind, upsert *config.Confi
 			warnings = append(warnings, w)
 		}
 	}
+	if gatedByEdition(k, upsert) {
+		warnings = append(warnings, editionWarnings(merged)...)
+	}
 	return problems, warnings, nil
+}
+
+// gatedByEdition reports whether a UI write of kind k (upsert's item) is
+// about escalation or on-call, so its dry run also says when the running
+// edition does not run them.
+func gatedByEdition(k config.Kind, upsert *config.Config) bool {
+	switch k.DB {
+	case "escalation", "oncall":
+		return true
+	case "alert_rule":
+		return upsert != nil && slices.ContainsFunc(upsert.AlertRules, func(r config.AlertRule) bool { return r.Escalation != "" })
+	}
+	return false
 }
 
 // retireSuperseded retires the live UI objects that git now defines, with a

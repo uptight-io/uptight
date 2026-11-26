@@ -14,6 +14,8 @@ import (
 
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -631,6 +633,7 @@ func TestWindowSkipsReminders(t *testing.T) {
 }
 
 func TestWindowPausesEscalations(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newEscEnv(t)
 	ctx := context.Background()
 	v := openWindowAs(t, jenkins, e.url, `{"targets":[{"check":"site"}],"duration":"30m"}`)

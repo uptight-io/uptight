@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Data sources · Uptight docs</title>
 <meta name="description" content="Monitor hosts without the Uptight agent: push metrics from scripts or Telegraf, or poll Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances.">
+<link rel="canonical" href="https://uptight.io/docs/data-sources">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Data sources · Uptight docs">
+<meta property="og:description" content="Monitor hosts without the Uptight agent: push metrics from scripts or Telegraf, or poll Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances.">
+<meta property="og:url" content="https://uptight.io/docs/data-sources">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,7 +26,7 @@
 <body>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -37,15 +48,15 @@
 <thead><tr><th>Type</th><th>Good for</th><th>Edition</th></tr></thead>
 <tbody>
 <tr><td><a href="#push"><code>push</code></a></td><td>Scripts, cron jobs, Telegraf, anything that can send HTTPS</td><td>Community</td></tr>
-<tr><td><a href="#prometheus"><code>prometheus</code></a></td><td>Hosts already scraped for node_exporter</td><td>Pro</td></tr>
-<tr><td><a href="#influxdb"><code>influxdb</code></a></td><td>Hosts already sending Telegraf metrics to InfluxDB 1, 2 or 3</td><td>Pro</td></tr>
-<tr><td><a href="#snmp"><code>snmp</code></a></td><td>Switches, NAS boxes, printers, appliances, Windows with the SNMP service</td><td>Pro</td></tr>
-<tr><td><a href="#ssh"><code>ssh</code></a></td><td>Linux hosts where nothing may be installed</td><td>Pro</td></tr>
-<tr><td><a href="#netdata"><code>netdata</code></a></td><td>Hosts running a Netdata agent</td><td>Pro</td></tr>
-<tr><td><a href="#glances"><code>glances</code></a></td><td>Small boxes and home labs running a Glances server</td><td>Pro</td></tr>
+<tr><td><a href="#prometheus"><code>prometheus</code></a></td><td>Hosts already scraped for node_exporter</td><td>Team</td></tr>
+<tr><td><a href="#influxdb"><code>influxdb</code></a></td><td>Hosts already sending Telegraf metrics to InfluxDB 1, 2 or 3</td><td>Team</td></tr>
+<tr><td><a href="#snmp"><code>snmp</code></a></td><td>Switches, NAS boxes, printers, appliances, Windows with the SNMP service</td><td>Team</td></tr>
+<tr><td><a href="#ssh"><code>ssh</code></a></td><td>Linux hosts where nothing may be installed</td><td>Team</td></tr>
+<tr><td><a href="#netdata"><code>netdata</code></a></td><td>Hosts running a Netdata agent</td><td>Team</td></tr>
+<tr><td><a href="#glances"><code>glances</code></a></td><td>Small boxes and home labs running a Glances server</td><td>Team</td></tr>
 </tbody>
 </table>
-<p>Every type but <code>push</code> is polled by central and needs Pro to run. The Community edition accepts all of them in config, so one config works with both editions, and shows the polled ones as not running.</p>
+<p>Every type but <code>push</code> is polled by central and needs the Team plan to run. The Community edition accepts all of them in config, so one config works with both editions, and shows the polled ones as not running.</p>
 
 <h2 id="common">Settings every source has</h2>
 <p>Sources live in git under the <code>sources:</code> key (any config file). Settings → Data sources shows each one's status, hosts, checks, last data and last error, and how to send to a push source.</p>
@@ -105,9 +116,9 @@
 <tr><td><code>503</code></td><td>The leader is starting. Try again.</td></tr>
 </tbody>
 </table>
-<p>A proxy in front of central must pass <code>/ingest/v1/</code> and allow 8 MiB bodies. In a high availability pair <span class="pro">Pro</span>, a standby forwards pushes to the leader.</p>
+<p>A proxy in front of central must pass <code>/ingest/v1/</code> and allow 8 MiB bodies. In a high availability pair <span class="pro">Team</span>, a standby forwards pushes to the leader.</p>
 
-<h2 id="prometheus">Prometheus <span class="pro">Pro</span></h2>
+<h2 id="prometheus">Prometheus <span class="pro">Team</span></h2>
 <pre><code>sources:
   - name: prom
     type: prometheus
@@ -118,7 +129,7 @@
     host_label: instance        # the default; a :port is dropped</code></pre>
 <p>The built-in queries are instant queries on Prometheus's <code>GET /api/v1/query</code>. They read node_exporter: CPU busy over 5 minutes, MemAvailable, the busiest disk's IO, and space and inodes per <code>mountpoint</code>. Replace any of them under <code>queries:</code> (<code>cpu</code>, <code>memory</code>, <code>io</code>, <code>disk</code>, <code>inodes</code>): each must return one series per host whose value is the percentage.</p>
 
-<h2 id="influxdb">InfluxDB <span class="pro">Pro</span></h2>
+<h2 id="influxdb">InfluxDB <span class="pro">Team</span></h2>
 <pre><code>sources:
   - name: influx
     type: influxdb
@@ -128,7 +139,7 @@
     headers: { Authorization: "Token ${secret:influx_token}" }</code></pre>
 <p>It reads Telegraf's <code>cpu</code>, <code>mem</code>, <code>disk</code> and <code>diskio</code> measurements with InfluxQL, grouped by the <code>host</code> tag.</p>
 
-<h2 id="snmp">SNMP <span class="pro">Pro</span></h2>
+<h2 id="snmp">SNMP <span class="pro">Team</span></h2>
 <pre><code>sources:
   - name: network
     type: snmp
@@ -141,7 +152,7 @@
 <p>SNMPv2c over UDP 161. It reads the standard HOST-RESOURCES-MIB (processor load, fixed disks, RAM) and, on net-snmp, UCD-SNMP-MIB for accurate available memory. Disk IO is not available over SNMP. Windows drives become <code>&lt;host&gt;:disk:c</code>, as with the agent.</p>
 <p>On a Linux host with net-snmp, allow central to read: in <code>/etc/snmp/snmpd.conf</code>, <code>rocommunity &lt;community&gt; &lt;central-ip&gt;</code>, then restart snmpd. Test from central: <code>snmpwalk -v2c -c &lt;community&gt; &lt;target&gt; 1.3.6.1.2.1.25.2.3.1.3</code>.</p>
 
-<h2 id="ssh">SSH <span class="pro">Pro</span></h2>
+<h2 id="ssh">SSH <span class="pro">Team</span></h2>
 <pre><code>sources:
   - name: legacy
     type: ssh
@@ -159,7 +170,7 @@ echo "ssh-ed25519 AAAA... uptight" | sudo -u uptight tee ~uptight/.ssh/authorize
 # on central: record the target's host key
 ssh-keyscan old-db.example.com &gt;&gt; /etc/uptight/known_hosts</code></pre>
 
-<h2 id="netdata">Netdata <span class="pro">Pro</span></h2>
+<h2 id="netdata">Netdata <span class="pro">Team</span></h2>
 <pre><code>sources:
   - name: netdata
     type: netdata
@@ -169,7 +180,7 @@ ssh-keyscan old-db.example.com &gt;&gt; /etc/uptight/known_hosts</code></pre>
       - { name: web-02, address: "http://netdata-parent:19999/host/web-02" }   # a child, through a parent</code></pre>
 <p>Reads <code>system.cpu</code>, <code>system.ram</code> and <code>mem.available</code>, every <code>disk_space</code> and <code>disk_inodes</code> chart and the busiest <code>disk_util</code> chart over the last minute. Netdata 1.x and 2.x.</p>
 
-<h2 id="glances">Glances <span class="pro">Pro</span></h2>
+<h2 id="glances">Glances <span class="pro">Team</span></h2>
 <pre><code>sources:
   - name: glances
     type: glances
@@ -190,7 +201,7 @@ ssh-keyscan old-db.example.com &gt;&gt; /etc/uptight/known_hosts</code></pre>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

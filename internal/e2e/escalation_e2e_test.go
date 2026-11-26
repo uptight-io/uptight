@@ -15,6 +15,8 @@ import (
 
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/server"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -112,6 +114,7 @@ func writeEscalationConfig(t *testing.T, dir, yaml string) {
 }
 
 func TestEscalationEndToEnd(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	dbURL := testutil.NewDB(t)
 	dir := t.TempDir()
 	rule, pagerA, pagerB := newReceiver(t), newReceiver(t), newReceiver(t)
@@ -203,6 +206,7 @@ func TestEscalationEndToEnd(t *testing.T) {
 }
 
 func TestHAEscalationSurvivesFailover(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	dbURL := testutil.NewDB(t)
 	dir := t.TempDir()
 	rule, pagerA, pagerB := newReceiver(t), newReceiver(t), newReceiver(t)

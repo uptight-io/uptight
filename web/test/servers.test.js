@@ -74,13 +74,14 @@ async function get(app, path) {
   return { status: res.status, body: await res.text() };
 }
 
-test('the header links Servers and marks it on the page', async t => {
+test('the header links Inventory and marks it on the page', async t => {
   const { app } = await withApp(t);
   const { status, body } = await get(app, '/servers');
   assert.equal(status, 200);
-  assert.match(body, /<a href="\/servers" class="active" aria-current="page">Servers<\/a>/);
+  assert.match(body, /<a href="\/servers" class="active" aria-current="page">Inventory<\/a>/);
+  assert.match(body, /<title>Servers · Inventory · Uptight<\/title>/);
   const dash = await get(app, '/servers/nope-not-here');
-  assert.match(dash.body, /<a href="\/servers">Servers<\/a>/);
+  assert.match(dash.body, /<a href="\/servers">Inventory<\/a>/);
 });
 
 test('servers list: rows, facts, counts and links', async t => {

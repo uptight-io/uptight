@@ -17,6 +17,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/mcpserver"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
@@ -251,6 +253,7 @@ func mcpToolArgs(name string, incidentID int64) map[string]any {
 }
 
 func TestMCPTools(t *testing.T) {
+	editiontest.With(t, edition.AuditLog)
 	e, incID := newMCPEnv(t, true)
 	cs := testutil.MCPSession(t, mcpURL(e.url), testMCPToken)
 
@@ -264,6 +267,7 @@ func TestMCPTools(t *testing.T) {
 		"list_agents":        "/api/v1/agents?limit=50",
 		"list_servers":       "/api/v1/servers?per_page=50",
 		"list_disks":         "/api/v1/inventory/disks?per_page=50",
+		"find_package":       "/api/v1/packages?per_page=50",
 		"get_agent_upgrades": "/api/v1/agent-upgrades",
 		"list_discovered":    "/api/v1/discovered?hosts_limit=20",
 		"list_decisions":     "/api/v1/discovery/decisions",
@@ -370,6 +374,7 @@ func TestMCPSecretsStayScrubbed(t *testing.T) {
 }
 
 func TestMCPReadOnly(t *testing.T) {
+	editiontest.With(t, edition.AuditLog)
 	e, incID := newMCPEnv(t, true)
 	ctx := context.Background()
 	snapshot := func() string {

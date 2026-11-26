@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Overview · Uptight docs</title>
 <meta name="description" content="Uptight documentation: install central, the agent on Linux, macOS, Windows and FreeBSD, data sources, and troubleshooting.">
+<link rel="canonical" href="https://uptight.io/docs/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Overview · Uptight docs">
+<meta property="og:description" content="Uptight documentation: install central, the agent on Linux, macOS, Windows and FreeBSD, data sources, and troubleshooting.">
+<meta property="og:url" content="https://uptight.io/docs/">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,7 +26,7 @@
 <body>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -47,7 +58,7 @@
 <table>
 <thead><tr><th>Part</th><th>What it does</th><th>Where it runs</th></tr></thead>
 <tbody>
-<tr><td><b>Central</b> (<code>uptight</code>)</td><td>Runs outside checks, receives agent and data source results, turns them into incidents and sends alerts. Keeps history in PostgreSQL.</td><td>One server (two or more with Pro high availability). Listens on <code>8090</code>.</td></tr>
+<tr><td><b>Central</b> (<code>uptight</code>)</td><td>Runs outside checks, receives agent and data source results, turns them into incidents and sends alerts. Keeps history in PostgreSQL.</td><td>One server (two or more with high availability on the Team plan). Listens on <code>8090</code>.</td></tr>
 <tr><td><b>Web UI</b> (<code>uptight-web</code>)</td><td>The dashboard, checks, incidents, servers and settings. Talks to central's API.</td><td>Usually next to central, behind your SSO. Listens on <code>8091</code>; public status pages on their own listener, such as <code>8092</code>, when you turn them on.</td></tr>
 <tr><td><b>Agent</b> (<code>uptight-agent</code>)</td><td>Discovers what runs on a host, measures CPU, memory, IO and disks, runs local checks and pushes results to central.</td><td>Every server you want inventoried: Linux, macOS, Windows or FreeBSD.</td></tr>
 <tr><td><b>Data sources</b></td><td>Feed host metrics for servers without the agent: a push API, or central polling Prometheus, InfluxDB, SNMP, SSH, Netdata or Glances.</td><td>Configured in central's config; nothing to install on the host.</td></tr>
@@ -62,8 +73,8 @@
 <li>Add a channel (Slack, email, Pushover or a webhook) and an alert rule. Incidents now reach the right people.</li>
 </ol>
 
-<h2 id="editions">Community and Pro</h2>
-<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform and the push data source. Pro is a drop-in build of the same program with a licence key. It adds high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Pro</span> in these docs need it.</p>
+<h2 id="editions">Community and paid plans</h2>
+<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform and the push data source. The paid plans run the Pro build, a drop-in build of the same program, with a licence key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial licence and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
 
 <h2 id="ports">Ports at a glance</h2>
 <table>
@@ -80,7 +91,7 @@
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

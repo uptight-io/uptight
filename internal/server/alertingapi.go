@@ -9,6 +9,7 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
 )
 
 // The alerting API explains the live routing: which rules and channels
@@ -117,6 +118,9 @@ type ExplainEscalation struct {
 	Applies           bool                    `json:"applies"`
 	Steps             []ExplainEscalationStep `json:"steps"`
 	RepeatLastEveryMS int64                   `json:"repeat_last_every_ms"`
+	// NotRunning says why the chain would not run, when the running
+	// edition lacks escalations; its steps' NowGoesTo are then empty.
+	NotRunning string `json:"not_running,omitempty"`
 }
 
 // ExplainEscalationStep is one step: after AfterMS without an ack, Notify
@@ -477,10 +481,24 @@ func (s *Server) handleAlertingExplain(w http.ResponseWriter, r *http.Request) {
 		}
 		return sh.Channel, true
 	}
+	off := notRunning(edition.Escalations)
+	if off != "" {
+		oncall = nil
+	}
 	ex, found := explainRoute(rt, s.liveChecks(), r.URL.Query().Get("check"), level, oncall)
 	if !found {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "check not found"})
 		return
+	}
+	if off != "" {
+		// Nothing past the rule's own channels is told: no step is sent.
+		for i := range ex.Escalations {
+			ex.Escalations[i].NotRunning = off
+			for j := range ex.Escalations[i].Steps {
+				ex.Escalations[i].Steps[j].NowGoesTo = []string{}
+				ex.Escalations[i].Steps[j].AlreadyTold = []string{}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, ex)
 }

@@ -8,6 +8,7 @@ import (
 
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -26,6 +27,9 @@ type EscalationView struct {
 	RepeatLastEveryMS int64                `json:"repeat_last_every_ms"`
 	Rules             []string             `json:"rules"`  // alert rules naming it, config order
 	Active            int                  `json:"active"` // live chains
+	// NotRunning says why chains do not start or advance, when the running
+	// edition lacks escalations; "" when they run.
+	NotRunning string `json:"not_running,omitempty"`
 }
 
 // SendView is one sent step of a chain.
@@ -59,6 +63,11 @@ type IncidentEscalationView struct {
 	IncidentID int64       `json:"incident_id"`
 	AckedBy    string      `json:"acked_by"`
 	Chains     []ChainView `json:"chains"`
+	// NotRunning says why the incident's chains do not start or advance,
+	// when the running edition lacks escalations and the incident has
+	// chains or names escalations; "" otherwise. A chain's own State is as
+	// stored: a chain left running by a lapsed licence stays "running".
+	NotRunning string `json:"not_running,omitempty"`
 }
 
 func (s *Server) escalationRoutes(api *http.ServeMux) {
@@ -80,10 +89,11 @@ func (s *Server) handleEscalations(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
+	off := notRunning(edition.Escalations)
 	for _, e := range rt.Config.Escalations {
 		v := EscalationView{Name: e.Name, File: e.File, Levels: e.EffectiveLevels(),
 			Steps: make([]EscalationStepView, 0, len(e.Steps)), RepeatLastEveryMS: e.RepeatLastEvery.Milliseconds(),
-			Rules: []string{}, Active: active[e.Name]}
+			Rules: []string{}, Active: active[e.Name], NotRunning: off}
 		for _, st := range e.Steps {
 			v.Steps = append(v.Steps, EscalationStepView{AfterMS: st.After.Milliseconds(),
 				Notify: append([]string{}, st.Notify...)})
@@ -127,6 +137,9 @@ func (s *Server) handleIncidentEscalation(w http.ResponseWriter, r *http.Request
 			esc = &e
 		}
 		out.Chains = append(out.Chains, chainView(c, esc))
+	}
+	if len(out.Chains) > 0 || len(sum.Escalations) > 0 {
+		out.NotRunning = notRunning(edition.Escalations)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

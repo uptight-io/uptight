@@ -1,8 +1,9 @@
 'use strict';
 
 // Servers: every server central knows, from GET /api/v1/servers, and a page
-// per server (GET /api/v1/servers/{id}) with its facts, tags, checks and
-// open incidents. Today every server is an enrolled agent (source "agent");
+// per server (GET /api/v1/servers/{id}) with its facts, tags, checks, open
+// incidents and installed packages (GET /api/v1/servers/{id}/packages,
+// see packages.js). Today every server is an enrolled agent (source "agent");
 // a server another source reports has no agent: it renders without the
 // Mute, Fleet and Retire actions and with whatever facts it has. Retire
 // reuses the Fleet action (POST /settings/fleet/:id/retire) and Mute the
@@ -10,6 +11,7 @@
 
 const { ApiError, apiPath } = require('../api');
 const view = require('../view');
+const { serverSection, formatLabel, emptyText } = require('./packages');
 
 const SORTS = ['problems', 'name', 'last_seen'];
 const STATUSES = ['down', 'warning', 'unknown', 'up'];
@@ -125,7 +127,7 @@ async function list(req, res, api) {
   const rawPage = first(req.query.page);
   const page = rawPage && PAGE.test(rawPage) && Number(rawPage) > 0 ? Number(rawPage) : 1;
   const locals = {
-    view, active: 'servers', title: 'Servers', filters: { q, status, sort }, statusText: STATUS_TEXT,
+    view, active: 'servers', title: 'Servers · Inventory', filters: { q, status, sort }, statusText: STATUS_TEXT,
     statuses: STATUSES, rows: [], note: '', total: 0, matched: 0, perPage: 50, counts: {},
     showVulns: false, hasSecurity: !!req.app.locals.hasSecurity,
     sortHeader: (key, title) => sortHeader(req, sort, key, title),
@@ -160,6 +162,8 @@ async function list(req, res, api) {
 async function detail(req, res, api) {
   const id = req.params.id;
   let data;
+  // The Packages section loads alongside; it never throws.
+  const packages = serverSection(req, res, api, id);
   try {
     ({ data } = await api.request('GET', apiPath('servers', id), { actor: res.locals.actor }));
   } catch (err) {
@@ -195,6 +199,9 @@ async function detail(req, res, api) {
       ['Other IPs', view.otherIPsLabel(facts)],
     ].filter(([, v]) => v),
     returnTo: serverHref(row.id),
+    packages: await packages,
+    formatLabel,
+    packagesEmpty: emptyText,
   });
 }
 

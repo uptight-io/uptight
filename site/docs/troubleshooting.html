@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Troubleshooting · Uptight docs</title>
 <meta name="description" content="Fix common Uptight problems: agents that do not show up, enrollment errors, silent agents, missing disks, Windows service issues, data source errors and missing alerts.">
+<link rel="canonical" href="https://uptight.io/docs/troubleshooting">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Troubleshooting · Uptight docs">
+<meta property="og:description" content="Fix common Uptight problems: agents that do not show up, enrollment errors, silent agents, missing disks, Windows service issues, data source errors and missing alerts.">
+<meta property="og:url" content="https://uptight.io/docs/troubleshooting">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,7 +26,7 @@
 <body>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -58,7 +69,7 @@
 <pre><code>curl -X POST -H "Authorization: Bearer $TOKEN" https://uptight.example.com/api/v1/agents/&lt;agent_id&gt;/reset-key</code></pre></li></ul></div></details>
 <details class="qa" id="silent"><summary>An agent is marked silent</summary><div><p>Central has had no push from it for <code>silent_after</code>. Its checks read unknown and its <code>&lt;host&gt;:agent</code> heartbeat pages. Check the host is up, the service runs, and the agent log for <code>cannot reach central</code>. Results it could not send are buffered on disk and sent when it is back. A host you decommissioned should be retired: Settings → Fleet → Retire.</p></div></details>
 <details class="qa" id="no-disk"><summary>A disk is not discovered</summary><div><p>The agent watches local filesystems only: ext2/3/4, xfs, btrfs, zfs, f2fs, jfs and vfat on Linux, APFS and HFS on macOS, NTFS, ReFS and exFAT on Windows, UFS and ZFS on FreeBSD. It leaves out read-only mounts, network filesystems, and container and snapshot paths (<code>/var/lib/docker/</code>, <code>/run/</code>, <code>/snap/</code>...). On macOS <code>/</code> is skipped on purpose: watch <code>/System/Volumes/Data</code>. <code>uptight-agent test</code> lists the disks it would watch.</p>
-<p>Disks present when the agent starts are reported at once. A mount that appears while the agent runs is watched only after it has stayed mounted for <code>long_running</code> (5 minutes). Servers → <a href="using-uptight.html#disks">Disks</a> lists every watched disk with its thresholds and where they come from.</p></div></details>
+<p>Disks present when the agent starts are reported at once. A mount that appears while the agent runs is watched only after it has stayed mounted for <code>long_running</code> (5 minutes). Inventory → <a href="using-uptight.html#disks">Disks</a> lists every watched disk with its thresholds and where they come from.</p></div></details>
 <details class="qa" id="java-node"><summary>A Java or Node process is not discovered</summary><div><p>Java and Node processes are discovered on Linux, macOS, Windows and FreeBSD, and watched automatically: they never wait for approval.</p>
 <ul>
 <li>A process enters the inventory only after it has run for <code>long_running</code> (5 minutes). Discovery runs every <code>discovery_interval</code> (60 seconds).</li>
@@ -104,9 +115,9 @@
 <li>SmartScreen or "this file came from another computer": <code>Unblock-File .\uptight-agent.exe</code>.</li></ul></div></details>
 <details class="qa" id="macos-blocked"><summary>macOS says the agent "cannot be opened"</summary><div><p>Gatekeeper quarantined the downloaded file. Clear it: <code>sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent</code>.</p></div></details>
 
-<h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
+<h2 id="remediation">Vulnerability remediation <span class="pro">Team</span></h2>
 <details class="qa" id="fix-now"><summary>Fix now is refused, missing, or says remediation is not supported</summary><div>
-<p>Fix now needs Pro and both switches: <code>vulnerability_remediation.enabled: true</code> in the config repository and <code>remediation.enabled: true</code> in the host's agent.yaml. The Fix now confirmation, or the skipped list of the API, gives the reason:</p>
+<p>Fix now needs the Team plan and both switches: <code>vulnerability_remediation.enabled: true</code> in the config repository and <code>remediation.enabled: true</code> in the host's agent.yaml. The Fix now confirmation, or the skipped list of the API, gives the reason:</p>
 <ul>
 <li><code>vulnerability remediation is off at central: set vulnerability_remediation.enabled: true in the config repository</code> (the API answers 409).</li>
 <li><code>remediation is off on this server: set remediation.enabled: true in its agent.yaml</code></li>
@@ -126,7 +137,7 @@
 <h2 id="sources">Data sources</h2>
 <details class="qa" id="push-401"><summary>A push answers 401 unknown source or invalid token</summary><div><p>The source name in the URL (<code>/ingest/v1/sources/&lt;name&gt;</code>) must be a <code>type: push</code> source in the config, and the bearer token must equal its <code>token</code>. Both mistakes answer the same way on purpose, so the API does not reveal source names.</p></div></details>
 <details class="qa" id="push-400"><summary>A push answers 400</summary><div><p>The JSON is malformed or every host was refused. The answer's <code>rejected</code> list says why for each host: no usable host name, a percentage outside 0–100, or a mount point that is not an absolute path.</p></div></details>
-<details class="qa" id="not-running"><summary>A source shows "not running: needs Uptight Pro"</summary><div><p>Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances sources are polled by the Pro edition. The Community edition accepts them in the config so one config works with both, and shows them as not running. "needs an Uptight Pro licence" means the Pro build runs without a valid licence key.</p></div></details>
+<details class="qa" id="not-running"><summary>A source shows "not running: needs an Uptight Team licence"</summary><div><p>Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances sources are polled by the Pro build with a Team licence. The Community edition accepts them in the config so one config works with both, and shows them as not running. "needs an Uptight Team licence" means the Pro build runs without a valid licence key.</p></div></details>
 <details class="qa" id="no-data"><summary>Checks say "no data from source …"</summary><div><p>The source has not reported that metric for <code>stale_after</code> (5 minutes by default). After a few such results the check opens a "no data" warning. Settings → Data sources shows the source's last data and last error. A host the source stops reporting altogether is forgotten after <code>forget_after</code> (24 hours) and its checks are retired.</p></div></details>
 <details class="qa" id="conflicts"><summary>A source lists "check names already used by an agent"</summary><div><p>The host also runs the agent, which owns <code>&lt;host&gt;:cpu</code> and the other names. The agent's checks win and the source's data for them is ignored. Remove the host from the source (its <code>hosts</code> globs or targets) or uninstall the agent.</p></div></details>
 <details class="qa" id="ssh-hostkey"><summary>SSH: "host key not in known_hosts" or "does not match"</summary><div><p>The ssh source always checks host keys. Add the target's key to the source's <code>known_hosts</code> file:</p>
@@ -146,8 +157,10 @@
 <pre><code>curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-User: install-check' localhost:8091/   # 200 when fine
 journalctl -u uptight-web | grep -i 'refused UPTIGHT_API_TOKEN\|summary unavailable'          # empty when fine</code></pre></div></details>
 <details class="qa" id="demo-readonly"><summary>"This is a read-only demo: changes are turned off"</summary><div><p>uptight-web runs with <code>UPTIGHT_WEB_DEMO=1</code>: every request that is not GET or HEAD is refused. A form comes back with the note "This is a read-only demo: changes are turned off. Install Uptight to try them", and a script request gets 403. That is how <a href="https://demo.uptight.io">demo.uptight.io</a> works. On your own install, remove <code>UPTIGHT_WEB_DEMO</code> from <code>/etc/uptight/web.env</code> and run <code>systemctl restart uptight-web</code>.</p></div></details>
-<details class="qa" id="no-oncall"><summary>The On call now line is missing</summary><div><p>It is hidden when there are no on-call rotations, or when the on-call list cannot be loaded (the rest of the page still works). A rotation with nobody on call right now is left out of the line.</p></div></details>
-<details class="qa" id="no-security"><summary>There is no Security page, How to fix or Fix now</summary><div><p>They are Pro. The Community build has no Security page, and its vulnerability API answers 404. A Pro build without a valid licence runs as Community: <code>GET /api/v1/edition</code> and central's log say why. Fix now also needs both switches (<a href="#fix-now">above</a>).</p></div></details>
+<details class="qa" id="escalation-not-running"><summary>Escalations or on-call say "not running"</summary><div><p>Escalation chains and on-call rotations need the Pro build with a Team, Business or Enterprise licence. Without it the config still loads, with a warning; every alert rule still notifies its own channels at open, in reminders and at resolve, so nothing is dropped, but no escalation step is sent. Name the on-call person's channel in the rule's <code>channels</code> on Community. When a licence lapses, steps already queued still go out, and a renewed licence resumes the chains one step at a time.</p></div></details>
+<details class="qa" id="audit-team"><summary>Settings → Audit says entries are recorded but shows none</summary><div><p>Viewing the audit log needs the Team plan. Every edition records the entries, so they all appear once a Team licence is installed.</p></div></details>
+<details class="qa" id="no-oncall"><summary>The On call now line is missing</summary><div><p>It is hidden when there are no on-call rotations, when on-call is not running (it needs the Team plan; the On-call page then says so), or when the on-call list cannot be loaded (the rest of the page still works). A rotation with nobody on call right now is left out of the line.</p></div></details>
+<details class="qa" id="no-security"><summary>There is no Security page, How to fix or Fix now</summary><div><p>They are on the Team plan. The Community build has no Security page, and its vulnerability API answers 404. A Pro build without a valid licence runs as Community: <code>GET /api/v1/edition</code> and central's log say why. Fix now also needs both switches (<a href="#fix-now">above</a>).</p></div></details>
 <details class="qa" id="run-now"><summary>Run now gives no result, or is refused</summary><div><p>After the expected wait plus 30 seconds the page says <code>No result yet from &lt;host&gt;. Its agent may be busy or older than 0.3.8; the next scheduled result will appear on this page.</code> It happens when central restarted or the leader changed (requests are kept in the leader's memory), the check was already running, the agent is backing off after failed pushes, or it is still sending results it buffered.</p>
 <p>A 409 refusal names the reason: heartbeat and internal checks cannot be run; <code>agent &lt;host&gt; is silent (last seen …); it cannot run checks now</code>; a revoked or retired agent; <code>agent &lt;host&gt; runs &lt;v&gt;; Run now needs 0.3.8 or newer</code>.</p></div></details>
 <details class="qa" id="mcp"><summary>The MCP server answers 404, 401 or 502</summary><div><ul>
@@ -156,12 +169,12 @@ journalctl -u uptight-web | grep -i 'refused UPTIGHT_API_TOKEN\|summary unavaila
 <li><b>502 or 503</b> through a follower: the cluster has no reachable leader. Check <code>GET /api/v1/cluster</code> on each node directly.</li>
 <li>Connect to central (<code>:8090</code>), not to uptight-web: <code>/mcp</code> is on central's listener.</li>
 </ul></div></details>
-<details class="qa" id="second-node"><summary>Central: "another Uptight node holds the leader lease"</summary><div><p>Two central servers point at the same database. Running more than one node is high availability, which needs Pro; otherwise stop the other one.</p></div></details>
+<details class="qa" id="second-node"><summary>Central: "another Uptight node holds the leader lease"</summary><div><p>Two central servers point at the same database. Running more than one node is high availability, which needs the Team plan; otherwise stop the other one.</p></div></details>
 </main>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>
