@@ -13,11 +13,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/statuspage"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/statuspage"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // statusServices are the services and the page acme of the status page tests.

@@ -13,10 +13,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agent/discover/proctest"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/discover/proctest"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
 )
 
 // pm2FailRunner fails pm2 jlist the way ExecRunner reports a non-zero exit.

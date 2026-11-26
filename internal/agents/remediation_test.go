@@ -8,9 +8,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 // remPush pushes as agent id with the remediation report rep.

@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/testutil"
 )
 
 func get(t *testing.T, url, token string) (int, string) {

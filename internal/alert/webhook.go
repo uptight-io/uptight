@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 type webhookSender struct {

@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/store"
 )
 
 func TestMutesLifecycle(t *testing.T) {

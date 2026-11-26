@@ -14,14 +14,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/notify"
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/notify"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/testutil"
 )
 
 func urlCheckSpec(name, severity, url string) string {

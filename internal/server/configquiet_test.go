@@ -8,10 +8,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/testutil"
 )
 
 func TestCheckFingerprintIgnoresConfigQuiet(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/agent/rootsafe"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/config"
 )
 
 // Config is the agent.yaml file.

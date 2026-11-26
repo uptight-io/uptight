@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 var mt0 = time.Date(2026, 11, 11, 14, 0, 0, 0, time.UTC)

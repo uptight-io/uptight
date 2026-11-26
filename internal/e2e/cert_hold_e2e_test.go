@@ -19,9 +19,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/server"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/server"
 )
 
 // expiringCert is a self-signed ECDSA P-256 certificate for 127.0.0.1 that

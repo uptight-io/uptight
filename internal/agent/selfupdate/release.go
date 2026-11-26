@@ -33,13 +33,13 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // ReleaseKey is the base64 (standard encoding) Ed25519 public key that
 // release binaries are signed with. It is set at build time:
 //
-//	-ldflags "-X github.com/brandonmc21/uptight/internal/agent/selfupdate.ReleaseKey=<base64>"
+//	-ldflags "-X uptight.io/uptight/internal/agent/selfupdate.ReleaseKey=<base64>"
 //
 // Empty (the default for development builds) means self-update is
 // unavailable: "this build has no release key".

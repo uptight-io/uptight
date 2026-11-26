@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/dns"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/dns"
 )
 
 func TestDNSLocalhost(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // mcpToken is the MCP token (named "e2e") every HA end-to-end node accepts.

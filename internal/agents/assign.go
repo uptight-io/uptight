@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/config"
 )
 
 // AgentInput is everything Compute needs to know about one agent.

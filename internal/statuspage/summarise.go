@@ -7,9 +7,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 // Member is one member check of a service.

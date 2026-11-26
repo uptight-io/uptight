@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // CertHoldWindow is the shortest time a cert warning is held.

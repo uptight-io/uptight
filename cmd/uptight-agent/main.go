@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"text/tabwriter"
 
-	"github.com/brandonmc21/uptight/internal/agent"
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/logging"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/agent"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/logging"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // Version is set at build time via -ldflags.

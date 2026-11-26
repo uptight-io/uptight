@@ -102,7 +102,7 @@ AGENT_PLATFORMS = linux/amd64 linux/arm64 linux/arm linux/386 darwin/amd64 darwi
 RELEASE_PUBKEY ?=
 AGENT_UPGRADE_URL ?=
 RELEASE_KEY ?=
-SELFUPDATE_PKG = github.com/brandonmc21/uptight/internal/agent/selfupdate
+SELFUPDATE_PKG = uptight.io/uptight/internal/agent/selfupdate
 AGENT_LDFLAGS = -s -w -X main.Version=$(VERSION) -X $(SELFUPDATE_PKG).ReleaseKey=$(RELEASE_PUBKEY) -X $(SELFUPDATE_PKG).DefaultBaseURL=$(AGENT_UPGRADE_URL)
 
 # Cross-builds the agent for every platform into bin/agents/, with a

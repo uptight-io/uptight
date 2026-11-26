@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/check"
 )
 
 const (

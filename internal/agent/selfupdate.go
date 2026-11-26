@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agent/selfupdate"
 )
 
 // NewSelfUpdater is the self-updater of this agent: its running binary,

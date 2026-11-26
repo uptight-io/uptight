@@ -19,7 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // fakeClock is a settable clock.

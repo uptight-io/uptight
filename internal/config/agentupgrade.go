@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // UpgradeLatest is the agent_upgrades version that means central's own

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // Puller reads every host's metrics from a pull source. The Community

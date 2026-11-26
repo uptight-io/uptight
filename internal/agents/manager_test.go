@@ -17,11 +17,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // TestMain silences the Manager's logs so test output stays readable.

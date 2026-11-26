@@ -13,11 +13,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // incEnv is a running server with http checks with a target per check.

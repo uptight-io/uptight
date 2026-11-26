@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/alert"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/alert"
 )
 
 // liveCheck returns check name from GET /api/v1/checks (ok false: not live).

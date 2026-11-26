@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // PlanRollout decides every agent's upgrade state. The open source build

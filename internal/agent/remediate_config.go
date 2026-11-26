@@ -6,7 +6,7 @@ import (
 	"path"
 	"slices"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // RemediationConfig is agent.yaml's remediation key: whether central may

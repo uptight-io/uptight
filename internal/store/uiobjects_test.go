@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/store"
 )
 
 func auditActions(t *testing.T, s *store.Store) []string {

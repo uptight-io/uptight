@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agents"
+	"uptight.io/uptight/internal/agents"
 )
 
 // The Java inventory: GET /api/v1/java lists every java process the agents

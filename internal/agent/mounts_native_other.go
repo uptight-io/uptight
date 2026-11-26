@@ -8,7 +8,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/disk"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/discover"
 )
 
 // nativeMounts lists the mounted filesystems from the OS (gopsutil) on

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // Sentinel errors for the HTTP responses the agent reacts to.

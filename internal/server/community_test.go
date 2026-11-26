@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // mcpToolCount is the number of MCP tools of the open source build.

@@ -19,10 +19,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/extract"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/extract"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 const failBodyMax = 4096

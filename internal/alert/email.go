@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 type emailSender struct {

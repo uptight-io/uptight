@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 // vulnSince is the first uptight-agent release that reports its installed

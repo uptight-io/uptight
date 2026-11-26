@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/store"
 )
 
 // runNowSince is the first uptight-agent release that runs run_now

@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/store"
 )
 
 // fakeClock is a manually advanced clock.

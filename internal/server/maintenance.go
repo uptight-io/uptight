@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
 )
 
 // activeMaintenance returns the maintenance windows of rt (nil: none) that

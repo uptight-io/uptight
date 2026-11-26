@@ -6,8 +6,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"go.yaml.in/yaml/v3"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // UIFile is the File recorded on every item owned by the web UI.

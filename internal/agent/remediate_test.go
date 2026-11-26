@@ -13,8 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/debversion"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/debversion"
 )
 
 const remDpkgStatus = `Package: openssl

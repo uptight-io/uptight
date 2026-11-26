@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // maxDpkgLine is the longest status file line read; a longer line is

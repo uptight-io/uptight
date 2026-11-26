@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 // upT0 is a Tuesday, 15:00 UTC.

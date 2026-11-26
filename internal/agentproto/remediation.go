@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/debversion"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/debversion"
 )
 
 // Vulnerability remediation: central may ask an agent to upgrade installed

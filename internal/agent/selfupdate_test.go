@@ -17,8 +17,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // selfHost is a non-deb install with a self-updater: the binary in a temp

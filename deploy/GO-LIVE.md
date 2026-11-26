@@ -38,8 +38,12 @@ changes: run `deploy/fly-demo/deploy.sh` again; the demo restarts fresh.
 
 ## 3. Before announcing
 
-- The website says "open source" and links to github.com/brandonmc21/uptight;
+- The website says "open source" and links to github.com/uptight-io/uptight;
   that repository must be public, or those links show a 404.
+- The Go module path is `uptight.io/uptight`, served by `site/uptight/index.html`
+  (a go-import meta tag) and the rewrite in `site/_redirects`. After a deploy,
+  `curl -s 'https://uptight.io/uptight/cmd/uptight-agent?go-get=1' | grep go-import`
+  must print the tag; `go install` works once the GitHub repository is public.
 - The Pro "Buy" buttons in `site/index.html` (`data-buy`) need Stripe
   Payment Links.
 - Check `https://uptight.io`, `https://uptight.io/docs/` and

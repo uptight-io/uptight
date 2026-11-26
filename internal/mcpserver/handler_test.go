@@ -22,8 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/testutil"
 )
 
 const (

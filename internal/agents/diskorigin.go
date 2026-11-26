@@ -1,6 +1,6 @@
 package agents
 
-import "github.com/brandonmc21/uptight/internal/config"
+import "uptight.io/uptight/internal/config"
 
 // Where a disk check's thresholds come from. Compute layers the effective
 // thresholds field by field: the built-in values (config.DefaultDisk), then

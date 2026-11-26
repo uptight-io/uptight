@@ -25,7 +25,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // The vendor labels the agent reports. They are plain names for people to

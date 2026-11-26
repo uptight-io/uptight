@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // Buffer is a disk-backed, append-only queue of results: one JSONL segment

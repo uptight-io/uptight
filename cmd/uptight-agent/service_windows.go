@@ -17,8 +17,8 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
-	"github.com/brandonmc21/uptight/internal/agent"
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agent"
+	"uptight.io/uptight/internal/agent/selfupdate"
 )
 
 // serviceName is the Windows service's name; serviceDisplay what the

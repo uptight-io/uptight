@@ -31,15 +31,15 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // keyMagic is the first line of a private key file.
 const keyMagic = "uptight-release-private-key-v1"
 
 // agentPath is the main package of the binaries that may be signed.
-const agentPath = "github.com/brandonmc21/uptight/cmd/uptight-agent"
+const agentPath = "uptight.io/uptight/cmd/uptight-agent"
 
 const usage = `usage: uptight-release <command>
 

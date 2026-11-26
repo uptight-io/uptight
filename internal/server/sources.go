@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/edition"
-	"github.com/brandonmc21/uptight/internal/hostsource"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/hostsource"
+	"uptight.io/uptight/internal/store"
 )
 
 // Host data sources (config key sources) feed cpu, memory, io and disk

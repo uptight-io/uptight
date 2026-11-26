@@ -5,8 +5,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
 )
 
 func TestServicesOfAndRollup(t *testing.T) {

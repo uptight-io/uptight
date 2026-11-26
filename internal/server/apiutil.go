@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // identityHeader carries the user identity set by uptight-web.

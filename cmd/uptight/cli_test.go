@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
 )
 
 func writeFile(t *testing.T, dir, name, content string) string {

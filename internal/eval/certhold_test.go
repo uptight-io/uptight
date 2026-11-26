@@ -7,8 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
 )
 
 var t0 = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)

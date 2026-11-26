@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/tcp"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/tcp"
 )
 
 func echoServer(t *testing.T) int {

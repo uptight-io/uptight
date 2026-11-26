@@ -10,11 +10,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/eval"
-	"github.com/brandonmc21/uptight/internal/noise"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/eval"
+	"uptight.io/uptight/internal/noise"
+	"uptight.io/uptight/internal/store"
 )
 
 const groupLink = "https://uptight.example/incidents"

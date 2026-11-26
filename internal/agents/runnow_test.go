@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/config"
 )
 
 func pm2Item(name string) agentproto.InventoryItem {

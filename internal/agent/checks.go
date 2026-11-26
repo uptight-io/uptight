@@ -13,14 +13,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agent/hostres"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/httpflow"
-	"github.com/brandonmc21/uptight/internal/check/tcp"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/hostres"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/httpflow"
+	"uptight.io/uptight/internal/check/tcp"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // Observer holds the latest process and pm2 snapshot. The agent's observe

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/edition"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/store"
 )
 
 // clusterNodesWithin is how far back GET /api/v1/cluster and the config

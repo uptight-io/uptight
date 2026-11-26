@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
 )
 
 func TestStepNeedsConsecutiveFailures(t *testing.T) {

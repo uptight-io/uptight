@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // Interpolate returns a deep copy of cfg in which every ${secret:x} in the

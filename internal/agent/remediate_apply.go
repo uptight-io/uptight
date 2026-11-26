@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/debversion"
+	"uptight.io/uptight/internal/agent/rootsafe"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/debversion"
 )
 
 // The root helper: `uptight-agent remediate-apply`, run as root by

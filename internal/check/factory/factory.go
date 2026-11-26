@@ -9,14 +9,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/dns"
-	"github.com/brandonmc21/uptight/internal/check/httpflow"
-	"github.com/brandonmc21/uptight/internal/check/ping"
-	"github.com/brandonmc21/uptight/internal/check/tcp"
-	"github.com/brandonmc21/uptight/internal/check/tlscert"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/dns"
+	"uptight.io/uptight/internal/check/httpflow"
+	"uptight.io/uptight/internal/check/ping"
+	"uptight.io/uptight/internal/check/tcp"
+	"uptight.io/uptight/internal/check/tlscert"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // Options carries process-wide settings the checkers need.

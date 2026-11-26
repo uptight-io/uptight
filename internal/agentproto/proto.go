@@ -11,7 +11,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // ProtocolVersion is the wire protocol version.

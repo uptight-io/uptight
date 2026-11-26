@@ -9,7 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // Redacted stands for a hidden value in a view.

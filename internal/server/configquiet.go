@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // Config-change quiet: a check that a config reload adds or changes holds

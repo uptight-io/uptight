@@ -1,4 +1,4 @@
-module github.com/brandonmc21/uptight
+module uptight.io/uptight
 
 go 1.27
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // Host facts are read from files only: no command is run to collect them.

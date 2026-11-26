@@ -19,10 +19,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agent/selfupdate"
 )
 
-const selfupdatePkg = "github.com/brandonmc21/uptight/internal/agent/selfupdate"
+const selfupdatePkg = "uptight.io/uptight/internal/agent/selfupdate"
 
 // runCmd runs uptight-release with args and returns its exit code, stdout
 // and stderr.
@@ -56,7 +56,7 @@ func buildAgent(t *testing.T, dir, version, key string) string {
 	cmd := exec.Command(goBin, "build", "-trimpath", "-o", out,
 		"-ldflags", "-s -w -X main.Version="+version+" -X "+selfupdatePkg+".ReleaseKey="+key+
 			" -X "+selfupdatePkg+".DefaultBaseURL=https://downloads.invalid/uptight-agent",
-		"github.com/brandonmc21/uptight/cmd/uptight-agent")
+		"uptight.io/uptight/cmd/uptight-agent")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	b, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(b))

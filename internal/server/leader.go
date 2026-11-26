@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/notify"
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/notify"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/store"
 )
 
 const (

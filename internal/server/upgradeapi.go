@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agents"
+	"uptight.io/uptight/internal/agents"
 )
 
 // upgradeSilentNote is the note of an Upgrade now answer for an agent that

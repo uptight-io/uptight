@@ -5,7 +5,7 @@ package eval
 import (
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // Thresholds are the consecutive-result counts needed to change status.

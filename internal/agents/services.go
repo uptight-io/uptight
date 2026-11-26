@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
 )
 
 // Services is the compiled service membership of a config. A nil *Services

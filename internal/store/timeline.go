@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
 )
 
 // The IncidentFilter sorts. "" is IncidentSortNewest, the default.

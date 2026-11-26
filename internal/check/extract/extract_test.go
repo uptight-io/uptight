@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/brandonmc21/uptight/internal/check/extract"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check/extract"
 )
 
 func TestCSSExtractCSRF(t *testing.T) {
