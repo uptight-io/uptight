@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"sort"
@@ -20,6 +21,18 @@ type AgentInput struct {
 	// Previous maps identity key "kind|identity" to the check name of items
 	// that were watched (discovered) before.
 	Previous map[string]string
+	// PrevChecks carries over, by the same key, what the previous check of a
+	// discovered item held: its item tags (kept while the item is missing)
+	// and its spec (for a kind's Spec hook). nil carries nothing; Previous
+	// alone decides what was watched.
+	PrevChecks map[string]PrevCheck
+	// MissingSince is when each missing item of a kind with a retire policy
+	// was first computed missing (Why.MissingSince of the agent's last
+	// Output); an item absent here went missing at Now.
+	MissingSince map[string]time.Time
+	// Now is the compute time, which ages missing items (KindHooks.Missing).
+	// With a zero Now only a policy without grace retires an item.
+	Now time.Time
 }
 
 // Decision is a one-off discovery decision (AgentID "" is global). It mirrors
@@ -50,6 +63,12 @@ type Why struct {
 	// reports (kept watched by step 4); every other verdict is of an
 	// inventory item.
 	Missing bool
+	// MissingSince is when a missing item of a kind that retires missing
+	// items was first computed missing; zero otherwise.
+	MissingSince time.Time
+	// Note is a kind's default verdict hook's short explanation, for
+	// example "covered by app-01:docker-daemon"; "" otherwise.
+	Note string
 }
 
 // CheckDef is one live agent check as central sees it.
@@ -63,6 +82,9 @@ type CheckDef struct {
 	Kind, Identity string
 	// File is the config file of an agent_check; "" for every other source.
 	File string
+	// ItemTags is the item tag layer merged into Check.Tags (a discovered
+	// check of a kind with a KindHooks.ItemTags hook); nil otherwise.
+	ItemTags map[string]string
 }
 
 // WaitingItem is an inventory item as Output lists it: in Waiting (no
@@ -93,6 +115,9 @@ type Output struct {
 	// Probes are the names of the probe specs (run_from checks) in the
 	// Assignment, sorted. Checks never holds them.
 	Probes []string
+	// Expired maps the name of each check this compute retired under its
+	// kind's missing-item policy to its resolve reason; nil when none.
+	Expired map[string]string
 }
 
 func globAny(globs []string, s string) bool {
@@ -206,14 +231,30 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		// Each check owns its tags, so nothing downstream can change another's.
 		return config.Check{Name: name, Type: typ, Env: env, Severity: sev, Tags: maps.Clone(tags)}
 	}
+	// mkItemCheck is mkCheck with an item tag layer over the agent's tags.
+	mkItemCheck := func(name, typ, sev string, item map[string]string, authoritative bool) config.Check {
+		if len(item) == 0 {
+			return mkCheck(name, typ, sev)
+		}
+		t := mergeItemTags(tags, item, authoritative)
+		e := t["env"]
+		if e == "" {
+			e = "unknown"
+		}
+		return config.Check{Name: name, Type: typ, Env: e, Severity: sev, Tags: t}
+	}
 
 	type disc struct {
 		kind, identity string
 		rule           *config.DiscoveryRule
+		why            Why
+		item           *agentproto.InventoryItem // nil for a missing item
+		itemTags       map[string]string
 	}
 	var watched []disc
 	out := Output{Why: map[string]Why{}}
 	seen := map[string]bool{}
+	vc := VerdictContext{Host: host, Tags: tags, Inventory: in.Inventory}
 	for _, it := range in.Inventory {
 		key := it.Kind + "|" + it.Identity
 		if seen[key] {
@@ -221,6 +262,12 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		}
 		seen[key] = true
 		why, rule := verdict(cfg, decisions, in.ID, it.Kind, it.Identity, host, tags)
+		if why.Reason == WhyDefault {
+			// no decision or rule: the kind's own default, if it has one
+			if w, ok := defaultVerdict(it, vc); ok {
+				why = w
+			}
+		}
 		if it.State == agentproto.StateIgnoredBuiltin {
 			// the agent never watches it (a build-tool daemon)
 			why, rule = Why{Action: "ignore", Reason: WhyBuiltin}, nil
@@ -238,15 +285,22 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		}
 		switch action {
 		case "watch":
-			watched = append(watched, disc{it.Kind, it.Identity, rule})
+			d := disc{kind: it.Kind, identity: it.Identity, rule: rule, why: why}
+			item := it
+			d.item = &item
+			if h, _ := hooksFor(it.Kind); h.ItemTags != nil {
+				d.itemTags = h.ItemTags(it)
+			}
+			watched = append(watched, d)
 		case "ignore":
 			out.Ignored = append(out.Ignored, w)
 		default:
 			out.Waiting = append(out.Waiting, w)
 		}
 	}
-	// 4. keep-watched: previously watched items missing from the inventory
-	for key := range in.Previous {
+	// 4. keep-watched: previously watched items missing from the inventory,
+	// unless an ignore decides them or their kind retires them after a grace
+	for key, prevName := range in.Previous {
 		if seen[key] {
 			continue
 		}
@@ -254,16 +308,35 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		if !ok {
 			continue
 		}
+		h, _ := hooksFor(kind)
 		why, rule := verdict(cfg, decisions, in.ID, kind, identity, host, tags)
 		if why.Action == "ignore" {
 			continue
 		}
-		if why.Action == "waiting" {
+		// A kind with its own default cannot run it without the item: the
+		// item was watched before, so it stays watched as kept.
+		if why.Action == "waiting" || (why.Reason == WhyDefault && hasDefaultVerdict(kind)) {
 			why = Why{Action: "watch", Reason: WhyKept}
+		}
+		if h.Missing.Retire {
+			since := in.MissingSince[key]
+			if since.IsZero() || since.After(in.Now) {
+				since = in.Now
+			}
+			if in.Now.Sub(since) >= h.Missing.After {
+				if out.Expired == nil {
+					out.Expired = map[string]string{}
+				}
+				out.Expired[prevName] = cmp.Or(h.Missing.Reason, ReasonRemoved)
+				continue
+			}
+			why.MissingSince = since
 		}
 		why.Missing = true
 		out.Why[key] = why
-		watched = append(watched, disc{kind, identity, rule})
+		// The tags the item had when last reported keep routing its check.
+		watched = append(watched, disc{kind: kind, identity: identity, rule: rule, why: why,
+			itemTags: in.PrevChecks[key].ItemTags})
 	}
 	sort.Slice(watched, func(i, j int) bool {
 		if watched[i].kind != watched[j].kind {
@@ -375,10 +448,14 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		if sev == "" {
 			sev = config.DefaultHostSeverity[d.kind] // "" unless a host kind
 		}
+		h, _ := hooksFor(d.kind)
+		if sev == "" {
+			sev = h.Severity
+		}
 		if sev == "" {
 			sev = "critical"
 		}
-		c := mkCheck(name, d.kind, sev)
+		c := mkItemCheck(name, d.kind, sev, d.itemTags, h.AuthoritativeEnv)
 		st := config.Effective(cfg.Defaults, c)
 		spec := agentproto.CheckSpec{
 			Name: name, Kind: d.kind, Target: d.identity,
@@ -407,9 +484,20 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			}
 			spec.Expect = agentSpecExpect(d.rule.Expect, maxMS)
 		}
+		if h.Spec != nil {
+			sc := SpecContext{Host: host, Item: d.item, Why: d.why, Rule: d.rule}
+			if p, ok := in.PrevChecks[key]; ok {
+				sc.Prev = &p
+			}
+			h.Spec(&spec, sc)
+		}
 		st.MaxMS = appliedMaxMS(spec)
+		var itemTags map[string]string
+		if len(d.itemTags) > 0 {
+			itemTags = maps.Clone(d.itemTags)
+		}
 		defs = append(defs, CheckDef{Name: name, Check: c, Settings: st, Spec: spec,
-			Source: "discovered", Kind: d.kind, Identity: d.identity})
+			Source: "discovered", Kind: d.kind, Identity: d.identity, ItemTags: itemTags})
 	}
 	defs = append(defs, agentDefs...)
 
@@ -445,9 +533,11 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 }
 
 // verdict decides one item: the agent's own decision, else the global one,
-// else the first matching rule, else the default (systemd waits, every
-// other kind is watched). The returned rule is the watch rule whose
-// settings (severity, health_url, disk) the check takes, or nil.
+// else the first matching rule, else the built-in default (systemd waits,
+// every other kind is watched), which Compute then offers to the kind's
+// default verdict hooks (KindHooks.Verdict, registerVerdict). The returned
+// rule is the watch rule whose settings (severity, health_url, disk) the
+// check takes, or nil.
 func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, host string,
 	tags map[string]string) (Why, *config.DiscoveryRule) {
 	var dec *Decision

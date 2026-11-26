@@ -49,10 +49,14 @@ func DiskSlug(mount string) string {
 	return s
 }
 
-// DiscoveredName is the central check name of a discovered item. A disk's
-// identity is its mount point, named by DiskSlug; a cpu, memory or io item
-// (identity equal to its kind) is named <host>:<kind>.
+// DiscoveredName is the central check name of a discovered item. A kind with
+// a naming hook (KindHooks.Name) names its own items. A disk's identity is
+// its mount point, named by DiskSlug; a cpu, memory or io item (identity
+// equal to its kind) is named <host>:<kind>.
 func DiscoveredName(host, kind, identity string) string {
+	if h, _ := hooksFor(kind); h.Name != nil {
+		return h.Name(host, identity)
+	}
 	if agentproto.IsHostKind(kind) && identity == kind {
 		return host + ":" + kind
 	}
