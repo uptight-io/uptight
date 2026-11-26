@@ -122,11 +122,14 @@ func TestRegisterKindOverridesRegistryHook(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "critical", h.Severity, "unset fields still come from the registry")
 	require.True(t, hookedKind(agentproto.ContainerRuntimeKind))
-	require.False(t, hookedKind(agentproto.ContainerKind), "the registry alone does not make an inventory kind")
 }
 
-func TestContainerItemsDroppedUntilRegistered(t *testing.T) {
-	// central keeps container items only once C1 registers their sanitiser
-	_, dropped := sanitizeInventory([]agentproto.InventoryItem{ctrItem("shop/web", "", agentproto.RestartAlways)})
-	require.Len(t, dropped, 1)
+func TestContainerItemsKeptOnceRegistered(t *testing.T) {
+	// central keeps container items once assign_container.go registers
+	// their sanitiser
+	require.True(t, hookedKind(agentproto.ContainerKind))
+	require.True(t, hookedKind(agentproto.ContainerRuntimeKind))
+	items, dropped := sanitizeInventory([]agentproto.InventoryItem{ctrItem("shop/web", "", agentproto.RestartAlways)})
+	require.Empty(t, dropped)
+	require.Len(t, items, 1)
 }

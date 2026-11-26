@@ -123,6 +123,11 @@ type Output struct {
 	// Expired maps the name of each check this compute retired under its
 	// kind's missing-item policy to its resolve reason; nil when none.
 	Expired map[string]string
+	// Items are the inventory items of every kind whose hooks set
+	// KindHooks.KeepItems (containers), whatever their verdict, by kind, in
+	// inventory order (first report of an identity only); nil when none.
+	// Shared: never modified.
+	Items map[string][]agentproto.InventoryItem
 }
 
 func globAny(globs []string, s string) bool {
@@ -134,11 +139,17 @@ func globAny(globs []string, s string) bool {
 	return false
 }
 
-func ruleMatches(r config.DiscoveryRule, kind, identity, host string, tags map[string]string) bool {
+// ruleMatches reports whether rule r selects the item kind|identity on
+// host; image is a container item's image reference ("" for every other
+// item, and for a missing one), which a rule's image patterns must match.
+func ruleMatches(r config.DiscoveryRule, kind, identity, image, host string, tags map[string]string) bool {
 	if r.Kind != "" && r.Kind != kind {
 		return false
 	}
 	if len(r.Identity) > 0 && !globAny(r.Identity, identity) {
+		return false
+	}
+	if !r.MatchesImage(image) {
 		return false
 	}
 	return r.On.Matches(host, tags)
@@ -267,7 +278,7 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			continue
 		}
 		seen[key] = true
-		why, rule := verdict(cfg, decisions, in.ID, it.Kind, it.Identity, host, tags)
+		why, rule := verdict(cfg, decisions, in.ID, it.Kind, it.Identity, itemImage(it), host, tags)
 		if why.Reason == WhyDefault {
 			// no decision or rule: the kind's own default, if it has one
 			if w, ok := defaultVerdict(it, vc); ok {
@@ -288,6 +299,12 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			Vendor: it.Vendor, Version: it.Version, VendorSource: it.VendorSource}
 		if it.Kind == "java" {
 			out.Java = append(out.Java, w)
+		}
+		if h, _ := hooksFor(it.Kind); h.KeepItems {
+			if out.Items == nil {
+				out.Items = map[string][]agentproto.InventoryItem{}
+			}
+			out.Items[it.Kind] = append(out.Items[it.Kind], it)
 		}
 		switch action {
 		case "watch":
@@ -315,7 +332,8 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			continue
 		}
 		h, _ := hooksFor(kind)
-		why, rule := verdict(cfg, decisions, in.ID, kind, identity, host, tags)
+		// A missing item has no image: image rules no longer select it.
+		why, rule := verdict(cfg, decisions, in.ID, kind, identity, "", host, tags)
 		if why.Action == "ignore" {
 			continue
 		}
@@ -547,7 +565,7 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 // default verdict hooks (KindHooks.Verdict, registerVerdict). The returned
 // rule is the watch rule whose settings (severity, health_url, disk) the
 // check takes, or nil.
-func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, host string,
+func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, image, host string,
 	tags map[string]string) (Why, *config.DiscoveryRule) {
 	var dec *Decision
 	for i := range decisions {
@@ -566,11 +584,11 @@ func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, 
 	if dec != nil && dec.Action != "" {
 		c := *dec
 		return Why{Action: c.Action, Reason: WhyDecision, Decision: &c},
-			ruleFor(cfg, kind, identity, host, tags, "watch")
+			ruleFor(cfg, kind, identity, image, host, tags, "watch")
 	}
 	for i := range cfg.Discovery.Rules {
 		r := &cfg.Discovery.Rules[i]
-		if ruleMatches(*r, kind, identity, host, tags) {
+		if ruleMatches(*r, kind, identity, image, host, tags) {
 			why := Why{Action: r.Action, Reason: WhyRule, RuleName: r.Name, RuleFile: r.File}
 			if r.Action == "watch" {
 				return why, r
@@ -587,10 +605,10 @@ func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, 
 
 // ruleFor returns the first matching rule of the given action, used to pick
 // health_url and severity when a decision (not a rule) chose to watch.
-func ruleFor(cfg *config.Config, kind, identity, host string, tags map[string]string, action string) *config.DiscoveryRule {
+func ruleFor(cfg *config.Config, kind, identity, image, host string, tags map[string]string, action string) *config.DiscoveryRule {
 	for i := range cfg.Discovery.Rules {
 		r := &cfg.Discovery.Rules[i]
-		if r.Action == action && ruleMatches(*r, kind, identity, host, tags) {
+		if r.Action == action && ruleMatches(*r, kind, identity, image, host, tags) {
 			return r
 		}
 	}

@@ -50,11 +50,12 @@ func supportsHostChecks(version string) bool { return kindSupported(version, "cp
 
 // gateKinds removes from out what an agent of version cannot run: the
 // checks and assignment specs of kinds that need a newer agent, their keys
-// from out.Why, and their items from out.Ignored, out.Waiting and out.Java,
-// recomputing the assignment version only when a check was removed. out is
-// returned as is when nothing is gated; otherwise out itself is not
-// changed. An agent check of a gated kind, and an upgraded-then-downgraded
-// agent's kept items, are so retired instead of left silent.
+// from out.Why, and their items from out.Ignored, out.Waiting, out.Java and
+// out.Items, recomputing the assignment version only when a check was
+// removed. out is returned as is when nothing is gated; otherwise out
+// itself is not changed. An agent check of a gated kind, and an
+// upgraded-then-downgraded agent's kept items, are so retired instead of
+// left silent.
 func gateKinds(version string, out Output) Output {
 	gated := func(kind string) bool { return !kindSupported(version, kind) }
 	if !gatesAny(out, gated) {
@@ -67,6 +68,15 @@ func gateKinds(version string, out Output) Output {
 	out.Ignored = slices.DeleteFunc(slices.Clone(out.Ignored), isGatedItem)
 	out.Waiting = slices.DeleteFunc(slices.Clone(out.Waiting), isGatedItem)
 	out.Java = slices.DeleteFunc(slices.Clone(out.Java), isGatedItem)
+	if out.Items != nil {
+		items := map[string][]agentproto.InventoryItem{}
+		for kind, l := range out.Items {
+			if !gated(kind) {
+				items[kind] = l
+			}
+		}
+		out.Items = items
+	}
 	why := make(map[string]Why, len(out.Why))
 	for k, w := range out.Why {
 		if kind, _, _ := strings.Cut(k, "|"); !gated(kind) {
@@ -101,6 +111,11 @@ func gatesAny(out Output, gated func(string) bool) bool {
 	}
 	for k := range out.Why {
 		if kind, _, _ := strings.Cut(k, "|"); gated(kind) {
+			return true
+		}
+	}
+	for kind := range out.Items {
+		if gated(kind) {
 			return true
 		}
 	}

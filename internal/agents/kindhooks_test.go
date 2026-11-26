@@ -17,11 +17,19 @@ import (
 	"uptight.io/uptight/internal/store"
 )
 
-// withKind registers h for kind for the length of the test.
+// withKind registers h for kind for the length of the test, in place of
+// the kind's own registration if it has one.
 func withKind(t *testing.T, kind string, h KindHooks) {
 	t.Helper()
+	old, had := kindHooks[kind]
+	delete(kindHooks, kind)
 	registerKind(kind, h)
-	t.Cleanup(func() { delete(kindHooks, kind) })
+	t.Cleanup(func() {
+		delete(kindHooks, kind)
+		if had {
+			kindHooks[kind] = old
+		}
+	})
 }
 
 // withVerdict adds a default verdict hook for kind for the length of the

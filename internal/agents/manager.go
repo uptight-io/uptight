@@ -205,6 +205,8 @@ type Manager struct {
 	centralVersion atomic.Pointer[string]
 	// rem is the remediation reports last recorded (remediation.go).
 	rem remediationState
+	// builtins is each agent's last pushed BuiltinCounts (builtincounts.go).
+	builtins builtinCounts
 }
 
 // seenKey identifies one agent result: its check and the time on the agent's
@@ -1313,6 +1315,7 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 	m.skews[a.ID] = skew
 	m.seen[a.ID] = now
 	m.mu.Unlock()
+	m.builtins.set(a.ID, req.BuiltinCounts)
 
 	// 3. inventory
 	var resp agentproto.PushResponse
