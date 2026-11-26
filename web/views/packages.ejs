@@ -1,0 +1,80 @@
+<%- include('partials/top') %>
+<%- include('partials/inventory-tabs', { tab: 'packages' }) %>
+<div class="margin-bottom">
+<h1 class="no-margin">Packages</h1>
+<p class="help-text no-margin">The installed OS packages the agents report, searched by package name across the fleet: on how many servers each package is installed and which versions run where. <%= platforms %></p>
+</div>
+<% if (note) { -%>
+<p class="frame frame-section" data-packages-note><%= note %></p>
+<% } else { -%>
+<form method="get" action="/inventory/packages" class="frame frame-section margin-bottom uptight-filters">
+<label for="f-q">Package name</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q || filters.name %>" placeholder="openssl" maxlength="256">
+<label for="f-host">Host starts with</label>
+<input id="f-host" type="search" name="host" value="<%= filters.host %>" placeholder="web-" maxlength="256">
+<button type="submit" class="button primary">Search</button>
+<a class="button link" href="<%= clearHref %>">Clear</a>
+</form>
+<p class="help-text margin-bottom" data-coverage><%= coverageText(coverage) %></p>
+<% if (exact) { const versionFilter = filters.version; -%>
+<h2 class="word-break" data-exact="<%= exact.name %>"><%= exact.name %> <span class="badge designation"><%= plural(exact.servers, 'server') %></span></h2>
+<div class="frame margin-bottom">
+<div class="frame-section">
+<p class="no-margin help-text"><%= plural(exact.versions.length, 'version') %> installed, newest first<% if (versionFilter) { %>; showing <%= versionFilter %> only · <a href="<%= pageHref({ ...filters, version: '' }) %>">all versions</a><% } %></p>
+<%- spreadBar(exact.versions) %>
+<div data-exact-versions>
+<% exact.versions.forEach(v => { const on = v.version === versionFilter; -%>
+<a class="button small<% if (on) { %> primary<% } %>" href="<%= pageHref({ ...filters, version: on ? '' : v.version }) %>"<% if (on) { %> aria-current="true"<% } %>><%= v.version %> <span class="badge designation"><%= v.servers %></span></a>
+<% }) -%>
+</div>
+</div>
+<div class="frame-section table-bar"><span><%= exact.truncated ? `First ${exact.rows.length} of ${exact.rowsTotal} rows: narrow by version or host` : plural(exact.rowsTotal, 'row') %></span></div>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="package-servers">
+<thead>
+<tr><th scope="col" class="nowrap">Host</th><th scope="col" class="nowrap">Version</th><th scope="col" class="nowrap">Arch</th><th scope="col" class="nowrap">Source package</th><th scope="col" class="nowrap">Reported by</th><th scope="col" class="nowrap">List stored</th></tr>
+</thead>
+<tbody>
+<% exact.rows.forEach(r => { -%>
+<tr data-server="<%= r.serverId %>" data-version="<%= r.version %>">
+<td class="nowrap"><a href="<%= serverHref(r.serverId) %>#packages"><%= r.host %></a></td>
+<td class="word-break"><%= r.version %></td>
+<td class="nowrap"><%= r.arch || '–' %></td>
+<td class="word-break"><% if (r.source) { %><%= r.source %><% if (r.sourceVersion) { %> <span class="help-text"><%= r.sourceVersion %></span><% } %><% } else { %><span class="help-text">–</span><% } %></td>
+<td class="nowrap"><%= r.format || '–' %></td>
+<td class="nowrap"><% if (r.reportedAt) { %><span title="<%= view.fmtTime(r.reportedAt) %>"><%= view.ago(r.reportedAt, now) %></span><% } else { %>–<% } %></td>
+</tr>
+<% }) -%>
+<% if (!exact.rows.length) { -%>
+<tr class="empty-row"><td colspan="6">No server has <%= exact.name %><%= versionFilter ? ` ${versionFilter}` : '' %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<div class="frame">
+<div class="frame-section table-bar"><% const searched = filters.q || filters.name; -%>
+<span><%= searched ? `${plural(matched, 'package name')} containing “${searched}”` : plural(matched, 'package name') %></span><%- pager %></div>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="packages-table">
+<thead>
+<tr><th scope="col" class="nowrap">Package</th><th scope="col" class="nowrap">Servers</th><th scope="col">Versions (newest first, with server counts)</th></tr>
+</thead>
+<tbody>
+<% packages.forEach(p => { -%>
+<tr data-package="<%= p.name %>">
+<td class="word-break"><a href="<%= pageHref({ ...filters, q: p.name, name: '', version: '' }) %>"><strong><%= p.name %></strong></a></td>
+<td class="nowrap"><%= p.servers %></td>
+<td><%- spreadCell(p) %></td>
+</tr>
+<% }) -%>
+<% if (!packages.length) { -%>
+<tr class="empty-row"><td colspan="3"><% if (coverage.reporting === 0) { %>No server reports packages yet. <%= platforms %> <%= switchNote %><% } else if (filters.q || filters.name) { %>No package name contains “<%= filters.q || filters.name %>”<% } else { %>No packages<% } %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<%- include('partials/bottom') %>
