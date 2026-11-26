@@ -75,6 +75,13 @@ if [ "${SKIP_TESTS:-0}" != 1 ]; then
 	"$GO" vet ./...
 	"$GO" test -short ./...
 fi
+# Always, SKIP_TESTS or not: no kind may need a newer agent than this
+# release (kinds.Kind.MinAgent), or every agent built here would be gated
+# out of it. Skipped for a VERSION that is not x.y.z (dev).
+UPTIGHT_RELEASE_VERSION=$VERSION "$GO" test -count=1 -run '^TestMinAgentReleased$' ./internal/kinds/ >/dev/null || {
+	UPTIGHT_RELEASE_VERSION=$VERSION "$GO" test -count=1 -run '^TestMinAgentReleased$' ./internal/kinds/ >&2
+	exit 1
+}
 for cmd in uptight uptight-agent; do
 	GOOS=linux "$GO" build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$cmd" "./cmd/$cmd"
 done

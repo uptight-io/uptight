@@ -9,7 +9,8 @@ import (
 
 // ContainersSince is the first agent release that runs container and
 // container-runtime checks. It must equal the release VERSION that first
-// ships them; the controller sets the exact value at merge.
+// ships them: scripts/build.sh refuses to build a VERSION older than it
+// (TestMinAgentReleased), so bump the Makefile's VERSION with it.
 const ContainersSince = "0.10.0"
 
 // The systemd units a container-runtime item of RuntimeDocker covers: with

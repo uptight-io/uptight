@@ -1,6 +1,8 @@
 package kinds
 
 import (
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -192,4 +194,29 @@ func TestListJoin(t *testing.T) {
 	require.Equal(t, "a and b", ListAnd([]string{"a", "b"}))
 	require.Equal(t, "a", ListOr([]string{"a"}))
 	require.Empty(t, ListAnd(nil))
+}
+
+// TestMinAgentReleased ties every kind's MinAgent to the release being
+// built: scripts/build.sh runs the tests with UPTIGHT_RELEASE_VERSION set
+// to the Makefile's VERSION, and a kind that needs a newer agent than that
+// release fails the build. Otherwise every agent packaged from the tree
+// would be gated out of the kind (ContainersSince above VERSION: no
+// container check, no container in the inventory). Without the variable
+// (go test, a dev build) it is skipped.
+func TestMinAgentReleased(t *testing.T) {
+	release := os.Getenv("UPTIGHT_RELEASE_VERSION")
+	rel, ok := agentproto.ParseStrictVersion(release)
+	if !ok {
+		t.Skip("UPTIGHT_RELEASE_VERSION is not a release version")
+	}
+	for _, k := range All() {
+		if k.MinAgent == "" {
+			continue
+		}
+		min, _ := agentproto.ParseStrictVersion(k.MinAgent)
+		if slices.Compare(min[:], rel[:]) > 0 {
+			t.Errorf("kind %s needs agent %s but this release is %s: bump VERSION in the Makefile to %s (or lower the kind's MinAgent)",
+				k.Name, k.MinAgent, release, k.MinAgent)
+		}
+	}
 }
