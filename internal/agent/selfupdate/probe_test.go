@@ -66,7 +66,7 @@ func TestRunVersionRelativePath(t *testing.T) {
 	rel := filepath.Join("bin", "agents", "uptight-agent-1.0.1-test")
 	require.NoError(t, os.WriteFile(rel, []byte("#!/bin/sh\n[ \"$(pwd -P)\" = \"$(cd \"$(dirname \"$0\")\" && pwd -P)\" ] && echo \"uptight-agent 1.0.1\"\n"), 0o755))
 	require.NoError(t, RunVersion(context.Background(), rel, "1.0.1"), "run from its own directory")
-	require.NoError(t, RunSelftest(context.Background(), rel, "1.0.1", "agent.yaml"))
+	require.NoError(t, RunSelftest(context.Background(), rel, "1.0.1", "agent.yaml", ""), "no working directory: its own")
 }
 
 func TestRunSelftest(t *testing.T) {
@@ -82,28 +82,45 @@ func TestRunSelftest(t *testing.T) {
 	ok := script(t, `[ $# -eq 3 ] && [ "$1" = selftest ] && [ "$2" = -c ] && [ "$3" = "`+cfg+`" ] && [ -z "$UPTIGHT_PROBE_MARK$HOME" ] || exit 9
 echo "level=WARN msg=machine-id is blank" >&2
 echo "uptight-agent 1.0.1"`)
-	require.NoError(t, RunSelftest(ctx, ok, "1.0.1", "agent.yaml"), "a relative agent.yaml is made absolute against the agent's working directory")
+	require.NoError(t, RunSelftest(ctx, ok, "1.0.1", "agent.yaml", work), "a relative agent.yaml is made absolute against the agent's working directory")
 
 	// A release that refuses this agent.yaml fails, with its reason.
-	err := RunSelftest(ctx, script(t, `echo "agent.yaml: unknown key \"new_key\"" >&2; exit 78`), "1.0.1", cfg)
+	err := RunSelftest(ctx, script(t, `echo "agent.yaml: unknown key \"new_key\"" >&2; exit 78`), "1.0.1", cfg, work)
 	require.ErrorContains(t, err, "the new binary failed `selftest` (it would not start here): exit status 78: agent.yaml: unknown key \"new_key\"")
 
 	// A release without selftest (it prints its usage and exits 2).
-	err = RunSelftest(ctx, script(t, `echo "usage: uptight-agent <command>" >&2; exit 2`), "1.0.1", cfg)
+	err = RunSelftest(ctx, script(t, `echo "usage: uptight-agent <command>" >&2; exit 2`), "1.0.1", cfg, work)
 	require.ErrorContains(t, err, "the new binary failed `selftest` (it would not start here): exit status 2: usage: uptight-agent <command>")
 
-	err = RunSelftest(ctx, script(t, `echo "uptight-agent 1.0.0"`), "1.0.1", cfg)
+	err = RunSelftest(ctx, script(t, `echo "uptight-agent 1.0.0"`), "1.0.1", cfg, work)
 	require.ErrorContains(t, err, `the new binary says "uptight-agent 1.0.0", not "uptight-agent 1.0.1"`)
 
-	err = RunSelftest(ctx, script(t, `kill -SEGV $$`), "1.0.1", cfg)
+	err = RunSelftest(ctx, script(t, `kill -SEGV $$`), "1.0.1", cfg, work)
 	require.ErrorContains(t, err, "the new binary failed `selftest` (it would not start here): signal: segmentation fault")
 
 	start := time.Now()
-	err = runSelftest(ctx, script(t, `exec sleep 30`), "1.0.1", cfg, 200*time.Millisecond)
+	err = runSelftest(ctx, script(t, `exec sleep 30`), "1.0.1", cfg, work, 200*time.Millisecond)
 	require.ErrorContains(t, err, "the new binary did not finish `selftest` within 200ms")
 	require.Less(t, time.Since(start), 5*time.Second)
 
-	require.ErrorContains(t, RunSelftest(ctx, ok, "1.0.1", ""), "no agent.yaml path")
+	require.ErrorContains(t, RunSelftest(ctx, ok, "1.0.1", "", work), "no agent.yaml path")
+}
+
+// TestRunSelftestWorkDir: the selftest runs in the agent's working
+// directory, not the new binary's, so that an agent.yaml with a relative
+// state_dir (here: state/agent.key) is checked as the running agent reads
+// it.
+func TestRunSelftestWorkDir(t *testing.T) {
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(work, "state"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "state", "agent.key"), []byte("k"), 0o600))
+	bin := script(t, `[ -f state/agent.key ] || { echo "enrollment_token is required until the agent has enrolled" >&2; exit 78; }
+echo "uptight-agent 1.0.1"`)
+	ctx := context.Background()
+	require.NoError(t, RunSelftest(ctx, bin, "1.0.1", filepath.Join(work, "agent.yaml"), work))
+	err = RunSelftest(ctx, bin, "1.0.1", filepath.Join(work, "agent.yaml"), "")
+	require.ErrorContains(t, err, "enrollment_token is required", "in the binary's directory the relative state_dir is elsewhere")
 }
 
 // TestApplyRunsTheSelftest: the default probe runs the verified download

@@ -26,9 +26,12 @@ type ProbeFunc func(ctx context.Context, path, version string) error
 // RunSelftest is the trial run the Updater makes of a downloaded release
 // before the swap. It executes path directly (no shell) with the fixed
 // argument list ["selftest", "-c", <configPath made absolute>], an empty
-// environment (Windows adds SYSTEMROOT by itself), no input, its own
-// directory as the working directory, and a 10 second limit; and requires
-// it to exit 0 with its standard output exactly "uptight-agent <version>".
+// environment (Windows adds SYSTEMROOT by itself), no input, workDir (the
+// running agent's working directory, so that relative state_dir, ca_file
+// and secrets_file in agent.yaml resolve as they do for the running agent;
+// "": the binary's own directory) as the working directory, and a 10
+// second limit; and requires it to exit 0 with its standard output exactly
+// "uptight-agent <version>".
 //
 // `selftest` (cmd/uptight-agent) goes through the new binary's start-up as
 // far as it can without side effects: it parses its flags, loads and
@@ -49,12 +52,12 @@ type ProbeFunc func(ctx context.Context, path, version string) error
 // Every release a self-updating agent can install has `selftest`: the
 // subcommand ships in the same release as this probe, and an agent only
 // installs releases strictly newer than itself.
-func RunSelftest(ctx context.Context, path, version, configPath string) error {
-	return runSelftest(ctx, path, version, configPath, probeTimeout)
+func RunSelftest(ctx context.Context, path, version, configPath, workDir string) error {
+	return runSelftest(ctx, path, version, configPath, workDir, probeTimeout)
 }
 
 // runSelftest is RunSelftest with the time limit as a parameter (tests).
-func runSelftest(ctx context.Context, path, version, configPath string, timeout time.Duration) error {
+func runSelftest(ctx context.Context, path, version, configPath, workDir string, timeout time.Duration) error {
 	if configPath == "" {
 		return errors.New("no agent.yaml path to run the new binary's selftest with")
 	}
@@ -62,11 +65,11 @@ func runSelftest(ctx context.Context, path, version, configPath string, timeout 
 	if err != nil {
 		return fmt.Errorf("agent.yaml path %q: %w", configPath, err)
 	}
-	return runProbe(ctx, path, []string{"selftest", "-c", cfg}, version, timeout)
+	return runProbe(ctx, path, []string{"selftest", "-c", cfg}, workDir, version, timeout)
 }
 
-// RunVersion runs path as `<path> version`, otherwise like RunSelftest, and
-// requires it to print exactly "uptight-agent <version>". uptight-release
+// RunVersion runs path as `<path> version`, otherwise like RunSelftest (in
+// the binary's own directory), and requires it to print exactly "uptight-agent <version>". uptight-release
 // runs it on a binary for the signing host's own platform before it signs
 // it (there is no agent.yaml to run selftest with there).
 func RunVersion(ctx context.Context, path, version string) error {
@@ -75,15 +78,15 @@ func RunVersion(ctx context.Context, path, version string) error {
 
 // runVersion is RunVersion with the time limit as a parameter (tests).
 func runVersion(ctx context.Context, path, version string, timeout time.Duration) error {
-	return runProbe(ctx, path, []string{"version"}, version, timeout)
+	return runProbe(ctx, path, []string{"version"}, "", version, timeout)
 }
 
-// runProbe runs path with args (see RunSelftest) within timeout. Standard
-// output must be exactly "uptight-agent <version>"; standard error (or,
+// runProbe runs path with args (see RunSelftest) in dir ("": the binary's
+// own directory) within timeout. Standard output must be exactly "uptight-agent <version>"; standard error (or,
 // when it is empty, standard output) explains a failure.
-func runProbe(ctx context.Context, path string, args []string, version string, timeout time.Duration) error {
-	// os/exec resolves a relative path against cmd.Dir, which is set to the
-	// binary's own directory: a relative path would be resolved twice.
+func runProbe(ctx context.Context, path string, args []string, dir, version string, timeout time.Duration) error {
+	// os/exec resolves a relative path against cmd.Dir, which is not the
+	// caller's working directory: a relative path would be resolved twice.
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("the new binary's path %q: %w", path, err)
@@ -92,7 +95,10 @@ func runProbe(ctx context.Context, path string, args []string, version string, t
 	defer cancel()
 	cmd := exec.CommandContext(ctx, abs, args...)
 	cmd.Env = []string{}
-	cmd.Dir = filepath.Dir(abs)
+	cmd.Dir = dir
+	if dir == "" {
+		cmd.Dir = filepath.Dir(abs)
+	}
 	var stdout, stderr capped
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = time.Second
@@ -123,11 +129,19 @@ func outputNote(s string) string {
 	return ": " + cleanError(s)
 }
 
-// capped keeps the first maxProbeOutput bytes written to it.
-type capped struct{ bytes.Buffer }
+// capped keeps the first max bytes written to it (maxProbeOutput when max
+// is 0) and drops the rest.
+type capped struct {
+	bytes.Buffer
+	max int
+}
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := maxProbeOutput - c.Len(); room > 0 {
+	limit := c.max
+	if limit == 0 {
+		limit = maxProbeOutput
+	}
+	if room := limit - c.Len(); room > 0 {
 		c.Buffer.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil

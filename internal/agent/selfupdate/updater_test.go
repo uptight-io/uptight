@@ -604,6 +604,20 @@ func TestBootOldVersionAfterSwap(t *testing.T) {
 	require.Equal(t, StateRolledBack, o.State)
 	require.Equal(t, "1.0.1 never reached central (it did not start, or exited before start-up); back on 1.0.0", o.Error)
 
+	// The new binary did start (and got past start-up) but had not reached
+	// central when the old one was put back: the outcome says how often.
+	for n, want := range map[int]string{1: "once", 2: "2 times"} {
+		f = applied(t)
+		for range n {
+			require.False(t, f.updater("1.0.1").Boot())
+		}
+		require.False(t, f.updater("1.0.0").Boot())
+		require.NoFileExists(t, filepath.Join(f.state, pendingFile))
+		o = f.outcome()
+		require.Equal(t, StateRolledBack, o.State)
+		require.Equal(t, "1.0.1 started "+want+" without reaching central; back on 1.0.0", o.Error)
+	}
+
 	// An outcome the new binary recorded when it rolled itself back is
 	// kept: it says why.
 	f = applied(t)
