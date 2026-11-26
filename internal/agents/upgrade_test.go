@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,32 @@ func TestOutcomeRollbackAfterDone(t *testing.T) {
 	} {
 		require.Equal(t, outcomeSucceeded, outcome(a, upT0).kind, name)
 	}
+}
+
+// TestFailedReasonHasTheAgentsError: a failed manual upgrade's reason
+// carries the agent's own error (on one line, clipped), not only the state.
+func TestFailedReasonHasTheAgentsError(t *testing.T) {
+	q := store.UpgradeRequest{Version: "0.10.1", At: upT0.Add(-20 * time.Minute), Attempt: 1, Manual: true}
+	withErr := func(e string) func(*RolloutAgent) { return func(a *RolloutAgent) { a.Report.Last.Error = e } }
+	at := upT0.Add(-5 * time.Minute)
+
+	a := upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "failed", at),
+		withErr("0.10.1 was not installed: the new binary failed `selftest` (it would not start here): exit status 78: agent config error: unknown key"))
+	require.Equal(t, "manual upgrade to 0.10.1 failed: 0.10.1 was not installed: the new binary failed `selftest` (it would not start here): exit status 78: agent config error: unknown key",
+		planUnmatched(a, upT0).Reason)
+
+	a = upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "not_in_repo", at), withErr("E: Version '0.10.1' for 'uptight-agent' was not found\n"))
+	require.Equal(t, "manual upgrade to 0.10.1 failed: not_in_repo: E: Version '0.10.1' for 'uptight-agent' was not found", planUnmatched(a, upT0).Reason)
+
+	long := strings.Repeat("dpkg: error processing package x\n", 100)
+	a = upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "failed", at), withErr(long))
+	r := planUnmatched(a, upT0).Reason
+	require.True(t, strings.HasPrefix(r, "manual upgrade to 0.10.1 failed: dpkg: error processing package x dpkg:"), r)
+	require.True(t, strings.HasSuffix(r, "…"), r)
+	require.NotContains(t, r, "\n")
+	require.LessOrEqual(t, len(r), len("manual upgrade to 0.10.1 failed: ")+maxDetailError+len("…"))
+
+	require.Equal(t, "no_report", reqOutcome{state: "no_report"}.detail())
 }
 
 // TestPlanUnmatchedSaysWhyNot: an agent in no ring (every agent in the

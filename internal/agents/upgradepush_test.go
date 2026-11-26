@@ -265,7 +265,7 @@ func TestPushRollbackAfterNewVersionSeen(t *testing.T) {
 	require.Nil(t, upPush(t, m, clk, key, id, "mac-01", "0.10.0", &rb).Upgrade, "not ordered again by itself")
 	got := rolloutOf(t, m).Agents[id]
 	require.Equal(t, UpgradeFailed, got.State)
-	require.Equal(t, "manual upgrade to 0.10.1 failed: rolled_back", got.Reason)
+	require.Equal(t, "manual upgrade to 0.10.1 failed: rolled_back: 0.10.1 did not reach central within 10m0s; rolled back to 0.10.0", got.Reason)
 	require.Equal(t, "rolled_back", got.Last.State)
 	require.Equal(t, "0.10.1", got.Last.Version)
 }

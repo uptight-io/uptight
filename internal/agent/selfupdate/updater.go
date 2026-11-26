@@ -90,9 +90,13 @@ type Updater struct {
 	// ConfigPath is the agent.yaml the running agent was started with: the
 	// default Probe runs the new binary's selftest against it.
 	ConfigPath string
+	// WorkDir is the running agent's working directory, where the default
+	// Probe runs the selftest so that relative paths in agent.yaml resolve
+	// as they do for the running agent. "": the new binary's directory.
+	WorkDir string
 	// Probe runs the verified download once before the swap and fails
 	// when it does not start here as the expected version. nil:
-	// RunSelftest with ConfigPath.
+	// RunSelftest with ConfigPath and WorkDir.
 	Probe ProbeFunc
 
 	maxBinary int64 // 0: MaxBinaryBytes (tests set less)
@@ -430,7 +434,7 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 	probe := u.Probe
 	if probe == nil {
 		probe = func(ctx context.Context, path, version string) error {
-			return RunSelftest(ctx, path, version, u.ConfigPath)
+			return RunSelftest(ctx, path, version, u.ConfigPath, u.WorkDir)
 		}
 	}
 	if err := probe(ctx, tmp, version); err != nil {
@@ -542,7 +546,11 @@ func (u *Updater) Boot() (restart bool) {
 		// (say after the new one died on every start before Boot).
 		u.clearPending(exe)
 		if o, _ := readOutcome(u.StateDir); o == nil || o.Version != p.To || o.State != StateRolledBack {
-			u.record(p.To, StateRolledBack, fmt.Sprintf("%s never reached central (it did not start, or exited before start-up); back on %s", p.To, p.From))
+			why := fmt.Sprintf("%s never reached central (it did not start, or exited before start-up)", p.To)
+			if p.Starts > 0 {
+				why = fmt.Sprintf("%s started %s without reaching central", p.To, times(p.Starts))
+			}
+			u.record(p.To, StateRolledBack, why+"; back on "+p.From)
 		}
 		return false
 	default:
@@ -550,6 +558,14 @@ func (u *Updater) Boot() (restart bool) {
 		u.clearPending(exe)
 		return false
 	}
+}
+
+// times is "once" or "<n> times".
+func times(n int) string {
+	if n == 1 {
+		return "once"
+	}
+	return fmt.Sprintf("%d times", n)
 }
 
 // StateRolledBack is the outcome state of a rolled back self-update.

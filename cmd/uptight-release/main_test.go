@@ -307,6 +307,18 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "failed", o.State)
 
+	// The selftest runs in the agent's working directory: an agent.yaml
+	// with a relative state_dir (enrolled: state/agent.key) passes there,
+	// and would fail in the binary's own directory.
+	work := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(work, "state"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "state", "agent.key"), []byte("k"), 0o600))
+	relCfg := filepath.Join(work, "agent.yaml")
+	require.NoError(t, os.WriteFile(relCfg, []byte("central_url: https://central.invalid\nstate_dir: state\n"), 0o600))
+	require.NoError(t, selfupdate.RunSelftest(context.Background(), v2, "0.0.2", relCfg, work))
+	err = selfupdate.RunSelftest(context.Background(), v2, "0.0.2", relCfg, "")
+	require.ErrorContains(t, err, "enrollment_token is required")
+
 	// The same release, with an agent.yaml it accepts, is installed.
 	clock.t = clock.t.Add(time.Hour)
 	require.NoError(t, u1.Apply(context.Background(), "0.0.2"))

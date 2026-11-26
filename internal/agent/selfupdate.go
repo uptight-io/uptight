@@ -15,13 +15,16 @@ import (
 // does not load is left out here (agent.New refuses it anyway).
 // configPath is the agent.yaml cfg was loaded from, which a download's
 // trial run (selftest) checks; "" where nothing is applied (an Apply then
-// fails before the swap).
+// fails before the swap). The trial run also runs in the agent's current
+// working directory, where agent.yaml's relative paths (state_dir, ca_file,
+// secrets_file) resolve for this agent.
 func NewSelfUpdater(cfg *Config, version, configPath string) *selfupdate.Updater {
 	if configPath != "" {
 		if abs, err := filepath.Abs(configPath); err == nil {
 			configPath = abs
 		}
 	}
+	wd, _ := os.Getwd() // "": the trial run uses the new binary's directory
 	base := cfg.UpgradeURL
 	if base == "" {
 		base = selfupdate.DefaultBaseURL
@@ -42,6 +45,7 @@ func NewSelfUpdater(cfg *Config, version, configPath string) *selfupdate.Updater
 		Container:  runtime.GOOS == "linux" && inImageContainer("/"),
 		Supervised: func() bool { return supervised },
 		ConfigPath: configPath,
+		WorkDir:    wd,
 	}
 }
 

@@ -3,6 +3,7 @@ package agents
 import (
 	"cmp"
 	"fmt"
+	"strings"
 	"time"
 
 	"uptight.io/uptight/internal/agentproto"
@@ -39,6 +40,7 @@ const (
 	upgradeStateHeld     = "held"      // apt-mark hold: never a failure
 	upgradeStateLocked   = "locked"    // dpkg busy: a failure, but never halts a ring
 	upgradeStateOK       = "ok"
+	upgradeStateFailed   = "failed" // apt or the self-update failed
 )
 
 // RolloutAgent is what the rollout knows of one non-retired agent.
@@ -179,7 +181,28 @@ const (
 type reqOutcome struct {
 	kind  outcomeKind
 	state string    // the failed state (script state or no_report)
+	err   string    // the agent's error for a reported failure, or ""
 	at    time.Time // when the failure was seen (central's clock)
+}
+
+// maxDetailError caps the agent's error in a failure's reason.
+const maxDetailError = 300
+
+// detail is a failed outcome for a reason: the agent's own error when it
+// gave one (on one line, clipped), after the state unless that is just
+// "failed"; else the state.
+func (oc reqOutcome) detail() string {
+	e := strings.Join(strings.Fields(oc.err), " ")
+	switch {
+	case e == "":
+		return oc.state
+	case len(e) > maxDetailError:
+		e = truncate(e, maxDetailError) + "…"
+	}
+	if oc.state == upgradeStateFailed {
+		return e
+	}
+	return oc.state + ": " + e
 }
 
 // outcome is the outcome of the agent's last request at now. A reported
@@ -200,7 +223,7 @@ func outcome(a RolloutAgent, now time.Time) reqOutcome {
 	reached := ok && atLeast(a.Version, t)
 	if r := a.Report; !reached && r != nil && r.Last != nil && r.Last.Version == q.Version && r.Last.State != upgradeStateOK &&
 		r.LastSeenAt != nil && !r.LastSeenAt.Before(q.At) {
-		return reqOutcome{kind: outcomeFailed, state: r.Last.State, at: *r.LastSeenAt}
+		return reqOutcome{kind: outcomeFailed, state: r.Last.State, err: r.Last.Error, at: *r.LastSeenAt}
 	}
 	if q.Done || reached {
 		return reqOutcome{kind: outcomeSucceeded}
@@ -245,7 +268,7 @@ func planUnmatched(a RolloutAgent, now time.Time) AgentUpgrade {
 	case r != nil && !r.Supported:
 		up.State, up.Reason = UpgradeUnmanaged, cmp.Or(r.Reason, upgradeUnsupportedReason)
 	case oc.kind == outcomeFailed && a.Requested.Manual:
-		up.State, up.Reason = UpgradeFailed, fmt.Sprintf("manual upgrade to %s failed: %s", a.Requested.Version, oc.state)
+		up.State, up.Reason = UpgradeFailed, fmt.Sprintf("manual upgrade to %s failed: %s", a.Requested.Version, oc.detail())
 	default:
 		up.State, up.Reason = UpgradeNone, "in no agent_upgrades ring"
 	}
