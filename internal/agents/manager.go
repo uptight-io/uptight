@@ -127,6 +127,10 @@ type StoredSpec struct {
 	Kind     string                `json:"kind"`
 	Identity string                `json:"identity"`
 	Spec     *agentproto.CheckSpec `json:"spec"`
+	// ItemTags is a discovered check's item tag layer (CheckDef.ItemTags),
+	// stored so a missing item keeps its routing across a restart; absent
+	// for every kind without an item tag hook, so their rows are unchanged.
+	ItemTags map[string]string `json:"item_tags,omitempty"`
 }
 
 // Manager enrolls agents, ingests their pushes and keeps their checks (the
@@ -167,6 +171,16 @@ type Manager struct {
 	outGen     uint64
 	capLogged  map[string]int // run_from check -> matched count last logged over the cap
 	manyLogged map[string]int // agent id -> probe count last logged over manyProbes
+	// decs caches every discovery decision while decsValid; decsGen counts
+	// invalidations, so a read that raced one is never cached (decisions).
+	decs      []Decision
+	decsValid bool
+	decsGen   uint64
+	// missing is, by agent id, when each missing item of a kind with a
+	// retire policy was first computed missing: the Why.MissingSince of the
+	// agent's last accepted Output. In memory only, so after a restart or a
+	// failover an item's grace starts again.
+	missing map[string]map[string]time.Time
 	// hostStored is the agents whose inventory this process stored, and
 	// hostAskedAt when it last asked for one because the agent supports
 	// host checks but the stored inventory lost its host items (askHost);
@@ -235,6 +249,7 @@ func NewManager(st Store, cfg func() *config.Config, sc config.AgentsConfig, sin
 		runNow:   map[string]map[string]time.Time{},
 		seen:     map[string]time.Time{},
 		ingested: map[string]map[seenKey]time.Time{},
+		missing:  map[string]map[string]time.Time{},
 
 		capLogged:   map[string]int{},
 		manyLogged:  map[string]int{},
@@ -353,6 +368,28 @@ func (m *Manager) setOutput(id string, out Output) {
 		m.outGen++
 	}
 	m.outputs[id] = out
+	var since map[string]time.Time
+	for key, why := range out.Why {
+		if why.Missing && !why.MissingSince.IsZero() {
+			if since == nil {
+				since = map[string]time.Time{}
+			}
+			since[key] = why.MissingSince
+		}
+	}
+	if since == nil {
+		delete(m.missing, id)
+	} else {
+		m.missing[id] = since
+	}
+}
+
+// missingSince returns agent id's missing-since times (see Manager.missing).
+// The map is shared: never modified.
+func (m *Manager) missingSince(id string) map[string]time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.missing[id]
 }
 
 // setEntries replaces agent id's Registry entries.
@@ -382,6 +419,18 @@ func previous(entries map[string]CheckInfo) map[string]string {
 	return prev
 }
 
+// prevChecks maps "kind|identity" to what Compute carries over from every
+// discovered entry: its item tags and spec.
+func prevChecks(entries map[string]CheckInfo) map[string]PrevCheck {
+	prev := map[string]PrevCheck{}
+	for name, ci := range entries {
+		if ci.Source == "discovered" {
+			prev[ci.Kind+"|"+ci.Identity] = PrevCheck{Name: name, ItemTags: ci.ItemTags, Spec: ci.Spec}
+		}
+	}
+	return prev
+}
+
 func checksOf(entries map[string]CheckInfo) map[string]config.Check {
 	out := make(map[string]config.Check, len(entries))
 	for name, ci := range entries {
@@ -398,7 +447,7 @@ func sameEntries(entries map[string]CheckInfo, out Output) bool {
 	for _, d := range out.Checks {
 		ci, ok := entries[d.Name]
 		if !ok || ci.Source != d.Source || ci.Kind != d.Kind || ci.Identity != d.Identity ||
-			ci.Settings != d.Settings || !reflect.DeepEqual(ci.Check, d.Check) {
+			ci.Settings != d.Settings || !reflect.DeepEqual(ci.Check, d.Check) || !maps.Equal(ci.ItemTags, d.ItemTags) {
 			return false
 		}
 	}
@@ -537,7 +586,18 @@ func parseVersion(version string) ([3]int, bool) {
 	return v, true
 }
 
+// decisions returns every discovery decision. They are read once and cached
+// until InvalidateDecisions: a push no longer reads them. The slice is
+// shared: never modified.
 func (m *Manager) decisions(ctx context.Context) ([]Decision, error) {
+	m.mu.Lock()
+	if m.decsValid {
+		ds := m.decs
+		m.mu.Unlock()
+		return ds, nil
+	}
+	gen := m.decsGen
+	m.mu.Unlock()
 	ds, err := m.st.ListDecisions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list decisions: %w", err)
@@ -547,11 +607,32 @@ func (m *Manager) decisions(ctx context.Context) ([]Decision, error) {
 		out[i] = Decision{ID: d.ID, AgentID: d.AgentID, Kind: d.Kind, Identity: d.Identity, Action: d.Action,
 			CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt}
 	}
+	m.mu.Lock()
+	// An invalidation since the read began may describe a write the read
+	// missed: use the result once, but never cache it.
+	if m.decsGen == gen {
+		m.decs, m.decsValid = out, true
+	}
+	m.mu.Unlock()
 	return out, nil
 }
 
-// compute runs Compute for a with the given previously watched items.
-func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decision, prev map[string]string) Output {
+// InvalidateDecisions drops the cached discovery decisions, so the next
+// compute reads them again. It must be called after every committed change
+// to the decisions; RecomputeAll and Load call it, and the server calls
+// RecomputeAll after every decision change and config apply. Only the
+// leader serves agents, and a promotion runs Load, so a decision changed on
+// another node is never served from a stale cache.
+func (m *Manager) InvalidateDecisions() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.decsGen++
+	m.decs, m.decsValid = nil, false
+}
+
+// compute runs Compute for a with the given previous checks of a (its
+// Registry entries, or at Load the ones its stored rows describe).
+func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decision, prev map[string]CheckInfo) Output {
 	facts, aws, static := map[string]string{}, map[string]string{}, map[string]string{}
 	for k, v := range a.ReportedTags {
 		switch {
@@ -565,7 +646,8 @@ func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decisio
 	}
 	out := Compute(cfg, AgentInput{
 		ID: a.ID, DisplayHost: a.DisplayHost, Facts: facts, TokenTags: m.tokenTags(a.TokenName),
-		AWSTags: aws, StaticTags: static, Inventory: a.Inventory, Previous: prev,
+		AWSTags: aws, StaticTags: static, Inventory: a.Inventory, Previous: previous(prev),
+		PrevChecks: prevChecks(prev), MissingSince: m.missingSince(a.ID), Now: m.now(),
 	}, decisions)
 	// The registry Settings (cert hold, check page) carry the warn days the
 	// agent really applies; the Spec keeps central's value.
@@ -632,7 +714,7 @@ func agentCertWarnDays(version string, specDays int) int {
 func (m *Manager) sync(ctx context.Context, a store.Agent, out Output, old map[string]config.Check) (map[string]CheckInfo, error) {
 	rows := make([]store.AgentCheckRow, 0, len(out.Checks))
 	for _, d := range out.Checks {
-		ss := StoredSpec{Source: d.Source, Kind: d.Kind, Identity: d.Identity}
+		ss := StoredSpec{Source: d.Source, Kind: d.Kind, Identity: d.Identity, ItemTags: d.ItemTags}
 		if d.Source != "heartbeat" {
 			spec := d.Spec
 			ss.Spec = &spec
@@ -653,8 +735,13 @@ func (m *Manager) sync(ctx context.Context, a store.Agent, out Output, old map[s
 	entries := make(map[string]CheckInfo, len(out.Checks))
 	m.mu.Lock()
 	for _, d := range out.Checks {
-		entries[d.Name] = CheckInfo{Check: d.Check, Settings: d.Settings, ID: res.IDs[d.Name], AgentID: a.ID,
-			Source: d.Source, Kind: d.Kind, Identity: d.Identity}
+		ci := CheckInfo{Check: d.Check, Settings: d.Settings, ID: res.IDs[d.Name], AgentID: a.ID,
+			Source: d.Source, Kind: d.Kind, Identity: d.Identity, ItemTags: d.ItemTags}
+		if d.Source != "heartbeat" {
+			spec := d.Spec
+			ci.Spec = &spec
+		}
+		entries[d.Name] = ci
 		m.owned[d.Name] = true
 	}
 	m.mu.Unlock()
@@ -664,7 +751,11 @@ func (m *Manager) sync(ctx context.Context, a store.Agent, out Output, old map[s
 		if oc, ok := old[name]; ok {
 			c = &oc
 		}
-		if err := m.sink.Resolve(ctx, name, ReasonRemoved, now, c); err != nil {
+		reason := ReasonRemoved
+		if r, ok := out.Expired[name]; ok {
+			reason = r // retired by its kind's missing-item policy
+		}
+		if err := m.sink.Resolve(ctx, name, reason, now, c); err != nil {
 			slog.Error("resolve removed agent check", "agent", a.ID, "check", name, "error", err)
 		}
 	}
@@ -698,6 +789,9 @@ func (m *Manager) Load(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("agent checks: %w", err)
 	}
+	// A promotion reloads: whatever this node cached in an earlier term is
+	// stale.
+	m.InvalidateDecisions()
 	decisions, err := m.decisions(ctx)
 	if err != nil {
 		return err
@@ -705,6 +799,7 @@ func (m *Manager) Load(ctx context.Context) error {
 
 	m.mu.Lock()
 	m.loadedAt = now
+	clear(m.missing)
 	for _, n := range names {
 		m.owned[n] = true
 	}
@@ -715,7 +810,7 @@ func (m *Manager) Load(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
-	prevs := map[string]map[string]string{}
+	prevs := map[string]map[string]CheckInfo{}
 	olds := map[string]map[string]config.Check{}
 	specs := make(map[string]StoredSpec, len(refs))
 	for name, ref := range refs {
@@ -725,11 +820,12 @@ func (m *Manager) Load(ctx context.Context) error {
 		}
 		specs[name] = ss
 		if olds[ref.AgentID] == nil {
-			prevs[ref.AgentID], olds[ref.AgentID] = map[string]string{}, map[string]config.Check{}
+			prevs[ref.AgentID], olds[ref.AgentID] = map[string]CheckInfo{}, map[string]config.Check{}
 		}
 		olds[ref.AgentID][name] = config.Check{Name: name, Type: ref.Type, Env: ref.Env, Severity: ref.Severity}
 		if ss.Source == "discovered" {
-			prevs[ref.AgentID][ss.Kind+"|"+ss.Identity] = name
+			prevs[ref.AgentID][name] = CheckInfo{Source: ss.Source, Kind: ss.Kind, Identity: ss.Identity,
+				ItemTags: ss.ItemTags, Spec: ss.Spec}
 		}
 	}
 
@@ -784,13 +880,13 @@ func storedEntries(cfg *config.Config, id string, refs map[string]store.AgentChe
 			set.MaxMS = appliedMaxMS(*ss.Spec)
 		}
 		out[name] = CheckInfo{Check: c, Settings: set, ID: ref.ID, AgentID: id,
-			Source: ss.Source, Kind: ss.Kind, Identity: ss.Identity}
+			Source: ss.Source, Kind: ss.Kind, Identity: ss.Identity, ItemTags: ss.ItemTags, Spec: ss.Spec}
 	}
 	return out
 }
 
 func (m *Manager) loadAgent(ctx context.Context, cfg *config.Config, a store.Agent, decisions []Decision,
-	prev map[string]string, old map[string]config.Check) (map[string]CheckInfo, error) {
+	prev map[string]CheckInfo, old map[string]config.Check) (map[string]CheckInfo, error) {
 	l := m.lockFor(a.ID)
 	l.Lock()
 	defer l.Unlock()
@@ -805,7 +901,11 @@ func (m *Manager) loadAgent(ctx context.Context, cfg *config.Config, a store.Age
 
 // RecomputeAll recomputes every agent's checks against the live config and
 // decisions. Per-agent errors are logged and joined.
+//
+// It is what follows a decision change or a config apply, so it first drops
+// the cached decisions (InvalidateDecisions).
 func (m *Manager) RecomputeAll(ctx context.Context) error {
+	m.InvalidateDecisions()
 	if !m.Ready() {
 		return ErrNotReady
 	}
@@ -852,12 +952,12 @@ func (m *Manager) recomputeAgent(ctx context.Context, id string) error {
 	cur := agentEntries(m.Registry(), id)
 	prevOut, hadOut := m.Output(id)
 	wasCand := hadOut && len(cur) > 0
-	out := m.compute(cfg, a, decisions, previous(cur))
+	out := m.compute(cfg, a, decisions, cur)
 	cur, err = m.commitRecompute(ctx, a, out, cur)
 	if err == nil && probeCandidacyChanged(cfg, wasCand, prevOut, out, cur) {
 		// See Push: the probe table now sees the agent's new Output.
 		a.AssignmentVersion = out.Assignment.Version
-		out = m.compute(cfg, a, decisions, previous(cur))
+		out = m.compute(cfg, a, decisions, cur)
 		_, err = m.commitRecompute(ctx, a, out, cur)
 	}
 	return err
@@ -979,14 +1079,17 @@ func sanitizeTags(tags map[string]string, version string) (map[string]string, []
 	return out, dropped
 }
 
-// inventoryKind reports whether an agent may report items of kind.
+// inventoryKind reports whether an agent may report items of kind: a built-in
+// kind or one with registered hooks (KindHooks).
 func inventoryKind(kind string) bool {
-	return processKind(kind) || kind == "disk" || agentproto.IsHostKind(kind)
+	return processKind(kind) || kind == "disk" || agentproto.IsHostKind(kind) || hookedKind(kind)
 }
 
 // sanitizeInventory drops items with an unknown kind or an unusable identity
 // (a disk's must be an absolute mount point; a cpu, memory or io item's is
-// its kind), then keeps the first maxItems.
+// its kind) and items their kind's SanitizeItem hook refuses, then keeps the
+// first maxItems. A hook cuts the items it keeps to its limits in place, on
+// a copy of the item (it must copy a pointer payload before changing it).
 // It returns what it dropped, for the log.
 func sanitizeInventory(items []agentproto.InventoryItem) ([]agentproto.InventoryItem, []string) {
 	var dropped []string
@@ -1002,6 +1105,12 @@ func sanitizeInventory(items []agentproto.InventoryItem) ([]agentproto.Inventory
 		case len(out) >= maxItems:
 			dropped = append(dropped, fmt.Sprintf("%s item %q: more than %d items", it.Kind, truncate(it.Identity, 40), maxItems))
 		default:
+			if h, _ := hooksFor(it.Kind); h.SanitizeItem != nil {
+				if why := h.SanitizeItem(&it); why != "" {
+					dropped = append(dropped, fmt.Sprintf("%s item %q: %s", it.Kind, truncate(it.Identity, 40), truncate(why, 80)))
+					continue
+				}
+			}
 			out = append(out, it)
 		}
 	}
@@ -1060,16 +1169,22 @@ func sanitizeDisk(d *check.DiskInfo) *check.DiskInfo {
 }
 
 // truncateItems returns items with Display and Description cut to their
-// limits, and the Java runtime fields kept only where they mean something:
-// on java items, Vendor and Version cut to agentproto.MaxRuntimeField and
-// VendorSource one of the known sources ("" otherwise, and whenever Vendor
-// is "").
+// limits, every hooked kind's payload cleared on the items of other kinds
+// (KindHooks.ClearItem), and the Java runtime fields kept only where they
+// mean something: on java items, Vendor and Version cut to
+// agentproto.MaxRuntimeField and VendorSource one of the known sources (""
+// otherwise, and whenever Vendor is "").
 func truncateItems(items []agentproto.InventoryItem) []agentproto.InventoryItem {
 	out := slices.Clone(items)
 	for i := range out {
 		it := &out[i]
 		it.Display = truncate(it.Display, maxDisplay)
 		it.Description = truncate(it.Description, maxDescription)
+		for kind, h := range kindHooks {
+			if h.ClearItem != nil && kind != it.Kind {
+				h.ClearItem(it)
+			}
+		}
 		if it.Kind != "java" {
 			it.Vendor, it.Version, it.VendorSource = "", "", ""
 			continue
@@ -1233,7 +1348,7 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 		hookID = a.ID
 	}
 
-	// 4. recompute
+	// 4. recompute (the decisions come from the cache)
 	decisions, err := m.decisions(ctx)
 	if err != nil {
 		return agentproto.PushResponse{}, err
@@ -1241,14 +1356,14 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 	entries := agentEntries(m.Registry(), a.ID)
 	prevOut, hadOut := m.Output(a.ID)
 	wasCand := hadOut && len(entries) > 0
-	out := m.compute(cfg, a, decisions, previous(entries))
+	out := m.compute(cfg, a, decisions, entries)
 	entries, syncErr := m.commitPush(ctx, a, out, entries)
 	if syncErr == nil && probeCandidacyChanged(cfg, wasCand, prevOut, out, entries) {
 		// This push changed what the probe table sees of the agent (a new
 		// agent, new tags or version): compute again, so this push's
 		// assignment already gains or drops its probes.
 		a.AssignmentVersion = out.Assignment.Version // stored by commitPush
-		out = m.compute(cfg, a, decisions, previous(entries))
+		out = m.compute(cfg, a, decisions, entries)
 		entries, syncErr = m.commitPush(ctx, a, out, entries)
 	}
 
@@ -1422,6 +1537,11 @@ func (m *Manager) ingest(ctx context.Context, a store.Agent, entries map[string]
 		res := check.Result{Status: t.r.Status, Message: truncate(t.r.Message, maxResultText),
 			Latency: time.Duration(t.r.LatencyMS) * time.Millisecond, Steps: steps,
 			Disk: disk, Host: sanitizeHost(t.kind, t.r.Host), At: t.at}
+		// A hooked kind copies its own payload, sanitised; only its own
+		// checks' results carry one.
+		if h, _ := hooksFor(t.kind); h.Result != nil {
+			h.Result(t.r, &res)
+		}
 		if t.kind == probeKind {
 			res.Certs = sanitizeCerts(t.r.Certs)
 			loc := Location{Key: a.ID, Name: locName(a.DisplayHost), AgentID: a.ID, Version: a.Version}
@@ -1469,6 +1589,7 @@ func (m *Manager) Retire(ctx context.Context, id string) error {
 	m.setEntries(id, nil)
 	m.mu.Lock()
 	delete(m.outputs, id)
+	delete(m.missing, id)
 	delete(m.skews, id)
 	delete(m.beats, id)
 	delete(m.runNow, id)

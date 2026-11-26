@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/config"
 )
 
@@ -15,6 +16,11 @@ type CheckInfo struct {
 	AgentID  string
 	// Source, Kind and Identity are copied from the CheckDef.
 	Source, Kind, Identity string
+	// ItemTags is the CheckDef's item tag layer, and Spec a copy of its spec
+	// (nil for the heartbeat): Compute carries both over to the item's next
+	// check (PrevCheck).
+	ItemTags map[string]string
+	Spec     *agentproto.CheckSpec
 }
 
 // Registry is an immutable set of live agent checks keyed by check name,
