@@ -58,7 +58,7 @@
 <thead><tr><th>Page</th><th>Path</th><th>What it is for</th></tr></thead>
 <tbody>
 <tr><td><a href="#dashboard">Dashboard</a></td><td><code>/</code></td><td>Every check, grouped, problems first.</td></tr>
-<tr><td><a href="#servers">Servers</a></td><td><code>/servers</code></td><td>The server inventory, with Disks and Java tabs.</td></tr>
+<tr><td><a href="#servers">Inventory</a></td><td><code>/servers</code></td><td>Servers, with Disks, Java and Packages tabs.</td></tr>
 <tr><td><a href="#checks">Checks</a></td><td><code>/checks</code></td><td>Every check and its page.</td></tr>
 <tr><td><a href="#discovered">Discovered</a></td><td><code>/discovered</code></td><td>Items waiting for approval, watched and ignored. A badge counts the waiting items.</td></tr>
 <tr><td><a href="#security">Security</a> <span class="pro">Pro</span></td><td><code>/security</code></td><td>Vulnerabilities in your servers' packages. A red badge counts the actionable CVEs.</td></tr>
@@ -134,8 +134,8 @@
 </ul>
 <p>An incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups), its escalation chains, and an <b>Acknowledge</b> button.</p>
 
-<h2 id="servers">Servers, Disks and Java</h2>
-<p>The Servers page has a tab row: <b>Servers | Disks | Java</b>. The MCP tools <code>list_servers</code>, <code>get_server</code> and <code>list_disks</code> return the same data.</p>
+<h2 id="servers">Inventory: servers, disks, Java and packages</h2>
+<p><b>Inventory</b> in the menu opens a tab row: <b>Servers | Disks | Java | Packages</b>. The MCP tools <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code> and <code>find_package</code> return the same data.</p>
 <h3 id="servers-list">Servers</h3>
 <ul>
 <li>One row per server: its worst status (with <b>silent</b> and <b>revoked</b> badges), host, OS and platform, kernel, IP, its checks counted by status (<code>1 of 12 down</code>), actionable CVEs <span class="pro">Pro</span>, last seen and agent version.</li>
@@ -145,7 +145,7 @@
 </ul>
 <p>A server's page (<code>/servers/&lt;id&gt;</code>) shows its facts, tags, agent id and enrollment time, its vulnerability counts (<b>Open in Security</b>, <span class="pro">Pro</span>), its open incidents, and every check with its 24-hour bar. It has <b>Mute server</b> and <b>Retire</b> (which asks first).</p>
 <h3 id="disks">Disks</h3>
-<p>Servers → Disks (<code>/inventory/disks</code>, <code>GET /api/v1/inventory/disks</code>) lists every disk check from agents and data sources, one row each:</p>
+<p>Inventory → Disks (<code>/inventory/disks</code>, <code>GET /api/v1/inventory/disks</code>) lists every disk check from agents and data sources, one row each:</p>
 <ul>
 <li>Status (a down disk reads Critical), host (with the data source as a badge), mount (with filesystem and device), a used % bar coloured against the disk's own thresholds, inode %, free space and size.</li>
 <li>Thresholds as warning/critical % (<code>80/90%</code>, plus <code>inodes 85/95%</code> when those differ), with a note that says where they come from: <code>built-in default</code>, <code>discovery.disk default</code>, <code>discovery rule big-disks</code>, <code>agent check data-disk</code> or <code>data source telegraf</code>. Hover to see the config file.</li>
@@ -153,13 +153,22 @@
 <li><code>–</code> means not reported yet.</li>
 </ul>
 <h3 id="java">Java</h3>
-<p>Servers → Java (<code>/inventory/java</code>, <code>GET /api/v1/java</code>) lists one row per server and Java process: host, process (jar or main class, with its pids), vendor, version, and whether a check watches it.</p>
+<p>Inventory → Java (<code>/inventory/java</code>, <code>GET /api/v1/java</code>) lists one row per server and Java process: host, process (jar or main class, with its pids), vendor, version, and whether a check watches it.</p>
 <ul>
 <li>The vendor (such as Eclipse Temurin, Azul Zulu, Oracle JDK or Amazon Corretto) says how it is known: <b>from release</b> (the JDK's <code>release</code> file), <b>from path</b> (guessed from the install path) or <b>Unknown</b>.</li>
 <li>Vendor chips above the table count processes per vendor. Click one to filter; click it again, or <b>All</b>, to clear.</li>
 <li>Filter by host prefix, and search by process, vendor, version or check. 100 a page.</li>
 <li>Nothing is decided from the vendor. A path guess is best effort: check a server by hand before you rely on it for licensing. Agents 0.9.2 and older report no vendor.</li>
 </ul>
+<h3 id="packages">Packages</h3>
+<p>Inventory → Packages (<code>/inventory/packages</code>, <code>GET /api/v1/packages</code>) lists the installed OS packages the agents report, searched by name across the fleet. It answers questions like "which servers still run openssl 3.0.2?".</p>
+<ul>
+<li>Each package shows how many servers have it and which versions run where, newest first.</li>
+<li>Choose a package to see every server that has it, with version, architecture, dpkg source package and when that server's list was stored. Narrow by version or host.</li>
+<li>A coverage line says how many servers report packages, and why the others don't.</li>
+<li>Each server's page has a <b>Packages</b> section with its full list, a filter, the count, how it reports (dpkg or Nix) and when the list was stored.</li>
+</ul>
+<p>Ubuntu, Debian and their derivatives (from the dpkg status file) and NixOS report packages, with agent 0.9.0 or later. macOS, Windows and FreeBSD don't yet. Turn it off on a host with <code>report_packages: false</code> in agent.yaml. A list is capped at 20,000 packages. <span class="pro">Team</span> matches these packages against CVEs on the <a href="#security">Security</a> page.</p>
 
 <h2 id="discovered">Discovered</h2>
 <p>pm2, java and node items, disks, and cpu, memory and io are watched automatically. Only systemd units wait for approval. For each waiting item:</p>

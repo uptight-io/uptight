@@ -91,7 +91,7 @@ service uptight_agent start</code></pre>
 <p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. FreeBSD has no systemd units, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Inventory</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. FreeBSD has no systemd units, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">

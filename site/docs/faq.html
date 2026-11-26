@@ -43,7 +43,9 @@
 <p class="crumbs"><a href="./">Docs</a> / Help</p>
 <h1>Frequently asked questions</h1>
 <h2 id="free">Is Uptight free?</h2>
-<p>The Community edition is free and open source under the GNU AGPL v3, with no limit on hosts or checks. Pro and Business add features for teams that run production on it, for a flat price per installation.</p>
+<p>The Community edition is free and open source under the GNU AGPL v3, with no limit on hosts or checks. Paid plans add features for teams that run production on it, at a flat price per host band: <b>Team</b> up to 50 hosts, <b>Business</b> up to 250 hosts (adds a commercial licence and priority support), and <b>Enterprise</b> beyond that. See <a href="../#pricing">pricing</a>.</p>
+<h2 id="hosts">What happens if I go over my plan's hosts?</h2>
+<p>Nothing stops. Uptight shows a notice saying how many hosts it monitors and how many the plan covers, and after 30 days the notice can't be dismissed. Monitoring, alerting and every paid feature keep working. Hosts are servers with an enrolled agent plus hosts a data source reports, each counted once; retired and revoked agents don't count.</p>
 <h2 id="platforms">Which operating systems does the agent support?</h2>
 <p>Linux (x86-64, ARM64, ARMv7, x86), macOS (Apple silicon and Intel), Windows (x64 and ARM64) and FreeBSD (amd64 and arm64). Central and the web UI run on Linux; Docker works anywhere. Java and Node discovery, CPU, memory, IO and disk checks work on all four. systemd units, pm2 apps, cgroup limits and package reports are Linux only. See <a href="../#agent">what the agent does on each platform</a>, or the pages for <a href="agent-linux.html">Linux</a>, <a href="agent-macos.html">macOS</a>, <a href="agent-windows.html">Windows</a> and <a href="agent-freebsd.html">FreeBSD</a>.</p>
 <h2 id="no-agent">Can I use Uptight without the agent?</h2>
@@ -70,7 +72,19 @@
 <h2 id="patch">Does Uptight patch vulnerabilities?</h2>
 <p>Only if you turn it on. <span class="pro">Pro</span> <b>Fix now</b> upgrades vulnerable packages from the Security page, and an optional automatic policy (<code>vulnerability_remediation.auto</code>, <code>min: kev</code> by default) does it for you. It needs both switches, central's and the host's, and works on Ubuntu and Debian deb installs only. It upgrades installed packages only, and never removes, downgrades or reboots. Without it, <b>How to fix</b> gives the commands to run yourself. See <a href="agent-linux.html#remediation">how it works</a>.</p>
 <h2 id="java-vendor">Which Java vendor does a server run?</h2>
-<p>Servers → <a href="using-uptight.html#java">Java</a> lists every Java process with its vendor and version, read from the JDK's <code>release</code> file or guessed from its install path. A path guess is best effort: check a server by hand before you rely on it for licensing.</p>
+<p>Inventory → <a href="using-uptight.html#java">Java</a> lists every Java process with its vendor and version, read from the JDK's <code>release</code> file or guessed from its install path. A path guess is best effort: check a server by hand before you rely on it for licensing.</p>
+<h2 id="packages">Can I see which packages my servers run?</h2>
+<p>Yes, free in every edition. Inventory → <a href="using-uptight.html#packages">Packages</a> searches the installed packages of every Ubuntu, Debian and NixOS server, with the versions each one runs, and each server's page lists its own. <span class="pro">Team</span> also matches them against known vulnerabilities.</p>
+<h2 id="scope">Does Uptight do Kubernetes, logs or APM?</h2>
+<p>Not yet, and not all of it ever. Uptight watches servers (VMs, bare metal and cloud instances) and the services, disks and processes on them, plus anything you can reach with an outside check. On the way:</p>
+<ul>
+<li><b>Containers:</b> Docker and Podman containers in the inventory, with alerts for stopped containers, restart loops and failing health checks.</li>
+<li><b>Kubernetes:</b> nodes, workloads and pods, with alerts for crash loops, image pull failures, out-of-memory kills, stuck pods and missing replicas.</li>
+<li><b>Log checks:</b> alerts on patterns in log files, journald and container logs, keeping the matching lines as evidence.</li>
+</ul>
+<p>Uptight won't store and search all your logs, or trace requests (APM). Keep a log store such as Loki or Elasticsearch, and an APM tool, next to it; Uptight stays one binary and one Postgres database.</p>
+<h2 id="sso">Does it support single sign-on?</h2>
+<p>Yes, through the proxy you already use: put uptight-web behind an SSO proxy such as oauth2-proxy, Pomerium or your load balancer's sign-in, which passes the signed-in user in a header (<code>X-Forwarded-User</code> by default). Every action is recorded under that user. See <a href="install-central.html">installing central</a>. Built-in single sign-on and role-based access are planned for the Business plan.</p>
 <h2 id="quiet">Why did a new check not alert straight away?</h2>
 <p>A check that a config reload adds or changes holds its alerts for <code>config_quiet</code>, 5 minutes by default, so a mistake doesn't page anyone while you fix it. Its page says "Alerts held until …". An incident still open when the quiet ends is announced once.</p>
 <h2 id="demo">What is the live demo?</h2>

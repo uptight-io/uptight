@@ -148,7 +148,7 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <p>The agent id comes from <code>/etc/machine-id</code>. In image builds, truncate it (<code>truncate -s 0 /etc/machine-id</code>) and never bake <code>/var/lib/uptight-agent</code> into the image, so each instance enrolls as itself. A clone that gets <code>409 agent already enrolled</code> needs a new machine id: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. pm2 apps, and Java and Node processes that have run for 5 minutes (<code>long_running</code>), get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. Only systemd units wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Inventory</b> and on the dashboard, with CPU, memory, IO and disk checks. pm2 apps, and Java and Node processes that have run for 5 minutes (<code>long_running</code>), get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. Only systemd units wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">
