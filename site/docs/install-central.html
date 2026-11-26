@@ -23,7 +23,7 @@
       <a href="../#pricing">Pricing</a>
       <a href="./" aria-current="page">Docs</a>
     </nav>
-    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
   </div>
 </header>
 <div class="wrap docs">
@@ -34,7 +34,7 @@
 <p class="lead">Central is one Go binary and a PostgreSQL 16+ database. The web UI is a small Node app next to it. Pick Docker to try it, the Ubuntu packages or the NixOS modules for production.</p>
 
 <h2 id="docker">Try it with Docker</h2>
-<pre><code>git clone https://github.com/brandonmc21/uptight
+<pre><code>git clone https://github.com/uptight-io/uptight
 cd uptight
 make up</code></pre>
 <p>This starts PostgreSQL, central with the example config, and the web UI on <code>http://localhost:8091</code>. <code>make down</code> removes it all.</p>
@@ -96,7 +96,7 @@ alert_rules:
 </ul>
 
 <h2 id="nixos">NixOS</h2>
-<p>The flake has NixOS modules that run central and uptight-web the way the debs do: the same ports, config keys and state directories. Add the flake as an input (<code>inputs.uptight.url = "github:brandonmc21/uptight/&lt;rev&gt;"</code>, pinned to a release commit), then:</p>
+<p>The flake has NixOS modules that run central and uptight-web the way the debs do: the same ports, config keys and state directories. Add the flake as an input (<code>inputs.uptight.url = "github:uptight-io/uptight/&lt;rev&gt;"</code>, pinned to a release commit), then:</p>
 <pre><code>{
   imports = [ inputs.uptight.nixosModules.default ];
   services.uptight = {
@@ -115,7 +115,7 @@ alert_rules:
 <li><code>*File</code> options take a runtime path, for example from sops-nix or agenix. Never use a Nix path literal for a secret: it would land in the world-readable store.</li>
 <li>Central listens on <code>127.0.0.1:8090</code> and uptight-web on <code>127.0.0.1:8091</code>. Status pages are off unless you set <code>statusListen</code>.</li>
 <li>A <code>configDir</code> given as a Nix path is checked with <code>uptight validate</code> at build time, so a config error fails <code>nixos-rebuild</code> instead of central.</li>
-<li>To build the packages alone: <code>nix build github:brandonmc21/uptight#uptight</code> (also <code>#uptight-web</code> and <code>#uptight-agent</code>).</li>
+<li>To build the packages alone: <code>nix build github:uptight-io/uptight#uptight</code> (also <code>#uptight-web</code> and <code>#uptight-agent</code>).</li>
 </ul>
 <p>For the agent module, see <a href="agent-linux.html#nixos">the agent on NixOS</a>.</p>
 
@@ -128,7 +128,7 @@ alert_rules:
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

@@ -1,6 +1,6 @@
 [Unit]
 Description=Uptight agent upgrade (installs the version central asked for)
-Documentation=https://github.com/brandonmc21/uptight
+Documentation=https://github.com/uptight-io/uptight
 # Started only by uptight-agent-upgrade.path. Deliberately not PartOf=,
 # BindsTo= or Requires= uptight-agent.service: the package's postinst
 # restarts uptight-agent during the install this unit runs.

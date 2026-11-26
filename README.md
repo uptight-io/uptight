@@ -220,8 +220,8 @@ Central sees the same outage as the `<host>:agent` heartbeat check going down ("
 ### Packages
 
 ```sh
-nix build github:brandonmc21/uptight#uptight-agent      # also #uptight (default) and #uptight-web
-nix run github:brandonmc21/uptight#uptight-agent -- version
+nix build github:uptight-io/uptight#uptight-agent      # also #uptight (default) and #uptight-web
+nix run github:uptight-io/uptight#uptight-agent -- version
 ```
 
 The version is the Makefile's `VERSION`. go.mod needs Go 1.27, which only nixos-unstable has, so the flake's `nixpkgs` is unstable: do not set `inputs.uptight.inputs.nixpkgs.follows` to an older nixpkgs (the build fails without `go_1_27`). The modules always use the flake's own packages, so a host on stable NixOS still gets them.
@@ -230,9 +230,9 @@ The version is the Makefile's `VERSION`. go.mod needs Go 1.27, which only nixos-
 
 ```nix
 {
-  inputs.uptight.url = "github:brandonmc21/uptight/<rev>";   # a release commit, see Upgrading
+  inputs.uptight.url = "github:uptight-io/uptight/<rev>";   # a release commit, see Upgrading
   # private repo: nix.settings.access-tokens = [ "github.com=<token>" ], or
-  # inputs.uptight.url = "git+ssh://git@github.com/brandonmc21/uptight?rev=<rev>";
+  # inputs.uptight.url = "git+ssh://git@github.com/uptight-io/uptight?rev=<rev>";
 
   outputs = { nixpkgs, uptight, ... } @ inputs: {
     nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
@@ -247,7 +247,7 @@ Then `imports = [ inputs.uptight.nixosModules.uptight-agent ];` in the host's co
 
 ### Upgrading
 
-1. Pin the input to a release commit, the "Version X.Y.Z" commit (`github:brandonmc21/uptight/<rev>`), not the moving branch: a build from any other commit reports the last release's `VERSION`.
+1. Pin the input to a release commit, the "Version X.Y.Z" commit (`github:uptight-io/uptight/<rev>`), not the moving branch: a build from any other commit reports the last release's `VERSION`.
 2. Follow the same order as the debs: bump `uptight` in the central and web hosts' lock (`nix flake update uptight`) and switch, then bump the agent hosts. Read the release's "Upgrading to" notes above first.
 3. `nix flake update` with no argument also bumps `uptight`, so on agent hosts update other inputs by name.
 4. [Agent upgrades](#agent-upgrades) from central are for the .deb only: the NixOS module ships no upgrade unit, so its agents show *manual* in Fleet. Upgrade them with flake bumps as above, or with `system.autoUpgrade`.

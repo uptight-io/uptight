@@ -23,7 +23,7 @@
       <a href="../#pricing">Pricing</a>
       <a href="./" aria-current="page">Docs</a>
     </nav>
-    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
   </div>
 </header>
 <div class="wrap docs">
@@ -55,7 +55,7 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <p>The unit logs to the journal (<code>journalctl -u uptight-agent</code>) and to <code>/var/log/uptight-agent/uptight-agent.log</code>. Rotate that file with logrotate's <code>copytruncate</code>; the deb ships a logrotate file that keeps 14 daily logs.</p>
 
 <h2 id="nixos">On NixOS</h2>
-<p>The flake has a NixOS module for the agent. Add the flake as an input (<code>inputs.uptight.url = "github:brandonmc21/uptight/&lt;rev&gt;"</code>, pinned to a release commit), then in the host's configuration:</p>
+<p>The flake has a NixOS module for the agent. Add the flake as an input (<code>inputs.uptight.url = "github:uptight-io/uptight/&lt;rev&gt;"</code>, pinned to a release commit), then in the host's configuration:</p>
 <pre><code>{
   imports = [ inputs.uptight.nixosModules.uptight-agent ];
   services.uptight-agent = {
@@ -70,7 +70,7 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <li>The module renders <code>/etc/uptight/agent.yaml</code> (root-owned, 0600), so <code>sudo uptight-agent test</code> works with no <code>-c</code>. State is in <code>/var/lib/uptight-agent</code>.</li>
 <li>Logs go to the journal only: <code>journalctl -u uptight-agent</code>. There is no <code>-log-file</code>.</li>
 <li>Central cannot upgrade a NixOS agent: Fleet shows it as <i>manual</i>. Upgrade it by bumping the flake input, or with <code>system.autoUpgrade</code>.</li>
-<li>To build the package alone: <code>nix build github:brandonmc21/uptight#uptight-agent</code>.</li>
+<li>To build the package alone: <code>nix build github:uptight-io/uptight#uptight-agent</code>.</li>
 </ul>
 
 <h2 id="dry-run">Dry run first</h2>
@@ -144,7 +144,7 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

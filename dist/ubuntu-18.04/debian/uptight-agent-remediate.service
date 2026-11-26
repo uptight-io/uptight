@@ -1,6 +1,6 @@
 [Unit]
 Description=Uptight agent vulnerability remediation (upgrades the packages central asked for, when agent.yaml allows it)
-Documentation=https://github.com/brandonmc21/uptight
+Documentation=https://github.com/uptight-io/uptight
 # Started only by uptight-agent-remediate.path. Not tied to
 # uptight-agent.service: the agent writes the request and never runs apt.
 # The helper re-checks the request against agent.yaml (remediation.enabled,
