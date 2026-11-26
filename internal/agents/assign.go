@@ -10,6 +10,7 @@ import (
 
 	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/kinds"
 )
 
 // AgentInput is everything Compute needs to know about one agent.
@@ -69,6 +70,10 @@ type Why struct {
 	// Note is a kind's default verdict hook's short explanation, for
 	// example "covered by app-01:docker-daemon"; "" otherwise.
 	Note string
+	// Chosen is set by a kind's default verdict when the item itself asked
+	// for the action (a label such as uptight.watch=true): Reason stays
+	// WhyDefault, but the kind's spec treats it like a rule (kinds.Verdict).
+	Chosen bool
 }
 
 // CheckDef is one live agent check as central sees it.
@@ -254,7 +259,8 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 	var watched []disc
 	out := Output{Why: map[string]Why{}}
 	seen := map[string]bool{}
-	vc := VerdictContext{Host: host, Tags: tags, Inventory: in.Inventory}
+	vc := VerdictContext{Host: host, Tags: tags, Inventory: in.Inventory,
+		covered: kinds.Covered(host, in.Inventory)}
 	for _, it := range in.Inventory {
 		key := it.Kind + "|" + it.Identity
 		if seen[key] {
@@ -389,6 +395,9 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		case agentproto.IsHostKind(ac.Kind):
 			spec.Host = hostSpec(config.EffectiveHost(ac.Kind, cfg.Discovery.Host(ac.Kind), ac.Host(ac.Kind)))
 		}
+		// The kind's own settings (a container's RemovedLevel): an agent
+		// check is a chosen watch.
+		kinds.FillSpec(&spec, true)
 		st.MaxMS = appliedMaxMS(spec)
 		agentDefs = append(agentDefs, CheckDef{Name: name, Check: c, Settings: st, Spec: spec,
 			Source: "agent_check", Kind: ac.Kind, Identity: identity, File: ac.File})

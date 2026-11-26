@@ -57,6 +57,11 @@ func DiscoveredName(host, kind, identity string) string {
 	if h, _ := hooksFor(kind); h.Name != nil {
 		return h.Name(host, identity)
 	}
+	return standardName(host, kind, identity)
+}
+
+// standardName is DiscoveredName without a naming hook.
+func standardName(host, kind, identity string) string {
 	if agentproto.IsHostKind(kind) && identity == kind {
 		return host + ":" + kind
 	}
