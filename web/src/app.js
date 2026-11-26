@@ -128,6 +128,8 @@ function createApp({ config, logger }) {
   app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
 
   app.locals.hasSecurity = require('./routes').includes('security');
+  // The licence strips of top.ejs, from the summary's edition.
+  app.locals.planBanners = require('./planbanner').planBanners;
   for (const m of require('./routes')) {
     require('./routes/' + m).register(app, { api, config, logger });
   }

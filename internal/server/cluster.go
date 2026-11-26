@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -144,7 +143,7 @@ func (s *Server) knownLease() (store.Lease, bool) {
 func (s *Server) clusterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/cluster", s.handleCluster)
 	mux.HandleFunc("GET /api/v1/edition", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, edition.Current())
+		writeJSON(w, http.StatusOK, s.editionView(r.Context(), time.Now()))
 	})
 }
 

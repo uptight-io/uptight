@@ -884,6 +884,9 @@ type SummaryView struct {
 	// ByType is typeProblems of the counted checks: the check types with a
 	// down or warning check, as on the dashboard. Never nil.
 	ByType []TypeProblems `json:"by_type"`
+	// Edition is GET /api/v1/edition: the running edition, its licence
+	// notice and, under a host limit, the host count against it.
+	Edition EditionView `json:"edition"`
 }
 
 // SummaryVulns is SummaryView.Vulnerabilities. Pending is true until the
@@ -912,7 +915,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := SummaryView{AgentsTotal: len(headers), OpenIncidents: len(open), ConfigOK: true, DeliveryChannels: []string{},
-		Vulnerabilities: s.summaryVulns()}
+		Vulnerabilities: s.summaryVulns(), Edition: s.editionView(r.Context(), now)}
 	for _, quiet := range silent {
 		if quiet {
 			sum.AgentsSilent++
