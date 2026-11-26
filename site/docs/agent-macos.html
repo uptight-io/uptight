@@ -80,7 +80,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</
 <div class="note"><p>Not on macOS: systemd units, pm2 apps (macOS does not let the agent read another process's environment) and package reports.</p></div>
 
 <h2 id="upgrades">Automatic upgrades</h2>
-<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Team</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
 <ol>
 <li>It downloads that version for macOS and your Mac's architecture, over HTTPS.</li>
 <li>It checks the release's Ed25519 signature against the release key built into the agent, and the binary's checksum. Anything else is refused, and so is any version not newer than the one running.</li>

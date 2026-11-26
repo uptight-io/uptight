@@ -93,12 +93,12 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <li><b>systemd units</b>: services are discovered and wait under Discovered for you to approve them.</li>
 <li><b>Containers</b>: in a container the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
 <li><b>pm2 apps</b> are discovered with their restart counts.</li>
-<li><b>Packages</b>: the agent reports installed packages on Ubuntu, Debian and NixOS (turn it off with <code>report_packages: false</code>). Pro matches them against vulnerability feeds <span class="pro">Pro</span>; there is no Debian feed, so only Ubuntu and NixOS are matched.</li>
-<li><b>Vulnerability fixes</b> <span class="pro">Pro</span>: a deb install can upgrade vulnerable packages when you allow it (<a href="#remediation">below</a>).</li>
+<li><b>Packages</b>: the agent reports installed packages on Ubuntu, Debian and NixOS (turn it off with <code>report_packages: false</code>). Team matches them against vulnerability feeds <span class="pro">Team</span>; there is no Debian feed, so only Ubuntu and NixOS are matched.</li>
+<li><b>Vulnerability fixes</b> <span class="pro">Team</span>: a deb install can upgrade vulnerable packages when you allow it (<a href="#remediation">below</a>).</li>
 </ul>
 
 <h2 id="upgrades">Automatic upgrades</h2>
-<p>Central decides when each agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. <code>auto_upgrade: true</code> is the default; set it to <code>false</code> in agent.yaml to opt a host out.</p>
+<p>Central decides when each agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Team</span>), and the order carries only a version number. <code>auto_upgrade: true</code> is the default; set it to <code>false</code> in agent.yaml to opt a host out.</p>
 <ul>
 <li><b>Package installs</b> upgrade through apt: the package's own upgrade unit installs exactly that version from the host's apt sources, with apt's signature checks. <code>apt-mark hold uptight-agent</code> also stops it.</li>
 <li><b>Binary installs</b> (agents built with a release key) upgrade by <b>signed self-update</b>: the agent downloads the new version, checks its Ed25519 signature against the release key built into it and the binary's checksum, runs it once as <code>uptight-agent selftest</code> with your agent.yaml (it starts up as far as it can without contacting or writing anything) to make sure it starts on this host and accepts your configuration, swaps it in next to itself, and exits so systemd starts the new one. The new version must reach central within 10 minutes, or the previous binary is put back automatically (only one that passed the trial run and still dies on every start before it gets that far is not: rename <code>uptight-agent.previous</code> back by hand). It never downgrades, and central cannot make it run anything that was not signed with the offline release key.</li>
@@ -117,7 +117,7 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 </table>
 <p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
-<h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
+<h2 id="remediation">Vulnerability remediation <span class="pro">Team</span></h2>
 <p>Off by default, on two switches: central's <code>vulnerability_remediation.enabled</code> and this host's <code>remediation.enabled</code> in agent.yaml (<a href="agent-config.html#remediation">settings</a>). Ubuntu and Debian package installs of uptight-agent 0.10.0 or later only; on macOS, Windows, FreeBSD, NixOS, Docker images and plain binaries the agent reports remediation unsupported, with the reason.</p>
 <p>Central's switch lives in the config repository: one file, git only (read-only in uptight-web), checked by <code>uptight validate</code>. It is not a server.yaml key.</p>
 <pre><code>vulnerability_remediation:

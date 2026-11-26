@@ -61,7 +61,7 @@
 <tr><td><a href="#servers">Inventory</a></td><td><code>/servers</code></td><td>Servers, with Disks, Java and Packages tabs.</td></tr>
 <tr><td><a href="#checks">Checks</a></td><td><code>/checks</code></td><td>Every check and its page.</td></tr>
 <tr><td><a href="#discovered">Discovered</a></td><td><code>/discovered</code></td><td>Items waiting for approval, watched and ignored. A badge counts the waiting items.</td></tr>
-<tr><td><a href="#security">Security</a> <span class="pro">Pro</span></td><td><code>/security</code></td><td>Vulnerabilities in your servers' packages. A red badge counts the actionable CVEs.</td></tr>
+<tr><td><a href="#security">Security</a> <span class="pro">Team</span></td><td><code>/security</code></td><td>Vulnerabilities in your servers' packages. A red badge counts the actionable CVEs.</td></tr>
 <tr><td><a href="#incidents">Incidents</a></td><td><code>/incidents</code></td><td>Open and past incidents.</td></tr>
 <tr><td><a href="#oncall">On-call</a></td><td><code>/oncall</code></td><td>Who is on call, shifts and overrides.</td></tr>
 <tr><td><a href="#status-pages">Status Pages</a></td><td><code>/status-pages</code></td><td>Public status pages and their notes.</td></tr>
@@ -138,12 +138,12 @@
 <p><b>Inventory</b> in the menu opens a tab row: <b>Servers | Disks | Java | Packages</b>. The MCP tools <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code> and <code>find_package</code> return the same data.</p>
 <h3 id="servers-list">Servers</h3>
 <ul>
-<li>One row per server: its worst status (with <b>silent</b> and <b>revoked</b> badges), host, OS and platform, kernel, IP, its checks counted by status (<code>1 of 12 down</code>), actionable CVEs <span class="pro">Pro</span>, last seen and agent version.</li>
+<li>One row per server: its worst status (with <b>silent</b> and <b>revoked</b> badges), host, OS and platform, kernel, IP, its checks counted by status (<code>1 of 12 down</code>), actionable CVEs <span class="pro">Team</span>, last seen and agent version.</li>
 <li>Search by host, hostname or IP. Filter by status; each option shows a count.</li>
 <li>Sort by Status (problems first, the default), Server (by name) or Last seen (least recently seen first, to find servers that stopped reporting). 50 a page.</li>
 <li>A host a data source reports shows the source as a badge and has no agent actions.</li>
 </ul>
-<p>A server's page (<code>/servers/&lt;id&gt;</code>) shows its facts, tags, agent id and enrollment time, its vulnerability counts (<b>Open in Security</b>, <span class="pro">Pro</span>), its open incidents, and every check with its 24-hour bar. It has <b>Mute server</b> and <b>Retire</b> (which asks first).</p>
+<p>A server's page (<code>/servers/&lt;id&gt;</code>) shows its facts, tags, agent id and enrollment time, its vulnerability counts (<b>Open in Security</b>, <span class="pro">Team</span>), its open incidents, and every check with its 24-hour bar. It has <b>Mute server</b> and <b>Retire</b> (which asks first).</p>
 <h3 id="disks">Disks</h3>
 <p>Inventory → Disks (<code>/inventory/disks</code>, <code>GET /api/v1/inventory/disks</code>) lists every disk check from agents and data sources, one row each:</p>
 <ul>
@@ -180,8 +180,8 @@
 <p>The <b>Watched</b> tab lists watch decisions, with <b>Stop monitoring</b> (one server) or <b>Stop on all N servers</b>. The <b>Ignored</b> tab lists ignore decisions, with <b>Watch again</b> and <b>Un-ignore</b>. Un-ignore sends systemd units back to Waiting; pm2, java, node and disk items are watched again by default. Items ignored by a rule name the rule, and build-tool daemons (Gradle, Kotlin, Maven) say so; neither has buttons.</p>
 <p>A decision beats discovery rules. Stopping monitoring resolves open incidents with the reason <code>check removed from assignment</code>. Decisions are audited as <code>discovery.decide</code> and <code>discovery.undecide</code>. A Java item also lists its vendors (<code>Java: Eclipse Temurin (2), Azul Zulu (1)</code>) and links the Java page.</p>
 
-<h2 id="security">Security <span class="pro">Pro</span></h2>
-<p>The Community build has no Security page. In Pro it shows the CVEs in your servers' OS packages, matched for Ubuntu (Canonical's data) and NixOS (NVD).</p>
+<h2 id="security">Security <span class="pro">Team</span></h2>
+<p>The Community build has no Security page. On the Team plan it shows the CVEs in your servers' OS packages, matched for Ubuntu (Canonical's data) and NixOS (NVD).</p>
 <ul>
 <li><b>Cards</b>: Known exploited (KEV); Critical / high, fix available; Fix in Ubuntu Pro only; Servers scanned by OS.</li>
 <li><b>Filter chips</b>: KEV, Critical, High, Medium / low, Fix available, Pro only, No fix yet and Accepted. The default is the Actionable view. There is also an env select and a search box.</li>
@@ -218,7 +218,7 @@
 <li>A note has a level (<code>info</code>, <code>degraded</code> or <code>outage</code>). There is one note per page, and a new note replaces the old one. Posting and clearing are audited as <code>status_note.post</code> and <code>status_note.clear</code>.</li>
 <li>The public page is served on its own listener, <code>UPTIGHT_WEB_STATUS_LISTEN</code> (off when unset, for example <code>127.0.0.1:8092</code>), at <code>/&lt;name&gt;</code>. Put a TLS reverse proxy on its own hostname in front of it. It is the only part of Uptight meant for the internet.</li>
 <li>Each service shows a 90-day bar. Data is cached for 30 seconds.</li>
-<li>The Community build serves only the first status page; more pages need Pro <span class="pro">Pro</span>.</li>
+<li>The Community build serves only the first status page; more pages need the Team plan.</li>
 <li>The names <code>healthz</code>, <code>favicon.ico</code>, <code>robots.txt</code> and <code>new</code> are reserved.</li>
 </ul>
 
@@ -240,7 +240,7 @@
 <p>The Version column shows upgrade badges: <code>→ 0.8.1</code> (waiting), <code>upgrading to 0.8.1</code>, <code>upgrade failed</code>, <code>manual</code> (hover for the reason) and <code>rolled back</code>. Under the version it says <i>upgrades via apt</i> or <i>upgrades by signed self-update</i>.</p>
 <ul>
 <li><b>Upgrade now</b> upgrades one server to central's version on its next push, bypassing rings. It is audited as <code>agent.upgrade</code>. It works in both editions.</li>
-<li>A <b>Rollouts</b> panel above the table shows one row per ring of <code>agent_upgrades</code> <span class="pro">Pro</span>. In the Community build no server is in a ring, so no agent is upgraded automatically.</li>
+<li>A <b>Rollouts</b> panel above the table shows one row per ring of <code>agent_upgrades</code> <span class="pro">Team</span>. In the Community build no server is in a ring, so no agent is upgraded automatically.</li>
 </ul>
 <p>See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
@@ -263,7 +263,7 @@
       token: &lt;hex&gt;</code></pre>
 <p>Then run <code>sudo systemctl restart uptight</code>. Or set <code>UPTIGHT_MCP_TOKEN</code> in <code>/etc/uptight/env</code>. A token is at least 16 characters and must differ from <code>api_token</code> and every enrollment token.</p>
 <h3 id="mcp-tools">Tools</h3>
-<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Pro adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Pro</span>.</p>
+<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Pro adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Team</span>.</p>
 <p><code>list_incidents</code> takes the same <code>type</code>, <code>host</code> (prefix) and <code>sort</code> (newest, oldest, level, duration, value) as the Incidents page.</p>
 <h3 id="mcp-security">Security</h3>
 <ul>

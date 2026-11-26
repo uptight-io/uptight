@@ -23,6 +23,23 @@ An optional `agent` profile adds a `uptight-agent` built from this checkout and 
 
 Other targets: `make build` (`bin/uptight` and `bin/uptight-agent`), `make build-linux` (amd64 and arm64 binaries of both in `bin/`), `make docker`, `make test`, `make validate-examples`. A systemd unit is in `deploy/uptight.service`.
 
+## Editions and plans
+
+Uptight is open source under the AGPL v3. The **Community edition** (this repository) has no limit on hosts or checks. The **Pro build** is a drop-in replacement for the `uptight` binary and the web UI (same config, same database); a licence key turns its features on, by plan:
+
+| Plan | Hosts | Adds |
+|---|---|---|
+| Community | unlimited | everything in this repository: inventory (servers, disks, Java, packages), discovery, every check type, incidents, alert rules and all channels, one status page, agent upgrades, the MCP server |
+| Team | up to 50 | escalation and on-call rotations, the audit log viewer, high availability, staged agent upgrade rings, vulnerabilities (with opt-in Fix now), the Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources, unlimited status pages |
+| Business | up to 250 | Team's features, plus a commercial licence (no AGPL obligations) and priority support |
+| Enterprise | as agreed | Business, for any number of hosts |
+
+- **Hosts** are counted every 10 minutes by the leader: each enrolled agent that is not revoked (silent agents count; retired ones are gone) and each host a data source reports, by host name, each once.
+- **Over the limit, nothing stops.** The web UI shows a notice with the count and the limit, and after 30 days a notice that can't be dismissed; monitoring, alerting and every paid feature keep working. The time over the limit survives restarts and failover. `GET /api/v1/edition` (and `edition` in `GET /api/v1/summary`) returns the edition, plan, licensee, expiry, `max_hosts` and the host count (`hosts`: `hosts`, `max_hosts`, `state` ok, over or grace_ended, `over_since`, `grace_ends`).
+- **Audit entries are recorded in every edition**; viewing them (Settings → Audit, `GET /api/v1/audit`, the MCP `audit_log` tool) needs Team. Without it the API answers 403 with `{"error", "needs": "audit_log"}`.
+- **Escalation and on-call without Team:** the config still loads, with a warning that the escalations and rotations are accepted but not running. Alert rules still notify their own channels at open, in reminders and at resolve, so no alert is dropped; only escalation steps (including `oncall:` entries) are not sent. See [Escalation and on-call](#escalation-and-on-call).
+- A licence is checked at start-up and again every day. When it expires, paid features turn off and a notice that can't be dismissed says so (high availability and vulnerability scanning change at the next restart). A licence issued as the earlier `pro` plan keeps Team's features with no host limit.
+
 ## Packages and deployment
 
 To build the Ubuntu packages for 24.04, 22.04, 20.04 or 18.04, run `make clean`, `make uptight`, `make distclean` and `make ubuntu SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`. For 24.04 and 22.04, build the web package with `make web`, `make web-test` and `make ubuntu-web SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`.
@@ -765,6 +782,8 @@ checks:
 **HA.** The window is rebuilt from stored results on a new leader, for plain and run_from checks (per location, with the check's quorum), so a failover counts the same runs. A run_from location that leaves the location set and comes back in the same term keeps its window. A check that never confirmed a status is counted from at most the last `2 × of` intervals. A window that is not full yet never counts as clean, so a failover can delay a resolve but never resolve early. A run_from incident resolves only when at least `quorum` reporting locations are clean, so locations going silent never clear it.
 
 ### Escalation and on-call
+
+> **Team plan.** Escalation chains and on-call rotations run in the Pro build with a Team, Business or Enterprise licence. In the Community edition the config loads with a warning, rules still notify their own channels (at open, in reminders and at resolve), and nothing is escalated: name the on-call person's channel in the rule's `channels` instead. The On-call page, the incident page and Settings → Who gets told say "not running"; creating an override answers 403 (`needs: escalations`), and deleting one still works. When a licence lapses with chains running, steps already queued still send, acknowledging and resolving still stop chains, and a renewed licence resumes them one step at a time.
 
 An alert rule can name an escalation: when nobody acknowledges the incident in time, Uptight pages the next person. Escalations and on-call rotations live in the config directory (see `examples/config/alerting.yaml`), or are created in the UI under Settings like channels and rules.
 
@@ -2156,6 +2175,8 @@ Acknowledging an open incident records who acked it and stops its reminders. A l
 
 ### Audit log
 
+> **Team plan to view.** Every edition records audit entries; the Pro build with a Team, Business or Enterprise licence shows them. Without it Settings → Audit says entries are still being recorded, and `GET /api/v1/audit` and the MCP `audit_log` tool answer 403 (`needs: audit_log`).
+
 Settings → Audit lists every UI action and config reload with its user, time and target: acks, mutes, config creates/updates/deletes (and `config.retired_by_git`, actor `git`), tests and Run now requests (`check.test`, `check.run_now`), reloads (actor `startup`, `poll` or the user), agent revoke/retire/reset-key, discovery decisions, notice dismissals and status page notes (`status_note.post`, `status_note.clear`) and deploy windows (`maintenance.window.create`, `maintenance.window.extend`, `maintenance.window.end`; actor `expiry` when a window ran out). Reloads after a failover have actor `promotion`. It is also `GET /api/v1/audit`.
 
 ### Discovered approvals
@@ -2411,7 +2432,7 @@ API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the databas
   - The response is `{"items":[…],"next_cursor":…,"sort":"level","offset":50,"next_offset":100,"prev_offset":0}`. With `sort=newest`, page with `before_id=<next_cursor>` as before. Any sort, newest included, can page with `offset` (at most 1000000): `next_offset` and `prev_offset` are the offsets of the next and previous pages, or `null` when there is none, and the first page is offset 0. A page asked for with `before_id` has no offsets. Offset pages can repeat or skip an incident when incidents open, resolve or change level (or, for `value`, when the live values change) between requests.
   - 400 for a bad `state`, `sort`, `limit` or `offset`, a `host` longer than 253 characters, `before_id` with a sort other than `newest`, or `before_id` together with `offset`.
 - `GET /api/v1/mutes` (`?active=1` for active ones only); `POST /api/v1/mutes` (`{"kind":"check|server|service|tag","target":"…","tags":{…},"duration":"2h"}` or `"ends_at"`, optional `"reason"`); `DELETE /api/v1/mutes/{id}` (ends it)
-- `GET /api/v1/audit?target_kind=&target=&limit=&before_id=`
+- `GET /api/v1/audit?target_kind=&target=&limit=&before_id=` (Team: 403 with `needs: audit_log` without it; entries are recorded in every edition)
 - Config objects, `{kind}` one of `checks`, `channels`, `alert-rules`, `services`, `discovery-rules`, `tag-rules`, `maintenance`, `status-pages`: `GET /api/v1/config/{kind}`; `POST /api/v1/config/{kind}` (`{"spec":"<YAML>"}`); `POST /api/v1/config/{kind}/validate`; `GET`, `PUT` (`{"version":N,"spec":"…"}`) and `DELETE /api/v1/config/{kind}/{name}`; `GET /api/v1/config/{kind}/{name}/export`
 - `POST /api/v1/config/checks/test` (test now of a draft, `{"spec":"…"}`); `POST /api/v1/config/channels/{name}/test` (send test)
 - `GET /api/v1/config/notices`, `POST /api/v1/config/notices/{id}/dismiss`; `GET /api/v1/config/status`; `GET /api/v1/config/revisions?limit=`
@@ -2425,6 +2446,7 @@ API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the databas
 - `GET /api/v1/services`
 - `GET /api/v1/alerting` (the live channels and alert rules in order, with how many live checks each reaches when down and when warning, the distinct `env`, `type` and service values of the live checks, and `coverage`: `unrouted`, `critical_not_paged` (critical checks that reach no pushover channel, when one is configured), `single_failure` (fail threshold 1), `rule_no_match` and `unused_channel` (channels no rule, check `extra_channels` or `maintenance_announce` names), each with a count and up to 20 names); `GET /api/v1/alerting/explain?check=&level=down|warning` (the rules a check matches, its channels, reminder and how long a failure takes to alert; 404 for an unknown check); `POST /api/v1/alerting/preview` (`{"spec":"<one alert rule, YAML or JSON>"}`: `problems`, how many live checks the draft matches with a sample, and how many checks' channels or reminder it would change; nothing is saved)
 - `GET /api/v1/vulnerabilities`, `GET /api/v1/vulnerabilities/{cve}`, `POST /api/v1/vulnerabilities/{cve}/accepts`, `DELETE /api/v1/vulnerabilities/{cve}/accepts/{id}`, `GET /api/v1/agents/{id}/vulnerabilities`, `GET /api/v1/vulnerability-feeds`, `POST /api/v1/vulnerability-feeds/refresh` (see [Vulnerabilities](#vulnerabilities))
+- `GET /api/v1/edition` (the edition, plan, licensee, expiry, notice, features and `max_hosts`, with `hosts`, the host count against the limit, under a host limit; see [Editions and plans](#editions-and-plans))
 - `GET /api/v1/cluster` (this node's role, the leader, the cluster's nodes and the dead-man status; answered by every node itself)
 - `GET /api/v1/maintenance` (every config window with whether it is active, its current end and its next start, then the deploy windows live or ended in the last 7 days, newest first, with `source`, `created_by`, `active` and the full `window`)
 - `POST /api/v1/maintenance/windows` (`{"targets":[{"service":"shop"}],"duration":"30m","reason":"…","announce":["slack-deploys"]}`; `duration` 1m..24h is required, `announce` optional; 201 with the window); `GET /api/v1/maintenance/windows/{id}` (with `open_incidents`); `PATCH /api/v1/maintenance/windows/{id}` (`{"duration":"15m"}` from now, or `{"ends_at":"<RFC 3339>"}`; at most 24h after the start); `DELETE /api/v1/maintenance/windows/{id}` (ends it now; 200 with the window, also when it had already ended). `maintenance.tokens` may call only these and `GET /api/v1/maintenance`

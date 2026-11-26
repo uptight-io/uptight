@@ -73,7 +73,7 @@ service uptight_agent start</code></pre>
 <div class="note"><p>Not on FreeBSD: systemd units, pm2 apps and package reports. After a config error the agent exits and daemon(8) keeps restarting it every 10 seconds; fix agent.yaml and run <code>service uptight_agent restart</code>.</p></div>
 
 <h2 id="upgrades">Automatic upgrades</h2>
-<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Team</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
 <ol>
 <li>It downloads that version for FreeBSD and your architecture, over HTTPS.</li>
 <li>It checks the release's Ed25519 signature against the release key built into the agent, and the binary's checksum. Anything else is refused, and so is any version not newer than the one running.</li>

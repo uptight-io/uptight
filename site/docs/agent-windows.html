@@ -83,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptig
 <div class="note"><p>Not on Windows yet: Windows services as checks and package reports. The agent only needs outbound HTTPS to central (and to the release download host for upgrades); open no inbound port.</p></div>
 
 <h2 id="upgrades">Automatic upgrades</h2>
-<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Team</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
 <ol>
 <li>It downloads that version's <code>.exe</code> for your architecture, over HTTPS.</li>
 <li>It checks the release's Ed25519 signature against the release key built into the agent, and the file's checksum. Anything else is refused, and so is any version not newer than the one running.</li>

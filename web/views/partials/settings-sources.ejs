@@ -5,7 +5,7 @@
 -%>
 <% const TYPE_TEXT = { push: 'Push (API)', prometheus: 'Prometheus', influxdb: 'InfluxDB' }; -%>
 <h2 class="margin-bottom">Data sources</h2>
-<p class="help-text margin-bottom">Hosts without the Uptight agent can still get CPU, memory, IO and disk checks: a <strong>push</strong> source takes metrics from any script or Telegraf, and Uptight Pro can read <strong>Prometheus</strong> (node_exporter) or <strong>InfluxDB</strong> (Telegraf). Their checks work like an agent's: same names, thresholds, incidents and alerts. Sources are defined in the config's <code>sources:</code> key (git only).</p>
+<p class="help-text margin-bottom">Hosts without the Uptight agent can still get CPU, memory, IO and disk checks: a <strong>push</strong> source takes metrics from any script or Telegraf, and the Team plan can read <strong>Prometheus</strong> (node_exporter) or <strong>InfluxDB</strong> (Telegraf). Their checks work like an agent's: same names, thresholds, incidents and alerts. Sources are defined in the config's <code>sources:</code> key (git only).</p>
 <% if (unsupported) { -%>
 <%- ui.alert({ level: 'info', text: 'This central does not have data sources yet: upgrade it to use them.' }) %>
 <% } else if (!sources.length) { -%>

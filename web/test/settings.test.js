@@ -1197,7 +1197,7 @@ test('data sources tab', async t => {
     sources: [
       source(),
       source({ name: 'prom', type: 'prometheus', push_path: undefined, interval_s: 60, running: false,
-        not_running: 'a prometheus source needs Uptight Pro', last_data_at: null, hosts: 0, checks: 0 }),
+        not_running: 'a prometheus source needs an Uptight Team licence', last_data_at: null, hosts: 0, checks: 0 }),
       source({ name: 'broken', last_error: 'host "" is not a usable host name', last_error_at: MIN_AGO,
         conflicts: ['web1:cpu', 'web1:memory'] }),
       source({ name: 'new<b>', last_data_at: null }),
@@ -1213,7 +1213,7 @@ test('data sources tab', async t => {
   assert.match(rows[0], /badge positive">receiving/);
   assert.match(rows[0], /<a href="\/servers">3<\/a>/);
   assert.match(rows[1], /Prometheus<div class="help-text">every 1m/);
-  assert.match(rows[1], /not running<\/span><div class="help-text">a prometheus source needs Uptight Pro/);
+  assert.match(rows[1], /not running<\/span><div class="help-text">a prometheus source needs an Uptight Team licence/);
   assert.match(rows[2], /badge negative">error/);
   assert.match(rows[2], /host &#34;&#34; is not a usable host name|host &quot;&quot; is not a usable host name/);
   assert.match(rows[2], /data-conflicts>2 check names are already used by an agent and ignored: web1:cpu, web1:memory/);

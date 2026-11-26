@@ -81,9 +81,9 @@
 <tr><td><code>aws_metadata</code></td><td><code>true</code></td><td>Read EC2 instance metadata for region, instance id and tags.</td></tr>
 <tr><td><code>auto_upgrade</code></td><td><code>true</code></td><td>Let central upgrade the agent: a deb install through apt, any other install by <a href="agent-linux.html#upgrades">signed self-update</a>.</td></tr>
 <tr><td><code>upgrade_url</code></td><td>the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>), if any</td><td>Where a self-updating agent downloads signed releases from: <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-&lt;os&gt;-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. Must be <code>https://</code> unless <code>allow_insecure_http: true</code>. The signature decides what is installed, so any mirror will do. With neither this nor a built-in URL, the agent cannot update itself. Not used by deb installs. (0.10.0 or later.)</td></tr>
-<tr><td><code>report_packages</code></td><td><code>true</code></td><td>Report installed OS packages (dpkg on Ubuntu and Debian, the system closure on NixOS) so central can match them against vulnerability feeds (matching is <span class="pro">Pro</span>).</td></tr>
+<tr><td><code>report_packages</code></td><td><code>true</code></td><td>Report installed OS packages (dpkg on Ubuntu and Debian, the system closure on NixOS) so central can match them against vulnerability feeds (matching is <span class="pro">Team</span>).</td></tr>
 <tr><td><code>packages_interval</code></td><td><code>1h</code></td><td>How often packages are read. At least <code>10m</code>.</td></tr>
-<tr><td><code>remediation</code></td><td>off</td><td><span class="pro">Pro</span> Let central upgrade vulnerable packages on this host (Ubuntu and Debian deb installs, 0.10.0 or later). See <a href="#remediation">below</a>.</td></tr>
+<tr><td><code>remediation</code></td><td>off</td><td><span class="pro">Team</span> Let central upgrade vulnerable packages on this host (Ubuntu and Debian deb installs, 0.10.0 or later). See <a href="#remediation">below</a>.</td></tr>
 <tr><td><code>probes</code></td><td>any host except link-local</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code> (empty: any host), <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>. <code>run_from</code> probes may not reach loopback or the host's own addresses unless <code>allow_loopback: true</code>.</td></tr>
 </tbody>
 </table>
@@ -100,7 +100,7 @@
 </tbody>
 </table>
 
-<h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
+<h2 id="remediation">Vulnerability remediation <span class="pro">Team</span></h2>
 <p>Off unless you turn it on here <em>and</em> central's <code>vulnerability_remediation.enabled</code> is true (in the config repository, git only; <a href="agent-linux.html#remediation">how to set it</a>). Then <b>Fix now</b> on the Security page (or the automatic policy) can upgrade a vulnerable package on this host:</p>
 <pre><code>remediation:
   enabled: true

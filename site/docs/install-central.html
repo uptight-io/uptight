@@ -130,9 +130,9 @@ alert_rules:
 </ul>
 <p>For the agent module, see <a href="agent-linux.html#nixos">the agent on NixOS</a>.</p>
 
-<h2 id="pro">Upgrading to Pro</h2>
-<p>Pro is a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
-<p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>. The web UI does not show it. An expired licence keeps working for 14 days.</p>
+<h2 id="pro">Upgrading to a paid plan</h2>
+<p>Team, Business and Enterprise run the Pro build, a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
+<p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>, and the web UI shows a notice. An expired licence keeps working for 14 days. The licence is checked again every day, so a renewed key takes effect without a restart (high availability and vulnerability scanning change at the next restart).</p>
 </main>
 </div>
 <footer class="foot">
