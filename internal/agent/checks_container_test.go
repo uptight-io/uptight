@@ -29,7 +29,10 @@ func exited(code int) func(*ctrView) {
 	return func(v *ctrView) { v.state, v.exitCode, v.finishedAt = "exited", code, t0.Add(-time.Minute) }
 }
 func restarts(n int) func(*ctrView) { return func(v *ctrView) { v.restartCount = n } }
-func img(tag string) func(*ctrView) { return func(v *ctrView) { v.image = "shop/web:" + tag } }
+
+// startedAgo: the container last started d before t0 (negative: after).
+func startedAgo(d time.Duration) func(*ctrView) { return func(v *ctrView) { v.startedAt = t0.Add(-d) } }
+func img(tag string) func(*ctrView)             { return func(v *ctrView) { v.image = "shop/web:" + tag } }
 func restarting(n int) func(*ctrView) {
 	return func(v *ctrView) {
 		v.state, v.restartCount, v.exitCode, v.finishedAt = "restarting", n, 1, t0.Add(-time.Second)
@@ -150,6 +153,34 @@ func TestContainerStateTable(t *testing.T) {
 			{12 * time.Minute, []ctrView{rep("a", "w", restarts(1), func(v *ctrView) { v.oomAt = t0.Add(50 * time.Second) })}, 0,
 				check.StatusUp, ""},
 		}},
+		// The agent starts (an upgrade, a reboot, the socket back) in the
+		// middle of a crash loop it had reported: the runs before are not
+		// known, so up is not reported until they would have aged out; the
+		// loop counted again, or another problem, is reported at once.
+		{"agent start mid crash loop holds up", []step{
+			{0, []ctrView{rep("a", "w", restarts(7), startedAgo(30*time.Second))}, 0, statusSilent, ""},
+			{time.Minute, []ctrView{rep("a", "w", restarts(8), startedAgo(0))}, 0, statusSilent, ""},
+			{2 * time.Minute, []ctrView{rep("a", "w", restarts(9), startedAgo(-time.Minute))}, 0, statusSilent, ""},
+			{3 * time.Minute, []ctrView{rep("a", "w", restarts(10), startedAgo(-2*time.Minute))}, 0,
+				check.StatusWarning, "crash loop: 3 restarts"},
+			{4 * time.Minute, []ctrView{rep("a", "w", restarting(11))}, 0, check.StatusWarning, ""},
+			{5 * time.Minute, []ctrView{rep("a", "w", restarts(12), startedAgo(-4*time.Minute))}, 0, check.StatusWarning, ""},
+			{6 * time.Minute, []ctrView{rep("a", "w", restarts(13), startedAgo(-5*time.Minute))}, 0,
+				check.StatusDown, "crash loop: 6 restarts"},
+		}},
+		{"agent start after a loop ended reports up once it would have aged out", []step{
+			{0, []ctrView{rep("a", "w", restarts(7), startedAgo(time.Minute))}, 0, statusSilent, ""},
+			{8*time.Minute + 59*time.Second, []ctrView{rep("a", "w", restarts(7), startedAgo(time.Minute))}, 0, statusSilent, ""},
+			{9 * time.Minute, []ctrView{rep("a", "w", restarts(7), startedAgo(time.Minute))}, 0, check.StatusUp, "running 1/1"},
+		}},
+		{"agent start: an old restart or a down container is reported at once", []step{
+			{0, []ctrView{rep("a", "w1", restarts(7), startedAgo(11*time.Minute)),
+				rep("b", "w2", restarts(2), startedAgo(time.Hour))}, 0, check.StatusUp, "running 2/2"},
+		}},
+		{"agent start: down is reported while unsure", []step{
+			{0, []ctrView{rep("a", "w", restarts(3), startedAgo(time.Minute), exited(1))}, 0, check.StatusDown, "exited (code 1)"},
+			{time.Minute, []ctrView{rep("a", "w", restarts(4), startedAgo(0))}, 0, statusSilent, ""},
+		}},
 		{"removed by default is a warning", []step{
 			{0, []ctrView{rep("a", "w")}, 0, check.StatusUp, ""},
 			{time.Minute, nil, 0, check.StatusWarning, "removed"},
@@ -170,6 +201,9 @@ func TestContainerStateTable(t *testing.T) {
 				}
 				r := tr.eval(t0.Add(s.at), s.reps, removed)
 				require.Equal(t, s.want, r.Status, "step %d: %s", i, r.Message)
+				if s.want == statusSilent {
+					continue
+				}
 				require.Contains(t, r.Message, s.msg, "step %d", i)
 				require.NotNil(t, r.Container)
 				require.Equal(t, "container", r.Container.Kind)

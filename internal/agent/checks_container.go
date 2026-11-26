@@ -73,6 +73,9 @@ type containerTrack struct {
 	// 0. A deploy that replaces one of them counts as a run.
 	failed map[string]bool
 	loop   restartLoop
+	// unsureUntil: until then, runs from before this track's first run may
+	// still be inside loopWindow (see eval).
+	unsureUntil time.Time
 }
 
 // eval is the container check's result for reps, the identity's
@@ -149,6 +152,25 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 			info.Recreated = t.image + " -> " + newest.image
 		}
 		info.Recreated = truncateUTF8(info.Recreated, agentproto.MaxContainerField)
+	}
+	if !t.primed {
+		// The first run of this process (the agent just started, perhaps
+		// upgraded or with the Docker socket back): the runs before it are
+		// not known. A container that restarted inside loopWindow may be in
+		// the middle of a crash loop the previous process had reported, and
+		// reporting it up now would resolve that incident only to open it
+		// again a few runs later. Until those runs would have aged out of
+		// the window, up is held (no result: the check keeps its last
+		// status); a crash loop counted again, or any other problem, is
+		// reported. A first start cannot be told from a restart, so there
+		// a recently restarted container's check waits as well.
+		for _, r := range reps {
+			if r.restartCount > r.restartBase && !r.startedAt.IsZero() && now.Sub(r.startedAt) < loopWindow {
+				if u := r.startedAt.Add(loopWindow); u.After(t.unsureUntil) {
+					t.unsureUntil = u
+				}
+			}
+		}
 	}
 	t.base, t.primed, t.removed, t.image = base, true, false, newest.image
 	t.failed = map[string]bool{}
@@ -230,6 +252,9 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 	}
 	if info.Recreated != "" {
 		msg += " · recreated: " + info.Recreated
+	}
+	if now.Before(t.unsureUntil) && st == check.StatusUp {
+		return SilentResult()
 	}
 
 	info.Image, info.ImageVersion, info.ImageRevision = newest.image, newest.imageVersion, newest.imageRevision
