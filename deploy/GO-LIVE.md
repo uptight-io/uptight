@@ -20,11 +20,23 @@ To publish changes later: run `deploy/cloudflare-pages/deploy.sh` again.
 
 ## 2. Live demo on Fly.io (about $3-4 a month)
 
+The public demo runs the Pro build (Security, staged upgrades, every data
+source), so it is deployed from the private Pro repository's
+`deploy/fly-demo-pro`, which builds this tree with the Pro overlay and
+reuses `deploy/fly-demo` here (Dockerfile, entrypoint, feeder, config). Its
+README ("Public demo") has the steps; in short, from the Pro repository:
+
 ```sh
 fly auth login                              # once; Fly asks for a card
-deploy/fly-demo/deploy.sh                   # creates the app uptight-demo and deploys it
+fly apps create uptight-demo                # once
+fly secrets set --app uptight-demo --stage UPTIGHT_LICENSE=...   # the demo's licence key
+deploy/fly-demo-pro/deploy.sh               # builds and deploys it
 fly certs add demo.uptight.io --app uptight-demo
 ```
+
+`deploy/fly-demo/deploy.sh` here deploys the Community edition, by default
+to the same app: run it only with another app name
+(`deploy/fly-demo/deploy.sh my-demo`), or it replaces the Pro demo.
 
 In the Cloudflare dashboard → uptight.io → DNS, add a record:
 
@@ -34,7 +46,7 @@ In the Cloudflare dashboard → uptight.io → DNS, add a record:
 
 Keep it DNS only so Fly can issue the certificate (`fly certs show
 demo.uptight.io --app uptight-demo` says when it is ready). To redeploy after
-changes: run `deploy/fly-demo/deploy.sh` again; the demo restarts fresh.
+changes: run `deploy/fly-demo-pro/deploy.sh` again; the demo restarts fresh.
 
 ## 3. Before announcing
 
