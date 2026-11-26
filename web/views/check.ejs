@@ -3,7 +3,7 @@
 <div class="margin-bottom">
 <div class="breadcrumb"><a href="/checks">Checks</a><span><%= c.name %></span></div>
 <h1 class="no-margin word-break"><%= c.name %> <%- view.statusBadge(statusLabel) %></h1>
-<p class="no-margin help-text"><span class="badge designation"><%= c.type %></span> <span class="badge designation"><%= c.env %></span> <span class="badge designation"><%= c.severity %></span><% if (statusFor) { %> · <%= statusFor %><% } %><% if (incidentId) { %> · <a href="/incidents/<%= incidentId %>">Incident #<%= incidentId %></a><% } %></p>
+<p class="no-margin help-text"><span class="badge designation"><%= checkKinds.typeLabel(c.type) %></span> <span class="badge designation"><%= c.env %></span> <span class="badge designation"><%= c.severity %></span><% if (statusFor) { %> · <%= statusFor %><% } %><% if (incidentId) { %> · <a href="/incidents/<%= incidentId %>">Incident #<%= incidentId %></a><% } %></p>
 <p class="no-margin word-break"><%= c.message %><%- view.stateBadges(c) %></p>
 <% const retired = !!d.retired_at; -%>
 <% if (retired) { -%>

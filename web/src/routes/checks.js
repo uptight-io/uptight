@@ -115,7 +115,7 @@ function listTable(req, rows, total, nowMs) {
       view.statusBadge(view.statusLabel(r.status_label, r.type, r.status)) + view.stateBadges(r),
       `<a href="${view.esc(view.checkHref(r.name))}">${view.esc(r.name)}</a>`,
       `<span class="badge designation">${view.esc(OWNER_LABEL[r.owner] || r.owner)}</span>`,
-      r.type,
+      checkKinds.typeLabel(r.type),
       r.env,
       r.severity,
       r.interval_ms > 0 ? view.duration(r.interval_ms) : '–',

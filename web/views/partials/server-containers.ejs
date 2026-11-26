@@ -1,18 +1,22 @@
 <%# The server page's Containers section (the hook in server.ejs,
     src/viewhooks.js). Locals: s, GET /api/v1/servers/{id}, whose containers
-    is {runtime, version, items, watched, builtin_counts}, absent for a
-    server without a container engine and from an older central; checks, the
-    server's checks; view; now. It renders nothing without s.containers.
+    is {runtime, version, state, items, watched, needs_agent, builtin_counts},
+    absent for a server without a container engine and from an older
+    central; checks, the server's checks; view; now. It renders nothing
+    without s.containers naming a runtime or the agent release it needs.
     Values are printed escaped. -%>
 <%
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = v => (typeof v === 'string' ? v : '');
 const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : Array.isArray(v) ? v.length : null);
-const ct = isObj(s.containers) && str(s.containers.runtime) ? s.containers : null;
+const ct = isObj(s.containers) && (str(s.containers.runtime) || str(s.containers.needs_agent)) ? s.containers : null;
 -%>
 <% if (ct) { -%>
 <%
-const runtime = ct.runtime === 'docker' ? 'Docker' : ct.runtime;
+const runtime = ct.runtime === 'docker' ? 'Docker' : str(ct.runtime);
+const disabled = ct.state === 'disabled';
+const needs = str(ct.needs_agent);
+const agentVersion = isObj(s.agent) ? str(s.agent.version) : '';
 const items = n(ct.items), watched = n(ct.watched);
 const daemon = (Array.isArray(checks) ? checks : []).find(c => c && c.type === 'container-runtime' && typeof c.name === 'string');
 const BUILTIN = {
@@ -24,13 +28,20 @@ const skipped = Object.entries(isObj(ct.builtin_counts) ? ct.builtin_counts : {}
   .filter(([k, v]) => k.startsWith('container:') && Number.isSafeInteger(v) && v > 0)
   .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   .map(([k, v]) => `${v} ${Object.hasOwn(BUILTIN, k) ? BUILTIN[k] : k.slice('container:'.length)}`);
-const inventoryHref = `/inventory/containers?${view.qs({ host: s.display_host || s.hostname })}`;
+const inventoryHref = `/inventory/containers?${view.qs({ server: s.id })}`;
 -%>
 <section class="margin-bottom" data-server-section="containers">
 <h2 id="containers">Containers<% if (items !== null) { %> <span class="badge designation" data-container-count><%= items %></span><% } %></h2>
 <div class="frame frame-section">
+<% if (needs) { -%>
+<p class="no-margin" data-container-needs-agent>Containers are not watched: this server's agent<% if (agentVersion) { %> (<%= agentVersion %>)<% } %> is older than <%= needs %>, the first release that watches them. Upgrade the agent.</p>
+<% } -%>
+<% if (runtime && disabled) { -%>
+<p class="no-margin" data-container-runtime><%= runtime %> · containers are not watched on this server (<code>containers.enabled: false</code> in agent.yaml)</p>
+<% } else if (runtime) { -%>
 <p class="no-margin" data-container-runtime><%= runtime %><% if (str(ct.version)) { %> <%= ct.version %><% } %><% if (daemon) { %> · <%- view.statusBadge(view.statusLabel(daemon.status_label, daemon.type, daemon.status)) %> <a href="<%= view.checkHref(daemon.name) %>"><%= daemon.name %></a><% } %></p>
-<% if (items !== null) { -%>
+<% } -%>
+<% if (items !== null && !(needs && items === 0)) { -%>
 <p class="no-margin" data-container-items><%= items %> <%= items === 1 ? 'container' : 'containers' %><% if (watched !== null) { %>, <%= watched %> watched<% } %> · <a href="<%= inventoryHref %>">See them in Inventory</a></p>
 <% } -%>
 <% if (skipped.length) { -%>

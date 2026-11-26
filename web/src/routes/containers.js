@@ -5,10 +5,13 @@
 // from GET /api/v1/inventory/containers, with its state, health, replicas,
 // image, restarts and whether a check watches it. Two chip strips (state and
 // health, with counts) filter; the form filters by host prefix, text,
-// compose project, image and verdict; the rows group by server or by compose
-// project. The Watch and Ignore buttons make a per-server discovery decision
-// through POST /api/v1/discovery/decisions, the route the Discovered page
-// uses, and come back here.
+// compose project, image and verdict, and ?server= (the server page's link)
+// keeps one server exactly; the rows group by server or by compose project.
+// The Watch and Ignore buttons make a per-server discovery decision through
+// POST /api/v1/discovery/decisions, the route the Discovered page uses, and
+// come back here; a row an agent check of the config watches has none (a
+// decision does not change it). Servers whose agent is too old to watch
+// containers are listed above the table (needs_agent).
 //
 // The tab shows only when central advertises the containers capability
 // (src/inventorytabs.js); an older central answers this page's API with 404
@@ -31,6 +34,8 @@ const SORT_TEXT = { status: 'Status', host: 'Server', name: 'Name', image: 'Imag
 const GROUPS = ['server', 'project'];
 const GROUP_TEXT = { server: 'Server', project: 'Project' };
 const VERDICTS = ['watch', 'waiting', 'ignore'];
+// CHECK_SOURCES are where a row's watching check comes from.
+const CHECK_SOURCES = ['discovered', 'agent_check'];
 const VERDICT_TEXT = { watch: 'Watched', waiting: 'Waiting for approval', ignore: 'Ignored' };
 const ACTIONS = ['watch', 'ignore'];
 // NO_HEALTH is the health of the containers without a health check (an
@@ -97,7 +102,9 @@ function facet(v) {
 function readFilters(q) {
   const get = name => first(q[name]);
   const rawPage = get('page');
+  const server = str(get('server'));
   return {
+    server: AGENT_ID.test(server) ? server : '',
     host: text(get('host')),
     q: text(get('q')),
     project: text(get('project')),
@@ -115,7 +122,7 @@ function readFilters(q) {
 // empty values dropped, the page only when past the first.
 function queryOf(f) {
   return {
-    host: f.host, q: f.q, project: f.project, image: f.image, state: f.state, health: f.health, verdict: f.verdict,
+    server: f.server, host: f.host, q: f.q, project: f.project, image: f.image, state: f.state, health: f.health, verdict: f.verdict,
     sort: f.sort === SORTS[0] ? '' : f.sort,
     group: f.group === GROUPS[0] ? '' : f.group,
     page: f.page > 1 ? String(f.page) : '',
@@ -220,7 +227,25 @@ function cleanRow(r) {
     reason: whyText(r),
     watched: r.watched === true,
     check: str(r.check),
+    check_source: oneOf(r.check_source, CHECK_SOURCES),
   };
+}
+
+// cleanNeedsAgent keeps the needs_agent entries central sent that name a
+// server: {server_id, host, version, needs}.
+function cleanNeedsAgent(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter(n => n && typeof n === 'object' && str(n.server_id))
+    .map(n => ({ server_id: n.server_id, host: str(n.host) || n.server_id, version: str(n.version), needs: str(n.needs) }));
+}
+
+// needsAgentText is the markup of the servers whose agent is too old to
+// watch containers, each linked to its server page.
+function needsAgentText(list) {
+  return list.map(n => {
+    const ver = [n.version && `agent ${n.version}`, n.needs && `needs ${n.needs} or later`].filter(Boolean).join(', ');
+    return `<a href="${view.esc(serverHref(n.server_id))}">${view.esc(n.host)}</a>${ver ? ` <span class="help-text">(${view.esc(ver)})</span>` : ''}`;
+  }).join(', ');
 }
 
 function cleanRows(list) {
@@ -305,8 +330,12 @@ function restartsCell(r) {
   return r.restarts === null ? '<span class="help-text">–</span>' : view.esc(r.restarts);
 }
 
-// watchedCell says whether a check watches the row and why.
+// watchedCell says whether a check watches the row and why: an agent check
+// of the config says so, whatever the item's own verdict.
 function watchedCell(r) {
+  if (r.watched && r.check_source === 'agent_check') {
+    return 'Yes<div class="help-text">by an agent check in the config (agent_checks)</div>';
+  }
   const why = r.reason ? `<div class="help-text">${view.esc(r.reason)}</div>` : '';
   if (r.watched) return `Yes${why}`;
   const no = r.verdict === 'ignore' ? 'No: ignored' : 'No: waiting for approval';
@@ -332,9 +361,11 @@ function decideForm(csrf, r, action, back, confirm) {
 
 // actionsCell are the row's Watch and Ignore buttons: Watch unless it is
 // watched, Ignore unless it is ignored. Ignoring a watched container asks
-// first, as it removes the check.
+// first, as it removes the check. A row an agent check of the config
+// watches has none: a decision would not change it.
 function actionsCell(csrf, r, back) {
   if (!AGENT_ID.test(r.server_id) || r.identity.length > MAX_IDENTITY) return '';
+  if (r.watched && r.check_source === 'agent_check') return '<span class="help-text">Set in the config</span>';
   const out = [];
   if (!r.watched) out.push(decideForm(csrf, r, 'watch', back, ''));
   if (r.verdict !== 'ignore' || r.watched) {
@@ -363,7 +394,7 @@ function sortHeader(filters, sort) {
 // apiQuery is the GET /api/v1/inventory/containers query of filters.
 function apiQuery(f) {
   return {
-    host: f.host || undefined, q: f.q || undefined, project: f.project || undefined, image: f.image || undefined,
+    server: f.server || undefined, host: f.host || undefined, q: f.q || undefined, project: f.project || undefined, image: f.image || undefined,
     state: f.state || undefined, health: f.health || undefined, verdict: f.verdict || undefined,
     sort: f.sort, page: f.page,
   };
@@ -377,6 +408,7 @@ async function page(req, res, api) {
     view, active: 'servers', title: 'Containers · Inventory', filters, note: '', rows: [], groups: [], total: 0, matched: 0,
     stateChips: [], healthChips: [], pager: '', clearHref: PATH,
     verdicts: VERDICTS, verdictText: VERDICT_TEXT, groupChoices: GROUPS, groupText: GROUP_TEXT,
+    needsAgent: '', serverHost: '', allServersHref: pageHref({ ...filters, server: '', page: 1 }),
     groupHref: by => groupHref(filters, by),
     groupTitle: g => groupTitle(g, filters.group, filters),
     sortHeader: sort => sortHeader(filters, sort),
@@ -395,6 +427,11 @@ async function page(req, res, api) {
   }
   const d = data && typeof data === 'object' ? data : {};
   locals.rows = cleanRows(d.containers);
+  locals.needsAgent = needsAgentText(cleanNeedsAgent(d.needs_agent));
+  if (filters.server) {
+    const one = locals.rows.find(r => r.server_id === filters.server);
+    locals.serverHost = one ? one.host : filters.server;
+  }
   locals.groups = groups(locals.rows, filters.group);
   locals.total = count(d.total) ?? locals.rows.length;
   locals.matched = count(d.matched) ?? locals.rows.length;
@@ -440,6 +477,7 @@ function register(app, { api }) {
 }
 
 module.exports = {
-  register, readFilters, pageHref, chips, facetList, cleanRows, groups, actionsCell, nameCell, statusCell,
+  register, readFilters, pageHref, chips, facetList, cleanRows, groups, actionsCell, nameCell, statusCell, watchedCell,
+  cleanNeedsAgent, needsAgentText,
   SORTS, GROUPS, NO_HEALTH,
 };

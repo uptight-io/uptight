@@ -491,7 +491,8 @@ test('the server page Containers section: engine, counts, the daemon check, skip
   const sec = html.slice(start, html.indexOf('</section>', start));
   assert.match(sec, /<h2 id="containers">Containers <span class="badge designation" data-container-count>7<\/span><\/h2>/);
   assert.match(sec, /data-container-runtime>Docker 29\.5\.2 · <span class="badge positive">Up<\/span> <a href="\/checks\/app-01%3Adocker-daemon">app-01:docker-daemon<\/a>/);
-  assert.match(sec, /data-container-items>7 containers, 5 watched · <a href="\/inventory\/containers\?host=app-01">See them in Inventory<\/a>/);
+  // The link keeps this one server (host= is a prefix: web-1 would list web-10 too).
+  assert.match(sec, new RegExp(`data-container-items>7 containers, 5 watched · <a href="/inventory/containers\\?server=${ID1}">See them in Inventory</a>`));
   assert.match(sec, /data-container-builtin>Not inventoried: 2 --rm containers, 3 Kubernetes-managed, 1 new-reason\.<\/p>/);
 });
 
@@ -512,4 +513,65 @@ test('XSS: the server Containers section escapes the engine fields and builtin k
   assert.ok(!html.includes('<script>alert'));
   assert.ok(!html.includes('<img src=x'));
   assert.match(html, /data-container-items>2 containers · /);
+});
+
+test('a row an agent check of the config watches has no Watch or Ignore, and says what watches it', async t => {
+  const cfg = row({ identity: 'billing/api', verdict: 'waiting', reason: 'default', note: 'no restart policy keeps it running',
+    check: 'app-01:billing-api', check_source: 'agent_check' });
+  const { app } = await withApp(t, { list: () => [200, body([cfg, row({ check_source: 'discovered' })])] });
+  const { body: html } = await get(app, '/inventory/containers');
+  const r = tr(html, ID1, 'billing/api');
+  assert.doesNotMatch(r, /<form method="post"/);
+  assert.match(r, /Set in the config/);
+  assert.match(r, /Yes<div class="help-text">by an agent check in the config \(agent_checks\)<\/div>/);
+  assert.doesNotMatch(r, /no restart policy keeps it running/);
+  // A discovered check still gets its Ignore button.
+  assert.match(tr(html, ID1, 'shop/web'), /name="action" value="ignore"/);
+  assert.equal(containers.cleanRows([{ ...cfg, check_source: '<b>' }])[0].check_source, '');
+});
+
+test('?server= keeps one server exactly: it reaches the API, the form keeps it, and All servers drops it', async t => {
+  const { app, api } = await withApp(t);
+  const { body: html } = await get(app, `/inventory/containers?server=${ID1}&state=running`);
+  assert.equal(listCalls(api)[0].query.get('server'), ID1);
+  assert.match(html, new RegExp(`<input type="hidden" name="server" value="${ID1}">`));
+  assert.match(html, /data-containers-server>Server <strong>app-01<\/strong> only · <a href="\/inventory\/containers\?state=running">All servers<\/a>/);
+  // the chips keep it
+  assert.match(section(html, 'data-state-chips'), new RegExp(`href="/inventory/containers\\?server=${ID1}&amp;`));
+  // anything but an agent id is dropped
+  await get(app, '/inventory/containers?server=web-1');
+  assert.equal(listCalls(api)[1].query.get('server'), null);
+});
+
+test('servers whose agent is too old for containers are listed above the table, escaped', async t => {
+  const evil = '<img src=x onerror=1>';
+  const { app } = await withApp(t, { list: () => [200, body([], { total: 0, matched: 0, needs_agent: [
+    { server_id: ID2, host: 'app-02', version: '0.9.2', needs: '0.10.0' },
+    { server_id: ID1, host: evil, version: evil, needs: '0.10.0' }, { host: 'no id' }, 'x'] })] });
+  const { body: html } = await get(app, '/inventory/containers');
+  const start = html.indexOf('data-containers-needs-agent');
+  assert.ok(start >= 0);
+  const note = html.slice(start, html.indexOf('</p>', start));
+  assert.match(note, new RegExp(`<a href="/servers/${ID2}">app-02</a> <span class="help-text">\\(agent 0\\.9\\.2, needs 0\\.10\\.0 or later\\)</span>`));
+  assert.ok(!html.includes('<img src=x'));
+  assert.doesNotMatch(note, /no id/);
+  const { body: none } = await get(app, '/inventory/containers');
+  assert.match(none, /data-containers-needs-agent/);
+  const plain = await withApp(t);
+  assert.doesNotMatch((await get(plain.app, '/inventory/containers')).body, /data-containers-needs-agent/);
+});
+
+test('the server page says when its agent is too old for containers, or containers are off', async t => {
+  const old = await serverPage(t, { containers: { runtime: '', needs_agent: '0.10.0', items: 0, watched: 0, builtin_counts: {} },
+    agent: { id: ID1, version: '0.9.2', revoked: false, enrolled_at: AGO } });
+  assert.match(old, /data-container-needs-agent>Containers are not watched: this server's agent \(0\.9\.2\) is older than 0\.10\.0/);
+  assert.doesNotMatch(old, /data-container-items/);
+  const off = await serverPage(t, { containers: { runtime: 'docker', state: 'disabled', items: 0, watched: 0, builtin_counts: {} } });
+  assert.match(off, /data-container-runtime>Docker · containers are not watched on this server \(<code>containers\.enabled: false<\/code> in agent\.yaml\)/);
+});
+
+test('check types print their label on the server page', async t => {
+  const daemon = { name: 'app-01:docker-daemon', type: 'container-runtime', status: 'up', status_label: 'up', message: 'Docker 29.5.2', history_24h: [] };
+  const html = await serverPage(t, {}, [daemon]);
+  assert.match(html, /app-01:docker-daemon<\/a> <span class="badge designation">Container runtime<\/span>/);
 });

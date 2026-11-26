@@ -7,6 +7,12 @@
 <% if (note) { -%>
 <p class="frame frame-section" data-containers-note><%= note %></p>
 <% } else { -%>
+<% if (needsAgent) { -%>
+<p class="frame frame-section" data-containers-needs-agent>Containers are not watched on these servers until their agent is upgraded: <%- needsAgent %>.</p>
+<% } -%>
+<% if (filters.server) { -%>
+<p class="margin-bottom" data-containers-server>Server <strong><%= serverHost %></strong> only · <a href="<%= allServersHref %>">All servers</a></p>
+<% } -%>
 <div class="margin-bottom" data-state-chips>
 <span class="help-text">State</span>
 <% stateChips.forEach(c => { -%>
@@ -20,7 +26,7 @@
 <% }) -%>
 </div>
 <form method="get" action="/inventory/containers" class="frame frame-section margin-bottom uptight-filters">
-<% ['state', 'health'].forEach(k => { if (filters[k]) { -%>
+<% ['server', 'state', 'health'].forEach(k => { if (filters[k]) { -%>
 <input type="hidden" name="<%= k %>" value="<%= filters[k] %>">
 <% } }) -%>
 <% if (filters.sort !== 'status') { -%>
