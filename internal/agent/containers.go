@@ -178,6 +178,13 @@ type ctrView struct {
 
 func (v ctrView) running() bool { return v.state == "running" }
 
+// present reports whether the container is running, paused or restarting:
+// what Docker's State.Running says, and what the inventory item's state
+// counts as running.
+func (v ctrView) present() bool {
+	return v.state == "running" || v.state == "paused" || v.state == "restarting"
+}
+
 func newContainerWatch(env SubsystemEnv) *containerWatch {
 	cfg := env.Config
 	trust := env.Deps.SocketTrust

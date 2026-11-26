@@ -74,11 +74,16 @@ type containerTrack struct {
 // eval is the container check's result for reps, the identity's
 // containers now (none: removed, reported at removedLevel).
 //
-//	down:    no container running; a crash loop of loopDown runs; every
-//	         container unhealthy.
+//	down:    no container running, paused or restarting (exited, dead,
+//	         created); a crash loop of loopDown runs; every container
+//	         unhealthy.
 //	warning: some containers unhealthy; a crash loop of loopWarn runs; some
 //	         containers stopped or paused; restarted after an out-of-memory
 //	         kill (within loopWindow); health starting for more than 15m.
+//
+// A restarting container is neither: its engine is bringing it back, and
+// its restarts count towards the crash loop.
+//
 //	up:      otherwise.
 //
 // A run is a check run that saw a container's restart count go up or a
@@ -132,18 +137,28 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 	}
 	t.base, t.primed, t.removed, t.image = base, true, false, newest.image
 
-	// The state of the identity now.
-	total, running, unhealthy := len(reps), 0, 0
+	// The state of the identity now. A paused or restarting container is
+	// still there (Docker's State.Running): a paused one is a warning, and
+	// a restarting one is up to the crash-loop counter.
+	total, running, restarting, present, unhealthy := len(reps), 0, 0, 0, 0
 	var youngest time.Time
 	oomRecent, startingFor := false, time.Duration(0)
 	for _, r := range reps {
+		if r.present() {
+			present++
+		}
+		if r.state == "restarting" {
+			restarting++
+		}
+		if r.running() || r.state == "restarting" {
+			if !r.oomAt.IsZero() && now.Sub(r.oomAt) < loopWindow {
+				oomRecent = true
+			}
+		}
 		if r.running() {
 			running++
 			if r.startedAt.After(youngest) {
 				youngest = r.startedAt
-			}
-			if !r.oomAt.IsZero() && now.Sub(r.oomAt) < loopWindow {
-				oomRecent = true
 			}
 			if r.health == "starting" && !r.startedAt.IsZero() {
 				startingFor = max(startingFor, now.Sub(r.startedAt))
@@ -156,6 +171,9 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 	health := worstHealth(reps)
 
 	summary := []string{fmt.Sprintf("running %d/%d", running, total)}
+	if restarting > 0 {
+		summary = append(summary, fmt.Sprintf("%d restarting", restarting))
+	}
 	if health != "" {
 		summary = append(summary, health)
 	}
@@ -168,7 +186,7 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 
 	st, problem := check.StatusUp, ""
 	switch {
-	case running == 0:
+	case present == 0:
 		st, problem = check.StatusDown, stoppedState(reps)
 	case runs >= loopDown:
 		st, problem = check.StatusDown, crashLoop(restarts)
@@ -178,7 +196,7 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 		st, problem = check.StatusWarning, fmt.Sprintf("unhealthy %d/%d", unhealthy, total)
 	case runs >= loopWarn:
 		st, problem = check.StatusWarning, crashLoop(restarts)
-	case running < total:
+	case running+restarting < total:
 		st, problem = check.StatusWarning, notRunning(reps)
 	case oomRecent:
 		st, problem = check.StatusWarning, "restarted after an out-of-memory kill"
@@ -288,12 +306,12 @@ func stoppedState(reps []ctrView) string {
 	return last.state
 }
 
-// notRunning counts the containers that do not run by state: "1 exited,
-// 1 paused".
+// notRunning counts the containers that do not run, but for restarting
+// ones, by state: "1 exited, 1 paused".
 func notRunning(reps []ctrView) string {
 	n := map[string]int{}
 	for _, r := range reps {
-		if !r.running() {
+		if !r.running() && r.state != "restarting" {
 			n[r.state]++
 		}
 	}

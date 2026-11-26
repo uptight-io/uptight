@@ -29,6 +29,11 @@ func exited(code int) func(*ctrView) {
 	return func(v *ctrView) { v.state, v.exitCode, v.finishedAt = "exited", code, t0.Add(-time.Minute) }
 }
 func restarts(n int) func(*ctrView) { return func(v *ctrView) { v.restartCount = n } }
+func restarting(n int) func(*ctrView) {
+	return func(v *ctrView) {
+		v.state, v.restartCount, v.exitCode, v.finishedAt = "restarting", n, 1, t0.Add(-time.Second)
+	}
+}
 
 func TestContainerStateTable(t *testing.T) {
 	type step struct {
@@ -63,8 +68,24 @@ func TestContainerStateTable(t *testing.T) {
 			check.StatusDown, "exited (code"}}},
 		{"oom exit not restarted is down", []step{{0, []ctrView{rep("a", "w", exited(137), func(v *ctrView) { v.oomKilled = true })}, 0,
 			check.StatusDown, "exited (137, out of memory)"}}},
-		{"restarting is down", []step{{0, []ctrView{rep("a", "w", func(v *ctrView) { v.state = "restarting" })}, 0,
-			check.StatusDown, "restarting · running 0/1"}}},
+		{"paused alone is a warning", []step{{0, []ctrView{rep("a", "w", func(v *ctrView) { v.state = "paused" })}, 0,
+			check.StatusWarning, "1 paused · running 0/1"}}},
+		{"restarting is up to the crash loop", []step{
+			{0, []ctrView{rep("a", "w", restarting(1))}, 0, check.StatusUp, "running 0/1 · 1 restarting"},
+			{time.Minute, []ctrView{rep("a", "w", restarting(2))}, 0, check.StatusUp, "1 restarting"},
+			{2 * time.Minute, []ctrView{rep("a", "w")}, 0, check.StatusUp, "running 1/1"},
+			{3 * time.Minute, []ctrView{rep("a", "w", restarting(3))}, 0, check.StatusUp, ""},
+			{4 * time.Minute, []ctrView{rep("a", "w", restarting(5))}, 0, check.StatusWarning, "crash loop: 4 restarts"},
+			{5 * time.Minute, []ctrView{rep("a", "w", restarting(6))}, 0, check.StatusWarning, ""},
+			{6 * time.Minute, []ctrView{rep("a", "w", restarting(7))}, 0, check.StatusWarning, ""},
+			{7 * time.Minute, []ctrView{rep("a", "w", restarting(8))}, 0, check.StatusDown, "crash loop"},
+		}},
+		{"restarting beside running replicas", []step{{0, []ctrView{rep("a", "w1"), rep("b", "w2", restarting(1))}, 0,
+			check.StatusUp, "running 1/2 · 1 restarting"}}},
+		{"created never started is down", []step{{0, []ctrView{rep("a", "w", func(v *ctrView) { v.state = "created" })}, 0,
+			check.StatusDown, "created, never started"}}},
+		{"dead is down", []step{{0, []ctrView{rep("a", "w", func(v *ctrView) { v.state = "dead" })}, 0,
+			check.StatusDown, "dead"}}},
 		{"recreate is not a restart", []step{
 			{0, []ctrView{rep("a", "w1"), rep("b", "w2")}, 0, check.StatusUp, "running 2/2"},
 			{time.Minute, []ctrView{rep("c", "w1", func(v *ctrView) { v.image, v.created, v.startedAt = "nginx:1.25.5", t0, t0 }),
