@@ -148,7 +148,7 @@ Vulnerability alert · owned by central
 <% } else if (!latest) { -%>
 <p>No results yet.</p>
 <% } else if (latest.status === 'up') { -%>
-<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type)) { %><%= c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
+<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type) || checkKinds.upShowsMessage(c.type)) { %><%= c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
 <% } else { -%>
 <p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms · <%= latest.message %></p>
 <% if (Array.isArray(latest.steps) && latest.steps.length) { -%>
@@ -160,6 +160,10 @@ Vulnerability alert · owned by central
 <% } -%>
 <% if (d.host) { -%>
 <%- include('partials/host', { view, host: d.host, type: c.type }) %>
+<% } -%>
+<%# The check type's own detail, partials/check-detail-<type>.ejs, when it exists (src/viewhooks.js). -%>
+<% const detailPartial = hooks.checkDetail(c.type); if (detailPartial) { -%>
+<%- include(detailPartial) %>
 <% } -%>
 </div>
 <div id="tab-history" class="frame frame-section">

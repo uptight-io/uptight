@@ -10,6 +10,9 @@ const { identity } = require('./identity');
 const { csrfKey, issueToken, csrfProtect } = require('./csrf');
 const { readFlash } = require('./flash');
 const ui = require('./ui');
+const { createCapabilities, inventoryTabsMiddleware, visibleTabs } = require('./inventorytabs');
+const { createViewHooks } = require('./viewhooks');
+const checkKinds = require('./checkkinds');
 
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'public', 'dist');
@@ -63,8 +66,9 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'same-origin',
 };
 
-// createApp builds the uptight-web Express application.
-function createApp({ config, logger }) {
+// createApp builds the uptight-web Express application. views are the
+// views directories (default web/views); tests add one with extra partials.
+function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   const api = createApi({ baseURL: config.apiURL, token: config.apiToken });
   const key = csrfKey(config.apiToken);
   const app = express();
@@ -76,7 +80,7 @@ function createApp({ config, logger }) {
   });
 
   app.set('view engine', 'ejs');
-  app.set('views', path.join(ROOT, 'views'));
+  app.set('views', views);
   app.use((req, res, next) => {
     res.locals.ui = ui;
     next();
@@ -123,6 +127,12 @@ function createApp({ config, logger }) {
     return next();
   });
 
+  // The Inventory tabs of features central advertises (src/inventorytabs.js).
+  const capabilities = createCapabilities({
+    api: createApi({ baseURL: config.apiURL, token: config.apiToken, timeoutMs: 5000 }), logger,
+  });
+  app.use(inventoryTabsMiddleware(capabilities));
+
   // A public demo changes nothing: refuse writes before CSRF and routes.
   if (config.demo) app.use(require('./demo').readOnly);
   app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
@@ -130,6 +140,11 @@ function createApp({ config, logger }) {
   app.locals.hasSecurity = require('./routes').includes('security');
   // The licence strips of top.ejs, from the summary's edition.
   app.locals.planBanners = require('./planbanner').planBanners;
+  app.locals.visibleInventoryTabs = visibleTabs;
+  // The check and server pages' feature partials (src/viewhooks.js) and the
+  // check types' modules (src/checkkinds.js).
+  app.locals.hooks = createViewHooks(app.get('views'));
+  app.locals.checkKinds = checkKinds;
   for (const m of require('./routes')) {
     require('./routes/' + m).register(app, { api, config, logger });
   }

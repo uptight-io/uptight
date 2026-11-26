@@ -67,9 +67,10 @@ async function startFakeApi(routes = {}) {
 }
 
 // startApp runs uptight-web against apiUrl with token 't0k'. `env` adds or
-// overrides UPTIGHT_* variables. Log lines (raw JSON strings, newline
-// stripped) are captured in logLines instead of going to stdout.
-async function startApp(apiUrl, env = {}) {
+// overrides UPTIGHT_* variables; `views` replaces createApp's views
+// directories. Log lines (raw JSON strings, newline stripped) are captured
+// in logLines instead of going to stdout.
+async function startApp(apiUrl, env = {}, { views } = {}) {
   const { loadConfig } = require('../src/config');
   const { createLogger } = require('../src/logger');
   const { createApp } = require('../src/app');
@@ -78,7 +79,7 @@ async function startApp(apiUrl, env = {}) {
   const logLines = [];
   const stdout = { write: s => { logLines.push(...s.split('\n').filter(Boolean)); return true; } };
   const logger = createLogger({ stdout, file: config.logFile });
-  const server = http.createServer(createApp({ config, logger }));
+  const server = http.createServer(createApp({ config, logger, ...(views ? { views } : {}) }));
   const url = await listen(server);
   return {
     url,
