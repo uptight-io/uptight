@@ -57,6 +57,10 @@ type Observer struct {
 
 	logMu   sync.Mutex
 	lastErr map[string]map[string]string // group -> key -> last logged error
+
+	// subs are the agent's subsystems, which build the checkers of their
+	// own kinds (container and container-runtime, in containers.go).
+	subs []Subsystem
 }
 
 // noteErrs logs the errors of one group (for example every pm2 daemon) only
@@ -307,7 +311,11 @@ func BuildChecker(spec agentproto.CheckSpec, o *Observer, res secrets.Resolver, 
 		// Expect do not apply.
 		inner = hostChecker(o, spec.Kind, hostThresholds(spec.Kind, spec.Host))
 	default:
-		return nil, fmt.Errorf("unknown check kind %q", spec.Kind)
+		c, ok := subsystemChecker(o.subs, spec)
+		if !ok {
+			return nil, fmt.Errorf("unknown check kind %q", spec.Kind)
+		}
+		inner = c
 	}
 	return checkerFunc(func(ctx context.Context) check.Result {
 		r := inner.Run(ctx)

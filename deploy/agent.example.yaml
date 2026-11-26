@@ -100,6 +100,16 @@ enrollment_token: "REPLACE-WITH-ENROLLMENT-TOKEN"
 #  # Uptight never does.
 #  allow_kernel: false
 
+# Docker containers (Linux). auto watches Docker when /var/run/docker.sock
+# exists, is owned by root with group root or docker, and is not
+# world-writable; true reports a missing or refused socket as the runtime
+# being down (<host>:docker-daemon); false turns containers off. The agent
+# only reads from the socket (GET of /_ping, /version and the container
+# list and inspect), never Env, Cmd or mounts. Central must be upgraded
+# first. (uptight-agent 0.10.0 or later; older agents reject this key.)
+#containers:
+#  enabled: auto
+
 # Limits on the tcp and http probes central assigns to this agent. The same
 # policy covers outside checks central runs from this agent (run_from, 0.5.0):
 # every connection they make, including each http-flow step, each redirect,

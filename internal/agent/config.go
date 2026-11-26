@@ -41,6 +41,8 @@ type Config struct {
 	// Remediation lets central upgrade vulnerable packages (default off);
 	// see remediate.go.
 	Remediation RemediationConfig `yaml:"remediation"`
+	// Containers watches the host's Docker containers (config_containers.go).
+	Containers ContainersConfig `yaml:"containers"`
 }
 
 // geteuid is os.Geteuid; tests replace it.
@@ -108,6 +110,7 @@ func LoadConfig(path string) (*Config, error) {
 	if c.PackagesInterval.Duration == 0 {
 		c.PackagesInterval.Duration = defaultPackagesInterval
 	}
+	c.Containers.Enabled = c.Containers.Enabled.mode()
 	if asRoot {
 		for _, p := range []string{c.SecretsFile, c.CAFile} {
 			if p == "" {
