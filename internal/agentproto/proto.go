@@ -44,7 +44,7 @@ type EnrollResponse struct {
 	AgentKey    string `json:"agent_key"`
 	DisplayHost string `json:"display_host"`
 	// Capabilities are what this central supports beyond the base protocol
-	// (the Capability* values). Centrals before containers shipped never
+	// (capabilities.go). Centrals before containers shipped never
 	// send it; agents that predate a capability ignore it.
 	Capabilities []string `json:"capabilities,omitempty"`
 }
@@ -190,7 +190,7 @@ type PushResponse struct {
 	Remediation    *RemediationOrder `json:"remediation,omitempty"`
 	RemediationAck []string          `json:"remediation_ack,omitempty"`
 	// Capabilities are what this central supports beyond the base protocol
-	// (the Capability* values), sent with every response so an agent
+	// (capabilities.go), sent with every response so an agent
 	// learns of a central upgrade or downgrade. Centrals before containers
 	// shipped never send it; agents that predate a capability ignore it.
 	Capabilities []string `json:"capabilities,omitempty"`

@@ -148,16 +148,3 @@ const (
 	MaxBuiltinCounts   = 32
 	MaxBuiltinCountKey = 64
 )
-
-// The capabilities a central advertises (EnrollResponse.Capabilities and
-// PushResponse.Capabilities). A component that needs one checks for it
-// and stays idle, saying so, when central lacks it: centrals that predate
-// a capability never send it.
-const (
-	// CapabilityContainers: central keeps container and
-	// container-runtime items and assigns container checks.
-	CapabilityContainers = "containers"
-)
-
-// HasCapability reports whether caps holds c.
-func HasCapability(caps []string, c string) bool { return slices.Contains(caps, c) }

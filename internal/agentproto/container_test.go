@@ -111,9 +111,9 @@ func TestGoldenPushContainers(t *testing.T) {
 		Results: []ResultMsg{}, SentAt: goldenAt,
 		BuiltinCounts: map[string]int{BuiltinContainerAutoRemove: 3, BuiltinContainerKubernetes: 41, BuiltinContainerCI: 2}})
 	golden(t, "push_response_capabilities", PushResponse{AssignmentVersion: "v1", PushIntervalMS: 15000,
-		Capabilities: []string{CapabilityContainers}})
+		Capabilities: []string{CapContainers}})
 	golden(t, "enroll_response_capabilities", EnrollResponse{AgentKey: "k", DisplayHost: "app-01",
-		Capabilities: []string{CapabilityContainers}})
+		Capabilities: []string{CapContainers}})
 }
 
 // TestContainerFieldsOmitted pins that every new field is left out when
@@ -215,7 +215,7 @@ func TestOldPeersIgnoreContainers(t *testing.T) {
 		AgentKey    string `json:"agent_key"`
 		DisplayHost string `json:"display_host"`
 	}
-	b, err = json.Marshal(EnrollResponse{AgentKey: "k", DisplayHost: "h", Capabilities: []string{CapabilityContainers}})
+	b, err = json.Marshal(EnrollResponse{AgentKey: "k", DisplayHost: "h", Capabilities: []string{CapContainers}})
 	require.NoError(t, err)
 	var oldEnroll enrollResponse092
 	require.NoError(t, json.Unmarshal(b, &oldEnroll))
@@ -244,7 +244,7 @@ func TestContainerItemHelpers(t *testing.T) {
 		c := &ContainerItem{Replicas: []ContainerReplica{{Name: "a", RestartPolicy: RestartNo}, {Name: "b", RestartPolicy: policy}}}
 		require.Equal(t, want, c.RunsUntilStopped(), policy)
 	}
-	require.True(t, HasCapability([]string{"x", CapabilityContainers}, CapabilityContainers))
-	require.False(t, HasCapability(nil, CapabilityContainers))
-	require.Equal(t, "containers", CapabilityContainers)
+	require.True(t, HasCapability([]string{"x", CapContainers}, CapContainers))
+	require.False(t, HasCapability(nil, CapContainers))
+	require.Equal(t, "containers", CapContainers)
 }

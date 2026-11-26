@@ -1021,7 +1021,8 @@ func (m *Manager) Enroll(ctx context.Context, req agentproto.EnrollRequest) (age
 		return agentproto.EnrollResponse{}, err
 	}
 	slog.Info("agent enrolled", "agent", a.ID, "host", a.DisplayHost, "token", token.Name)
-	return agentproto.EnrollResponse{AgentKey: key, DisplayHost: a.DisplayHost}, nil
+	return agentproto.EnrollResponse{AgentKey: key, DisplayHost: a.DisplayHost,
+		Capabilities: agentproto.CentralCapabilities()}, nil
 }
 
 func validHostname(h string) bool { return h != "" && len(h) <= maxHostname }
@@ -1386,6 +1387,7 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 		resp.Assignment = &as
 	}
 	resp.PushIntervalMS = int(m.sc.PushInterval.Milliseconds())
+	resp.Capabilities = agentproto.CentralCapabilities()
 	// Taken only here, on the success path: a failed push keeps the queue.
 	resp.RunNow = m.takeRunNow(a.ID, now)
 	if supportsUpgrade(a.Version) {
