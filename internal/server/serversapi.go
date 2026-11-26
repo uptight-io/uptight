@@ -160,6 +160,9 @@ type ServerDetail struct {
 	ServerRow
 	Checks    []CheckStatus  `json:"checks"`
 	Incidents []IncidentView `json:"incidents"`
+	// Containers is what the server's agent reports of containers
+	// (containersapi.go); absent when it reports none.
+	Containers *ServerContainers `json:"containers,omitempty"`
 }
 
 // serverHost is one server as its source reports it: its row with Status,
@@ -462,6 +465,10 @@ func (s *Server) handleServer(w http.ResponseWriter, r *http.Request) {
 	if err := s.fillServerHistory(r.Context(), detail.Checks, now); err != nil {
 		writeAdminError(w, r, err)
 		return
+	}
+	if host.row.Agent != nil {
+		out, _ := s.manager.Output(host.row.ID)
+		detail.Containers = serverContainers(out, s.manager.BuiltinCounts(host.row.ID))
 	}
 	writeJSON(w, http.StatusOK, detail)
 }

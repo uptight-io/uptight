@@ -527,6 +527,7 @@ type DiscoveryRule struct {
 	Action    string     `yaml:"action,omitempty"` // watch|ignore
 	Kind      string     `yaml:"kind,omitempty"`   // pm2|java|node|systemd|disk|cpu|memory|io
 	Identity  StringList `yaml:"identity,omitempty"`
+	Image     StringList `yaml:"image,omitempty"` // container image name patterns (rules_image.go)
 	On        Selector   `yaml:"on,omitempty"`
 	Severity  string     `yaml:"severity,omitempty"`
 	HealthURL string     `yaml:"health_url,omitempty"`
@@ -542,7 +543,7 @@ func (r *DiscoveryRule) UnmarshalYAML(n *yaml.Node) error {
 	if err := rejectBasicAuth(n, "discovery rules"); err != nil {
 		return err
 	}
-	if err := checkKeys(n, "name", "action", "kind", "identity", "on", "severity",
+	if err := checkKeys(n, "name", "action", "kind", "identity", "image", "on", "severity",
 		"health_url", "expect", "disk", "cpu", "memory", "io"); err != nil {
 		return err
 	}

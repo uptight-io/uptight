@@ -71,6 +71,10 @@ type KindHooks struct {
 	// into res. It is called only for results of discovered or agent checks
 	// of the kind.
 	Result func(r agentproto.ResultMsg, res *check.Result)
+
+	// KeepItems keeps the kind's inventory items, whatever their verdict, in
+	// Output.Items, for the kind's inventory page.
+	KeepItems bool
 }
 
 // MissingPolicy is what Compute does with a previously watched item the

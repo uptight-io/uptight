@@ -1135,6 +1135,7 @@ func (v *validator) validateDiscoveryRule(it item, r DiscoveryRule, d Discovery)
 	if known && k.FixedIdentity && len(r.Identity) > 0 && (len(r.Identity) != 1 || r.Identity[0] != r.Kind) {
 		v.problem(it, "", "identity is not used for "+r.Kind+" checks; leave it out")
 	}
+	v.ruleImage(it, r)
 	if r.Disk != nil {
 		switch {
 		case r.Kind != "disk":

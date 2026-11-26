@@ -436,6 +436,7 @@ func (e *Engine) storeResult(ctx context.Context, rt *Runtime, name string, id i
 		h.Pct, h.PressurePct, h.OOMKills = cp(h.Pct), cp(h.PressurePct), cp(h.OOMKills)
 		r.Host = &h
 	}
+	r.Container = cleanContainerInfo(r.Container, clean)
 
 	row := store.ResultRow{
 		Time: r.At, CheckID: id, Status: r.Status,

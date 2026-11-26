@@ -16,7 +16,7 @@ func TestToolNames(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	require.Equal(t, []string{"summary", "dashboard", "list_checks", "get_check", "check_results",
-		"check_history", "list_incidents", "get_incident", "list_agents", "list_servers", "get_server", "list_disks", "find_package", "get_agent_upgrades",
+		"check_history", "list_incidents", "get_incident", "list_agents", "list_servers", "get_server", "list_disks", "find_package", "list_containers", "get_agent_upgrades",
 		"list_discovered", "list_decisions",
 		"list_mutes", "list_services", "config_status", "list_config", "export_config", "audit_log", "cluster_status",
 		"list_maintenance", "list_status_pages", "who_is_on_call", "incident_escalation"}, names)

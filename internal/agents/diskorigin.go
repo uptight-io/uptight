@@ -88,7 +88,7 @@ func DiskThresholdOrigin(cfg *config.Config, out Output, def CheckDef) DiskOrigi
 		// A rule verdict's rule is the first matching rule, a watch rule;
 		// a decision takes the first matching watch rule's settings. Both
 		// are ruleFor's answer.
-		if r := ruleFor(cfg, def.Kind, def.Identity, host, out.Tags, "watch"); r != nil && DiskPatchSets(r.Disk) {
+		if r := ruleFor(cfg, def.Kind, def.Identity, "", host, out.Tags, "watch"); r != nil && DiskPatchSets(r.Disk) {
 			return DiskOrigin{Source: DiskFromRule, Name: r.Name, File: r.File}
 		}
 	}
