@@ -62,5 +62,12 @@ changes: run `deploy/fly-demo-pro/deploy.sh` again; the demo restarts fresh.
   must print the tag; `go install` works once the GitHub repository is public.
 - The Pro "Buy" buttons in `site/index.html` (`data-buy`) need Stripe
   Payment Links.
+- The CLA check (`.github/workflows/cla.yml`) stores signatures in
+  `signatures/cla.json` on the `cla-signatures` branch. Its first step
+  creates that branch (one file, no history) when it is missing; to have it
+  in place before the first outside pull request, create it by hand: a
+  branch `cla-signatures` holding `signatures/cla.json` with
+  `{"signedContributors": []}`. Leave that branch unprotected, or the action
+  cannot commit signatures.
 - Check `https://uptight.io`, `https://uptight.io/docs/` and
   `https://demo.uptight.io` on a phone.

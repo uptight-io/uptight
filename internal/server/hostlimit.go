@@ -96,14 +96,18 @@ func (s *Server) countHosts(ctx context.Context, now time.Time) (int, error) {
 
 // checkHostLimit counts the hosts against the running edition's host limit
 // and records the count, so every node can show it and the grace period
-// survives restarts and failovers. Under no limit it clears the record. It
-// logs when the state changes; it never turns anything off. The leader
-// calls it from the maintain loop.
+// survives restarts and failovers. Under no limit it leaves the record as
+// it is: hostUsage shows nothing then, and a later count under the same
+// limit keeps when it went over, so a restart that did not read the licence
+// (or an expiry and a renewal on the same plan) does not start a new grace
+// period; a different limit starts afresh (RecordPlanUsage). It logs when
+// the state changes; it never turns anything off. The leader calls it from
+// the maintain loop.
 func (s *Server) checkHostLimit(ctx context.Context, now time.Time) error {
 	limit := edition.Current().MaxHosts
 	if limit <= 0 {
 		s.hostLimit.swap("")
-		return s.st.ClearPlanUsage(ctx)
+		return nil
 	}
 	n, err := s.countHosts(ctx, now)
 	if err != nil {

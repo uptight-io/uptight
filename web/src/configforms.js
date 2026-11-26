@@ -87,6 +87,14 @@ function errorView(err, kind, name, mode) {
   return { status: err.status, error, link: null };
 }
 
+// savedFlash is the flash after a save: saved_not_running when the API says
+// the object was saved but will not run (an escalation, an on-call rotation
+// or an alert rule with an escalation, without the licence for them), else
+// saved.
+function savedFlash(data) {
+  return data && typeof data.not_running === 'string' && data.not_running !== '' ? 'saved_not_running' : 'saved';
+}
+
 // handleEditorPost runs the form's op (validate, test or save) for kind.
 // name is the object being edited, or undefined on create. The posted spec
 // and version are kept on every re-render.
@@ -115,14 +123,14 @@ async function handleEditorPost(req, res, { api, kind, name, version }) {
     if (op === 'save' && mode === 'create') {
       const { data } = await api.request('POST', apiPath('config', kind.slug), { actor, json: { spec }, expect: [201] });
       const saved = data && typeof data.name === 'string' ? data.name : '';
-      return res.redirect(303, flashURL(kind.detailPath(saved), 'saved', saved));
+      return res.redirect(303, flashURL(kind.detailPath(saved), savedFlash(data), saved));
     }
     if (op === 'save') {
       const v = Number.parseInt(posted, 10);
-      await api.request('PUT', apiPath('config', kind.slug, name), {
+      const { data } = await api.request('PUT', apiPath('config', kind.slug, name), {
         actor, json: { version: Number.isNaN(v) ? 0 : v, spec },
       });
-      return res.redirect(303, flashURL(kind.detailPath(name), 'saved', name));
+      return res.redirect(303, flashURL(kind.detailPath(name), savedFlash(data), name));
     }
   } catch (err) {
     if (!(err instanceof ApiError)) throw err;

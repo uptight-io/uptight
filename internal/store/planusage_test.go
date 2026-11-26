@@ -54,11 +54,6 @@ func TestPlanUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.OverSince.Equal(t0.Add(6*time.Hour)))
 
-	require.NoError(t, s.ClearPlanUsage(ctx))
-	u, err = s.LoadPlanUsage(ctx)
-	require.NoError(t, err)
-	require.Nil(t, u)
-	require.NoError(t, s.ClearPlanUsage(ctx), "clearing nothing is fine")
 }
 
 func TestMigration00015DownUp(t *testing.T) {

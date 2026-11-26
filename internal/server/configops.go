@@ -319,7 +319,7 @@ func (s *Server) validateDraft(w http.ResponseWriter, r *http.Request, k config.
 		}
 		keepStored(k, upsert, obj, prev)
 	}
-	if !s.dryRunOK(r.Context(), w, r, k, upsert, replace) {
+	if _, ok := s.dryRunOK(r.Context(), w, r, k, upsert, replace); !ok {
 		return nil, false
 	}
 	return s.runtime(), true

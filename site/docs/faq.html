@@ -94,7 +94,7 @@
 <li>It starts fresh on every restart or deploy, and keeps 48 hours of raw results and 30 days of hourly summaries.</li>
 <li>It runs the Pro build with a demo licence, so the Security page and the other Team features are shown, on an Ubuntu 24.04 server whose own packages are listed and matched against vulnerabilities. Only uptight-web is public: no MCP endpoint or status page listener.</li>
 </ul>
-<p>Run it locally:</p>
+<p>Run the Community edition of it locally (demo.uptight.io itself is built from the private Pro repository, so these commands show no Security page, no audit log viewer, and on-call as not running):</p>
 <pre><code>docker build -f deploy/fly-demo/Dockerfile -t uptight-demo .
 docker run --rm -p 8080:8080 uptight-demo</code></pre>
 <p>Then open <code>http://localhost:8080</code>. The website itself is <a href="https://uptight.io">uptight.io</a>, on Cloudflare Pages.</p>

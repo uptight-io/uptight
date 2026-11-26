@@ -6,3 +6,9 @@ web/node_modules
 web/public/dist
 build
 *.deb
+.claude
+.wrangler
+.devenv
+.direnv
+/result
+/result-*

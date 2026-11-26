@@ -180,15 +180,39 @@ func TestEditionWarningOnLoadReloadAndDryRun(t *testing.T) {
 	ws = validate("checks", checkSpec("ui-check", "info"))
 	require.Empty(t, editionWarning(ws), "other kinds do not repeat it")
 
+	// A save answers with the same warnings and not_running, so the web UI
+	// can say the object will not run (without Validate first).
+	written := func(code int, body string) ConfigObjectView {
+		t.Helper()
+		require.Contains(t, []int{http.StatusOK, http.StatusCreated}, code, body)
+		var v ConfigObjectView
+		require.NoError(t, json.Unmarshal([]byte(body), &v), body)
+		return v
+	}
 	code, body := e.do(t, http.MethodPost, "/api/v1/config/escalations", specBody(t, esc))
 	require.Equal(t, http.StatusCreated, code, body)
+	v := written(code, body)
+	require.Contains(t, editionWarning(v.Warnings), "(crit, ui-esc)")
+	require.Equal(t, "escalation and on-call need an Uptight Team licence", v.NotRunning)
 	require.Contains(t, editionWarning(configWarnings(t, e.cfgEnv)), "(crit, ui-esc)", "a UI write updates the status")
+	code, body = e.do(t, http.MethodPut, "/api/v1/config/escalations/ui-esc",
+		putBody(t, v.Version, "name: ui-esc\nsteps:\n  - after: 10m\n    notify: [pager-b]\n"))
+	require.Equal(t, http.StatusOK, code, body)
+	v = written(code, body)
+	require.NotEmpty(t, editionWarning(v.Warnings))
+	require.NotEmpty(t, v.NotRunning, "an update says so too")
+	v = written(e.do(t, http.MethodPost, "/api/v1/config/checks", specBody(t, checkSpec("ui-check", "info"))))
+	require.Empty(t, v.NotRunning, "other kinds are not gated")
+	require.Empty(t, editionWarning(v.Warnings))
 
 	editiontest.With(t, edition.Escalations)
 	res = e.s.Reload(context.Background(), true)
 	require.Empty(t, res.Problems)
 	require.Empty(t, editionWarning(configWarnings(t, e.cfgEnv)), "with the feature there is no warning")
 	require.Empty(t, editionWarning(validate("escalations", "name: ui-esc2\nsteps:\n  - after: 5m\n    notify: [pager-b]\n")))
+	v = written(e.do(t, http.MethodPost, "/api/v1/config/escalations", specBody(t, "name: ui-esc2\nsteps:\n  - after: 5m\n    notify: [pager-b]\n")))
+	require.Empty(t, v.NotRunning, "with the feature it runs")
+	require.Empty(t, editionWarning(v.Warnings))
 }
 
 // TestEditionWarningFollowsRuntimeEdition: a licence change at runtime (the

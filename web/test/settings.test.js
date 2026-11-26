@@ -357,6 +357,26 @@ test('settings edit save uses PUT with version', async t => {
   assert.deepEqual(lastCall(api, 'PUT', '/api/v1/config/channels/c1').body, { version: 2, spec });
 });
 
+test('settings save says when an escalation or on-call rotation will not run', async t => {
+  const notRunning = 'escalation and on-call need an Uptight Team licence';
+  const { app } = await withApp(t, {}, {
+    'POST /api/v1/config/escalations': (req, body) => [201, { kind: 'escalations', name: 'e1', owner: 'ui', version: 1, spec: body.spec,
+      warnings: ['escalations: 1 escalation(s) (e1) is accepted but not running: ' + notRunning], not_running: notRunning }],
+    'PUT /api/v1/config/oncall/r1': (req, body) => [200, obj({ kind: 'oncall', name: 'r1', version: body.version + 1, spec: body.spec, not_running: notRunning })],
+    'POST /api/v1/config/channels': (req, body) => [201, { kind: 'channels', name: 'c2', owner: 'ui', version: 1, spec: body.spec }],
+  });
+  const created = await post(app, '/settings/escalations/new', { op: 'save', spec: 'name: e1\n' });
+  assert.equal(created.status, 303);
+  assert.equal(created.headers.get('location'), '/settings?tab=escalations&flash=saved_not_running&subject=e1');
+  const updated = await post(app, '/settings/oncall/r1/edit', { op: 'save', version: '1', spec: 'name: r1\n' });
+  assert.equal(updated.headers.get('location'), '/settings?tab=oncall&flash=saved_not_running&subject=r1');
+  const plain = await post(app, '/settings/channels/new', { op: 'save', spec: 'name: c2\ntype: slack\n' });
+  assert.equal(plain.headers.get('location'), '/settings?tab=channels&flash=saved&subject=c2');
+
+  const page = await get(app, '/settings?tab=escalations&flash=saved_not_running&subject=e1');
+  assert.ok(page.body.includes('Saved, but not running: escalation and on-call need an Uptight Team licence'), 'the warning shows');
+});
+
 test('settings export', async t => {
   const { app } = await withApp(t, {}, {
     'GET /api/v1/config/tag-rules/r%201/export': () => [200, 'tag_rules:\n  - name: r 1\n', { 'Content-Type': 'text/yaml' }],
