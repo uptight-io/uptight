@@ -1,3 +1,5 @@
 # Go vanity import path: every uptight.io/uptight/<package>?go-get=1 gets the
-# same go-import meta tag (site/uptight/index.html).
-/uptight/*  /uptight/index.html  200
+# same go-import meta tag (site/uptight/index.html). The target must be
+# /uptight/, not /uptight/index.html: Pages redirects .html URLs, and a
+# rewrite to a redirect falls through to the home page.
+/uptight/*  /uptight/  200
