@@ -542,7 +542,12 @@ func (s *Server) handleConfigStatus(w http.ResponseWriter, r *http.Request) {
 	if lr.Problems == nil {
 		lr.Problems = []string{}
 	}
-	v.Warnings = cs.Warnings
+	// The edition warning is computed now, not stored: a licence can change
+	// at runtime without a reload.
+	v.Warnings = slices.Clone(cs.Warnings)
+	if rt := s.runtime(); rt != nil {
+		v.Warnings = append(v.Warnings, editionWarnings(rt.Config)...)
+	}
 	if v.Warnings == nil {
 		v.Warnings = []string{}
 	}

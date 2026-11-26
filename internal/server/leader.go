@@ -11,6 +11,7 @@ import (
 
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/notify"
 	"uptight.io/uptight/internal/secrets"
 	"uptight.io/uptight/internal/store"
@@ -329,9 +330,21 @@ func (s *Server) escalationPlan(rt *Runtime) store.EscalationPlan {
 // enqueueEscalations is the dispatcher's escalation sweep: it advances the
 // chains under the live runtime's plan, holding back muted checks as
 // reminders do. Without a runtime it does nothing.
+//
+// Without the escalations feature it does nothing either: no chain starts
+// or advances, while alert rules still notify their own channels (open,
+// reminders, resolve) and ack and resolve still stop chains. The plan is
+// never emptied instead, which would stop live chains as removed; skipping
+// the sweep keeps them, so a licence later resumes them one step per sweep.
+// Escalation rows already queued still send. It is checked on every tick,
+// and a change since the last load or tick is logged once.
 func (s *Server) enqueueEscalations(ctx context.Context, now time.Time, f *store.Fence) (int, error) {
 	rt := s.runtime()
 	if rt == nil {
+		return 0, nil
+	}
+	s.noteEscalationEdition(rt.Config, rt.Revision)
+	if !edition.Has(edition.Escalations) {
 		return 0, nil
 	}
 	return s.st.EnqueueEscalations(ctx, now, s.escalationPlan(rt), s.skipReminder, f)

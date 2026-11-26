@@ -11,6 +11,8 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 )
 
 // alertingFixture is three checks under the three-tier routing the README
@@ -231,6 +233,7 @@ func TestExplainRouteEscalations(t *testing.T) {
 }
 
 func TestAlertingExplainEscalationFollowsOverride(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newConfigEnvYAML(t, func(tg string) string {
 		return oncallYAML("", false) +
 			"escalations:\n  - name: esc\n    steps:\n      - after: 0s\n        notify: [a]\n" +

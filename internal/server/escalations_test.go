@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -108,6 +110,7 @@ func (e *escEnv) escalation(t *testing.T, id int64) (incidentEscalation, string)
 }
 
 func TestEscalationsAPI(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newEscEnv(t)
 	code, body := e.do(t, http.MethodGet, "/api/v1/escalations", "")
 	require.Equal(t, http.StatusOK, code, body)
@@ -139,6 +142,7 @@ func TestEscalationsAPI(t *testing.T) {
 }
 
 func TestIncidentEscalationAPI(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newEscEnv(t)
 	ctx := context.Background()
 	id := e.openIncident(t, e.tg, "site")

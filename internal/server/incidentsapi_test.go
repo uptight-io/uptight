@@ -16,6 +16,8 @@ import (
 	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -420,6 +422,7 @@ func TestIncidentHeldAndMutedFlags(t *testing.T) {
 }
 
 func TestAuditListFilters(t *testing.T) {
+	editiontest.With(t, edition.AuditLog)
 	e := newAgentEnv(t)
 	e.enroll(t, agentID(1), "web1")
 	code, body := admin(t, http.MethodPost, e.url+"/api/v1/agents/"+agentID(1)+"/revoke", "", "X-Forwarded-User", "alice")

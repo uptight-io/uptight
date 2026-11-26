@@ -284,3 +284,43 @@ test('who gets told says when a chain does not run at the explained level', asyn
   const ex = section((await get(app, '/settings?tab=alerting&check=site&level=warning')).body, 'alerting-explain');
   assert.match(ex, /does not run at warning \(runs at down or worse\)/);
 });
+
+test('who gets told marks chains that are not running instead of nobody on call', async t => {
+  const { app } = await withApp(t, {
+    'GET /api/v1/alerting/explain': () => [200, {
+      check: 'site', type: 'http', env: 'prod', severity: 'critical', owner: 'git', services: [], level: 'down',
+      rules: ['page'], channels: ['slack-prod'], remind_every_ms: 0, interval_ms: 60000, fail_threshold: 2, alert_after_ms: 120000,
+      escalations: [{
+        name: 'prod-critical', levels: ['down'], starts_at: 'down', applies: true, repeat_last_every_ms: 1800000,
+        not_running: 'escalation and on-call need an <Uptight> Team licence',
+        steps: [
+          { after_ms: 0, notify: ['oncall:sre-primary'], now_goes_to: [], already_told: [] },
+          { after_ms: 900000, notify: ['email-ops'], now_goes_to: [], already_told: [] },
+        ],
+      }],
+    }],
+  });
+  const ex = section((await get(app, '/settings?tab=alerting&check=site&level=down')).body, 'alerting-explain');
+  assert.match(ex, /prod-critical<\/strong> <span class="badge designation" title="escalation and on-call need an &lt;Uptight&gt; Team licence">not running<\/span>/);
+  assert.equal((ex.match(/not running: needs Uptight Team/g) || []).length, 2, 'each step says so');
+  assert.ok(!ex.includes('nobody on call'));
+  assert.match(ex, /oncall:sre-primary/, 'the configured steps still show');
+  assert.match(ex, /slack-prod/, 'the rule channel is still notified');
+  assert.ok(!ex.includes('<Uptight>'));
+  assert.ok(!ex.includes('The last step repeats'), 'nothing repeats when the chain is not running');
+});
+
+test('who gets told says the last step repeats when the chain runs', async t => {
+  const { app } = await withApp(t, {
+    'GET /api/v1/alerting/explain': () => [200, {
+      check: 'site', type: 'http', env: 'prod', severity: 'critical', owner: 'git', services: [], level: 'down',
+      rules: ['page'], channels: ['slack-prod'], remind_every_ms: 0, interval_ms: 60000, fail_threshold: 2, alert_after_ms: 120000,
+      escalations: [{
+        name: 'prod-critical', levels: ['down'], starts_at: 'down', applies: true, repeat_last_every_ms: 1800000,
+        steps: [{ after_ms: 0, notify: ['email-ops'], now_goes_to: ['email-ops'], already_told: [] }],
+      }],
+    }],
+  });
+  const ex = section((await get(app, '/settings?tab=alerting&check=site&level=down')).body, 'alerting-explain');
+  assert.match(ex, /The last step repeats every 30m until acknowledged or resolved\./);
+});

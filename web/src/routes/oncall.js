@@ -11,6 +11,8 @@ const BACK = '/oncall';
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const ID = /^\d{1,18}$/;
 const OLD_CENTRAL = 'Central does not support on-call yet (upgrade central to 0.5)';
+const NOT_RUNNING = 'On-call rotations are configured but not running: they need an Uptight Team licence. '
+  + "Alerts still go to each rule's channels.";
 
 function field(body, name) {
   const v = body && body[name];
@@ -51,6 +53,9 @@ function rotationView(r, channelNames) {
     overrides: objects(r.overrides).filter(o => Number.isSafeInteger(o.id) && o.id > 0),
     members,
     others: channelNames.filter(n => !memberSet.has(n)),
+    // notRunning: central's edition does not page from the rotation (the
+    // API's not_running), so no override can be added.
+    notRunning: typeof r.not_running === 'string' && r.not_running !== '',
   };
 }
 
@@ -68,7 +73,7 @@ async function channelNames(api, actor) {
 
 async function page(req, res, api) {
   const actor = res.locals.actor;
-  const locals = { view, active: 'oncall', title: 'On-call', unsupported: false, rotations: [] };
+  const locals = { view, active: 'oncall', title: 'On-call', unsupported: false, rotations: [], notRunning: '' };
   const [oncall, names] = await Promise.all([
     api.request('GET', '/api/v1/oncall', { actor }).catch(err => {
       if (err instanceof ApiError && err.status === 404) return null;
@@ -82,6 +87,7 @@ async function page(req, res, api) {
     locals.rotations = objects(oncall.data && oncall.data.items)
       .filter(r => typeof r.name === 'string' && r.name !== '')
       .map(r => rotationView(r, names));
+    if (locals.rotations.some(r => r.notRunning)) locals.notRunning = NOT_RUNNING;
   }
   locals.oldCentral = OLD_CENTRAL;
   res.render('oncall', locals);
@@ -100,6 +106,7 @@ async function addOverride(req, res, api, name) {
   try {
     await api.request('POST', apiPath('oncall', name, 'overrides'), { actor: res.locals.actor, json: body, expect: [201] });
   } catch (err) {
+    if (err instanceof ApiError && err.status === 403) return res.redirect(303, flashURL(BACK, 'needs_licence', err.message));
     if (err instanceof ApiError && [400, 404].includes(err.status)) return res.redirect(303, flashURL(BACK, 'error', err.message));
     throw err;
   }
@@ -128,4 +135,4 @@ function register(app, { api }) {
   });
 }
 
-module.exports = { register, handoffText };
+module.exports = { register, handoffText, NOT_RUNNING };

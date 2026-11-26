@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 )
 
 // oncallStart is the Monday on or before now-28d, so a weekly rotation
@@ -109,6 +111,7 @@ func TestOnCallAPI(t *testing.T) {
 }
 
 func TestOnCallOverrideCreateDelete(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newOnCallEnv(t, "")
 	ctx := context.Background()
 	now := time.Now()
@@ -188,6 +191,7 @@ func TestOnCallOverrideCreateDelete(t *testing.T) {
 }
 
 func TestOnCallOverrideValidation(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newOnCallEnv(t, "")
 	now := time.Now()
 	ok := map[string]string{"channel": "c", "starts_at": rfc(now), "ends_at": rfc(now.Add(time.Hour))}
@@ -235,6 +239,7 @@ func TestOnCallOverrideValidation(t *testing.T) {
 }
 
 func TestOnCallOverrideLocalTime(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	const tz = "America/Los_Angeles"
 	e := newOnCallEnv(t, tz)
 	la, err := time.LoadLocation(tz)
@@ -260,6 +265,7 @@ func TestOnCallOverrideLocalTime(t *testing.T) {
 }
 
 func TestOnCallStaleOverride(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	e := newOnCallEnv(t, "")
 	now := time.Now()
 	code, body := e.postOverride(t, "primary", map[string]string{"channel": "c",

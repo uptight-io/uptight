@@ -1235,3 +1235,24 @@ test('data sources tab', async t => {
   assert.equal(old.status, 200);
   assert.match(old.body, /does not have data sources yet/);
 });
+
+test('audit tab without the licence shows a notice, not an error', async t => {
+  const { app, api } = await withApp(t, {}, {
+    'GET /api/v1/audit': () => [403, { error: 'the audit log needs an Uptight Team licence', needs: 'audit_log' }],
+  });
+  const res = await get(app, '/settings?tab=audit');
+  assert.equal(res.status, 200);
+  assert.ok(lastCall(api, 'GET', '/api/v1/audit'));
+  assert.ok(res.body.includes('data-audit-needs'));
+  assert.ok(res.body.includes('The audit log needs an Uptight Team licence. Audit entries are still recorded and appear here when a Team licence is installed.'));
+  assert.ok(!res.body.includes('No audit entries'), 'no table');
+  assert.ok(!res.body.includes('id="f-target-kind"'), 'no filters');
+  assert.match(res.body, /href="\/settings\?tab=audit"[^>]*>Audit</, 'the tab stays');
+});
+
+test('audit target kinds include remediation and vulnerability', async t => {
+  const { app } = await withApp(t);
+  const res = await get(app, '/settings?tab=audit');
+  assert.ok(res.body.includes('<option value="remediation">remediation</option>'));
+  assert.ok(res.body.includes('<option value="vulnerability">vulnerability</option>'));
+});

@@ -16,6 +16,8 @@ import (
 
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/server"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -109,6 +111,7 @@ func phases(rc *receiver, phase string) []alert.Notification {
 // newest first.
 func windowAudit(t *testing.T, base string) []server.AuditView {
 	t.Helper()
+	editiontest.With(t, edition.AuditLog)
 	var list webList[server.AuditView]
 	require.True(t, haGet(t, base, "/api/v1/audit?target_kind=maintenance_window", &list))
 	return list.Items
