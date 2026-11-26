@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,6 +125,11 @@ func TestAgentTestCommand(t *testing.T) {
 	require.Contains(t, out, "  virt=ec2\n", "the IMDS lookup succeeded")
 	require.Contains(t, out, "  ip=10.0.0.5\n")
 	require.Contains(t, out, "  ips=10.0.0.5\n")
+	if runtime.GOOS == "linux" {
+		require.Contains(t, out, "\nRuntimes: none (no Docker socket configured)\n")
+	} else {
+		require.Contains(t, out, "\nRuntimes: none (containers are watched on Linux only)\n")
+	}
 	require.Zero(t, centralHits.Load(), "uptight-agent test must not contact central")
 	entries, err := os.ReadDir(state)
 	require.NoError(t, err)
