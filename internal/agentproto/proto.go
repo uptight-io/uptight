@@ -43,6 +43,10 @@ type EnrollRequest struct {
 type EnrollResponse struct {
 	AgentKey    string `json:"agent_key"`
 	DisplayHost string `json:"display_host"`
+	// Capabilities lists what central supports (capabilities.go).
+	// Centrals before containers support never send it; older agents
+	// ignore it.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // InventoryItem is a discovered process, unit, disk or host resource. Kind
@@ -169,6 +173,10 @@ type PushResponse struct {
 	// them.
 	Remediation    *RemediationOrder `json:"remediation,omitempty"`
 	RemediationAck []string          `json:"remediation_ack,omitempty"`
+	// Capabilities lists what central supports (capabilities.go), on
+	// every successful push. Centrals before containers support never
+	// send it; older agents ignore it.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // Package is one installed OS package. Keys are short: a host reports
