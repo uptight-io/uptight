@@ -601,8 +601,9 @@ func TestContainersRemoved(t *testing.T) {
 }
 
 // TestContainersDockerdRestart: a dockerd restart (live-restore off)
-// restarts every container with the same ID; it is not counted as a
-// restart, with or without an outage seen in between.
+// starts every container again with the same ID. With the outage seen it
+// is not counted, even when the engine bumps RestartCount; without one it
+// is not counted either, as the daemon's restore leaves RestartCount alone.
 func TestContainersDockerdRestart(t *testing.T) {
 	for _, outage := range []bool{true, false} {
 		t.Run(fmt.Sprintf("outage=%v", outage), func(t *testing.T) {
@@ -622,8 +623,12 @@ func TestContainersDockerdRestart(t *testing.T) {
 					h.eng.Restart()
 				}
 				for _, id := range []string{a.ID, b.ID} {
-					// Adversarial: the engine even bumps RestartCount.
-					h.eng.Update(id, func(c *dockertest.Container) { c.RestartCount, c.StartedAt = i, h.clk.now() })
+					h.eng.Update(id, func(c *dockertest.Container) {
+						c.StartedAt = h.clk.now()
+						if outage {
+							c.RestartCount = i // adversarial: the engine even bumps it
+						}
+					})
 				}
 				h.step(10 * time.Second)
 				ra, rb := h.run(ca), h.run(cb)
@@ -650,6 +655,35 @@ func TestContainersDockerdRestart(t *testing.T) {
 	}
 	require.Equal(t, check.StatusWarning, r.Status)
 	require.Contains(t, r.Message, "crash loop: 3 restarts")
+}
+
+// TestContainersCrashLoopTogether: every container of a host crash-looping
+// at once (an app and its worker, their database unreachable) is a crash
+// loop, not a daemon restart.
+func TestContainersCrashLoopTogether(t *testing.T) {
+	h := newCtrHarness(t, ContainersAuto)
+	a := composeCtr("a", "shop", "web", 1, func(c *dockertest.Container) { c.RestartPolicy = "always" })
+	b := composeCtr("b", "shop", "worker", 1, func(c *dockertest.Container) { c.RestartPolicy = "always" })
+	h.eng.Add(a, b)
+	h.step(0)
+	ca, cb := h.checker("container", "shop/web", 0), h.checker("container", "shop/worker", 0)
+	h.run(ca)
+	h.run(cb)
+	var ra, rb check.Result
+	for i := 1; i <= 6; i++ {
+		for _, id := range []string{a.ID, b.ID} {
+			h.eng.Update(id, func(c *dockertest.Container) { c.RestartCount, c.StartedAt = i, h.clk.now() })
+		}
+		h.step(time.Minute)
+		ra, rb = h.run(ca), h.run(cb)
+		if i == 3 {
+			require.Equal(t, check.StatusWarning, ra.Status, ra.Message)
+			require.Contains(t, ra.Message, "crash loop: 3 restarts")
+		}
+	}
+	require.Equal(t, check.StatusDown, ra.Status, ra.Message)
+	require.Equal(t, check.StatusDown, rb.Status, rb.Message)
+	require.Equal(t, 6, rb.Container.Runs)
 }
 
 // TestContainersOOM: the engine clears OOMKilled when it restarts the

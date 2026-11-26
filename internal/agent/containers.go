@@ -56,11 +56,7 @@ const (
 	identityForget = time.Hour
 	// containersPassTimeout bounds one whole pass.
 	containersPassTimeout = 30 * time.Second
-	// daemonRestartSpread: containers that all started again within this
-	// span, with the same IDs, were restarted by their daemon.
-	daemonRestartSpread = 2 * time.Minute
-
-	defaultDockerSocket = "/var/run/docker.sock"
+	defaultDockerSocket   = "/var/run/docker.sock"
 )
 
 var (
@@ -369,7 +365,13 @@ func (w *containerWatch) pass(ctx context.Context) {
 		w.failErr(now, err)
 		return
 	}
-	if len(restarted) > 0 && (recovered || w.hostWideRestart(restarted)) {
+	// After an outage, containers that started again were started by the
+	// restarted daemon, not by their restart policy. Without an outage seen
+	// a restart counts by its RestartCount alone: a daemon restart the
+	// passes missed starts containers again without raising it, while
+	// containers crash-looping together raise it (and must count, however
+	// many of the host's containers they are).
+	if len(restarted) > 0 && recovered {
 		for _, e := range restarted {
 			e.restartBase = e.in.RestartCount
 		}
@@ -493,35 +495,6 @@ func (e *ctrEntry) needsInspect(sum discover.ContainerSummary, now time.Time) bo
 	age := now.Sub(e.inspected)
 	return e.sum.State != sum.State || e.sum.HealthStatus() != sum.HealthStatus() || age >= inspectMaxAge ||
 		(sum.State == "running" && sum.StartedWithin(age))
-}
-
-// hostWideRestart reports whether every running container started again
-// (two at least, within daemonRestartSpread): their daemon restarted them
-// (a dockerd restart with live-restore off), which is not a crash.
-func (w *containerWatch) hostWideRestart(restarted []*ctrEntry) bool {
-	if len(restarted) < 2 {
-		return false
-	}
-	running := 0
-	for _, e := range w.ctrs {
-		if e.builtin == "" && e.in.State.Running {
-			running++
-		}
-	}
-	if len(restarted) < running {
-		return false
-	}
-	lo, hi := restarted[0].in.State.StartedAt, restarted[0].in.State.StartedAt
-	for _, e := range restarted[1:] {
-		t := e.in.State.StartedAt
-		if t.Before(lo) {
-			lo = t
-		}
-		if t.After(hi) {
-			hi = t
-		}
-	}
-	return hi.Sub(lo) <= daemonRestartSpread
 }
 
 func isHTTPError(err error) bool {
