@@ -127,7 +127,7 @@ async function list(req, res, api) {
   const rawPage = first(req.query.page);
   const page = rawPage && PAGE.test(rawPage) && Number(rawPage) > 0 ? Number(rawPage) : 1;
   const locals = {
-    view, active: 'servers', title: 'Servers', filters: { q, status, sort }, statusText: STATUS_TEXT,
+    view, active: 'servers', title: 'Servers · Inventory', filters: { q, status, sort }, statusText: STATUS_TEXT,
     statuses: STATUSES, rows: [], note: '', total: 0, matched: 0, perPage: 50, counts: {},
     showVulns: false, hasSecurity: !!req.app.locals.hasSecurity,
     sortHeader: (key, title) => sortHeader(req, sort, key, title),

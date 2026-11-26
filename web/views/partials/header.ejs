@@ -6,7 +6,7 @@
   const vulnsLicensed = !(edition && Array.isArray(edition.features)) || edition.features.includes('vulnerabilities');
   const nav = [
     { key: 'dashboard', href: '/', text: 'Dashboard' },
-    { key: 'servers', href: '/servers', text: 'Servers' },
+    { key: 'servers', href: '/servers', text: 'Inventory' },
     { key: 'checks', href: '/checks', text: 'Checks' },
     { key: 'discovered', href: '/discovered', text: 'Discovered', badge: locals.summary && locals.summary.waiting > 0 ? locals.summary.waiting : 0 },
     // Security is a page of the Pro edition (src/routes/pro.js).

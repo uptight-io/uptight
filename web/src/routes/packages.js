@@ -163,7 +163,7 @@ async function page(req, res, api) {
   };
   const pageNo = pageValue(req, 'page');
   const locals = {
-    view, active: 'servers', title: 'Packages', filters, note: '', invalid: '', packages: [], exact: null, matched: 0, pager: '',
+    view, active: 'servers', title: 'Packages · Inventory', filters, note: '', invalid: '', packages: [], exact: null, matched: 0, pager: '',
     coverage: cleanCoverage({}), coverageText: c => coverageText(c, filters.host), spreadCell: p => spreadCell(p, filters),
     spreadBar, serverHref, pageHref,
     plural, platforms: PLATFORMS, switchNote: SWITCH, clearHref: '/inventory/packages',

@@ -65,9 +65,9 @@ test('the Java page lists every process with its vendor, version and watch state
   const { app, api } = await withApp(t);
   const { status, body: html } = await get(app, '/inventory/java');
   assert.equal(status, 200);
-  assert.match(html, /<title>Java · Uptight<\/title>/);
+  assert.match(html, /<title>Java · Inventory · Uptight<\/title>/);
   // under Servers in the main nav, with the inventory links
-  assert.match(html, /<a href="\/servers" class="active" aria-current="page">Servers<\/a>/);
+  assert.match(html, /<a href="\/servers" class="active" aria-current="page">Inventory<\/a>/);
   assert.match(html, /<nav class="tabs margin-bottom" aria-label="Inventory" data-inventory-tabs>\n<a href="\/servers">Servers<\/a>\n<a href="\/inventory\/disks">Disks<\/a>\n<a href="\/inventory\/java" class="active" aria-current="page">Java<\/a>/);
   assert.match(html, /3 Java processes/);
 

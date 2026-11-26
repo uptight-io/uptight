@@ -100,8 +100,8 @@ test('the Packages tab lists names with their servers and version spread', async
   const { app, api } = await withApp(t);
   const { status, body } = await get(app, '/inventory/packages');
   assert.equal(status, 200);
-  assert.match(body, /<title>Packages · Uptight<\/title>/);
-  assert.match(body, /<a href="\/servers" class="active" aria-current="page">Servers<\/a>/);
+  assert.match(body, /<title>Packages · Inventory · Uptight<\/title>/);
+  assert.match(body, /<a href="\/servers" class="active" aria-current="page">Inventory<\/a>/);
   assert.match(body, /data-inventory-tabs>\n<a href="\/servers">Servers<\/a>\n<a href="\/inventory\/disks">Disks<\/a>\n<a href="\/inventory\/java">Java<\/a>\n<a href="\/inventory\/packages" class="active" aria-current="page">Packages<\/a>/);
   assert.match(body, /3 package names/);
   assert.match(body, /data-coverage>2 of 4 servers report packages · 1 server without a list: report_packages is false in agent\.yaml · 1 sent no package report yet/);
