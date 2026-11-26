@@ -1,0 +1,27 @@
+<%# A container-runtime check's detail (<host>:docker-daemon) on the check
+    page's Latest tab (the hook in check.ejs, src/viewhooks.js). Locals: c, d
+    (GET /api/v1/checks/{name}, whose container is the latest ContainerInfo
+    central holds in memory), latest, view, now. Values are printed escaped. -%>
+<%
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const str = v => (typeof v === 'string' ? v : '');
+const ci = [isObj(d.container) ? d.container : null, latest && isObj(latest.container) ? latest.container : null]
+  .find(i => i && i.kind === 'container-runtime') || null;
+-%>
+<section class="margin-bottom" data-check-detail="container-runtime">
+<% if (!ci) { -%>
+<p class="help-text" data-container-none>No engine detail yet. Central keeps the latest detail in memory, so after a central restart or failover it shows again with the check's next result.</p>
+<% } else { -%>
+<div class="scroll-x">
+<table class="uptight-disk">
+<tbody>
+<tr><th>Runtime</th><td><%= str(ci.runtime) === 'docker' ? 'Docker' : str(ci.runtime) %></td></tr>
+<% if (str(ci.version)) { %><tr><th>Version</th><td><%= ci.version %></td></tr><% } %>
+<% if (str(ci.api_version)) { %><tr><th>API version</th><td><%= ci.api_version %></td></tr><% } %>
+<% if (str(ci.socket)) { %><tr><th>Socket</th><td class="word-break"><code><%= ci.socket %></code></td></tr><% } %>
+</tbody>
+</table>
+</div>
+<% } -%>
+<p class="help-text">While the engine is unreachable the agent sends no container results, so this server's container checks keep their last status until it is back.</p>
+</section>

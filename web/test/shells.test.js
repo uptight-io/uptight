@@ -203,15 +203,17 @@ test('listPartials and createViewHooks find only well-named partials and never b
 
   const hooks = createViewHooks([VIEWS, dir]);
   assert.equal(hooks.checkDetail('widget'), 'partials/check-detail-widget');
-  for (const type of ['http', 'container', '../widget', 'widget/../widget', '', undefined, null, 7, 'Widget']) {
+  for (const type of ['http', 'gadget', '../widget', 'widget/../widget', '', undefined, null, 7, 'Widget']) {
     assert.equal(hooks.checkDetail(type), '', String(type));
   }
-  assert.deepEqual(hooks.serverSections, ['partials/server-a', 'partials/server-b-section']);
+  assert.deepEqual(hooks.serverSections, ['partials/server-a', 'partials/server-b-section', 'partials/server-containers']);
 
-  // The shipped views have no check-detail or server section partials yet.
+  // The shipped views: the containers feature's partials, nothing else.
   const shipped = createViewHooks(VIEWS);
-  assert.deepEqual(shipped.serverSections, []);
-  assert.equal(shipped.checkDetail('container'), '');
+  assert.deepEqual(shipped.serverSections, ['partials/server-containers']);
+  assert.equal(shipped.checkDetail('container'), 'partials/check-detail-container');
+  assert.equal(shipped.checkDetail('container-runtime'), 'partials/check-detail-container-runtime');
+  assert.equal(shipped.checkDetail('gadget'), '');
 });
 
 function checkRoutes(type, latest) {
@@ -231,7 +233,7 @@ function checkRoutes(type, latest) {
         retired_at: null, definition_yaml: '', ownership: { owner: 'agent', file: '', revision: '', editable: false, version: 0 },
         settings: { interval_ms: 60000, timeout_ms: 10000, fail_threshold: 2, recovery_threshold: 2 },
         routing: { rules: [], channels: [] }, services: [], open_incident_id: null, mutes: [],
-        stats_24h: { up_pct: 100, avg_ms: 3, total: 10 }, check, container: { replicas: [{ id: 'abc', state: 'running' }] },
+        stats_24h: { up_pct: 100, avg_ms: 3, total: 10 }, check, gadget: { replicas: [{ id: 'abc', state: 'running' }] },
       }],
       [`GET ${base}/results`]: () => [200, { items: latest ? [latest] : [], next_cursor: null }],
       [`GET ${base}/history`]: () => [200, { range: '24h', step: '1h', buckets: [] }],
@@ -243,14 +245,14 @@ function checkRoutes(type, latest) {
 const LATEST = { time: AGO, status: 'up', latency_ms: 3, message: 'running 3/3 · healthy', steps: [], certs: [] };
 
 test('the check page renders nothing for a type without a check-detail partial', async t => {
-  const { path: p, routes } = checkRoutes('container', LATEST);
+  const { path: p, routes } = checkRoutes('gadget', LATEST);
   const api = await startFakeApi(routes);
   t.after(() => api.close());
   const app = await startApp(api.url);
   t.after(() => app.close());
   const res = await get(app, p);
   assert.equal(res.status, 200);
-  assert.ok(res.body.includes('web1:container:shop'));
+  assert.ok(res.body.includes('web1:gadget:shop'));
   assert.ok(!res.body.includes('data-check-detail'));
   // No type module either: the up line keeps "All steps passed" and there is no Run now.
   assert.match(res.body, /All steps passed/);
@@ -259,16 +261,16 @@ test('the check page renders nothing for a type without a check-detail partial',
 
 test('the check page includes partials/check-detail-<type> with the page locals when it exists', async t => {
   const dir = tmpDir(t);
-  write(dir, 'partials/check-detail-container.ejs',
-    '<section data-check-detail="<%= c.type %>"><%= d.container.replicas.length %> replicas · <%= latest.message %> · <%= view.esc("<b>") %></section>\n');
-  const { path: p, routes } = checkRoutes('container', LATEST);
+  write(dir, 'partials/check-detail-gadget.ejs',
+    '<section data-check-detail="<%= c.type %>"><%= d.gadget.replicas.length %> replicas · <%= latest.message %> · <%= view.esc("<b>") %></section>\n');
+  const { path: p, routes } = checkRoutes('gadget', LATEST);
   const api = await startFakeApi(routes);
   t.after(() => api.close());
   const app = await startApp(api.url, {}, { views: [VIEWS, dir] });
   t.after(() => app.close());
   const res = await get(app, p);
   assert.equal(res.status, 200);
-  assert.match(res.body, /<section data-check-detail="container">1 replicas · running 3\/3 · healthy · &amp;lt;b&amp;gt;<\/section>/);
+  assert.match(res.body, /<section data-check-detail="gadget">1 replicas · running 3\/3 · healthy · &amp;lt;b&amp;gt;<\/section>/);
 
   // Another type does not get it.
   const other = checkRoutes('pm2', LATEST);
@@ -293,7 +295,7 @@ function serverRoutes(extra = {}) {
 }
 
 test('the server page renders no feature section when there is no server-<section> partial', async t => {
-  const api = await startFakeApi(serverRoutes({ containers: { runtime: 'docker', items: [] } }));
+  const api = await startFakeApi(serverRoutes({ gadgets: { runtime: 'docker', items: [] } }));
   t.after(() => api.close());
   const app = await startApp(api.url);
   t.after(() => app.close());
@@ -305,10 +307,10 @@ test('the server page renders no feature section when there is no server-<sectio
 
 test('the server page includes every server-<section> partial in name order after the Checks table', async t => {
   const dir = tmpDir(t);
-  write(dir, 'partials/server-containers.ejs',
-    '<% if (s.containers) { %><section data-server-section="containers"><%= s.containers.runtime %></section><% } %>\n');
+  write(dir, 'partials/server-gadgets.ejs',
+    '<% if (s.gadgets) { %><section data-server-section="gadgets"><%= s.gadgets.runtime %></section><% } %>\n');
   write(dir, 'partials/server-alpha.ejs', '<section data-server-section="alpha"><%= s.display_host %></section>\n');
-  const api = await startFakeApi(serverRoutes({ containers: { runtime: 'docker', items: [] } }));
+  const api = await startFakeApi(serverRoutes({ gadgets: { runtime: 'docker', items: [] } }));
   t.after(() => api.close());
   const app = await startApp(api.url, {}, { views: [VIEWS, dir] });
   t.after(() => app.close());
@@ -316,9 +318,9 @@ test('the server page includes every server-<section> partial in name order afte
   assert.equal(res.status, 200);
   const checks = res.body.indexOf('id="server-checks"');
   const alpha = res.body.indexOf('<section data-server-section="alpha">web1</section>');
-  const containers = res.body.indexOf('<section data-server-section="containers">docker</section>');
+  const gadgets = res.body.indexOf('<section data-server-section="gadgets">docker</section>');
   const packages = res.body.indexOf('<h2 id="packages">');
-  assert.ok(checks >= 0 && alpha > checks && containers > alpha && packages > containers, [checks, alpha, containers, packages].join());
+  assert.ok(checks >= 0 && alpha > checks && gadgets > alpha && packages > gadgets, [checks, alpha, gadgets, packages].join());
 
   // A section with nothing to show renders nothing (an older central).
   const api2 = await startFakeApi(serverRoutes());
@@ -327,7 +329,7 @@ test('the server page includes every server-<section> partial in name order afte
   t.after(() => app2.close());
   const res2 = await get(app2, `/servers/${ID}`);
   assert.ok(res2.body.includes('data-server-section="alpha"'));
-  assert.ok(!res2.body.includes('data-server-section="containers"'));
+  assert.ok(!res2.body.includes('data-server-section="gadgets"'));
 });
 
 // ---------------------------------------------------------------- kinds
@@ -363,7 +365,7 @@ test('loadKinds loads src/kinds-style modules and refuses a broken or duplicate 
 });
 
 test('a check type module gives its label, its How-this-check-works text, Run now and the up message', async t => {
-  // The shipped tree has no modules yet; this test adds one to the registry
+  // The shipped tree has no widget module; this test adds one to the registry
   // (this test file runs in its own process).
   assert.equal(checkKinds.typeLabel('widget'), 'widget');
   const dir = tmpDir(t);
@@ -377,7 +379,7 @@ test('a check type module gives its label, its How-this-check-works text, Run no
   assert.equal(checkKinds.typeText('pm2'), '');
   assert.equal(checkKinds.runNow('widget'), true);
   assert.equal(checkKinds.upShowsMessage('widget'), true);
-  assert.equal(checkKinds.upShowsMessage('container'), false);
+  assert.equal(checkKinds.upShowsMessage('gadget'), false);
 
   const how = howCheckWorks({ check: { name: 'web1:widget:a', type: 'widget', agent_id: ID, host: 'web1', source: 'agent', owner: 'agent', tags: {} }, settings: {} });
   assert.ok(how && JSON.stringify(how).includes('a widget'), JSON.stringify(how));

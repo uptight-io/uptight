@@ -1,0 +1,95 @@
+<%# A container check's detail on the check page's Latest tab (the hook in
+    check.ejs, src/viewhooks.js). Locals: c, the check; d, GET
+    /api/v1/checks/{name}, whose container is the latest ContainerInfo central
+    holds in memory (blank after a central restart or failover until the
+    next result); latest, the newest stored result, whose container is the
+    detail of a non-up result; view; now.
+    Every value comes from a container on the agent's host: it is printed
+    escaped and never trusted as markup, a URL or a number. -%>
+<%
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const str = v => (typeof v === 'string' ? v : '');
+const num = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+const fromCheck = isObj(d.container) ? d.container : null;
+const fromResult = latest && isObj(latest.container) ? latest.container : null;
+const ci = [fromCheck, fromResult].find(i => i && (i.kind === undefined || i.kind === 'container')) || null;
+const intervalMs = d.settings && Number.isFinite(d.settings.interval_ms) && d.settings.interval_ms > 0 ? d.settings.interval_ms : 0;
+const lastMs = Date.parse(str(c.last_result_at));
+const stale = intervalMs > 0 && Number.isFinite(lastMs) && now - lastMs > 3 * intervalMs;
+const daemon = str(c.host) ? `${c.host}:docker-daemon` : '';
+const pick = (map, k) => (Object.hasOwn(map, k) ? map[k] : 'designation');
+const healthClass = h => pick({ healthy: 'positive', unhealthy: 'negative', starting: 'actionable' }, h);
+const stateClass = s => pick({ running: 'positive', exited: 'negative', dead: 'negative', restarting: 'actionable', paused: 'actionable' }, s);
+-%>
+<section class="margin-bottom" data-check-detail="container">
+<% if (stale) { -%>
+<p class="frame frame-section margin-bottom" data-container-stale>No result since <span title="<%= view.fmtTime(c.last_result_at) %>"><%= view.ago(c.last_result_at, now) %></span>. The agent sends no container results while the Docker daemon is unreachable<% if (daemon) { %>: see <a href="<%= view.checkHref(daemon) %>"><%= daemon %></a><% } %>.</p>
+<% } -%>
+<% if (!ci) { -%>
+<p class="help-text" data-container-none>No container detail yet. Central keeps the latest detail in memory, so after a central restart or failover it shows again with the check's next result.</p>
+<% } else { -%>
+<% const running = num(ci.running), total = num(ci.total), runs = num(ci.runs), win = num(ci.runs_window_s); -%>
+<div class="scroll-x">
+<table class="uptight-disk">
+<tbody>
+<% if (str(ci.image)) { -%>
+<tr><th>Image</th><td class="word-break"><code><%= ci.image %></code><% if (str(ci.image_version)) { %> · version <%= ci.image_version %><% } %><% if (str(ci.image_revision)) { %> · revision <code><%= ci.image_revision.slice(0, 12) %></code><% } %></td></tr>
+<% } -%>
+<% if (str(ci.project)) { -%>
+<tr><th>Compose</th><td class="word-break">project <%= ci.project %><% if (str(ci.service)) { %> · service <%= ci.service %><% } %></td></tr>
+<% } -%>
+<% if (running !== null && total !== null) { -%>
+<tr><th>Replicas</th><td><%= running %> of <%= total %> running</td></tr>
+<% } -%>
+<tr><th>Health</th><td><% if (str(ci.health)) { %><span class="badge <%= healthClass(ci.health) %>"><%= ci.health %></span><% } else { %>No health check<% } %></td></tr>
+<% if (runs !== null) { -%>
+<tr><th>Restarts</th><td><%= runs %> <%= runs === 1 ? 'run' : 'runs' %><% if (win) { %> in the last <%= view.duration(win * 1000) %><% } %> <span class="help-text">(3 is a crash loop warning, 6 is down)</span></td></tr>
+<% } -%>
+<% if (ci.oom_killed === true) { -%>
+<tr><th>Out of memory</th><td data-container-oom>The last exit was an out-of-memory kill</td></tr>
+<% } -%>
+<% if (ci.removed === true) { -%>
+<tr><th>Removed</th><td data-container-removed>Every container of this identity is gone</td></tr>
+<% } -%>
+<% if (str(ci.recreated)) { -%>
+<tr><th>Recreated</th><td class="word-break"><%= ci.recreated %></td></tr>
+<% } -%>
+<% if (num(ci.cpu_pct) !== null) { -%>
+<tr><th>CPU</th><td><%= ci.cpu_pct %>%</td></tr>
+<% } -%>
+<% if (num(ci.mem_pct) !== null) { -%>
+<tr><th>Memory</th><td><%= ci.mem_pct %>%<% if (ci.mem_of_host === true) { %> of the host's memory (no limit set)<% } %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+<% if (str(ci.health_output)) { -%>
+<h3>Last health check output</h3>
+<pre class="word-break" data-container-health-output><%= ci.health_output %></pre>
+<% } -%>
+<% const replicas = (Array.isArray(ci.replicas) ? ci.replicas : []).filter(isObj); -%>
+<% if (replicas.length) { -%>
+<h3>Containers</h3>
+<div class="frame">
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="container-replicas">
+<thead><tr><th scope="col" class="nowrap">Name</th><th scope="col" class="nowrap">ID</th><th scope="col" class="nowrap">State</th><th scope="col" class="nowrap">Health</th><th scope="col" class="nowrap">Restarts</th><th scope="col" class="nowrap">Last exit</th><th scope="col" class="nowrap">Started</th></tr></thead>
+<tbody>
+<% replicas.forEach(r => { const exit = Number.isSafeInteger(r.exit_code) ? r.exit_code : null; -%>
+<tr data-replica="<%= str(r.name) %>">
+<td class="word-break"><%= str(r.name) %><% if (str(r.image) && str(r.image) !== str(ci.image)) { %><div class="help-text"><code><%= r.image %></code></div><% } %></td>
+<td class="nowrap"><code><%= str(r.id) %></code></td>
+<td class="nowrap"><% if (str(r.state)) { %><span class="badge <%= stateClass(r.state) %>"><%= r.state %></span><% } %></td>
+<td class="nowrap"><% if (str(r.health)) { %><span class="badge <%= healthClass(r.health) %>"><%= r.health %></span><% } %></td>
+<td class="nowrap"><%= num(r.restart_count) ?? '' %></td>
+<td class="nowrap"><% if (exit !== null) { %><%= exit %><% if (r.oom_killed === true) { %> (out of memory)<% } %><% if (str(r.finished_at)) { %> <span class="help-text" title="<%= view.fmtTime(r.finished_at) %>"><%= view.ago(r.finished_at, now) %></span><% } %><% } %></td>
+<td class="nowrap"><% if (str(r.started_at)) { %><span title="<%= view.fmtTime(r.started_at) %>"><%= view.ago(r.started_at, now) %></span><% } %></td>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<% } -%>
+</section>
