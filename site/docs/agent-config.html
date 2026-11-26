@@ -43,7 +43,15 @@
 <tr><td>FreeBSD</td><td><code>/usr/local/etc/uptight/agent.yaml</code></td><td><code>/var/db/uptight-agent</code></td></tr>
 </tbody>
 </table>
-<p>Every command takes <code>-c path</code> to use another file.</p>
+<p><code>run</code> and <code>test</code> take <code>-c path</code> to use another file, and <code>run</code> also takes <code>-log-file</code>. On Windows, <code>service install</code> takes both. <code>version</code> takes neither.</p>
+<p>The deb also reads an optional <code>/etc/uptight/agent.env</code> (root:root, 0600) under systemd: set <code>UPTIGHT_ENROLLMENT_TOKEN</code>, <code>UPTIGHT_SECRET_*</code> variables or <code>HTTPS_PROXY</code> there.</p>
+
+<h2 id="rules">Rules for the files</h2>
+<ul>
+<li>When the agent runs as root, agent.yaml, the secrets file and <code>ca_file</code> must be root-owned and not group- or world-writable. Otherwise the agent refuses them.</li>
+<li>With no enrollment token, or a <code>ca_file</code> or <code>secrets_file</code> it cannot load, the agent exits with status 78 and stays stopped. The log names the key.</li>
+<li>Tag keys <code>host</code> and <code>agent</code> are reserved.</li>
+</ul>
 
 <h2 id="keys">Settings</h2>
 <table>
@@ -53,31 +61,45 @@
 <tr><td><code>enrollment_token</code></td><td>required until enrolled</td><td>A token from central's <code>agents.enrollment_tokens</code>. <code>UPTIGHT_ENROLLMENT_TOKEN</code> overrides it.</td></tr>
 <tr><td><code>tags</code></td><td>none</td><td>Static tags such as <code>role: web</code>; they win over cloud tags and central's tag rules.</td></tr>
 <tr><td><code>state_dir</code></td><td>see above</td><td>Holds <code>agent.key</code>, the assignment and the result buffer.</td></tr>
-<tr><td><code>secrets_file</code></td><td><code>secrets.yaml</code> next to agent.yaml, when it exists</td><td>Local secrets for <code>${secret:name}</code> in checks central assigns. <code>UPTIGHT_SECRET_&lt;NAME&gt;</code> variables win.</td></tr>
+<tr><td><code>secrets_file</code></td><td>the platform's <a href="#secrets">default secrets file</a>, when it exists</td><td>Local secrets for <code>${secret:name}</code> in checks central assigns. <code>UPTIGHT_SECRET_&lt;NAME&gt;</code> variables win.</td></tr>
 <tr><td><code>ca_file</code></td><td>none</td><td>Extra CA certificates (PEM) trusted for central.</td></tr>
 <tr><td><code>allow_insecure_http</code></td><td><code>false</code></td><td>Allow an <code>http://</code> central. Labs only.</td></tr>
 <tr><td><code>discovery_interval</code></td><td><code>60s</code></td><td>How often processes, disks and units are inventoried.</td></tr>
-<tr><td><code>long_running</code></td><td><code>5m</code></td><td>A Java or Node process enters the inventory only after running this long.</td></tr>
+<tr><td><code>observe_interval</code></td><td><code>10s</code></td><td>How often the process and pm2 view used by the checks is refreshed.</td></tr>
+<tr><td><code>long_running</code></td><td><code>5m</code></td><td>A Java or Node process enters the inventory only after running this long. So does a disk mounted while the agent runs.</td></tr>
 <tr><td><code>aws_metadata</code></td><td><code>true</code></td><td>Read EC2 instance metadata for region, instance id and tags.</td></tr>
 <tr><td><code>auto_upgrade</code></td><td><code>true</code></td><td>Let central upgrade the agent: a deb install through apt, any other install by <a href="agent-linux.html#upgrades">signed self-update</a>.</td></tr>
-<tr><td><code>upgrade_url</code></td><td>built into the agent</td><td>Where a self-updating agent downloads signed releases from (HTTPS). The signature decides what is installed, so any mirror will do.</td></tr>
-<tr><td><code>report_packages</code></td><td><code>false</code></td><td><span class="pro">Pro</span> Report installed packages for vulnerability matching (Ubuntu, Debian, NixOS).</td></tr>
+<tr><td><code>upgrade_url</code></td><td>the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>), if any</td><td>Where a self-updating agent downloads signed releases from: <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-&lt;os&gt;-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. Must be <code>https://</code> unless <code>allow_insecure_http: true</code>. The signature decides what is installed, so any mirror will do. With neither this nor a built-in URL, the agent cannot update itself. Not used by deb installs. (0.10.0 or later.)</td></tr>
+<tr><td><code>report_packages</code></td><td><code>true</code></td><td>Report installed OS packages (dpkg on Ubuntu and Debian, the system closure on NixOS) so central can match them against vulnerability feeds (matching is <span class="pro">Pro</span>).</td></tr>
+<tr><td><code>packages_interval</code></td><td><code>1h</code></td><td>How often packages are read. At least <code>10m</code>.</td></tr>
 <tr><td><code>remediation</code></td><td>off</td><td><span class="pro">Pro</span> Let central upgrade vulnerable packages on this host (Ubuntu and Debian deb installs, 0.10.0 or later). See <a href="#remediation">below</a>.</td></tr>
-<tr><td><code>probes</code></td><td>open</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code>, <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>.</td></tr>
+<tr><td><code>probes</code></td><td>any host except link-local</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code> (empty: any host), <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>. <code>run_from</code> probes may not reach loopback or the host's own addresses unless <code>allow_loopback: true</code>.</td></tr>
+</tbody>
+</table>
+
+<h2 id="secrets">Default secrets file</h2>
+<p>The agent reads its platform's secrets file when it exists, whatever <code>-c</code> says. <code>secrets_file</code> names another.</p>
+<table>
+<thead><tr><th>Platform</th><th>Secrets file</th></tr></thead>
+<tbody>
+<tr><td>Linux</td><td><code>/etc/uptight/secrets.yaml</code></td></tr>
+<tr><td>macOS</td><td><code>/Library/Application Support/Uptight/secrets.yaml</code></td></tr>
+<tr><td>Windows</td><td><code>C:\ProgramData\Uptight\secrets.yaml</code></td></tr>
+<tr><td>FreeBSD</td><td><code>/usr/local/etc/uptight/secrets.yaml</code></td></tr>
 </tbody>
 </table>
 
 <h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
-<p>Off unless you turn it on here <em>and</em> central's <code>vulnerability_remediation.enabled</code> is true. Then <b>Fix now</b> on the Security page (or the automatic policy) can upgrade a vulnerable package on this host:</p>
+<p>Off unless you turn it on here <em>and</em> central's <code>vulnerability_remediation.enabled</code> is true (in the config repository, git only; <a href="agent-linux.html#remediation">how to set it</a>). Then <b>Fix now</b> on the Security page (or the automatic policy) can upgrade a vulnerable package on this host:</p>
 <pre><code>remediation:
   enabled: true
   packages: ["openssl", "libssl*"]   # optional: only these (globs)
   deny: ["postgresql*"]              # optional: never these; wins over packages
   allow_kernel: false                # kernel packages (linux-*) only when true</code></pre>
-<p>Central sends package names and minimum versions only, never a command. The host upgrades only packages that are installed, to newer versions from its own apt sources, never removes or downgrades one, honours <code>apt-mark hold</code> and never reboots. Anything outside these lists is refused by the host, and central shows the reason. See <a href="agent-linux.html#remediation">how it runs on Linux</a>.</p>
+<p>Central sends package names and minimum versions only, never a command. The host upgrades only packages that are installed, to newer versions from its own apt sources, never removes or downgrades one, honours <code>apt-mark hold</code> and never reboots. Anything outside these lists is refused by the host, and central shows the reason. Older agents reject the <code>remediation</code> key. See <a href="agent-linux.html#remediation">how it runs on Linux</a>, including the automatic policy (<code>vulnerability_remediation.auto</code>).</p>
 
 <h2 id="proxy">Behind a proxy</h2>
-<p>The agent honours <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. A proxy in front of central must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> and a read timeout over 45 seconds. When central is unreachable the agent keeps results on disk and sends them when it is back.</p>
+<p>The agent honours <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. A proxy in front of central must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> and a read timeout over 45 seconds. When central is unreachable the agent keeps results on disk (up to 24 hours or 50 MiB, oldest dropped first) and sends them when it is back.</p>
 </main>
 </div>
 <footer class="foot">

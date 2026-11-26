@@ -33,6 +33,7 @@
 <h1>Install the agent on Linux</h1>
 <p class="lead">On Ubuntu and Debian, use the package: it installs a systemd unit and upgrades through apt. Anywhere else, the static binary with the systemd unit does the same, and upgrades itself with signed releases.</p>
 <p>Builds: <code>linux-amd64</code>, <code>linux-arm64</code>, <code>linux-arm</code> (ARMv7: Raspberry Pi 2 and later on a 32-bit OS) and <code>linux-386</code>.</p>
+<p>Packages are built for the build host's architecture; on other architectures, use the binary. See <a href="install-central.html#packages">where the packages come from</a>.</p>
 
 <h2 id="package">With the package (Ubuntu, Debian)</h2>
 <pre><code>sudo apt install uptight-agent</code></pre>
@@ -44,12 +45,33 @@ journalctl -u uptight-agent -f</code></pre>
 <p>Once enrolled, the agent saves its own key in <code>/var/lib/uptight-agent/agent.key</code> and no longer needs the token.</p>
 
 <h2 id="binary">With the binary (any distribution)</h2>
-<pre><code>sudo install -m 0755 uptight-agent-linux-amd64 /usr/local/bin/uptight-agent
+<p>Binaries are named <code>uptight-agent-&lt;version&gt;-linux-&lt;arch&gt;</code>. <code>make build-agents</code> builds every platform into <code>bin/agents/</code> with a <code>SHA256SUMS</code> file; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>.</p>
+<pre><code>sudo install -m 0755 uptight-agent-&lt;version&gt;-linux-amd64 /usr/local/bin/uptight-agent
 sudo install -d -m 0700 /etc/uptight
 sudo install -m 0600 agent.example.yaml /etc/uptight/agent.yaml     # then edit it
 sudo install -m 0644 uptight-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agent</code></pre>
 <p><code>uptight-agent.service</code> and <code>agent.example.yaml</code> are in the repository's <code>deploy/</code> folder. To roll out to many hosts, <code>deploy/ansible/uptight-agent.yml</code> does the same with Ansible.</p>
+<p>The unit logs to the journal (<code>journalctl -u uptight-agent</code>) and to <code>/var/log/uptight-agent/uptight-agent.log</code>. Rotate that file with logrotate's <code>copytruncate</code>; the deb ships a logrotate file that keeps 14 daily logs.</p>
+
+<h2 id="nixos">On NixOS</h2>
+<p>The flake has a NixOS module for the agent. Add the flake as an input (<code>inputs.uptight.url = "github:brandonmc21/uptight/&lt;rev&gt;"</code>, pinned to a release commit), then in the host's configuration:</p>
+<pre><code>{
+  imports = [ inputs.uptight.nixosModules.uptight-agent ];
+  services.uptight-agent = {
+    enable = true;
+    centralUrl = "https://uptight.example.com";
+    enrollmentTokenFile = config.sops.secrets.uptight-enrollment-token.path;
+    settings.tags.role = "web";
+  };
+}</code></pre>
+<ul>
+<li><code>*File</code> options take a runtime path, for example from sops-nix or agenix. Never use a Nix path literal such as <code>./token</code>: it would copy the secret into the world-readable store.</li>
+<li>The module renders <code>/etc/uptight/agent.yaml</code> (root-owned, 0600), so <code>sudo uptight-agent test</code> works with no <code>-c</code>. State is in <code>/var/lib/uptight-agent</code>.</li>
+<li>Logs go to the journal only: <code>journalctl -u uptight-agent</code>. There is no <code>-log-file</code>.</li>
+<li>Central cannot upgrade a NixOS agent: Fleet shows it as <i>manual</i>. Upgrade it by bumping the flake input, or with <code>system.autoUpgrade</code>.</li>
+<li>To build the package alone: <code>nix build github:brandonmc21/uptight#uptight-agent</code>.</li>
+</ul>
 
 <h2 id="dry-run">Dry run first</h2>
 <p><code>uptight-agent test</code> runs discovery once and prints what it would report, without contacting central:</p>
@@ -57,10 +79,10 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 
 <h2 id="linux-extras">What Linux adds</h2>
 <ul>
-<li><b>systemd units</b>: services are discovered and can be watched (approve them under Discovered).</li>
+<li><b>systemd units</b>: services are discovered and wait under Discovered for you to approve them.</li>
 <li><b>Containers</b>: in a container the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
 <li><b>pm2 apps</b> are discovered with their restart counts.</li>
-<li><b>Packages</b> <span class="pro">Pro</span>: with <code>report_packages: true</code> on Ubuntu, Debian and NixOS, installed packages are matched against vulnerability feeds.</li>
+<li><b>Packages</b>: the agent reports installed packages on Ubuntu, Debian and NixOS (turn it off with <code>report_packages: false</code>). Pro matches them against vulnerability feeds <span class="pro">Pro</span>; there is no Debian feed, so only Ubuntu and NixOS are matched.</li>
 <li><b>Vulnerability fixes</b> <span class="pro">Pro</span>: a deb install can upgrade vulnerable packages when you allow it (<a href="#remediation">below</a>).</li>
 </ul>
 
@@ -71,22 +93,51 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <li><b>Binary installs</b> (agents built with a release key) upgrade by <b>signed self-update</b>: the agent downloads the new version, checks its Ed25519 signature against the release key built into it and the binary's checksum, runs it once as <code>uptight-agent version</code> to make sure it starts on this host, swaps it in next to itself, and exits so systemd starts the new one. The new version must reach central within 10 minutes, or the previous binary is put back automatically (one that dies before it starts, on every start, is not: rename <code>uptight-agent.previous</code> back by hand). It never downgrades, and central cannot make it run anything that was not signed with the offline release key.</li>
 </ul>
 <p>The shipped <code>uptight-agent.service</code> allows the agent to replace <code>/usr/local/bin/uptight-agent</code> (<code>ReadWritePaths=-/usr/local/bin</code>) and restarts it after the update (<code>Restart=always</code>). <code>sudo uptight-agent test</code> prints whether upgrades work on this host, and if not, why (Fleet shows the same reason; for a binary install, <code>test</code> run from a shell cannot check that systemd runs the agent, and says so). Agents in Docker or Kubernetes and NixOS hosts are upgraded by rebuilding the image or with Nix.</p>
+<p>A self-updating agent downloads <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-linux-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. <code>upgrade_url</code> in agent.yaml wins over the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>). Fleet shows <i>manual</i>, with the reason, when the agent cannot update itself:</p>
+<table>
+<thead><tr><th>Reason</th><th>Fix</th></tr></thead>
+<tbody>
+<tr><td><code>this build has no release key</code></td><td>Install an agent built by <code>make release-agents</code>. <code>make build-agents</code> without <code>RELEASE_PUBKEY</code> builds agents that never update themselves.</td></tr>
+<tr><td><code>no upgrade_url is set and this build has none built in</code></td><td>Set <code>upgrade_url</code> in agent.yaml, or build with <code>AGENT_UPGRADE_URL</code>.</td></tr>
+<tr><td><code>not run by a service manager that restarts it (…)</code></td><td>Run it from the shipped unit. On Linux only systemd is recognised.</td></tr>
+<tr><td><code>cannot write /usr/local/bin: read-only file system (…)</code></td><td>Add <code>ReadWritePaths=-/usr/local/bin</code> to the unit (in <code>deploy/uptight-agent.service</code> from 0.10.0).</td></tr>
+<tr><td><code>installed by Nix</code> / <code>running in a container</code></td><td>Upgrade with Nix, or rebuild the image.</td></tr>
+</tbody>
+</table>
+<p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
 <h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
-<p>Off by default, on two switches: central's <code>vulnerability_remediation.enabled</code> and this host's <code>remediation.enabled</code> in agent.yaml (<a href="agent-config.html#remediation">settings</a>). Ubuntu and Debian package installs only; other installs report it as unsupported.</p>
+<p>Off by default, on two switches: central's <code>vulnerability_remediation.enabled</code> and this host's <code>remediation.enabled</code> in agent.yaml (<a href="agent-config.html#remediation">settings</a>). Ubuntu and Debian package installs of uptight-agent 0.10.0 or later only; on macOS, Windows, FreeBSD, NixOS, Docker images and plain binaries the agent reports remediation unsupported, with the reason.</p>
+<p>Central's switch lives in the config repository: one file, git only (read-only in uptight-web), checked by <code>uptight validate</code>. It is not a server.yaml key.</p>
+<pre><code>vulnerability_remediation:
+  enabled: true          # default false: no Fix now, and the API answers 409
+  auto:                  # optional, off by default
+    enabled: false
+    min: kev             # kev (default): known exploited only; critical: and critical; high: and high
+    envs: [staging]      # empty: every env</code></pre>
+<p>With <code>auto.enabled: true</code> the leader checks every 5 minutes, with the alerts, and queues one request per server for its open, not accepted, <code>fix_available</code> rows at or above <code>min</code> in <code>envs</code>. They are recorded as <code>requested_by: auto</code>. A CVE whose last fix on a server failed or was refused is not retried automatically for 24 hours (1 hour when the result was <code>retryable</code>). <b>Fix now</b> still works.</p>
+<p>On the host:</p>
 <ol>
 <li>Central asks for package names and minimum versions, nothing else. The agent refuses unless remediation is on and every package is installed and allowed by your <code>packages</code>, <code>deny</code> and <code>allow_kernel</code> settings.</li>
 <li>The agent never runs apt. It writes the request to <code>/var/lib/uptight-agent/remediate/request</code> (root only), and the package's <code>uptight-agent-remediate.path</code> unit starts <code>uptight-agent-remediate.service</code>, which runs <code>uptight-agent remediate-apply</code> as root.</li>
 <li>That helper checks everything again, skips held packages, runs <code>apt-get update</code>, and installs each package's apt candidate only when it is newer than what is installed: <code>apt-get install --only-upgrade --no-remove</code>, keeping your configuration files. It refuses the whole request if apt would remove anything. It never reboots: the result says when <code>/run/reboot-required</code> asks for one.</li>
 <li>The result appears on the Security page and in the audit log, and the fixed rows clear once the agent reports its new package versions.</li>
 </ol>
-<p>Stop it on a host at any time with <code>remediation.enabled: false</code> or <code>sudo systemctl disable --now uptight-agent-remediate.path</code>. Check a host with <code>sudo uptight-agent test</code>, which prints <code>Remediation: on, supported</code> or why not.</p>
+<p>Limits on the host:</p>
+<ul>
+<li>At most 50 packages per request, one request at a time per server, and at most one request handed to the helper every 5 minutes.</li>
+<li>The agent refuses Uptight's own packages: they upgrade through <code>auto_upgrade</code>.</li>
+<li>Kernel packages need <code>allow_kernel: true</code>. The host still needs a reboot, which Uptight never does: the row then reads <i>reboot needed</i>.</li>
+<li>The root unit runs for at most 1 hour.</li>
+</ul>
+<p>A request goes <code>queued</code> → <code>sent</code> → <code>running</code> → <code>succeeded</code>, <code>failed</code> or <code>refused</code>, or <code>canceled</code> before it was sent. One still queued after 24 hours, sent but not started after 15 minutes, or running after 2 hours fails with the reason.</p>
+<p>Stop it on a host at any time with <code>remediation.enabled: false</code> or <code>sudo systemctl disable --now uptight-agent-remediate.path</code>. Check a host with <code>sudo uptight-agent test</code>, which prints <code>Remediation: on, supported</code> or why not. If Fix now is refused, see <a href="troubleshooting.html#fix-now">Fix now is refused</a>.</p>
 
 <h2 id="images">Cloned machines and images</h2>
 <p>The agent id comes from <code>/etc/machine-id</code>. In image builds, truncate it (<code>truncate -s 0 /etc/machine-id</code>) and never bake <code>/var/lib/uptight-agent</code> into the image, so each instance enrolls as itself. A clone that gets <code>409 agent already enrolled</code> needs a new machine id: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. pm2 apps, and Java and Node processes that have run for 5 minutes (<code>long_running</code>), get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. Only systemd units wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">

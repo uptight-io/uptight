@@ -34,7 +34,8 @@
 <p class="lead">The agent runs as a launchd daemon, as root, and starts at boot. Use <code>darwin-arm64</code> on Apple silicon and <code>darwin-amd64</code> on Intel Macs.</p>
 
 <h2 id="install">Install</h2>
-<pre><code>sudo install -m 0755 uptight-agent-darwin-arm64 /usr/local/bin/uptight-agent
+<p>Binaries are named <code>uptight-agent-&lt;version&gt;-darwin-&lt;arch&gt;</code>. <code>make build-agents</code> builds every platform into <code>bin/agents/</code>; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>.</p>
+<pre><code>sudo install -m 0755 uptight-agent-&lt;version&gt;-darwin-arm64 /usr/local/bin/uptight-agent
 sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent 2&gt;/dev/null || true
 sudo mkdir -p "/Library/Application Support/Uptight" /Library/Logs/Uptight
 sudo chmod 0700 "/Library/Application Support/Uptight"</code></pre>
@@ -56,7 +57,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</
 <tr><td>Remove it</td><td><code>sudo launchctl bootout system/com.uptight.agent</code></td></tr>
 </tbody>
 </table>
-<p>Files: config and state in <code>/Library/Application Support/Uptight/</code> (state in its <code>state/</code> folder), log in <code>/Library/Logs/Uptight/</code>.</p>
+<p>Files: config and state in <code>/Library/Application Support/Uptight/</code> (state in its <code>state/</code> folder), log in <code>/Library/Logs/Uptight/</code>. launchd sends the agent's standard output and error to <code>/Library/Logs/Uptight/uptight-agent.out.log</code>: look there when the agent dies before its own log starts.</p>
 
 <h2 id="what">What it watches on a Mac</h2>
 <ul>
@@ -77,9 +78,16 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</
 <li>The new version must reach central within 10 minutes. If it cannot, keeps crashing after it starts, or refuses agent.yaml, the previous binary is put back and Fleet shows <i>rolled back</i>. A binary that passed step 3 but then dies before it starts, on every start, is not rolled back: rename <code>uptight-agent.previous</code> back by hand.</li>
 </ol>
 <p>Central can only choose among releases signed with the offline release key, so it cannot make your Mac run anything else. It is on by default for agents built with a release key. Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>sudo uptight-agent test</code> prints whether it works on this Mac, and if not, why. Run from a shell it cannot check that launchd runs the agent; Fleet shows the running agent's own answer.</p>
+<p>A self-updating agent downloads <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-darwin-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. <code>upgrade_url</code> in agent.yaml wins over the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>). Fleet shows <i>manual</i>, with the reason, when:</p>
+<ul>
+<li><code>this build has no release key</code>: install an agent built by <code>make release-agents</code>.</li>
+<li><code>no upgrade_url is set and this build has none built in</code>: set <code>upgrade_url</code> in agent.yaml.</li>
+<li><code>not run by a service manager that restarts it (…)</code>: run it from the shipped plist, under launchd.</li>
+</ul>
+<p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. There are no systemd units on macOS, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">

@@ -31,7 +31,8 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Agent</p>
 <h1>Install the agent on Windows</h1>
-<p class="lead">The agent runs as a Windows service (LocalSystem), starts automatically and restarts after a failure. Use <code>windows-amd64.exe</code>, or <code>windows-arm64.exe</code> on ARM.</p>
+<p class="lead">The agent runs as a Windows service (LocalSystem) that starts automatically (delayed start). After a failure the service manager restarts it after 5, 30 and 60 seconds, and resets the failure count after a day without one.</p>
+<p>Binaries are named <code>uptight-agent-&lt;version&gt;-windows-amd64.exe</code> (or <code>windows-arm64.exe</code> on ARM). <code>make build-agents</code> builds every platform into <code>bin/agents/</code>; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>. Rename the file you downloaded to <code>uptight-agent.exe</code>: the install script and the steps below expect that name.</p>
 
 <h2 id="script">With the install script</h2>
 <p>Put <code>uptight-agent.exe</code> and <code>install.ps1</code> (from the repository's <code>deploy/windows/</code> folder) in one folder and run, from an <b>elevated</b> PowerShell:</p>
@@ -59,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptig
 <tr><td>Remove it</td><td><code>uptight-agent.exe service stop</code>, then <code>service uninstall</code></td></tr>
 </tbody>
 </table>
-<p><code>service install</code> takes <code>-c</code> (agent.yaml) and <code>-log-file</code> to use other paths. The service runs <code>uptight-agent.exe run -c &lt;agent.yaml&gt; -log-file &lt;log&gt;</code>.</p>
+<p><code>service install</code> takes <code>-c</code> (agent.yaml) and <code>-log-file</code> to use other paths. The service runs <code>uptight-agent.exe run -c &lt;agent.yaml&gt; -log-file &lt;log&gt;</code>. It is named <code>uptight-agent</code>, shown as "Uptight agent". <code>service install</code> creates the config, log and <code>C:\ProgramData\Uptight\state</code> folders, and refuses when the service already exists: uninstall it first.</p>
 
 <h2 id="what">What it watches on Windows</h2>
 <ul>
@@ -80,9 +81,16 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptig
 <li>The new version must reach central within 10 minutes. If it cannot, keeps crashing after it starts, or refuses agent.yaml, the previous <code>.exe</code> is put back and Fleet shows <i>rolled back</i>. A binary that passed step 3 but then dies before it starts, on every start, is not rolled back: rename <code>uptight-agent.exe.previous</code> back by hand.</li>
 </ol>
 <p>Central can only choose among releases signed with the offline release key, so it cannot make the server run anything else. It is on by default for agents built with a release key. Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>uptight-agent.exe test</code> prints whether it works on this server, and if not, why. Run from a console it cannot check that the agent runs as the service; Fleet shows the running agent's own answer.</p>
+<p>A self-updating agent downloads <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-windows-&lt;arch&gt;.exe</code> and the same name plus <code>.sig</code>. <code>upgrade_url</code> in agent.yaml wins over the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>). Fleet shows <i>manual</i>, with the reason, when:</p>
+<ul>
+<li><code>this build has no release key</code>: install an agent built by <code>make release-agents</code>.</li>
+<li><code>no upgrade_url is set and this build has none built in</code>: set <code>upgrade_url</code> in agent.yaml.</li>
+<li><code>not run by a service manager that restarts it (…)</code>: run it as the Windows service.</li>
+</ul>
+<p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. Windows has no systemd units, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">

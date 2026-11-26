@@ -31,7 +31,7 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Getting started</p>
 <h1>Install central</h1>
-<p class="lead">Central is one Go binary and a PostgreSQL 16+ database. The web UI is a small Node app next to it. Pick Docker to try it, the Ubuntu packages for production.</p>
+<p class="lead">Central is one Go binary and a PostgreSQL 16+ database. The web UI is a small Node app next to it. Pick Docker to try it, the Ubuntu packages or the NixOS modules for production.</p>
 
 <h2 id="docker">Try it with Docker</h2>
 <pre><code>git clone https://github.com/brandonmc21/uptight
@@ -40,21 +40,34 @@ make up</code></pre>
 <p>This starts PostgreSQL, central with the example config, and the web UI on <code>http://localhost:8091</code>. <code>make down</code> removes it all.</p>
 
 <h2 id="ubuntu">Ubuntu packages</h2>
-<p>Packages exist for Ubuntu 24.04, 22.04, 20.04 and 18.04 (the web UI for 24.04 and 22.04). As root:</p>
+<h3 id="packages">Where the packages come from</h3>
+<p>There is no public apt repository. Build the packages from the repository and publish them in your own apt repository, so your hosts can <code>apt install</code> them:</p>
+<pre><code>make clean &amp;&amp; make uptight &amp;&amp; make distclean
+make ubuntu SIGN=no PKGVER=&lt;PKGVER&gt; DISTROVER=&lt;release&gt;          # uptight and uptight-agent
+make web &amp;&amp; make web-test
+make ubuntu-web SIGN=no PKGVER=&lt;PKGVER&gt; DISTROVER=&lt;release&gt;      # uptight-web</code></pre>
+<p>Releases are Ubuntu 24.04, 22.04, 20.04 and 18.04; uptight-web is built for 24.04 (noble) and 22.04 (jammy) only. The files are <code>uptight_&lt;VERSION&gt;-0uptight&lt;PKGVER&gt;~&lt;release&gt;_&lt;arch&gt;.deb</code>, <code>uptight-agent_…</code> and <code>uptight-web_…_all.deb</code>. Packages are built for the build host's architecture. Agents installed from the deb upgrade through apt, so they need your apt source: a <code>dpkg -i</code> install without it ends in <code>not_in_repo</code>.</p>
+<h3 id="install">Install</h3>
+<p>As root:</p>
 <pre><code>apt install postgresql
 sudo -u postgres createuser -P uptight &amp;&amp; sudo -u postgres createdb -O uptight uptight
 apt install uptight</code></pre>
 <p>Set <code>database_url</code> in <code>/etc/uptight/server.yaml</code>, then check the config and start:</p>
 <pre><code>uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 systemctl restart uptight
-curl -sf localhost:8090/healthz      # ok</code></pre>
-<p>The package writes a generated <code>api_token</code> and one agent enrollment token named <code>default</code> into server.yaml. Keep both secret.</p>
+timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # ok (migrations run before it listens)</code></pre>
+<p>The package writes a generated <code>api_token</code>, one agent enrollment token named <code>default</code> and one MCP token named <code>default</code> into server.yaml. Keep them secret. Until server.yaml is valid, the service exits with status 78 and stays stopped; <code>journalctl -u uptight</code> names the key.</p>
+<p>Set <code>public_url</code> in server.yaml to uptight-web's browser-facing URL. The packaged file has the placeholder <code>https://uptight.example.com</code>, and alert links point at <code>&lt;public_url&gt;/checks/&lt;name&gt;</code>.</p>
 
 <h3 id="web">The web UI</h3>
+<p>uptight-web runs on Ubuntu 22.04 or 24.04 and needs Node 18.19 or later. 24.04 ships a new enough Node; on 22.04, install Node 18.19 or later from NodeSource first (22.04's own <code>nodejs</code> is 12).</p>
 <pre><code>apt install uptight-web
 systemctl restart uptight-web
-curl -sf localhost:8091/healthz      # ok</code></pre>
-<p>On the same host as central, the API token is filled in for you. On another host, set <code>UPTIGHT_API_URL</code> and <code>UPTIGHT_API_TOKEN</code> in <code>/etc/uptight/web.env</code>. Put uptight-web behind your single sign-on proxy: it trusts the <code>X-Forwarded-User</code> header for who is acting.</p>
+timeout 30 sh -c 'until curl -sf localhost:8091/healthz; do sleep 1; done'    # ok
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-User: install-check' localhost:8091/   # 200</code></pre>
+<p>The second check renders the dashboard through central's API: 502 means a wrong <code>UPTIGHT_API_URL</code> or token. On the same host as central, the API token is filled in for you. On another host, set <code>UPTIGHT_API_URL</code> and <code>UPTIGHT_API_TOKEN</code> in <code>/etc/uptight/web.env</code>.</p>
+<p>Put uptight-web behind your single sign-on proxy: it has no login of its own and trusts the <code>X-Forwarded-User</code> header for who is acting. Keep it on <code>127.0.0.1:8091</code> (<code>UPTIGHT_WEB_LISTEN</code>) so nothing bypasses the proxy, and set <code>UPTIGHT_WEB_PUBLIC_URL</code> in web.env to its browser-facing URL: that turns on the Origin check for forms behind the proxy.</p>
+<p>Public status pages are off until you set <code>UPTIGHT_WEB_STATUS_LISTEN</code> in web.env, for example <code>127.0.0.1:8092</code>. It must differ from <code>UPTIGHT_WEB_LISTEN</code>. It is the only listener meant for the internet: put a TLS reverse proxy on its own hostname in front of it.</p>
 
 <h2 id="config">Your first config</h2>
 <p>Checks, channels and alert rules are YAML in <code>/etc/uptight/config</code> (or a git repository set as <code>config.git</code> in server.yaml). The package installs a starter file with one check. A minimal setup:</p>
@@ -77,12 +90,38 @@ alert_rules:
 
 <h2 id="agents">Ready for agents</h2>
 <ul>
-<li>Agents connect to central on port <code>8090</code>. Put TLS in front (agents insist on <code>https://</code> unless told otherwise) and allow request bodies of at least 14 MiB on <code>/agent/v1/</code> (nginx: <code>client_max_body_size 14m;</code>) and 8 MiB on <code>/ingest/v1/</code>.</li>
+<li>Agents connect to central on port <code>8090</code>. The packaged server.yaml listens on <code>127.0.0.1:8090</code> only, so agents cannot reach it until you put a TLS reverse proxy in front or change <code>listen</code>. Agents insist on <code>https://</code> unless told otherwise.</li>
+<li>The proxy must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> (nginx: <code>client_max_body_size 14m;</code>, the default is 1m) and 8 MiB on <code>/ingest/v1/</code>, and a read timeout above 45 seconds: central answers within 30 seconds and the agent waits 45.</li>
 <li>The enrollment token is <code>agents.enrollment_tokens</code> in server.yaml. Tags on a token (for example <code>env: prod</code>) apply to every agent enrolled with it.</li>
 </ul>
 
+<h2 id="nixos">NixOS</h2>
+<p>The flake has NixOS modules that run central and uptight-web the way the debs do: the same ports, config keys and state directories. Add the flake as an input (<code>inputs.uptight.url = "github:brandonmc21/uptight/&lt;rev&gt;"</code>, pinned to a release commit), then:</p>
+<pre><code>{
+  imports = [ inputs.uptight.nixosModules.default ];
+  services.uptight = {
+    enable = true;
+    database.createLocally = true;       # PostgreSQL 16+
+    apiTokenFile = config.sops.secrets.uptight-api-token.path;
+    enrollmentTokenFile = config.sops.secrets.uptight-enrollment-token.path;
+    configDir = ./uptight-config;        # or settings.config.git = { url = ...; }
+  };
+  services.uptight-web = {
+    enable = true;
+    publicUrl = "https://uptight.example.com";  # also central's public_url
+  };
+}</code></pre>
+<ul>
+<li><code>*File</code> options take a runtime path, for example from sops-nix or agenix. Never use a Nix path literal for a secret: it would land in the world-readable store.</li>
+<li>Central listens on <code>127.0.0.1:8090</code> and uptight-web on <code>127.0.0.1:8091</code>. Status pages are off unless you set <code>statusListen</code>.</li>
+<li>A <code>configDir</code> given as a Nix path is checked with <code>uptight validate</code> at build time, so a config error fails <code>nixos-rebuild</code> instead of central.</li>
+<li>To build the packages alone: <code>nix build github:brandonmc21/uptight#uptight</code> (also <code>#uptight-web</code> and <code>#uptight-agent</code>).</li>
+</ul>
+<p>For the agent module, see <a href="agent-linux.html#nixos">the agent on NixOS</a>.</p>
+
 <h2 id="pro">Upgrading to Pro</h2>
-<p>Pro is a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code>, then restart. Without a valid licence it runs as Community and says why on Settings → Config.</p>
+<p>Pro is a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
+<p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>. The web UI does not show it. An expired licence keeps working for 14 days.</p>
 </main>
 </div>
 <footer class="foot">

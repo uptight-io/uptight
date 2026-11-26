@@ -37,7 +37,7 @@
 <thead><tr><th>Type</th><th>Good for</th><th>Edition</th></tr></thead>
 <tbody>
 <tr><td><a href="#push"><code>push</code></a></td><td>Scripts, cron jobs, Telegraf, anything that can send HTTPS</td><td>Community</td></tr>
-<tr><td><a href="#prometheus"><code>prometheus</code></a></td><td>Hosts already scraped for node_exporter (also VictoriaMetrics, Thanos, Mimir)</td><td>Pro</td></tr>
+<tr><td><a href="#prometheus"><code>prometheus</code></a></td><td>Hosts already scraped for node_exporter</td><td>Pro</td></tr>
 <tr><td><a href="#influxdb"><code>influxdb</code></a></td><td>Hosts already sending Telegraf metrics to InfluxDB 1, 2 or 3</td><td>Pro</td></tr>
 <tr><td><a href="#snmp"><code>snmp</code></a></td><td>Switches, NAS boxes, printers, appliances, Windows with the SNMP service</td><td>Pro</td></tr>
 <tr><td><a href="#ssh"><code>ssh</code></a></td><td>Linux hosts where nothing may be installed</td><td>Pro</td></tr>
@@ -45,22 +45,30 @@
 <tr><td><a href="#glances"><code>glances</code></a></td><td>Small boxes and home labs running a Glances server</td><td>Pro</td></tr>
 </tbody>
 </table>
+<p>Every type but <code>push</code> is polled by central and needs Pro to run. The Community edition accepts all of them in config, so one config works with both editions, and shows the polled ones as not running.</p>
 
 <h2 id="common">Settings every source has</h2>
-<p>Sources live in git under the <code>sources:</code> key (any config file). Settings → Data sources shows each one's status, hosts, checks and last error.</p>
+<p>Sources live in git under the <code>sources:</code> key (any config file). Settings → Data sources shows each one's status, hosts, checks, last data and last error, and how to send to a push source.</p>
 <pre><code>sources:
-  - name: telegraf          # unique
+  - name: telegraf          # unique; [a-z0-9][a-z0-9._-]*
     type: push
     env: prod               # given to the source's checks
     severity: critical      # default critical
     hosts: ["db-*"]         # optional globs: other hosts are refused
     tags: { team: data }    # added to every check
-    stale_after: 5m         # a metric silent this long is unknown
-    forget_after: 24h       # a host silent this long is retired
+    stale_after: 5m         # a metric silent this long is unknown (1m to 24h)
+    forget_after: 24h       # a host silent this long is retired (1h to 2160h, longer than stale_after)
     cpu: { warn_pct: 80, crit_pct: 95 }
     memory: { warn_pct: 90 }
+    io: { warn_pct: 80, window: 5m }
     disk: { warn_pct: 80, inode_warn_pct: 90 }</code></pre>
-<p>Thresholds start from <code>discovery.cpu</code>, <code>discovery.memory</code>, <code>discovery.io</code> and <code>discovery.disk</code> (the agent's), then the source's own. A host may feed one source only, and when the agent already runs on a host its checks win.</p>
+<p>Thresholds start from <code>discovery.cpu</code>, <code>discovery.memory</code>, <code>discovery.io</code> and <code>discovery.disk</code> (the agent's), then the source's own. <code>cpu</code>, <code>memory</code> and <code>io</code> take <code>warn_pct</code>, <code>crit_pct</code>, <code>window</code> and <code>pressure_warn_pct</code>; <code>disk</code> takes <code>warn_pct</code>, <code>crit_pct</code>, <code>inode_warn_pct</code> and <code>inode_crit_pct</code>. The tags <code>host</code> and <code>source</code> are set for you.</p>
+<ul>
+<li>Polled sources take <code>interval</code> (default <code>1m</code>, from <code>10s</code> to <code>1h</code>). <code>snmp</code>, <code>ssh</code>, <code>netdata</code> and <code>glances</code> list their hosts under <code>targets</code>, at most 500 per source; <code>prometheus</code> and <code>influxdb</code> take a <code>url</code> instead.</li>
+<li>One source feeds at most 2000 hosts.</li>
+<li>Host names are lower-cased, a <code>:port</code> is dropped and other characters than <code>[a-z0-9._-]</code> become <code>-</code>, so <code>DB-01.example.com:9100</code> is <code>db-01.example.com</code>.</li>
+<li>A host may feed one source only, and when the agent already runs on a host its checks win.</li>
+</ul>
 
 <h2 id="push">Push (any script, Telegraf)</h2>
 <p>POST to central's <code>/ingest/v1/sources/&lt;name&gt;</code> with the source's token. Percentages are 0 to 100; leave out what you don't measure.</p>
@@ -81,7 +89,23 @@
   [outputs.http.headers]
     Authorization = "Bearer ${UPTIGHT_PUSH_TOKEN}"
     Content-Type = "application/json"</code></pre>
-<p>The answer lists how many results were taken and every host it refused, with the reason.</p>
+<p>Limits and optional fields:</p>
+<ul>
+<li>The body is at most 8 MiB (gzip allowed) with at most 2000 hosts.</li>
+<li><code>at</code> is optional (RFC 3339; the default is now). <code>memory_used_bytes</code>, <code>memory_total_bytes</code>, <code>io_device</code> and a disk's <code>size_bytes</code> are optional and shown when present.</li>
+<li>A host with a problem (no usable name, a percentage out of range, a relative or repeated mount) is refused whole.</li>
+</ul>
+<p>The answer is <code>{"checks": &lt;results taken&gt;, "rejected": [{"host", "problems"}]}</code>:</p>
+<table>
+<thead><tr><th>Status</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>200</code></td><td>Something was taken.</td></tr>
+<tr><td><code>400</code></td><td>Nothing was taken: a malformed body, or every host refused.</td></tr>
+<tr><td><code>401</code></td><td>An unknown source or a wrong token (alike, so source names do not leak).</td></tr>
+<tr><td><code>503</code></td><td>The leader is starting. Try again.</td></tr>
+</tbody>
+</table>
+<p>A proxy in front of central must pass <code>/ingest/v1/</code> and allow 8 MiB bodies. In a high availability pair <span class="pro">Pro</span>, a standby forwards pushes to the leader.</p>
 
 <h2 id="prometheus">Prometheus <span class="pro">Pro</span></h2>
 <pre><code>sources:
@@ -92,7 +116,7 @@
     headers: { Authorization: "Bearer ${secret:prometheus_token}" }
     interval: 1m
     host_label: instance        # the default; a :port is dropped</code></pre>
-<p>The built-in queries read node_exporter: CPU busy over 5 minutes, MemAvailable, the busiest disk's IO, and space and inodes per <code>mountpoint</code>. Replace any of them under <code>queries:</code> (<code>cpu</code>, <code>memory</code>, <code>io</code>, <code>disk</code>, <code>inodes</code>): each must return one series per host whose value is the percentage.</p>
+<p>The built-in queries are instant queries on Prometheus's <code>GET /api/v1/query</code>. They read node_exporter: CPU busy over 5 minutes, MemAvailable, the busiest disk's IO, and space and inodes per <code>mountpoint</code>. Replace any of them under <code>queries:</code> (<code>cpu</code>, <code>memory</code>, <code>io</code>, <code>disk</code>, <code>inodes</code>): each must return one series per host whose value is the percentage.</p>
 
 <h2 id="influxdb">InfluxDB <span class="pro">Pro</span></h2>
 <pre><code>sources:
