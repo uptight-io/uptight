@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // newUpgradeEnv starts a server of build version on a fresh database with

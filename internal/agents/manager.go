@@ -22,11 +22,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 const (
@@ -189,6 +189,8 @@ type Manager struct {
 	upgradeErrAt  time.Time // last snapshot error logged
 	// centralVersion is central's own build version (SetCentralVersion).
 	centralVersion atomic.Pointer[string]
+	// rem is the remediation reports last recorded (remediation.go).
+	rem remediationState
 }
 
 // seenKey identifies one agent result: its check and the time on the agent's
@@ -1058,12 +1060,26 @@ func sanitizeDisk(d *check.DiskInfo) *check.DiskInfo {
 	return &out
 }
 
-// truncateItems returns items with Display and Description cut to their limits.
+// truncateItems returns items with Display and Description cut to their
+// limits, and the Java runtime fields kept only where they mean something:
+// on java items, Vendor and Version cut to agentproto.MaxRuntimeField and
+// VendorSource one of the known sources ("" otherwise, and whenever Vendor
+// is "").
 func truncateItems(items []agentproto.InventoryItem) []agentproto.InventoryItem {
 	out := slices.Clone(items)
 	for i := range out {
-		out[i].Display = truncate(out[i].Display, maxDisplay)
-		out[i].Description = truncate(out[i].Description, maxDescription)
+		it := &out[i]
+		it.Display = truncate(it.Display, maxDisplay)
+		it.Description = truncate(it.Description, maxDescription)
+		if it.Kind != "java" {
+			it.Vendor, it.Version, it.VendorSource = "", "", ""
+			continue
+		}
+		it.Vendor = truncate(it.Vendor, agentproto.MaxRuntimeField)
+		it.Version = truncate(it.Version, agentproto.MaxRuntimeField)
+		if it.Vendor == "" || (it.VendorSource != agentproto.VendorSourceRelease && it.VendorSource != agentproto.VendorSourcePath) {
+			it.VendorSource = ""
+		}
 	}
 	return out
 }
@@ -1261,6 +1277,7 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 	if supportsUpgrade(a.Version) {
 		resp.Upgrade = m.upgradeOrder(ctx, cfg, a, now)
 	}
+	m.remediationPush(ctx, cfg, a, req.Remediation, &resp, now)
 	return resp, nil
 }
 
@@ -1513,6 +1530,7 @@ func (m *Manager) Sweep(ctx context.Context) {
 		return
 	}
 	now, loadedAt := m.now(), m.loadTime()
+	m.expireRemediations(ctx, now)
 	for _, a := range list {
 		if ctx.Err() != nil {
 			return

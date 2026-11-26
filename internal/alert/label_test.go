@@ -3,10 +3,10 @@ package alert
 import (
 	"testing"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/testutil"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // TestResourceTypesMatchWeb pins the web UI's RESOURCE_TYPES to

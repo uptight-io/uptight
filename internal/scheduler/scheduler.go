@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 const defaultConcurrency = 256

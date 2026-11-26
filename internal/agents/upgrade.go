@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/store"
 )
 
 // upgradeSince is the first uptight-agent release that upgrades itself on
@@ -54,13 +54,17 @@ type RolloutAgent struct {
 
 // AgentUpgrade is one agent's place in the rollout (GET /api/v1/agents).
 type AgentUpgrade struct {
-	Ring      string                     `json:"ring"`
-	Target    string                     `json:"target"`
-	State     string                     `json:"state"`
-	Reason    string                     `json:"reason"`
-	Canary    bool                       `json:"canary"`
-	Auto      *bool                      `json:"auto"`      // nil: no report
-	Supported *bool                      `json:"supported"` // nil: no report
+	Ring      string `json:"ring"`
+	Target    string `json:"target"`
+	State     string `json:"state"`
+	Reason    string `json:"reason"`
+	Canary    bool   `json:"canary"`
+	Auto      *bool  `json:"auto"`      // nil: no report
+	Supported *bool  `json:"supported"` // nil: no report
+	// Method is how the agent upgrades: "apt" (a deb install), "self"
+	// (signed self-update), or "" (no report, an agent before 0.10.0, or
+	// an install it never upgrades itself: Nix, containers).
+	Method    string                     `json:"method"`
 	Last      *agentproto.UpgradeOutcome `json:"last"`
 	Requested *store.UpgradeRequest      `json:"requested"`
 	// UpgradeNowVersion is central's version when Upgrade now is allowed
@@ -181,17 +185,25 @@ type reqOutcome struct {
 // outcome is the outcome of the agent's last request at now. A reported
 // failure belongs to the request only when central first saw it at or after
 // the request (Judgment e).
+//
+// An agent below the requested version that reported a failure for it is
+// failed even when Done is set: a self-updating agent may have pushed once
+// at the new version (setting Done) and then rolled back to the previous
+// one (rolled_back), as when the new version's pushes kept failing on the
+// agent's side. Done alone would hide that rollback.
 func outcome(a RolloutAgent, now time.Time) reqOutcome {
 	q := a.Requested
 	if q == nil {
 		return reqOutcome{}
 	}
-	if t, ok := agentproto.ParseStrictVersion(q.Version); q.Done || (ok && atLeast(a.Version, t)) {
-		return reqOutcome{kind: outcomeSucceeded}
-	}
-	if r := a.Report; r != nil && r.Last != nil && r.Last.Version == q.Version && r.Last.State != upgradeStateOK &&
+	t, ok := agentproto.ParseStrictVersion(q.Version)
+	reached := ok && atLeast(a.Version, t)
+	if r := a.Report; !reached && r != nil && r.Last != nil && r.Last.Version == q.Version && r.Last.State != upgradeStateOK &&
 		r.LastSeenAt != nil && !r.LastSeenAt.Before(q.At) {
 		return reqOutcome{kind: outcomeFailed, state: r.Last.State, at: *r.LastSeenAt}
+	}
+	if q.Done || reached {
+		return reqOutcome{kind: outcomeSucceeded}
 	}
 	if deadline := q.At.Add(upgradeNoReport); !now.Before(deadline) {
 		return reqOutcome{kind: outcomeFailed, state: upgradeStateNoReport, at: deadline}
@@ -204,7 +216,7 @@ func outcome(a RolloutAgent, now time.Time) reqOutcome {
 func baseUpgrade(a RolloutAgent) AgentUpgrade {
 	up := AgentUpgrade{Requested: a.Requested}
 	if r := a.Report; r != nil {
-		up.Auto, up.Supported, up.Last = new(r.Auto), new(r.Supported), r.Last
+		up.Auto, up.Supported, up.Method, up.Last = new(r.Auto), new(r.Supported), r.Method, r.Last
 	}
 	return up
 }
@@ -215,15 +227,23 @@ func upgradingReason(q *store.UpgradeRequest) string {
 }
 
 // planUnmatched is the state of an agent in no ring (rules 1-3): only a
-// manual request is ever followed (Judgment s).
+// manual request is ever followed (Judgment s). An agent that reported it
+// will not upgrade by itself is disabled (auto_upgrade: false) or
+// unmanaged (with the agent's reason), with the same reasons as in a ring
+// (ringPlan.preGate in the Pro build), so Fleet shows *manual* and why.
 func planUnmatched(a RolloutAgent, now time.Time) AgentUpgrade {
 	up := baseUpgrade(a)
 	oc := outcome(a, now)
+	r := a.Report
 	switch {
 	case a.Revoked:
 		up.State, up.Reason = UpgradeNone, "revoked"
 	case oc.kind == outcomePending:
 		up.State, up.Reason, up.Send = UpgradeUpgrading, upgradingReason(a.Requested), a.Requested.Version
+	case r != nil && !r.Auto:
+		up.State, up.Reason = UpgradeDisabled, upgradeDisabledReason
+	case r != nil && !r.Supported:
+		up.State, up.Reason = UpgradeUnmanaged, cmp.Or(r.Reason, upgradeUnsupportedReason)
 	case oc.kind == outcomeFailed && a.Requested.Manual:
 		up.State, up.Reason = UpgradeFailed, fmt.Sprintf("manual upgrade to %s failed: %s", a.Requested.Version, oc.state)
 	default:
@@ -231,6 +251,12 @@ func planUnmatched(a RolloutAgent, now time.Time) AgentUpgrade {
 	}
 	return up
 }
+
+// Reasons of an agent that reported it does not upgrade by itself.
+const (
+	upgradeDisabledReason    = "auto_upgrade: false in agent.yaml"
+	upgradeUnsupportedReason = "upgrades are not supported on this host"
+)
 
 // nextRequest is the request central records before it sends up.Send to a
 // (up.New): attempt 1 for a new target, the same attempt after a held

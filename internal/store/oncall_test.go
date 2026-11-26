@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 func override(channel string, start, end, created time.Time) config.OnCallOverride {

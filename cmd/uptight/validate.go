@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // runValidate implements `uptight validate [--secrets-file F] [--strict-secrets] <dir>`.

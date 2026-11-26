@@ -22,11 +22,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/scheduler"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/scheduler"
+	"uptight.io/uptight/internal/secrets"
 )
 
 const (
@@ -95,10 +96,18 @@ type Deps struct {
 	// and status files live. The zero value means unsupported;
 	// withDefaults leaves it zero.
 	Upgrade UpgradePaths
+	// SelfUpdate updates a non-deb install with signed releases
+	// (NewSelfUpdater). nil means a non-deb install never upgrades;
+	// withDefaults leaves it nil. The caller runs its Boot before New.
+	SelfUpdate *selfupdate.Updater
 	// PackagesRoot is the filesystem root installed packages are read
 	// under (packages.go). Empty means no packages are collected and no
 	// packages_hash is sent; withDefaults leaves it empty.
 	PackagesRoot string
+	// Remediation is where remediation support is detected and its
+	// request and result files live (remediate.go). The zero value means
+	// unsupported; withDefaults leaves it zero.
+	Remediation RemediationPaths
 }
 
 // DefaultDeps returns the real host dependencies.
@@ -120,6 +129,7 @@ func DefaultDeps() Deps {
 		ResRoot:       "/",
 		Upgrade:       DefaultUpgradePaths(),
 		PackagesRoot:  "/",
+		Remediation:   DefaultRemediationPaths(),
 	}
 }
 
@@ -176,6 +186,8 @@ type Agent struct {
 	pushNow chan struct{}
 	jitter  func() float64
 	upg     *upgrader
+	rem     *remediator
+	pkgNow  chan struct{} // asks packagesLoop to read the packages now
 
 	// obsMu is held for the whole of observe, so the scan loop's, discover's
 	// and run-now's passes never interleave. discover must not hold it.
@@ -215,10 +227,29 @@ type Agent struct {
 	// redetectHost asks the next observe pass to detect the host
 	// measurement source again (set by every discovery pass).
 	redetectHost atomic.Bool
+
+	// restarting is set when Run stops so that the service manager starts
+	// another binary (a self-update or its rollback); Run then returns
+	// selfupdate.ErrRestart.
+	restarting atomic.Bool
 }
 
 // New prepares an agent: identity, client, local secrets and result buffer.
 func New(cfg *Config, version string, deps Deps) (*Agent, error) {
+	return prepare(cfg, version, deps, false)
+}
+
+// Selftest goes through New without side effects (`uptight-agent
+// selftest`, the trial run of a self-update): the same steps and checks,
+// except that it creates neither the state directory, nor an agent id, nor
+// the result buffer. It contacts nothing and starts nothing.
+func Selftest(cfg *Config, version string, deps Deps) error {
+	_, err := prepare(cfg, version, deps, true)
+	return err
+}
+
+// prepare is New; dry is Selftest: it writes nothing.
+func prepare(cfg *Config, version string, deps Deps, dry bool) (*Agent, error) {
 	deps = deps.withDefaults()
 	if cfg.StateDir == "" {
 		return nil, errors.New("state_dir is required")
@@ -235,16 +266,31 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secrets_file: %w", err)
 	}
-	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
-		return nil, err
-	}
-	id, err := AgentID(deps.MachineIDPath, cfg.StateDir)
-	if err != nil {
-		return nil, fmt.Errorf("agent id: %w", err)
-	}
-	buf, err := OpenBuffer(filepath.Join(cfg.StateDir, "buffer"), bufferMaxAge, bufferMaxBytes, deps.Now)
-	if err != nil {
-		return nil, fmt.Errorf("result buffer: %w", err)
+	var (
+		id  string
+		buf *Buffer
+	)
+	if dry {
+		// New would create a missing state directory; anything else in
+		// its way fails there too.
+		if fi, err := os.Stat(cfg.StateDir); err == nil && !fi.IsDir() {
+			return nil, fmt.Errorf("mkdir %s: not a directory", cfg.StateDir)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if id, err = PeekAgentID(deps.MachineIDPath, cfg.StateDir); err != nil {
+			return nil, fmt.Errorf("agent id: %w", err)
+		}
+	} else {
+		if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+			return nil, err
+		}
+		if id, err = AgentID(deps.MachineIDPath, cfg.StateDir); err != nil {
+			return nil, fmt.Errorf("agent id: %w", err)
+		}
+		if buf, err = OpenBuffer(filepath.Join(cfg.StateDir, "buffer"), bufferMaxAge, bufferMaxBytes, deps.Now); err != nil {
+			return nil, fmt.Errorf("result buffer: %w", err)
+		}
 	}
 	a := &Agent{
 		cfg: cfg, version: version, deps: deps, id: id, host: host,
@@ -255,8 +301,19 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 		jitter:    func() float64 { return rand.Float64()*0.4 - 0.2 },
 		pushEvery: defaultPushInterval,
 		// Configs built in Go (tests) leave AutoUpgrade nil: on.
-		upg: newUpgrader(cfg.AutoUpgrade == nil || *cfg.AutoUpgrade, deps.Upgrade, version, deps.Now),
+		upg:    newUpgrader(cfg.AutoUpgrade == nil || *cfg.AutoUpgrade, deps.Upgrade, version, deps.Now),
+		rem:    newRemediator(cfg.Remediation, deps.Remediation, deps.Now),
+		pkgNow: make(chan struct{}, 1),
 	}
+	// A remediation result changed the installed packages: report them
+	// on the next push instead of after packages_interval.
+	a.rem.onResult = func() {
+		select {
+		case a.pkgNow <- struct{}{}:
+		default:
+		}
+	}
+	a.upg.self = deps.SelfUpdate
 	privileged := os.Geteuid() == 0
 	if deps.PingPrivileged != nil {
 		privileged = *deps.PingPrivileged
@@ -274,8 +331,15 @@ func New(cfg *Config, version string, deps Deps) (*Agent, error) {
 func (a *Agent) ID() string { return a.id }
 
 // Run observes once, resumes the saved assignment, discovers and pushes, and
-// then keeps observing, discovering and pushing until ctx is done.
+// then keeps observing, discovering and pushing until ctx is done. It
+// returns selfupdate.ErrRestart when it stopped by itself so that the
+// service manager starts another binary: after a self-update swapped in a
+// new one, or after a rollback restored the previous one.
 func (a *Agent) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a.upg.bind(ctx, func() { a.stopForRestart(cancel) })
+
 	// The first observe pass feeds the checkers before any saved check runs,
 	// so checking resumes before central answers.
 	a.observe(ctx)
@@ -286,6 +350,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	wg.Go(func() { a.scanLoop(ctx) })
 	wg.Go(func() { a.packagesLoop(ctx) })
 	wg.Go(func() { a.pruneLoop(ctx) })
+	if su := a.deps.SelfUpdate; su != nil {
+		wg.Go(func() { a.selfUpdateWatch(ctx, su, cancel) })
+	}
 	a.pushLoop(ctx)
 	wg.Wait()
 	a.runs.Wait()
@@ -293,7 +360,36 @@ func (a *Agent) Run(ctx context.Context) error {
 	// Every result the scheduler hands over is already in the buffer; Stop
 	// waits for in-flight runs.
 	a.sched.Stop()
+	if a.restarting.Load() {
+		return selfupdate.ErrRestart
+	}
 	return nil
+}
+
+// stopForRestart stops Run so that it returns selfupdate.ErrRestart.
+func (a *Agent) stopForRestart(cancel context.CancelFunc) {
+	a.restarting.Store(true)
+	cancel()
+}
+
+// selfUpdateWatch rolls back an unconfirmed self-update when its deadline
+// passes without a push central accepted, and then stops Run for the
+// restart into the previous binary. It returns at once when nothing is
+// pending, and when ctx ends.
+func (a *Agent) selfUpdateWatch(ctx context.Context, su *selfupdate.Updater, cancel context.CancelFunc) {
+	deadline, ok := su.Deadline()
+	if !ok {
+		return
+	}
+	t := time.NewTimer(time.Until(deadline))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+		if su.CheckDeadline() {
+			a.stopForRestart(cancel)
+		}
+	}
 }
 
 func (a *Agent) scanLoop(ctx context.Context) {
@@ -989,6 +1085,7 @@ func (a *Agent) pushCycle(ctx context.Context, st *pushState) time.Duration {
 		switch {
 		case err == nil:
 			a.ack(cur)
+			a.upg.pushed()
 			a.apply(resp, sent)
 			if len(resp.RunNow) > 0 {
 				// After apply, so a new assignment in the same response is
@@ -998,6 +1095,10 @@ func (a *Agent) pushCycle(ctx context.Context, st *pushState) time.Duration {
 			}
 			if resp.Upgrade != nil {
 				a.upg.order(*resp.Upgrade)
+			}
+			a.rem.ack(resp.RemediationAck)
+			if resp.Remediation != nil && a.rem.order(*resp.Remediation) {
+				a.signalPush()
 			}
 			a.noteConnected(st)
 			st.attempt, st.lastClass = 0, ""
@@ -1047,12 +1148,13 @@ func (a *Agent) send(ctx context.Context, batch []agentproto.ResultMsg) (agentpr
 	}
 	tags := a.tags()
 	up := a.upg.report() // file reads: not under a.mu
+	rem := a.rem.report()
 	now := a.deps.Now()
 	a.mu.Lock()
 	req := agentproto.PushRequest{
 		AgentID: a.id, Hostname: a.host, Version: a.version, Tags: tags,
 		AssignmentVersion: a.assignVer, InventoryHash: a.invHash, Results: batch,
-		Upgrade: up,
+		Upgrade: up, Remediation: rem,
 	}
 	sent := sentPush{invHash: a.invHash, withInv: a.invHash != a.ackedInvHash || a.needInv}
 	if a.invTooLarge != "" && a.invHash == a.invTooLarge {

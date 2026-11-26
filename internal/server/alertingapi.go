@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
 )
 
 // The alerting API explains the live routing: which rules and channels

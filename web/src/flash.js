@@ -21,6 +21,7 @@ const FLASH = Object.freeze({
   dismissed: ['success', 'Notice dismissed'],
   reloaded: ['success', 'Configuration reloaded'],
   reload_rejected: ['danger', 'Configuration revision rejected'],
+  demo_readonly: ['info', 'This is a read-only demo: changes are turned off. Install Uptight to try them'],
   test_sent: ['success', 'Test notification sent'],
   note_posted: ['success', 'Incident note posted'],
   note_cleared: ['success', 'Incident note cleared'],
@@ -36,6 +37,9 @@ const FLASH = Object.freeze({
   feeds_busy: ['warning', 'Feeds are already refreshing.'],
   feeds_recent: ['warning', 'Feeds were refreshed less than 5 minutes ago.'],
   feeds_none: ['warning', 'No feeds to refresh.'],
+  remediation_queued: ['success', 'Fix queued; each server applies it on its next push'],
+  remediation_none: ['warning', 'Nothing queued'],
+  remediation_canceled: ['success', 'Fix canceled'],
   error: ['danger', 'Action failed'],
 });
 

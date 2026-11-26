@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 const (

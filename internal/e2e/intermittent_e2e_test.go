@@ -10,9 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/server"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/server"
 )
 
 // flakyTarget serves /one, /two and /plain-ok with 200 always, and /three

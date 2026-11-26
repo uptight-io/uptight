@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
 )
 
 var t0 = time.Date(2026, 11, 10, 14, 0, 0, 0, time.UTC)

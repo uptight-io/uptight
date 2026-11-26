@@ -7,8 +7,14 @@
 <% if (state === 'muted') { -%>
 <p><button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="tag" data-fill-target="" data-fill-label="tag selector">Mute by tag…</button></p>
 <% } -%>
+<%- include('type-chips') %>
 <%- ui.table(tableOptions()) %>
-<% if (older) { -%>
-<p><a href="<%= older %>">Older</a></p>
+<% if (locals.pager && (pager.first || pager.prev || pager.next || pager.older)) { -%>
+<p class="uptight-pager" data-pager>
+<% if (pager.first) { %><a href="<%= pager.first %>" data-page="first"><%= pager.firstText %></a> <% } -%>
+<% if (pager.prev) { %><a href="<%= pager.prev %>" data-page="prev">Previous</a> <% } -%>
+<% if (pager.next) { %><a href="<%= pager.next %>" data-page="next">Next</a> <% } -%>
+<% if (pager.older) { %><a href="<%= pager.older %>">Older</a><% } -%>
+</p>
 <% } -%>
 </div>

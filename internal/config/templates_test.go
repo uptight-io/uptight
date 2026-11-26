@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/testutil"
 )
 
 type staticSecrets map[string]string

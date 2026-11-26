@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/secrets"
 )
 
 const (

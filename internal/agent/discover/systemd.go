@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // Unit is one row of systemctl list-units.
@@ -43,6 +43,10 @@ func ListUnits(ctx context.Context, r Runner) ([]Unit, error) {
 // inventoried as agentproto.StateIgnoredBuiltin.
 const UpgradeUnit = "uptight-agent-upgrade.service"
 
+// RemediateUnit is uptight-agent's remediation unit (the deb ships it),
+// inventoried as agentproto.StateIgnoredBuiltin like UpgradeUnit.
+const RemediateUnit = "uptight-agent-remediate.service"
+
 // SystemdInventory turns units into inventory items, skipping not-found ones.
 func SystemdInventory(units []Unit) []agentproto.InventoryItem {
 	var items []agentproto.InventoryItem
@@ -51,7 +55,7 @@ func SystemdInventory(units []Unit) []agentproto.InventoryItem {
 			continue
 		}
 		state := u.Active + " (" + u.Sub + ")"
-		if u.Name == UpgradeUnit {
+		if u.Name == UpgradeUnit || u.Name == RemediateUnit {
 			// An idle oneshot by design: never waiting, never watched.
 			state = agentproto.StateIgnoredBuiltin
 		}

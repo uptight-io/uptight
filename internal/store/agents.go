@@ -11,9 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/hostname"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/hostname"
 )
 
 var (
@@ -136,6 +136,7 @@ func CleanInventory(items []agentproto.InventoryItem) []agentproto.InventoryItem
 		out = append(out, agentproto.InventoryItem{
 			Kind: check.CleanText(it.Kind), Identity: check.CleanText(it.Identity), Display: check.CleanText(it.Display),
 			User: check.CleanText(it.User), State: check.CleanText(it.State), Description: check.CleanText(it.Description),
+			Vendor: check.CleanText(it.Vendor), Version: check.CleanText(it.Version), VendorSource: check.CleanText(it.VendorSource),
 		})
 	}
 	return out
@@ -317,6 +318,7 @@ func (s *Store) TouchAgent(ctx context.Context, id string, at time.Time, version
 // pass through check.CleanText.
 func (s *Store) SetUpgradeReport(ctx context.Context, id string, u UpgradeState) error {
 	u.Reason = check.CleanText(u.Reason)
+	u.Method = check.CleanText(u.Method)
 	if u.Last != nil {
 		last := *u.Last
 		last.Version = check.CleanText(last.Version)

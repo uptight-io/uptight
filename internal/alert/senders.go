@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // Sender delivers a Notification to one channel.

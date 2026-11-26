@@ -6,11 +6,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/statuspage"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/statuspage"
+	"uptight.io/uptight/internal/store"
 )
 
 var day0 = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

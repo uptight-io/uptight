@@ -16,10 +16,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agent/hostres"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/hostres"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
 )
 
 // fakeClock is a settable clock. Now and Advance lock: the bounded read

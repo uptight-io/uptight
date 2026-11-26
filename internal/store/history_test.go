@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 var histNow = time.Date(2026, 11, 6, 12, 30, 0, 0, time.UTC)

@@ -7,8 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/check"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
 )
 
 // it0 has nanoseconds on purpose: Postgres keeps microseconds (Judgment call t).

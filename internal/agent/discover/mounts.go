@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // Mount is one /proc/self/mountinfo line. Paths are unescaped.

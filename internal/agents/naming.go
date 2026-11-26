@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // Slug turns a process identity into a check-name segment.

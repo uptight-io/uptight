@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // oncallStart is the Monday on or before now-28d, so a weekly rotation

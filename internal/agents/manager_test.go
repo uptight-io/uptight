@@ -17,11 +17,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // TestMain silences the Manager's logs so test output stays readable.
@@ -445,6 +445,25 @@ func TestSanitizeInventoryDisk(t *testing.T) {
 	require.Equal(t, []agentproto.InventoryItem{{Kind: "disk", Identity: "/var"}}, kept)
 	require.Contains(t, dropped, `disk item "var": invalid identity`)
 	require.Contains(t, dropped, `item "x": invalid kind "docker"`)
+}
+
+func TestTruncateItemsJavaRuntime(t *testing.T) {
+	long := strings.Repeat("v", 100)
+	got := truncateItems([]agentproto.InventoryItem{
+		{Kind: "java", Identity: "a.jar", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"},
+		{Kind: "java", Identity: "b.jar", Vendor: long, Version: long, VendorSource: "path"},
+		{Kind: "java", Identity: "c.jar", Vendor: "Azul Zulu", VendorSource: "guess"},
+		{Kind: "java", Identity: "d.jar", Version: "21", VendorSource: "path"},
+		{Kind: "node", Identity: "/srv/a.js", Vendor: "x", Version: "1", VendorSource: "path"},
+	})
+	require.Equal(t, agentproto.InventoryItem{Kind: "java", Identity: "a.jar", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"}, got[0])
+	require.Len(t, got[1].Vendor, agentproto.MaxRuntimeField)
+	require.Len(t, got[1].Version, agentproto.MaxRuntimeField)
+	require.Equal(t, "path", got[1].VendorSource)
+	require.Equal(t, "", got[2].VendorSource, "an unknown source is dropped")
+	require.Equal(t, "Azul Zulu", got[2].Vendor)
+	require.Equal(t, agentproto.InventoryItem{Kind: "java", Identity: "d.jar", Version: "21"}, got[3], "no source without a vendor")
+	require.Equal(t, agentproto.InventoryItem{Kind: "node", Identity: "/srv/a.js"}, got[4], "only java items carry a runtime")
 }
 
 func TestSanitizeDisk(t *testing.T) {

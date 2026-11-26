@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // EventMaintenance announces the start, change or end of a maintenance

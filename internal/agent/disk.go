@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
 )
 
 // FSStats is the part of statfs(2) a disk check uses. Type is the

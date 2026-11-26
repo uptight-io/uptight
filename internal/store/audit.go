@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // AuditEntry is one audit_log row. Detail is a JSON object and never holds a

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover/proctest"
-	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
-	"github.com/brandonmc21/uptight/internal/agentproto"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/agent/discover/proctest"
+	"uptight.io/uptight/internal/agent/rootsafe"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 func nvmLayout(t *testing.T) (home, bin string) {

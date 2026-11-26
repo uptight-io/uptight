@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
 )
 
 // MaintenanceWindow is an ad-hoc maintenance window: it holds the alerts

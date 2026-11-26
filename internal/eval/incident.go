@@ -1,6 +1,6 @@
 package eval
 
-import "github.com/brandonmc21/uptight/internal/check"
+import "uptight.io/uptight/internal/check"
 
 // ActionKind is what to do with a check's incident after a status change.
 type ActionKind int

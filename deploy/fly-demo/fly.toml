@@ -1,0 +1,33 @@
+# The Uptight public demo on Fly.io. Deploy with deploy/fly-demo/deploy.sh
+# (it sets the app name and builds from the repository root).
+app = "uptight-demo"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  UPTIGHT_DEMO_URL = "https://demo.uptight.io"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # One machine always on: the demo keeps its history while it runs and is
+  # never cold. Set auto_stop_machines = "stop" and min_machines_running = 0
+  # to pay only while someone looks (the first visit then starts it empty).
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "60s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+# The whole demo uses about 100 MB; 512 MB leaves room for PostgreSQL's
+# cache. About $3-4 a month always on (check fly.io/pricing).
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

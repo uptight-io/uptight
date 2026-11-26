@@ -10,14 +10,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/eval"
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/eval"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // engineRuntime syncs one http check "site" (fail 2, recovery 2) and returns

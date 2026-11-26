@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/agent/rootsafe"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/config"
 )
 
 // Config is the agent.yaml file.
@@ -27,12 +28,19 @@ type Config struct {
 	LongRunning       config.Duration   `yaml:"long_running"`
 	AWSMetadata       *bool             `yaml:"aws_metadata"`
 	AutoUpgrade       *bool             `yaml:"auto_upgrade"` // default true; see upgrade.go
+	// UpgradeURL overrides the release download URL built into the agent
+	// (selfupdate.DefaultBaseURL); https unless AllowInsecureHTTP. Only
+	// self-updating installs use it.
+	UpgradeURL string `yaml:"upgrade_url"`
 	// ReportPackages sends the installed OS packages to central (default
 	// true); PackagesInterval is how often they are read (default 1h, at
 	// least 10m). See packages.go.
 	ReportPackages   *bool           `yaml:"report_packages"`
 	PackagesInterval config.Duration `yaml:"packages_interval"`
 	Probes           ProbeConfig     `yaml:"probes"`
+	// Remediation lets central upgrade vulnerable packages (default off);
+	// see remediate.go.
+	Remediation RemediationConfig `yaml:"remediation"`
 }
 
 // geteuid is os.Geteuid; tests replace it.
@@ -46,6 +54,10 @@ var geteuid = os.Geteuid
 func LoadConfig(path string) (*Config, error) {
 	asRoot := geteuid() == 0
 	if asRoot {
+		// A missing file says so, not that it is not root-owned.
+		if _, err := os.Stat(path); err != nil {
+			return nil, err
+		}
 		if err := rootOwned(path); err != nil {
 			return nil, err
 		}
@@ -115,6 +127,11 @@ func LoadConfig(path string) (*Config, error) {
 	if !c.AllowInsecureHTTP && !strings.HasPrefix(strings.ToLower(c.CentralURL), "https://") {
 		return nil, errors.New("central_url must use https (set allow_insecure_http: true to override)")
 	}
+	if c.UpgradeURL != "" {
+		if _, err := selfupdate.ValidateBaseURL(c.UpgradeURL, c.AllowInsecureHTTP); err != nil {
+			return nil, err
+		}
+	}
 	for _, d := range []struct {
 		key string
 		v   time.Duration
@@ -129,6 +146,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.PackagesInterval.Duration < minPackagesInterval {
 		return nil, errors.New("packages_interval must be at least 10m")
+	}
+	if err := c.Remediation.validate(); err != nil {
+		return nil, err
 	}
 	for k := range c.Tags {
 		if lk := strings.ToLower(k); lk == "host" || lk == "agent" {

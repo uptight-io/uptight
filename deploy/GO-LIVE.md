@@ -1,0 +1,50 @@
+# Going live: uptight.io and demo.uptight.io
+
+The website and docs are static files on Cloudflare Pages; the live demo is
+a small app on Fly.io. uptight.io is registered with Cloudflare, so its DNS
+is already there. Run everything from the repository root.
+
+## 1. Website on Cloudflare Pages (free)
+
+```sh
+npx wrangler login                          # once: opens the browser, pick the account that owns uptight.io
+deploy/cloudflare-pages/deploy.sh           # publishes site/ to the Pages project "uptight"
+```
+
+It prints `https://uptight.pages.dev`. Then in the Cloudflare dashboard:
+Workers & Pages → uptight → Custom domains → Set up a domain → `uptight.io`,
+and again for `www.uptight.io`. Cloudflare creates the DNS records and the
+certificate itself; it takes a few minutes.
+
+To publish changes later: run `deploy/cloudflare-pages/deploy.sh` again.
+
+## 2. Live demo on Fly.io (about $3-4 a month)
+
+```sh
+fly auth login                              # once; Fly asks for a card
+deploy/fly-demo/deploy.sh                   # creates the app uptight-demo and deploys it
+fly certs add demo.uptight.io --app uptight-demo
+```
+
+In the Cloudflare dashboard → uptight.io → DNS, add a record:
+
+| Type | Name | Target | Proxy |
+|---|---|---|---|
+| CNAME | `demo` | `uptight-demo.fly.dev` | **DNS only** (grey cloud) |
+
+Keep it DNS only so Fly can issue the certificate (`fly certs show
+demo.uptight.io --app uptight-demo` says when it is ready). To redeploy after
+changes: run `deploy/fly-demo/deploy.sh` again; the demo restarts fresh.
+
+## 3. Before announcing
+
+- The website says "open source" and links to github.com/uptight-io/uptight;
+  that repository must be public, or those links show a 404.
+- The Go module path is `uptight.io/uptight`, served by `site/uptight/index.html`
+  (a go-import meta tag) and the rewrite in `site/_redirects`. After a deploy,
+  `curl -s 'https://uptight.io/uptight/cmd/uptight-agent?go-get=1' | grep go-import`
+  must print the tag; `go install` works once the GitHub repository is public.
+- The Pro "Buy" buttons in `site/index.html` (`data-buy`) need Stripe
+  Payment Links.
+- Check `https://uptight.io`, `https://uptight.io/docs/` and
+  `https://demo.uptight.io` on a phone.

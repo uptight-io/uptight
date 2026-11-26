@@ -18,16 +18,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/factory"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/ha"
-	"github.com/brandonmc21/uptight/internal/scheduler"
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/factory"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/ha"
+	"uptight.io/uptight/internal/scheduler"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/store"
 )
 
 const (

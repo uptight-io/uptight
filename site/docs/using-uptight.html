@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the web UI · Uptight docs</title>
+<meta name="description" content="How to use the Uptight web UI: the dashboard, servers, disks and Java inventory, incidents, discovered services, security, settings and the MCP server.">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
+<h1>Using the web UI</h1>
+<p class="lead">uptight-web is where you watch the fleet, handle incidents and change what the UI owns. This page walks through each page in the top navigation, then the MCP server for AI assistants.</p>
+<p class="tip"><b>Want to click around first?</b> The <a href="https://demo.uptight.io">live demo</a> is a read-only Uptight with made-up hosts.</p>
+
+<h2 id="basics">The basics</h2>
+<ul>
+<li>uptight-web listens on <code>127.0.0.1:8091</code> by default (<code>UPTIGHT_WEB_LISTEN</code>).</li>
+<li>It has no login of its own. It trusts the <code>X-Forwarded-User</code> header set by your SSO proxy for who is acting. Without that header, actions are recorded as <code>web</code> (<code>UPTIGHT_WEB_DEFAULT_USER</code>).</li>
+<li>The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, while a panel or modal is open, or while you are editing a control on the page.</li>
+<li>Every UI action is in Settings → Audit, and in <code>GET /api/v1/audit</code>.</li>
+</ul>
+
+<h2 id="nav">The top navigation</h2>
+<table>
+<thead><tr><th>Page</th><th>Path</th><th>What it is for</th></tr></thead>
+<tbody>
+<tr><td><a href="#dashboard">Dashboard</a></td><td><code>/</code></td><td>Every check, grouped, problems first.</td></tr>
+<tr><td><a href="#servers">Servers</a></td><td><code>/servers</code></td><td>The server inventory, with Disks and Java tabs.</td></tr>
+<tr><td><a href="#checks">Checks</a></td><td><code>/checks</code></td><td>Every check and its page.</td></tr>
+<tr><td><a href="#discovered">Discovered</a></td><td><code>/discovered</code></td><td>Items waiting for approval, watched and ignored. A badge counts the waiting items.</td></tr>
+<tr><td><a href="#security">Security</a> <span class="pro">Pro</span></td><td><code>/security</code></td><td>Vulnerabilities in your servers' packages. A red badge counts the actionable CVEs.</td></tr>
+<tr><td><a href="#incidents">Incidents</a></td><td><code>/incidents</code></td><td>Open and past incidents.</td></tr>
+<tr><td><a href="#oncall">On-call</a></td><td><code>/oncall</code></td><td>Who is on call, shifts and overrides.</td></tr>
+<tr><td><a href="#status-pages">Status Pages</a></td><td><code>/status-pages</code></td><td>Public status pages and their notes.</td></tr>
+<tr><td><a href="#settings">Settings</a></td><td><code>/settings</code></td><td>Alerting, channels, rules, fleet, data sources, config and audit.</td></tr>
+</tbody>
+</table>
+
+<h2 id="dashboard">Dashboard</h2>
+<p>From the top: an <b>On call now</b> line, summary tiles, a banner for waiting systemd units and for failed or retrying deliveries, then the checks.</p>
+<h3 id="dashboard-tabs">Tabs, filters and sorts</h3>
+<ul>
+<li><b>Tabs</b>: By server (the default), By service, By issue type and All checks. Problems sort first, healthy servers are collapsed, and groups are paged for large fleets.</li>
+<li><b>Filters</b>: Status (Any, Down / Critical, Warning, Unknown, Up), Type (a check type such as <code>http</code> or <code>pm2</code>), Tag (<code>key:value</code>) and a text search.</li>
+<li><b>Sort</b>: Problems first (the default), Name, Type, Last change, Most issues, Most critical, Most warnings and Most hosts affected. The last four order the groups on any grouped tab; inside a group the checks stay problems first.</li>
+</ul>
+<h3 id="by-type">Problems by type</h3>
+<p>Above the checks, on every tab, there is one chip per check type with a down or warning check, for example <code>Disk 2 down · 1 warning</code>. The same chips are on the Incidents page.</p>
+<ul>
+<li>A chip is red when its type has a down (or critical) check, and amber when it has only warnings.</li>
+<li>Click a chip to show only that type; the other filters stay. The active chip is outlined. Click it again, or click <b>× all types</b>, to show every type.</li>
+<li>The chips count every check, whatever the filters. With no problems there are no chips.</li>
+</ul>
+<h3 id="issue-type">The By issue type tab</h3>
+<p>This tab groups the checks by type (Disk, CPU, Memory, IO, HTTP, PM2, systemd, and so on). A summary table above the groups lists every type with <b>Down / Critical</b>, <b>Warning</b>, <b>Unknown</b>, <b>Hosts affected</b> and <b>Total</b>. It always covers every check, whatever the filters. Types with problems come first; the others stay listed, dimmed.</p>
+<ul>
+<li>Click Down / Critical, Warning or Hosts affected to sort by it, or Type to go back to most issues first. The sort applies to the groups below too.</li>
+<li>Every count is a link. Down, Warning or Unknown opens All checks filtered to that type and status (for example <code>/?tab=all&amp;type=disk&amp;status=down</code>). Total opens All checks of that type. Hosts affected opens By server filtered to that type.</li>
+<li>Each group header says how many hosts are affected, and its rows have a <b>Where</b> column.</li>
+</ul>
+<h3 id="hide">Hide checks</h3>
+<p><b>Hide checks</b> on an open group header collapses that group even while it has problems. The header keeps its status, its counts (such as <code>2 of 47 down</code>), when the agent was last seen, and a <b>hidden</b> badge. <b>Show checks</b> opens it again. The choice is remembered per browser in a cookie and is not shared with other users. Healthy groups start collapsed with <b>Show N checks</b>.</p>
+<h3 id="on-call-now">On call now</h3>
+<p>The line reads like <code>On call now: pushover-alice (sre-primary) · pushover-carol (db) +2 more</code>. It names up to three rotations, and <b>+2 more</b> opens the On-call page. A rotation with nobody on call right now is left out. The line is hidden when there are no rotations, or when the on-call list cannot be loaded. It is also on the Incidents page.</p>
+
+<h2 id="checks">Checks and the check page</h2>
+<p>The Checks list shows every check with its owner, type, env, severity and interval. Click one to open its page.</p>
+<h3 id="how-it-works">How this check works</h3>
+<p>A box at the top says where the check's results come from (central, an agent, its <code>run_from</code> locations or a data source), how often, and after how many results in a row an incident opens and resolves.</p>
+<p>The <b>Settings</b> list shows the effective interval, timeout and thresholds, so you can see which default or override applied. The same values are <code>settings</code> in <code>GET /api/v1/checks/{name}</code>.</p>
+<h3 id="history">History</h3>
+<ul>
+<li>Ranges are <b>24h · 7d · 30d · 90d</b>, all in UTC: one bucket per hour for 24h and 7d, one per UTC day for 30d and 90d.</li>
+<li>A response-time chart for http, http-flow, tcp, ping, dns and cert checks, agent http and tcp checks, and pm2, java, node and systemd checks with a <code>health_url</code>.</li>
+<li>A status bar: red down, amber degraded, green up, grey no data, outlined not monitored. "Degraded" means warning. Click a bar to see that hour's or day's results.</li>
+<li>Incident markers above the bar, and a summary line such as <code>99.4% up · 0.5% degraded · 0.1% down · avg 640 ms · p95 820 ms · max 17.2 s · 2 incidents · last 24h</code>.</li>
+</ul>
+<h3 id="test-now">Test now and Run now</h3>
+<ul>
+<li><b>Test now</b> (outside checks): central runs the check once, for at most 30 seconds. The result is not stored and does not count toward thresholds. It is audited as <code>check.test</code>.</li>
+<li><b>Run now on <code>&lt;host&gt;</code></b> (agent checks of type pm2, java, node, systemd, disk, agent-tcp and agent-http): the agent runs the check with its next push. The page says <code>Queued; waiting for &lt;host&gt; (usually under &lt;n&gt;s)</code>. The result is stored and counts like any other result. It is audited as <code>check.run_now</code>.</li>
+<li>Run now is refused for the <code>&lt;host&gt;:agent</code> heartbeat, Uptight's internal checks, and silent, revoked or retired agents.</li>
+<li>A <code>run_from</code> check's button reads <b>Test now</b> and runs it from every location.</li>
+</ul>
+<h3 id="ack-mute">Acknowledge, mute and quiet</h3>
+<ul>
+<li><b>Acknowledge</b> records who acked an open incident and stops its reminders and escalation. The first acker is kept. There is no unacknowledge.</li>
+<li><b>Mute</b> a check, a server (<b>Mute server</b>), a service, or a tag selector (<b>Mute by tag…</b> on Incidents) for 1 minute to 30 days. Results are stored and incidents open as usual, but notifications are held. An incident still open when the mute ends is sent once.</li>
+<li><b>Quiet after a config change</b>: a check that a config reload adds or changes holds its alerts for <code>config_quiet</code>, 5 minutes by default (<code>0s</code> to <code>1h</code>; set it in <code>defaults</code>, <code>defaults.by_type</code>, <code>defaults.overrides</code> or on the check). The page shows "Alerts held until …" and the dashboard counts the check as muted. Only reloads count, not a server start.</li>
+</ul>
+<h3 id="owners">Who owns a check</h3>
+<p>A check from git is read-only in the UI: its page says "managed in git" and names the file. A UI check has a YAML editor with Validate, Test now and Export (YAML ready to commit). A discovered check's page says why it is watched and has <b>Stop monitoring on <code>&lt;host&gt;</code></b>.</p>
+
+<h2 id="incidents">Incidents</h2>
+<p>The page has the On call now line, the tabs <b>Open</b>, <b>Recent</b>, <b>All</b> and <b>Muted</b>, and the Problems by type chips (a chip filters the incidents to that type).</p>
+<ul>
+<li><b>Filters</b>: check, environment, severity, <b>Type</b> (one check type, such as <code>disk</code>) and <b>Host</b> (the start of the host name, any case: <code>web</code> matches <code>web1</code> and <code>web2</code>).</li>
+<li><b>Sort</b>: Newest (the default), Oldest, Level (down and critical first, then warning), Duration (longest first) and Value.</li>
+<li><b>Value</b> lists the open disk, cpu, memory and io incidents first, highest live used or busy % first, and adds a <b>Now</b> column (<code>93% used</code>, <code>88% busy</code>). The other incidents follow, newest first.</li>
+<li><b>Paging</b>: Newest pages with <b>Older</b> (and <b>Newest</b> to go back). The other sorts page with <b>First</b>, <b>Previous</b> and <b>Next</b>.</li>
+</ul>
+<p>An incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups), its escalation chains, and an <b>Acknowledge</b> button.</p>
+
+<h2 id="servers">Servers, Disks and Java</h2>
+<p>The Servers page has a tab row: <b>Servers | Disks | Java</b>. The MCP tools <code>list_servers</code>, <code>get_server</code> and <code>list_disks</code> return the same data.</p>
+<h3 id="servers-list">Servers</h3>
+<ul>
+<li>One row per server: its worst status (with <b>silent</b> and <b>revoked</b> badges), host, OS and platform, kernel, IP, its checks counted by status (<code>1 of 12 down</code>), actionable CVEs <span class="pro">Pro</span>, last seen and agent version.</li>
+<li>Search by host, hostname or IP. Filter by status; each option shows a count.</li>
+<li>Sort by Status (problems first, the default), Server (by name) or Last seen (least recently seen first, to find servers that stopped reporting). 50 a page.</li>
+<li>A host a data source reports shows the source as a badge and has no agent actions.</li>
+</ul>
+<p>A server's page (<code>/servers/&lt;id&gt;</code>) shows its facts, tags, agent id and enrollment time, its vulnerability counts (<b>Open in Security</b>, <span class="pro">Pro</span>), its open incidents, and every check with its 24-hour bar. It has <b>Mute server</b> and <b>Retire</b> (which asks first).</p>
+<h3 id="disks">Disks</h3>
+<p>Servers → Disks (<code>/inventory/disks</code>, <code>GET /api/v1/inventory/disks</code>) lists every disk check from agents and data sources, one row each:</p>
+<ul>
+<li>Status (a down disk reads Critical), host (with the data source as a badge), mount (with filesystem and device), a used % bar coloured against the disk's own thresholds, inode %, free space and size.</li>
+<li>Thresholds as warning/critical % (<code>80/90%</code>, plus <code>inodes 85/95%</code> when those differ), with a note that says where they come from: <code>built-in default</code>, <code>discovery.disk default</code>, <code>discovery rule big-disks</code>, <code>agent check data-disk</code> or <code>data source telegraf</code>. Hover to see the config file.</li>
+<li>Search by host or mount, filter by status, and sort by Used % (fullest first, the default), Free (least first), Host or Mount. 50 a page.</li>
+<li><code>–</code> means not reported yet.</li>
+</ul>
+<h3 id="java">Java</h3>
+<p>Servers → Java (<code>/inventory/java</code>, <code>GET /api/v1/java</code>) lists one row per server and Java process: host, process (jar or main class, with its pids), vendor, version, and whether a check watches it.</p>
+<ul>
+<li>The vendor (such as Eclipse Temurin, Azul Zulu, Oracle JDK or Amazon Corretto) says how it is known: <b>from release</b> (the JDK's <code>release</code> file), <b>from path</b> (guessed from the install path) or <b>Unknown</b>.</li>
+<li>Vendor chips above the table count processes per vendor. Click one to filter; click it again, or <b>All</b>, to clear.</li>
+<li>Filter by host prefix, and search by process, vendor, version or check. 100 a page.</li>
+<li>Nothing is decided from the vendor. A path guess is best effort: check a server by hand before you rely on it for licensing. Agents 0.9.2 and older report no vendor.</li>
+</ul>
+
+<h2 id="discovered">Discovered</h2>
+<p>pm2, java and node items, disks, and cpu, memory and io are watched automatically. Only systemd units wait for approval. For each waiting item:</p>
+<ul>
+<li><b>Watch on all N</b> and <b>Ignore</b> are global: they cover every server that reports the item now or later.</li>
+<li><b>Watch here</b> approves it on one chosen server.</li>
+<li><b>Watch by tag…</b> creates a UI-owned discovery rule for servers with the chosen tags.</li>
+</ul>
+<p>The <b>Watched</b> tab lists watch decisions, with <b>Stop monitoring</b> (one server) or <b>Stop on all N servers</b>. The <b>Ignored</b> tab lists ignore decisions, with <b>Watch again</b> and <b>Un-ignore</b>. Un-ignore sends systemd units back to Waiting; pm2, java, node and disk items are watched again by default. Items ignored by a rule name the rule, and build-tool daemons (Gradle, Kotlin, Maven) say so; neither has buttons.</p>
+<p>A decision beats discovery rules. Stopping monitoring resolves open incidents with the reason <code>check removed from assignment</code>. Decisions are audited as <code>discovery.decide</code> and <code>discovery.undecide</code>. A Java item also lists its vendors (<code>Java: Eclipse Temurin (2), Azul Zulu (1)</code>) and links the Java page.</p>
+
+<h2 id="security">Security <span class="pro">Pro</span></h2>
+<p>The Community build has no Security page. In Pro it shows the CVEs in your servers' OS packages, matched for Ubuntu (Canonical's data) and NixOS (NVD).</p>
+<ul>
+<li><b>Cards</b>: Known exploited (KEV); Critical / high, fix available; Fix in Ubuntu Pro only; Servers scanned by OS.</li>
+<li><b>Filter chips</b>: KEV, Critical, High, Medium / low, Fix available, Pro only, No fix yet and Accepted. The default is the Actionable view. There is also an env select and a search box.</li>
+<li>One row per CVE, with its affected servers folded below it, and the feed status at the bottom.</li>
+<li>A CVE's page (<code>/security/&lt;CVE&gt;</code>) shows its sources (Canonical, NVD, CISA KEV, EPSS), every server row, the Accept form and the accept history.</li>
+</ul>
+<p>A CVE is <b>actionable</b> when it is in KEV, or when its severity is critical or high and a fix can be applied now (<code>fix_available</code> or <code>reboot_needed</code>).</p>
+<h3 id="how-to-fix">How to fix</h3>
+<p><b>How to fix</b> is collapsed in each server row's Fix cell, and the CVE page groups rows by guidance.</p>
+<ul>
+<li>Ubuntu: <code>sudo apt-get update</code> and <code>sudo apt-get install --only-upgrade &lt;package&gt;</code>.</li>
+<li>The running kernel: the kernel meta-package (such as <code>linux-image-generic</code> or <code>linux-image-generic-hwe-22.04</code>) and <code>sudo reboot</code>, or only the reboot when the fixed kernel is installed.</li>
+<li>NixOS: <code>sudo nixos-rebuild switch --upgrade</code>.</li>
+<li>With no known fix there is no command.</li>
+</ul>
+<p>It is guidance from package data: check it before you run it on production.</p>
+<h3 id="accept">Accept</h3>
+<p><b>Accept…</b> records an accepted risk for all servers, one env or a host glob. It needs a reason (at most 500 characters) and an expiry (90 days by default, at most 365). It patches nothing.</p>
+<h3 id="fix-now">Fix now</h3>
+<p>Every affected-server table has a <b>Fix now</b> column. Its confirmation names the packages and the server, or says why it cannot fix. A CVE's page also has <b>Fix on all eligible servers (N)</b>. Badges show the progress: <code>fix queued</code> (with Cancel while queued), <code>fix running</code>, <code>fixed</code> (plus <code>reboot needed</code>), <code>fix failed</code> and <code>refused by host</code>.</p>
+<ul>
+<li>It needs both switches: <code>vulnerability_remediation.enabled: true</code> in the config repository (git only) and <code>remediation.enabled: true</code> in the host's agent.yaml.</li>
+<li>Ubuntu and Debian deb installs of uptight-agent 0.10.0 or later only. Uptight never reboots.</li>
+<li>An optional automatic policy, <code>vulnerability_remediation.auto</code>, takes <code>enabled</code>, <code>min</code> (<code>kev</code> by default, <code>critical</code> or <code>high</code>) and <code>envs</code>.</li>
+</ul>
+<p>See <a href="agent-linux.html#remediation">how remediation runs on the host</a>, and <a href="troubleshooting.html#fix-now">Fix now is refused</a>.</p>
+
+<h2 id="oncall">On-call</h2>
+<p>Each rotation's current person (its channel) and until when, the shifts of the next 4 weeks, and active and upcoming overrides. A form adds an override, and each override has a Delete button.</p>
+
+<h2 id="status-pages">Status Pages</h2>
+<p>Every status page with a preview, its incident note, and the editor for UI-owned pages.</p>
+<ul>
+<li>A note has a level (<code>info</code>, <code>degraded</code> or <code>outage</code>). There is one note per page, and a new note replaces the old one. Posting and clearing are audited as <code>status_note.post</code> and <code>status_note.clear</code>.</li>
+<li>The public page is served on its own listener, <code>UPTIGHT_WEB_STATUS_LISTEN</code> (off when unset, for example <code>127.0.0.1:8092</code>), at <code>/&lt;name&gt;</code>. Put a TLS reverse proxy on its own hostname in front of it. It is the only part of Uptight meant for the internet.</li>
+<li>Each service shows a 90-day bar. Data is cached for 30 seconds.</li>
+<li>The Community build serves only the first status page; more pages need Pro <span class="pro">Pro</span>.</li>
+<li>The names <code>healthz</code>, <code>favicon.ico</code>, <code>robots.txt</code> and <code>new</code> are reserved.</li>
+</ul>
+
+<h2 id="settings">Settings</h2>
+<p>The tabs, in order: Alerting, Channels, Alert rules, Escalations, On-call rotations, Services, Discovery rules, Maintenance, Tag rules, Fleet, Data sources, Config and Audit.</p>
+<table>
+<thead><tr><th>Tab</th><th>What it shows</th></tr></thead>
+<tbody>
+<tr><td>Alerting</td><td>The live routing: channels with their reach and delivery health, rules in order with how many checks each matches, and "Who gets told?" for one check. Its rule draft previews what it would match and gives the YAML; it saves nothing.</td></tr>
+<tr><td>Channels</td><td>Each channel with <b>Send test</b> and its delivery health.</td></tr>
+<tr><td>Maintenance</td><td>Config windows and deploy windows, with <b>End now</b> and a <b>Start maintenance window</b> form.</td></tr>
+<tr><td>Fleet</td><td>Every agent: hostname, OS, platform, tags, version, last seen and actionable vulnerabilities, with Revoke, Retire, Reset key and Upgrade now.</td></tr>
+<tr><td>Data sources</td><td>Each <a href="data-sources.html">data source</a> with its status, hosts, checks and last data, and how to push to it.</td></tr>
+<tr><td>Config</td><td>The live commit, the last reload result, notices, cluster nodes and <b>Reload now</b>. It shows the <code>claude mcp add</code> command when MCP is on.</td></tr>
+<tr><td>Audit</td><td>Every UI action and config reload, with its user, time and target.</td></tr>
+</tbody>
+</table>
+<h3 id="fleet">Fleet and agent upgrades</h3>
+<p>The Version column shows upgrade badges: <code>→ 0.8.1</code> (waiting), <code>upgrading to 0.8.1</code>, <code>upgrade failed</code>, <code>manual</code> (hover for the reason) and <code>rolled back</code>. Under the version it says <i>upgrades via apt</i> or <i>upgrades by signed self-update</i>.</p>
+<ul>
+<li><b>Upgrade now</b> upgrades one server to central's version on its next push, bypassing rings. It is audited as <code>agent.upgrade</code>. It works in both editions.</li>
+<li>A <b>Rollouts</b> panel above the table shows one row per ring of <code>agent_upgrades</code> <span class="pro">Pro</span>. In the Community build no server is in a ring, so no agent is upgraded automatically.</li>
+</ul>
+<p>See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
+
+<h2 id="mcp">MCP server for AI assistants</h2>
+<p>Central serves a read-only MCP server at <code>/mcp</code> on its own listener (default <code>:8090</code>), not on uptight-web. It uses streamable HTTP and is stateless.</p>
+<h3 id="mcp-connect">Connect</h3>
+<pre><code>claude mcp add --transport http uptight https://&lt;hub&gt;/mcp --header "Authorization: Bearer &lt;token&gt;"</code></pre>
+<ul>
+<li><code>&lt;hub&gt;</code> is central's internal hostname, the one agents push to. It is not the SSO-protected uptight-web host.</li>
+<li>Add <code>--scope user</code> to use it from every directory. Never use <code>--scope project</code> with a literal token.</li>
+<li>For a local <code>make up</code>: <code>http://localhost:8090/mcp</code> with the token <code>dev-mcp-token-0123</code>.</li>
+<li>Set <code>MAX_MCP_OUTPUT_TOKENS=40000</code> in Claude Code to see full 100 KB results.</li>
+</ul>
+<h3 id="mcp-tokens">Tokens</h3>
+<p>A new package install writes one token named <code>default</code>; see it with <code>sudo grep -A3 '^mcp:' /etc/uptight/server.yaml</code>. An upgraded install has none, so <code>/mcp</code> answers 404 until you add one:</p>
+<pre><code>od -An -N16 -tx1 /dev/urandom | tr -d ' \n'     # a new token</code></pre>
+<pre><code>mcp:
+  tokens:
+    - name: alice
+      token: &lt;hex&gt;</code></pre>
+<p>Then run <code>sudo systemctl restart uptight</code>. Or set <code>UPTIGHT_MCP_TOKEN</code> in <code>/etc/uptight/env</code>. A token is at least 16 characters and must differ from <code>api_token</code> and every enrollment token.</p>
+<h3 id="mcp-tools">Tools</h3>
+<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Pro adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Pro</span>.</p>
+<p><code>list_incidents</code> takes the same <code>type</code>, <code>host</code> (prefix) and <code>sort</code> (newest, oldest, level, duration, value) as the Incidents page.</p>
+<h3 id="mcp-security">Security</h3>
+<ul>
+<li>Read-only by construction: nothing can ack, mute, edit, reload or test.</li>
+<li><code>api_token</code> does not open <code>/mcp</code>, and an MCP token does not open <code>/api/</code>.</li>
+<li>Keep <code>/mcp</code> internal. Results can carry text from monitored endpoints, which may try to steer the assistant (prompt injection): do not auto-approve write-capable tools in the same session.</li>
+</ul>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

@@ -3,8 +3,8 @@ package config
 import (
 	"testing"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/secrets"
 )
 
 type mapResolver map[string]string

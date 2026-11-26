@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/config"
 )
 
 func TestNewDefaultsWarnDays(t *testing.T) {

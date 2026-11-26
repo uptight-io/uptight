@@ -372,6 +372,9 @@ type Config struct {
 	// VulnerabilityAlerts is the vulnerability_alerts key (git only, one
 	// file); nil when absent, which means off.
 	VulnerabilityAlerts *VulnerabilityAlerts
+	// VulnerabilityRemediation is the vulnerability_remediation key (git
+	// only, one file); nil when absent, which means off.
+	VulnerabilityRemediation *VulnerabilityRemediation
 	// Sources are the host data sources (git only; see sources.go).
 	Sources []Source
 }

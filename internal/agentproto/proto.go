@@ -11,7 +11,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // ProtocolVersion is the wire protocol version.
@@ -55,7 +55,32 @@ type InventoryItem struct {
 	User        string `json:"user,omitempty"`
 	State       string `json:"state"`
 	Description string `json:"description,omitempty"`
+	// Vendor, Version and VendorSource describe the Java runtime of a java
+	// item (that of the identity's lowest-PID process): Vendor is a label
+	// such as "Eclipse Temurin" ("" when unknown), Version its Java
+	// version when known, and VendorSource how the vendor was found
+	// (VendorSourceRelease, VendorSourcePath, or "" when unknown). They
+	// are omitted when empty, so an item without them hashes as before.
+	// Agents 0.9.2 and older never set them; centrals 0.9.2 and older
+	// ignore them, and later centrals drop them on other kinds.
+	Vendor       string `json:"vendor,omitempty"`
+	Version      string `json:"version,omitempty"`
+	VendorSource string `json:"vendor_source,omitempty"`
 }
+
+// The VendorSource values of a java InventoryItem.
+const (
+	// VendorSourceRelease: the JDK's release file named the implementor
+	// (the install path may refine the label, such as Oracle JDK rather
+	// than Oracle).
+	VendorSourceRelease = "release"
+	// VendorSourcePath: only the java executable's install path told.
+	VendorSourcePath = "path"
+)
+
+// MaxRuntimeField is the longest Vendor or Version of an InventoryItem, in
+// bytes; the agent cuts them and central drops longer ones.
+const MaxRuntimeField = 64
 
 // StateIgnoredBuiltin is the State of an inventory item the agent never
 // watches (a build-tool daemon or uptight-agent's own upgrade unit).
@@ -114,6 +139,10 @@ type PushRequest struct {
 	// 0.9.0 never send them; centrals before 0.9.0 ignore them.
 	PackagesHash string         `json:"packages_hash,omitempty"`
 	Packages     *PackageReport `json:"packages,omitempty"`
+	// Remediation is what the agent reports about vulnerability
+	// remediation (remediation.go). Agents before 0.10.0 never send it;
+	// centrals before 0.10.0 ignore it.
+	Remediation *RemediationReport `json:"remediation,omitempty"`
 }
 
 type PushResponse struct {
@@ -133,6 +162,13 @@ type PushResponse struct {
 	// next push. Centrals before 0.9.0 never send it; agents before 0.9.0
 	// ignore it.
 	NeedPackages bool `json:"need_packages,omitempty"`
+	// Remediation asks the agent to upgrade packages through the host's
+	// remediation unit, and RemediationAck names the results central has
+	// recorded (the agent then forgets them). Central sends them only to
+	// agents that send a RemediationReport; agents before 0.10.0 ignore
+	// them.
+	Remediation    *RemediationOrder `json:"remediation,omitempty"`
+	RemediationAck []string          `json:"remediation_ack,omitempty"`
 }
 
 // Package is one installed OS package. Keys are short: a host reports
@@ -166,11 +202,26 @@ const (
 	MaxPackageArch  = 32
 )
 
-// UpgradeStates are the states the agent's upgrade script writes.
-var UpgradeStates = []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid"}
+// UpgradeStates are the outcome states of an upgrade: the states the deb's
+// upgrade script writes, and rolled_back, written by a self-updating agent
+// (0.10.0) whose new version did not reach central in time or kept failing
+// to start. A self-update also writes ok, failed, invalid (a refused order,
+// or a release whose signature, version, OS or architecture does not check
+// out) and not_in_repo (the release is not published at the download URL).
+// Centrals before 0.10.0 drop an outcome in rolled_back.
+var UpgradeStates = []string{"ok", "failed", "held", "not_in_repo", "locked", "invalid", "rolled_back"}
+
+// Upgrade methods an agent reports (UpgradeReport.Method).
+const (
+	// UpgradeMethodApt is a deb install: the deb's upgrade unit runs apt.
+	UpgradeMethodApt = "apt"
+	// UpgradeMethodSelf is any other install: the agent replaces its own
+	// binary with a release signed by the key compiled into it.
+	UpgradeMethodSelf = "self"
+)
 
 // UpgradeOutcome is the last result of the host's upgrade script
-// (status.json). At is the agent's clock.
+// (status.json), or of the agent's self-update. At is the agent's clock.
 type UpgradeOutcome struct {
 	Version string    `json:"version"`
 	State   string    `json:"state"`
@@ -181,13 +232,20 @@ type UpgradeOutcome struct {
 // UpgradeReport is what an agent (0.8.0+) reports about upgrading itself.
 type UpgradeReport struct {
 	Auto      bool            `json:"auto"`      // agent.yaml auto_upgrade
-	Supported bool            `json:"supported"` // a deb install with the upgrade units
+	Supported bool            `json:"supported"` // Method works on this host now
 	Reason    string          `json:"reason,omitempty"`
 	Last      *UpgradeOutcome `json:"last,omitempty"`
+	// Method is how this agent upgrades: UpgradeMethodApt,
+	// UpgradeMethodSelf, or "" for an install the agent never upgrades
+	// itself (Nix, containers). Reason says why when Supported is false.
+	// Agents before 0.10.0 never send it (they upgrade only by apt);
+	// centrals before 0.10.0 ignore it.
+	Method string `json:"method,omitempty"`
 }
 
 // UpgradeOrder asks the agent to install Version (strict x.y.z) through
-// the host's upgrade unit. The agent applies its own checks (including
+// the host's upgrade unit, or (0.10.0, UpgradeMethodSelf) by replacing its
+// own binary with that version's signed release. The agent applies its own checks (including
 // its 1h backoff) to every order alike. Agents before 0.8.0 never
 // receive one.
 type UpgradeOrder struct {

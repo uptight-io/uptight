@@ -1,0 +1,3 @@
+# Go vanity import path: every uptight.io/uptight/<package>?go-get=1 gets the
+# same go-import meta tag (site/uptight/index.html).
+/uptight/*  /uptight/index.html  200

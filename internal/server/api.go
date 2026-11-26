@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/mcpserver"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/mcpserver"
 )
 
 // CheckStatus is one entry of GET /api/v1/checks and one dashboard row.
@@ -105,6 +105,8 @@ func (s *Server) apiMux() *http.ServeMux {
 	s.checkRoutes(api)
 	s.dashboardRoutes(api)
 	s.serverRoutes(api)
+	s.diskRoutes(api)
+	s.javaRoutes(api)
 	s.adminRoutes(api)
 	s.muteRoutes(api)
 	s.incidentRoutes(api)

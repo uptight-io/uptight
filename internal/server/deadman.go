@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/store"
 )
 
 const (

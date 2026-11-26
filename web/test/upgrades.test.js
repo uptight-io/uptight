@@ -119,6 +119,26 @@ test('upgrades helpers', () => {
     { cls: 'negative', text: 'upgrade failed', title: 'gave_up: no_report' });
   assert.deepEqual(u.badge({ state: 'too_old', reason: 'install 0.8.0 once by hand' }),
     { cls: 'designation', text: 'manual', title: 'install 0.8.0 once by hand' });
+  assert.deepEqual(u.badge({ state: 'failed', reason: 'r', target: '0.10.1', last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' } }),
+    { cls: 'negative', text: 'rolled back', title: 'failed: rolled_back: 0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' });
+  // A manual upgrade outside any ring: the requested version names it.
+  assert.equal(u.badge({ state: 'failed', reason: 'r', target: '', requested: { version: '0.10.1' }, last: { version: '0.10.1', state: 'rolled_back' } }).text,
+    'rolled back');
+  // A stale outcome (0.10.1 rolled back last week) does not explain a
+  // 0.10.2 failure.
+  assert.deepEqual(u.badge({
+    state: 'failed', reason: 'manual upgrade to 0.10.2 failed: no_report', target: '', requested: { version: '0.10.2' },
+    last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 did not reach central within 10m0s; rolled back to 0.10.0' },
+  }), { cls: 'negative', text: 'upgrade failed', title: 'failed: manual upgrade to 0.10.2 failed: no_report' });
+  assert.equal(u.badge({ state: 'failed', reason: 'r', last: { version: '0.10.1', state: 'rolled_back' } }).text, 'upgrade failed',
+    'no version to match');
+  assert.equal(u.methodText({ supported: true, method: 'apt' }), 'upgrades via apt');
+  assert.equal(u.methodText({ supported: true, method: 'self' }), 'upgrades by signed self-update');
+  assert.equal(u.methodText({ supported: false, method: 'self' }), '', 'the manual badge gives the reason');
+  assert.equal(u.methodText({ supported: true, method: '' }), '', 'agents before 0.10.0 do not say');
+  assert.equal(u.methodText({ supported: true, method: 'toString' }), '');
+  assert.equal(u.methodText({ supported: true }), '');
+  assert.equal(u.methodText(null), '');
   assert.equal(u.gateText(ring()), '—');
   assert.equal(u.gateText(ring({ after: { ring: 'qa', soak_s: 86400, satisfied: true, not_counted: [], reason: '' } })),
     'after qa + 1d: ready');
@@ -158,6 +178,64 @@ test('fleet shows upgrade badges', async t => {
   for (const h of ['d', 'm', 'o']) assert.deepEqual([b(h).cls, b(h).text], ['designation', 'manual'], h);
   for (const h of ['c', 'n', 'x']) assert.equal(b(h), null, h);
   assert.ok(rowOf(res.body, 'c').includes('<td>0.8.0'), 'version still shown');
+});
+
+test('fleet shows the upgrade method and self-update rollbacks', async t => {
+  const { app } = await withApp(t, {
+    agents: [
+      agent({ id: 'id-s', display_host: 's', upgrade: upg({ method: 'self' }) }),
+      agent({ id: 'id-a', display_host: 'deb', upgrade: upg({ method: 'apt' }) }),
+      agent({ id: 'id-k', display_host: 'k', upgrade: upg({ state: 'unmanaged', supported: false, method: 'self', reason: 'this build has no release key' }) }),
+      agent({
+        id: 'id-r',
+        display_host: 'r',
+        upgrade: upg({
+          method: 'self', state: 'failed', reason: 'manual upgrade to 0.10.1 failed: rolled_back', target: '',
+          requested: { version: '0.10.1', at: MIN_AGO, attempt: 1, manual: true, canary: false, done: true },
+          last: { version: '0.10.1', state: 'rolled_back', error: '0.10.1 started 3 times without reaching central; rolled back to 0.10.0', at: MIN_AGO },
+        }),
+      }),
+    ],
+  });
+  const res = await get(app, '/settings?tab=fleet');
+  assert.equal(res.status, 200);
+  assert.ok(rowOf(res.body, 's').includes('<div class="help-text">upgrades by signed self-update</div>'));
+  assert.ok(rowOf(res.body, 'deb').includes('<div class="help-text">upgrades via apt</div>'));
+  assert.ok(!rowOf(res.body, 'k').includes('upgrades by'));
+  assert.deepEqual(badgeOf(rowOf(res.body, 'k')), { cls: 'designation', text: 'manual', title: 'this build has no release key' });
+  const r = badgeOf(rowOf(res.body, 'r'));
+  assert.deepEqual([r.cls, r.text], ['negative', 'rolled back']);
+  assert.equal(r.title, 'failed: rolled_back: 0.10.1 started 3 times without reaching central; rolled back to 0.10.0');
+});
+
+// The open source build plans no ring: an agent that will not upgrade by
+// itself comes as disabled or unmanaged with the reason (planUnmatched).
+test('community fleet shows why an agent cannot self-update', async t => {
+  const community = o => upg({ ring: '', target: '', upgrade_now_version: '', ...o });
+  const { app } = await withApp(t, {
+    rollouts: { central_version: '0.10.1', rings: [], unmatched: 3 },
+    agents: [
+      agent({ id: 'id-o', display_host: 'off', version: '0.10.0', upgrade: community({ state: 'disabled', auto: false, method: 'self', reason: 'auto_upgrade: false in agent.yaml' }) }),
+      agent({
+        id: 'id-u',
+        display_host: 'orphan',
+        version: '0.10.0',
+        upgrade: community({
+          state: 'unmanaged', supported: false, method: 'self',
+          reason: 'not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)',
+        }),
+      }),
+      agent({ id: 'id-s', display_host: 'selfok', version: '0.10.0', upgrade: community({ state: 'none', method: 'self', reason: 'in no agent_upgrades ring', upgrade_now_version: '0.10.1' }) }),
+    ],
+  });
+  const res = await get(app, '/settings?tab=fleet');
+  assert.equal(res.status, 200);
+  assert.deepEqual(badgeOf(rowOf(res.body, 'off')), { cls: 'designation', text: 'manual', title: 'auto_upgrade: false in agent.yaml' });
+  assert.deepEqual(badgeOf(rowOf(res.body, 'orphan')),
+    { cls: 'designation', text: 'manual', title: 'not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)' });
+  assert.ok(!rowOf(res.body, 'orphan').includes('upgrades by'), 'the manual badge gives the reason instead');
+  assert.equal(badgeOf(rowOf(res.body, 'selfok')), null);
+  assert.ok(rowOf(res.body, 'selfok').includes('<div class="help-text">upgrades by signed self-update</div>'));
 });
 
 test('fleet upgrade badge titles carry reason and error', async t => {

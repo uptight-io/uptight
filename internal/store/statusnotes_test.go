@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/store"
 )
 
 // noteAudit returns the actions of the status_page audit rows of page,

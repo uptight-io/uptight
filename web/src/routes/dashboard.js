@@ -5,6 +5,7 @@ const hidden = require('../hiddengroups');
 const { safeReturn } = require('../flash');
 const { loadOncallNow } = require('../oncallnow');
 const { typeSummary } = require('../typesummary');
+const { typeChips } = require('../typechips');
 
 // TABS are the dashboard tabs, each the API view of the same name.
 const TABS = ['server', 'service', 'type', 'all'];
@@ -143,6 +144,12 @@ function tabHref(f, tab) {
   return `/?${view.qs({ tab, sort: f.sort, type: f.type, status: f.status, tag: f.tag, q: f.q })}`;
 }
 
+// chipHref is the current tab with its filters and the type filter type
+// (none when undefined), back on the first page.
+function chipHref(f, type) {
+  return `/?${view.qs({ tab: f.tab, sort: f.sort, type, status: f.status, tag: f.tag, q: f.q })}`;
+}
+
 function register(app, { api, config }) {
   const secure = String((config && config.publicOrigin) || '').startsWith('https:');
 
@@ -170,6 +177,9 @@ function register(app, { api, config }) {
       // The By issue type tab shows the per-type summary above its groups;
       // it is in the live partial, so the poll refreshes it too.
       typeSummary: f.tab === 'type' ? typeSummary(dash.type_counts, f) : null,
+      // The problems by type chips on every tab, from every check: a chip
+      // sets (or, when active, clears) the type filter and keeps the rest.
+      typeChips: typeChips(dash.by_type, f.type, t => chipHref(f, t)),
       deliveryBanner: deliveryBanner(res.locals.summary),
       systemdBanner: systemdBanner(dash.waiting_systemd),
       tabs: [['server', 'By server'], ['service', 'By service'], ['type', 'By issue type'], ['all', 'All checks']]

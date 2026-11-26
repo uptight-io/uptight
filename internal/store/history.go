@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // Bucket is one hour of results for a check.

@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover/proctest"
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agent/discover/proctest"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 var boot = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -233,4 +233,23 @@ func TestScanCronCIAndBuildDaemons(t *testing.T) {
 	require.Contains(t, procs, "java|integration-tests.jar")
 	require.Contains(t, procs, "java|app.jar")
 	require.NotContains(t, procs, "java|org.gradle.launcher.daemon.bootstrap.GradleDaemon")
+}
+
+func TestNodeOnWindows(t *testing.T) {
+	require.True(t, nodeName("node.exe"))
+	require.True(t, nodeName("NODE.EXE"))
+	require.True(t, nodeName("node"))
+	require.False(t, nodeName("node.js"))
+	require.Equal(t, "node.exe", exeBase(`C:\Program Files\nodejs\node.exe`))
+
+	id, ok := NodeIdentity(Process{Args: []string{`C:\Program Files\nodejs\node.exe`, `C:\apps\shop\server.js`}})
+	require.True(t, ok)
+	require.Equal(t, "C:/apps/shop/server.js", id)
+	id, ok = NodeIdentity(Process{Args: []string{"node.exe", `dist\.\index.js`}, Cwd: `D:\svc\api`})
+	require.True(t, ok)
+	require.Equal(t, "D:/svc/api/dist/index.js", id)
+	id, _ = NodeIdentity(Process{Args: []string{"node.exe", `\\fs01\apps\run.js`}})
+	require.Equal(t, "//fs01/apps/run.js", id)
+	id, _ = NodeIdentity(Process{Args: []string{"node", "app.js"}, Cwd: "/srv/app"})
+	require.Equal(t, "/srv/app/app.js", id, "Linux paths are unchanged")
 }

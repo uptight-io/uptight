@@ -10,12 +10,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // mcpToolCount is the number of MCP tools of the open source build.
-const mcpToolCount = 25
+const mcpToolCount = 26
 
 // TestEditionEndpoint: the open source build reports the Community edition
 // with no paid features, and the route needs the API token.

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/secrets"
 )
 
 const okCheck = "checks:\n  - name: c1\n    type: http\n    env: prod\n    severity: critical\n    url: https://x.example.com\n"

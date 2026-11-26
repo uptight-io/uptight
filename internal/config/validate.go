@@ -18,10 +18,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check/extract"
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"github.com/ohler55/ojg/jp"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check/extract"
+	"uptight.io/uptight/internal/secrets"
 )
 
 var (
@@ -242,6 +242,7 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 	v.validateIntermittent(cfg)
 	v.validateAgentUpgrades(cfg.AgentUpgrades)
 	v.validateVulnerabilityAlerts(cfg.VulnerabilityAlerts)
+	v.validateVulnerabilityRemediation(cfg.VulnerabilityRemediation)
 	v.validateSources(cfg)
 	for _, m := range cfg.Maintenance {
 		it := item{m.File, "maintenance", m.Name}

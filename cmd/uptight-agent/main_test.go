@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,10 +23,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent"
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agent/discover/proctest"
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agent"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/discover/proctest"
+	"uptight.io/uptight/internal/agent/selfupdate"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 type fixtureRunner struct{}
@@ -213,6 +216,76 @@ func TestRunConfigErrorsExit78(t *testing.T) {
 	}
 }
 
+// TestSelftest: the hidden `selftest` a self-update runs on a new release
+// before the swap goes through start-up without side effects, prints the
+// version and exits 0; an agent.yaml it refuses exits non-zero with the
+// reason on stderr.
+func TestSelftest(t *testing.T) {
+	t.Setenv("UPTIGHT_ENROLLMENT_TOKEN", "")
+	dir := t.TempDir()
+	write := func(name, yaml string) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(yaml), 0o600))
+		return p
+	}
+	selftest := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := run(append([]string{"selftest"}, args...), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+
+	// Enrolled (agent.key) without a token, as a self-updating agent is.
+	enrolled := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(enrolled, "agent.key"), []byte("k"), 0o600))
+	good := write("good.yaml", "central_url: https://c.example.com\nstate_dir: "+enrolled+"\n")
+	code, out, errOut := selftest("-c", good)
+	require.Equal(t, 0, code, errOut)
+	require.Equal(t, "uptight-agent "+Version+"\n", out)
+	entries, err := os.ReadDir(enrolled)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no agent-id, buffer or self-update state is written")
+
+	fresh := filepath.Join(t.TempDir(), "state")
+	code, out, errOut = selftest("-c", write("fresh.yaml", "central_url: https://c.example.com\nenrollment_token: t\nstate_dir: "+fresh+"\n"))
+	require.Equal(t, 0, code, errOut)
+	require.Equal(t, "uptight-agent "+Version+"\n", out)
+	require.NoDirExists(t, fresh, "run would create it; selftest does not")
+
+	for _, tc := range []struct{ name, yaml, want string }{
+		{"unknown key", "central_url: https://c.example.com\nenrollment_token: t\nstate_dir: " + enrolled + "\nnew_key: 1\n", "new_key"},
+		{"http central", "central_url: http://c.example.com\nenrollment_token: t\n", "central_url must use https"},
+		{"not enrolled", "central_url: https://c.example.com\nstate_dir: " + t.TempDir() + "\n", "enrollment_token is required until the agent has enrolled"},
+		{"bad ca_file", "central_url: https://c.example.com\nstate_dir: " + enrolled + "\nca_file: " + filepath.Join(dir, "nope.pem") + "\n", "ca_file: "},
+	} {
+		code, out, errOut := selftest("-c", write(strings.ReplaceAll(tc.name, " ", "-")+".yaml", tc.yaml))
+		require.Equal(t, exitConfig, code, tc.name)
+		require.Empty(t, out, tc.name)
+		require.Contains(t, errOut, "agent config error: ", tc.name)
+		require.Contains(t, errOut, tc.want, tc.name)
+	}
+	code, _, errOut = selftest("-c", filepath.Join(dir, "missing.yaml"))
+	require.Equal(t, exitConfig, code)
+	require.Contains(t, errOut, "no such file")
+
+	// agent.New would fail: the state directory is a file.
+	notDir := filepath.Join(dir, "state-file")
+	require.NoError(t, os.WriteFile(notDir, nil, 0o600))
+	code, out, errOut = selftest("-c", write("statefile.yaml", "central_url: https://c.example.com\nenrollment_token: t\nstate_dir: "+notDir+"\n"))
+	require.Equal(t, 1, code)
+	require.Empty(t, out)
+	require.Contains(t, errOut, "start agent: mkdir "+notDir+": not a directory")
+
+	code, _, errOut = selftest("-c", good, "extra")
+	require.Equal(t, 2, code)
+	require.Contains(t, errOut, "usage: uptight-agent selftest [-c agent.yaml]")
+	code, _, _ = selftest("-log-file", "x")
+	require.Equal(t, 2, code, "only -c")
+
+	var stdout, stderr bytes.Buffer
+	run(nil, &stdout, &stderr)
+	require.NotContains(t, stderr.String(), "selftest", "hidden from the usage")
+}
+
 // Every commented-out setting in the packaged agent.yaml is written as
 // "#key:" (nested lines "#  key:"), so deleting only the "#" gives a valid
 // line: the QA lines uncommented that way load with the token intact.
@@ -323,9 +396,67 @@ func TestRunTestPrintsPackages(t *testing.T) {
 	}
 }
 
+func TestUpgradeLine(t *testing.T) {
+	require.Equal(t, "Auto-upgrade: off (auto_upgrade: false)", upgradeLine(false, true, "self", ""))
+	require.Equal(t, "Auto-upgrade: on, supported (apt, through uptight-agent-upgrade)", upgradeLine(true, true, "apt", ""))
+	require.Equal(t, "Auto-upgrade: on, supported (signed self-update)", upgradeLine(true, true, "self", ""))
+	require.Equal(t, "Auto-upgrade: on, not supported (signed self-update): this build has no release key",
+		upgradeLine(true, false, "self", "this build has no release key"))
+	require.Equal(t, "Auto-upgrade: on, not supported: installed by Nix: upgrade it with Nix",
+		upgradeLine(true, false, "", "installed by Nix: upgrade it with Nix"))
+}
+
+// TestTestSkipsTheSupervisorCheck: `test` runs from a shell, where the
+// supervisor check always fails; it is skipped there and a note says so.
+func TestTestSkipsTheSupervisorCheck(t *testing.T) {
+	selfupdate.ReleaseKey = base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	selfupdate.DefaultBaseURL = "https://downloads.example.com/uptight-agent"
+	t.Cleanup(func() { selfupdate.ReleaseKey, selfupdate.DefaultBaseURL = "", "" })
+	cfg := &agent.Config{StateDir: t.TempDir()}
+	if !selfupdate.Supervised() {
+		st := agent.NewSelfUpdater(cfg, "0.10.0", "").Status()
+		require.Equal(t, selfupdate.ReasonUnsupervised, st.Reason, "what the shell sees")
+	}
+	auto, ok, method, reason := agent.UpgradeSupport(cfg, agent.Deps{SelfUpdate: shellSelfUpdater(cfg)})
+	require.True(t, ok, reason)
+	require.Equal(t, "Auto-upgrade: on, supported (signed self-update)", upgradeLine(auto, ok, method, reason))
+	require.Contains(t, supervisorNote(auto, ok, method), "not checked from a shell: that the agent runs under its service manager")
+
+	require.Empty(t, supervisorNote(true, true, agentproto.UpgradeMethodApt))
+	require.Empty(t, supervisorNote(true, false, agentproto.UpgradeMethodSelf), "the reason line says enough")
+	require.Empty(t, supervisorNote(false, true, agentproto.UpgradeMethodSelf))
+}
+
+// TestRestartStatusIsNotConfigError: the self-update restart status must
+// differ from 78, which the units and the plist treat as "do not restart".
+func TestRestartStatusIsNotConfigError(t *testing.T) {
+	require.Equal(t, 75, selfupdate.ExitRestart)
+	require.NotEqual(t, exitConfig, selfupdate.ExitRestart)
+	unit, err := os.ReadFile(filepath.Join("..", "..", "deploy", "uptight-agent.service"))
+	require.NoError(t, err)
+	require.Contains(t, string(unit), "Restart=always", "systemd restarts the agent after exit 75")
+	require.Contains(t, string(unit), "RestartPreventExitStatus=78\n")
+	require.Contains(t, string(unit), "ReadWritePaths=-/usr/local/bin", "the self-update may replace /usr/local/bin/uptight-agent")
+	plist, err := os.ReadFile(filepath.Join("..", "..", "deploy", "macos", "com.uptight.agent.plist"))
+	require.NoError(t, err)
+	require.Contains(t, string(plist), "<key>SuccessfulExit</key>\n    <false/>", "launchd restarts the agent after a non-zero exit")
+	rc, err := os.ReadFile(filepath.Join("..", "..", "deploy", "freebsd", "uptight_agent"))
+	require.NoError(t, err)
+	require.Contains(t, string(rc), "daemon(8)")
+	require.Contains(t, string(rc), `command_args="-r `, "daemon -r restarts the agent after any exit")
+}
+
 func TestPackagesLine(t *testing.T) {
 	require.Equal(t, "Packages: 2 nix packages (nixos 24.05, kernel 6.6.30), truncated", packagesLine(agentproto.PackageReport{
 		Format: "nix", OS: "nixos", Release: "24.05", Kernel: "6.6.30", Truncated: true,
 		Packages: []agentproto.Package{{Name: "a", Version: "1"}, {Name: "b", Version: "2"}}}))
 	require.Equal(t, "Packages: not reported: nix-store: not found", packagesLine(agentproto.PackageReport{OS: "nixos", Unsupported: "nix-store: not found"}))
+}
+
+func TestItemDescription(t *testing.T) {
+	require.Equal(t, "pid 7", itemDescription(agentproto.InventoryItem{Kind: "java", Description: "pid 7"}))
+	require.Equal(t, "pid 7 · Eclipse Temurin 17.0.9 (from release)", itemDescription(agentproto.InventoryItem{
+		Kind: "java", Description: "pid 7", Vendor: "Eclipse Temurin", Version: "17.0.9", VendorSource: "release"}))
+	require.Equal(t, "pid 7 · 17", itemDescription(agentproto.InventoryItem{Kind: "java", Description: "pid 7", Version: "17"}))
+	require.Equal(t, "Azul Zulu (from path)", itemDescription(agentproto.InventoryItem{Kind: "java", Vendor: "Azul Zulu", VendorSource: "path"}))
 }

@@ -23,7 +23,7 @@
       <a href="../#pricing">Pricing</a>
       <a href="./" aria-current="page">Docs</a>
     </nav>
-    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
   </div>
 </header>
 <div class="wrap docs">
@@ -31,13 +31,16 @@
 <main class="doc">
 <p class="crumbs">Docs</p>
 <h1>Uptight documentation</h1>
+<p class="tip"><b>Just looking?</b> The <a href="https://demo.uptight.io">live demo</a> is a read-only Uptight with made-up hosts: no install needed.</p>
 <p class="lead">Uptight is self-hosted system inventory and monitoring. These pages cover installing it, putting the agent on your servers, feeding it data without the agent, and fixing what goes wrong.</p>
 
 <div class="cards">
   <a href="install-central.html"><b>Install central</b><span>The server, its database and the web UI.</span></a>
   <a href="agent-linux.html"><b>Install the agent</b><span>Linux, macOS, Windows or FreeBSD.</span></a>
+  <a href="using-uptight.html"><b>Use the web UI</b><span>Dashboard, servers, incidents, security, settings and MCP.</span></a>
   <a href="data-sources.html"><b>Use a data source</b><span>Push, Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances.</span></a>
   <a href="troubleshooting.html"><b>Troubleshooting</b><span>Symptoms, causes and fixes.</span></a>
+  <a href="faq.html"><b>FAQ</b><span>Editions, security, upgrades and the demo.</span></a>
 </div>
 
 <h2 id="parts">How the parts fit</h2>
@@ -45,7 +48,7 @@
 <thead><tr><th>Part</th><th>What it does</th><th>Where it runs</th></tr></thead>
 <tbody>
 <tr><td><b>Central</b> (<code>uptight</code>)</td><td>Runs outside checks, receives agent and data source results, turns them into incidents and sends alerts. Keeps history in PostgreSQL.</td><td>One server (two or more with Pro high availability). Listens on <code>8090</code>.</td></tr>
-<tr><td><b>Web UI</b> (<code>uptight-web</code>)</td><td>The dashboard, checks, incidents, servers and settings. Talks to central's API.</td><td>Usually next to central, behind your SSO. Listens on <code>8091</code>; public status pages on <code>8092</code>.</td></tr>
+<tr><td><b>Web UI</b> (<code>uptight-web</code>)</td><td>The dashboard, checks, incidents, servers and settings. Talks to central's API.</td><td>Usually next to central, behind your SSO. Listens on <code>8091</code>; public status pages on their own listener, such as <code>8092</code>, when you turn them on.</td></tr>
 <tr><td><b>Agent</b> (<code>uptight-agent</code>)</td><td>Discovers what runs on a host, measures CPU, memory, IO and disks, runs local checks and pushes results to central.</td><td>Every server you want inventoried: Linux, macOS, Windows or FreeBSD.</td></tr>
 <tr><td><b>Data sources</b></td><td>Feed host metrics for servers without the agent: a push API, or central polling Prometheus, InfluxDB, SNMP, SSH, Netdata or Glances.</td><td>Configured in central's config; nothing to install on the host.</td></tr>
 </tbody>
@@ -55,22 +58,23 @@
 <ol>
 <li><a href="install-central.html">Install central</a> and the web UI, with a PostgreSQL database.</li>
 <li>Put the agent on a host with an enrollment token from central, or <a href="data-sources.html">connect a data source</a>.</li>
-<li>Open <b>Discovered</b> in the web UI and approve the checks the agent proposes. Disk, CPU, memory and IO checks start on their own.</li>
+<li>Disks, CPU, memory, IO, pm2 apps and Java and Node processes are watched on their own. systemd units wait under <b>Discovered</b> in the web UI: approve the ones you want.</li>
 <li>Add a channel (Slack, email, Pushover or a webhook) and an alert rule. Incidents now reach the right people.</li>
 </ol>
 
 <h2 id="editions">Community and Pro</h2>
-<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform and the push data source. Pro is a drop-in build of the same program with a licence key. It adds high availability, vulnerability detection with how-to-fix steps, staged agent upgrades, unlimited status pages and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Pro</span> in these docs need it.</p>
+<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform and the push data source. Pro is a drop-in build of the same program with a licence key. It adds high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Pro</span> in these docs need it.</p>
 
 <h2 id="ports">Ports at a glance</h2>
 <table>
 <thead><tr><th>Port</th><th>Who connects</th><th>For</th></tr></thead>
 <tbody>
-<tr><td><code>8090</code> (central)</td><td>Agents, push data sources, uptight-web</td><td><code>/agent/v1/</code> agent pushes, <code>/ingest/v1/</code> data source pushes, <code>/api/</code> the API</td></tr>
+<tr><td><code>8090</code> (central)</td><td>Agents, push data sources, uptight-web, AI assistants</td><td><code>/agent/v1/</code> agent pushes, <code>/ingest/v1/</code> data source pushes, <code>/api/</code> the API, <code>/mcp</code> the read-only <a href="using-uptight.html#mcp">MCP server</a> (404 until an MCP token is set)</td></tr>
 <tr><td><code>8091</code> (uptight-web)</td><td>People, through your SSO proxy</td><td>The web UI</td></tr>
-<tr><td><code>8092</code> (uptight-web)</td><td>The public</td><td>Status pages only</td></tr>
+<tr><td><code>8092</code> (uptight-web)</td><td>The public</td><td>Status pages only. Off until you set <code>UPTIGHT_WEB_STATUS_LISTEN</code>; <code>make up</code> uses 8092.</td></tr>
 </tbody>
 </table>
+<p>The packaged central listens on <code>127.0.0.1:8090</code> and uptight-web on <code>127.0.0.1:8091</code>. Agents reach central through a TLS reverse proxy, or after you change <code>listen</code> in server.yaml (<a href="install-central.html#agents">details</a>).</p>
 <p>Agents always connect out to central; central never connects to agents. Polled data sources are the exception: central connects to Prometheus, InfluxDB, SNMP (UDP 161), SSH (22), Netdata (19999) or Glances (61208).</p>
 </main>
 </div>
@@ -78,7 +82,7 @@
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

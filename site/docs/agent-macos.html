@@ -23,7 +23,7 @@
       <a href="../#pricing">Pricing</a>
       <a href="./" aria-current="page">Docs</a>
     </nav>
-    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
   </div>
 </header>
 <div class="wrap docs">
@@ -34,7 +34,8 @@
 <p class="lead">The agent runs as a launchd daemon, as root, and starts at boot. Use <code>darwin-arm64</code> on Apple silicon and <code>darwin-amd64</code> on Intel Macs.</p>
 
 <h2 id="install">Install</h2>
-<pre><code>sudo install -m 0755 uptight-agent-darwin-arm64 /usr/local/bin/uptight-agent
+<p>Binaries are named <code>uptight-agent-&lt;version&gt;-darwin-&lt;arch&gt;</code>. <code>make build-agents</code> builds every platform into <code>bin/agents/</code>; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>.</p>
+<pre><code>sudo install -m 0755 uptight-agent-&lt;version&gt;-darwin-arm64 /usr/local/bin/uptight-agent
 sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent 2&gt;/dev/null || true
 sudo mkdir -p "/Library/Application Support/Uptight" /Library/Logs/Uptight
 sudo chmod 0700 "/Library/Application Support/Uptight"</code></pre>
@@ -56,7 +57,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</
 <tr><td>Remove it</td><td><code>sudo launchctl bootout system/com.uptight.agent</code></td></tr>
 </tbody>
 </table>
-<p>Files: config and state in <code>/Library/Application Support/Uptight/</code> (state in its <code>state/</code> folder), log in <code>/Library/Logs/Uptight/</code>.</p>
+<p>Files: config and state in <code>/Library/Application Support/Uptight/</code> (state in its <code>state/</code> folder), log in <code>/Library/Logs/Uptight/</code>. launchd sends the agent's standard output and error to <code>/Library/Logs/Uptight/uptight-agent.out.log</code>: look there when the agent dies before its own log starts.</p>
 
 <h2 id="what">What it watches on a Mac</h2>
 <ul>
@@ -65,17 +66,35 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</
 <li><b>Java and Node processes</b> that keep running.</li>
 <li>The agent id comes from the Mac's hardware UUID, so reinstalling keeps the same identity.</li>
 </ul>
-<div class="note"><p>Not on macOS: systemd units, pm2 apps (macOS does not let the agent read another process's environment), package reports and automatic upgrades.</p></div>
+<div class="note"><p>Not on macOS: systemd units, pm2 apps (macOS does not let the agent read another process's environment) and package reports.</p></div>
+
+<h2 id="upgrades">Automatic upgrades</h2>
+<p>Central decides when the agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Pro</span>), and the order carries only a version number. The agent then upgrades itself by <b>signed self-update</b>:</p>
+<ol>
+<li>It downloads that version for macOS and your Mac's architecture, over HTTPS.</li>
+<li>It checks the release's Ed25519 signature against the release key built into the agent, and the binary's checksum. Anything else is refused, and so is any version not newer than the one running.</li>
+<li>Before the swap it runs the verified binary once as <code>uptight-agent selftest</code> with your agent.yaml: the new version starts up as far as it can without contacting anything or writing anything. A release that does not start on this Mac (say one built for a newer macOS) or that would refuse your agent.yaml is refused, and the running version stays.</li>
+<li>It swaps the new binary in at <code>/usr/local/bin/uptight-agent</code>, keeping the old one as <code>uptight-agent.previous</code>, and exits. launchd starts the new one (the plist restarts the agent after any non-zero exit).</li>
+<li>The new version must reach central within 10 minutes. If it cannot, keeps crashing after it starts, or refuses agent.yaml, the previous binary is put back and Fleet shows <i>rolled back</i>. Only a binary that passed step 3 and still dies on every start before it gets that far (something the trial run could not reproduce) is not rolled back: rename <code>uptight-agent.previous</code> back by hand.</li>
+</ol>
+<p>Central can only choose among releases signed with the offline release key, so it cannot make your Mac run anything else. It is on by default for agents built with a release key. Opt out with <code>auto_upgrade: false</code> in agent.yaml. <code>sudo uptight-agent test</code> prints whether it works on this Mac, and if not, why. Run from a shell it cannot check that launchd runs the agent; Fleet shows the running agent's own answer. An agent started by hand (even with <code>nohup</code>) is not under launchd and does not update itself: use the plist.</p>
+<p>A self-updating agent downloads <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-darwin-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. <code>upgrade_url</code> in agent.yaml wins over the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>). Fleet shows <i>manual</i>, with the reason, when:</p>
+<ul>
+<li><code>this build has no release key</code>: install an agent built by <code>make release-agents</code>.</li>
+<li><code>no upgrade_url is set and this build has none built in</code>: set <code>upgrade_url</code> in agent.yaml.</li>
+<li><code>not run by a service manager that restarts it (…)</code>: run it from the shipped plist, under launchd.</li>
+</ul>
+<p>A version that failed is not retried on that host for an hour. See <a href="troubleshooting.html#upgrade-failed">an upgrade failed or rolled back</a>.</p>
 
 <h2 id="verify">Check it worked</h2>
-<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Its Java and Node services wait under <b>Discovered</b> for you to approve them. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
+<p>Within a minute the host appears in the web UI under <b>Servers</b> and on the dashboard, with CPU, memory, IO and disk checks. Java and Node processes that have run for 5 minutes (<code>long_running</code>) get checks of their own, named <code>&lt;host&gt;:&lt;kind&gt;:&lt;identity&gt;</code>. There are no systemd units on macOS, so nothing waits under <b>Discovered</b> for approval. If it does not show up, see <a href="troubleshooting.html#agent-not-showing">the agent does not show up</a>.</p>
 </main>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

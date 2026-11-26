@@ -24,7 +24,7 @@ func TestAgentHasNoServerDeps(t *testing.T) {
 	modOut, err := modCmd.Output()
 	require.NoError(t, err)
 	module := strings.TrimSpace(string(modOut))
-	require.Equal(t, "github.com/brandonmc21/uptight", module)
+	require.Equal(t, "uptight.io/uptight", module)
 
 	depsCmd := exec.Command(goBin, "list", "-deps", ".")
 	depsCmd.Dir = dir

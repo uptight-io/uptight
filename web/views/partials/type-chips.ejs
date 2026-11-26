@@ -1,0 +1,17 @@
+<%#
+  The "problems by type" chips of the Dashboard and the Incidents page
+  (locals.typeChips from src/typechips.js): one chip per check type with a
+  down or warning check. A chip filters the page to its type; the active one
+  clears the filter, as does "× all types". Nothing is shown without problems.
+-%>
+<% if (locals.typeChips) { -%>
+<nav class="uptight-type-chips margin-bottom" aria-label="Problems by type" data-type-chips>
+<span class="help-text">Problems by type:</span>
+<% typeChips.chips.forEach(c => { -%>
+<a class="badge <%= c.level %><% if (c.active) { %> active<% } %>" href="<%= c.href %>" data-type="<%= c.type %>"<% if (c.active) { %> aria-current="true" title="Show all types"<% } else { %> title="Show only <%= c.title %>"<% } %>><%= c.text %></a>
+<% }) -%>
+<% if (typeChips.clearHref) { -%>
+<a class="help-text" href="<%= typeChips.clearHref %>" data-clear-type>× all types</a>
+<% } -%>
+</nav>
+<% } -%>

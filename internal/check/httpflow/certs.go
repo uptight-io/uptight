@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 // EvalCert grades cert for host against now: down when expired, warning when

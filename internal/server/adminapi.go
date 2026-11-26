@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 // maxAdminBody limits an admin API request body.
@@ -73,6 +73,10 @@ type DiscoveredGroup struct {
 	Rules []DiscoveredRule `json:"rules"`
 	// Builtin counts the hosts whose agent reports the item ignored-builtin.
 	Builtin int `json:"builtin"`
+	// Vendors counts a java group's hosts by Java runtime vendor, over all
+	// hosts, by count descending then vendor ("" for hosts whose agent
+	// could not tell, or does not report it). Omitted for other kinds.
+	Vendors []JavaVendorCount `json:"vendors,omitempty"`
 }
 
 // DiscoveredRule is an ignore rule deciding Count hosts of an ignored group.
@@ -82,11 +86,16 @@ type DiscoveredRule struct {
 	Count int    `json:"count"`
 }
 
-// DiscoveredHost is one host of a DiscoveredGroup.
+// DiscoveredHost is one host of a DiscoveredGroup. Vendor, Version and
+// VendorSource are a java item's runtime on that host (see GET
+// /api/v1/java); omitted when empty.
 type DiscoveredHost struct {
-	AgentID     string `json:"agent_id"`
-	DisplayHost string `json:"display_host"`
-	State       string `json:"state"`
+	AgentID      string `json:"agent_id"`
+	DisplayHost  string `json:"display_host"`
+	State        string `json:"state"`
+	Vendor       string `json:"vendor,omitempty"`
+	Version      string `json:"version,omitempty"`
+	VendorSource string `json:"vendor_source,omitempty"`
 }
 
 // Decision is a one-off discovery decision. AgentID "" applies to all agents.
@@ -276,6 +285,8 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 	}
 	// ruleAt indexes each group's Rules by rule name.
 	ruleAt := map[*DiscoveredGroup]map[string]int{}
+	// vendorsOf counts each java group's hosts by runtime vendor.
+	vendorsOf := map[*DiscoveredGroup]map[string]int{}
 	for _, a := range list { // sorted by display host
 		out, ok := outs[a.ID]
 		if !ok {
@@ -314,10 +325,21 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 			if g.Description == "" {
 				g.Description = it.Description
 			}
-			g.Hosts = append(g.Hosts, DiscoveredHost{AgentID: a.ID, DisplayHost: a.DisplayHost, State: it.State})
+			g.Hosts = append(g.Hosts, DiscoveredHost{AgentID: a.ID, DisplayHost: a.DisplayHost, State: it.State,
+				Vendor: it.Vendor, Version: it.Version, VendorSource: it.VendorSource})
 			g.States[it.State]++
 			g.Count++
+			if it.Kind == "java" {
+				// counted over all hosts, before the hosts_limit cut
+				if vendorsOf[g] == nil {
+					vendorsOf[g] = map[string]int{}
+				}
+				vendorsOf[g][it.Vendor]++
+			}
 		}
+	}
+	for g, counts := range vendorsOf {
+		g.Vendors = vendorCounts(counts)
 	}
 	if status == "ignored" {
 		if err := s.addIgnoreDecisions(r.Context(), byKey, newGroup); err != nil {

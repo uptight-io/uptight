@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 const (
@@ -271,6 +271,8 @@ func (a *Agent) packagesLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			a.refreshPackages(ctx)
+		case <-a.pkgNow: // a remediation finished (remediate.go)
 			a.refreshPackages(ctx)
 		}
 	}

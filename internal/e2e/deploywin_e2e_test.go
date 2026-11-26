@@ -14,10 +14,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/server"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/server"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // deployToken is the maintenance token (named "jenkins") of the deploy

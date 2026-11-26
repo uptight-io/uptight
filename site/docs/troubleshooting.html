@@ -23,7 +23,7 @@
       <a href="../#pricing">Pricing</a>
       <a href="./" aria-current="page">Docs</a>
     </nav>
-    <a class="btn btn-ghost btn-sm" href="https://github.com/brandonmc21/uptight">GitHub</a>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
   </div>
 </header>
 <div class="wrap docs">
@@ -36,10 +36,10 @@
 <table>
 <thead><tr><th>Platform</th><th>Agent log</th></tr></thead>
 <tbody>
-<tr><td>Linux</td><td><code>journalctl -u uptight-agent</code> (and <code>/var/log/uptight-agent/uptight-agent.log</code> with the package)</td></tr>
-<tr><td>macOS</td><td><code>/Library/Logs/Uptight/uptight-agent.log</code></td></tr>
+<tr><td>Linux</td><td><code>journalctl -u uptight-agent</code> (and <code>/var/log/uptight-agent/uptight-agent.log</code> with the package or the shipped unit; NixOS logs to the journal only)</td></tr>
+<tr><td>macOS</td><td><code>/Library/Logs/Uptight/uptight-agent.log</code>, and <code>uptight-agent.out.log</code> next to it for crashes before logging starts</td></tr>
 <tr><td>Windows</td><td><code>C:\ProgramData\Uptight\logs\uptight-agent.log</code></td></tr>
-<tr><td>FreeBSD</td><td><code>/var/log/uptight-agent.log</code></td></tr>
+<tr><td>FreeBSD</td><td><code>/var/log/uptight-agent.log</code>, and <code>/var/log/uptight-agent.log.out</code> for crashes before logging starts</td></tr>
 </tbody>
 </table>
 <p>Central logs to <code>journalctl -u uptight</code>, the web UI to <code>journalctl -u uptight-web</code>. Logs are JSON lines; the <code>msg</code> field says what happened.</p>
@@ -49,20 +49,79 @@
 <li>Read the agent log (above). <code>cannot reach central; results are buffered on disk</code> means a network, DNS, TLS or proxy problem: check <code>curl -v &lt;central_url&gt;/healthz</code> from the host.</li>
 <li><code>invalid enrollment token</code> (HTTP 401): the token is not in central's <code>agents.enrollment_tokens</code>. Copy it again; watch for quotes and spaces.</li>
 <li>Nothing in the log at all: the service is not running. Start it (systemd, launchd, Services or rc.d) and look again.</li>
-</ol></div></details>
+</ol>
+<p>To find agents that stopped reporting, sort Servers by <b>Last seen</b> (least recently seen first). Each agent also has a <code>&lt;host&gt;:agent</code> heartbeat check that opens an incident when it goes silent.</p></div></details>
 <details class="qa" id="exit-78"><summary>The agent exits at once with status 78</summary><div><p>78 means "fix the config": the log line names the file and the key. Usually <code>central_url</code> or <code>enrollment_token</code> still holds the placeholder, or a <code>ca_file</code> or <code>secrets_file</code> it names cannot be read. On Linux the unit does not restart on 78 until you fix it and run <code>systemctl restart uptight-agent</code>.</p></div></details>
 <details class="qa" id="already-enrolled"><summary>409 agent already enrolled</summary><div><p>Another live agent already has this id. The id comes from the machine's id (<code>/etc/machine-id</code>, the Mac's hardware UUID, Windows' MachineGuid), so this is a cloned machine, or a re-installed one that lost its key.</p>
 <ul><li>A clone: give it a new machine id (Linux: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>).</li>
 <li>The same machine, re-installed: reset its key on central, then restart the agent:
 <pre><code>curl -X POST -H "Authorization: Bearer $TOKEN" https://uptight.example.com/api/v1/agents/&lt;agent_id&gt;/reset-key</code></pre></li></ul></div></details>
 <details class="qa" id="silent"><summary>An agent is marked silent</summary><div><p>Central has had no push from it for <code>silent_after</code>. Its checks read unknown and its <code>&lt;host&gt;:agent</code> heartbeat pages. Check the host is up, the service runs, and the agent log for <code>cannot reach central</code>. Results it could not send are buffered on disk and sent when it is back. A host you decommissioned should be retired: Settings → Fleet → Retire.</p></div></details>
-<details class="qa" id="no-disk"><summary>A disk is not discovered</summary><div><p>The agent watches local filesystems only: ext2/3/4, xfs, btrfs, zfs, f2fs, jfs and vfat on Linux, APFS and HFS on macOS, NTFS, ReFS and exFAT on Windows, UFS and ZFS on FreeBSD. It leaves out read-only mounts, network filesystems, and container and snapshot paths (<code>/var/lib/docker/</code>, <code>/run/</code>, <code>/snap/</code>...). On macOS <code>/</code> is skipped on purpose: watch <code>/System/Volumes/Data</code>. <code>uptight-agent test</code> lists the disks it would watch.</p></div></details>
+<details class="qa" id="no-disk"><summary>A disk is not discovered</summary><div><p>The agent watches local filesystems only: ext2/3/4, xfs, btrfs, zfs, f2fs, jfs and vfat on Linux, APFS and HFS on macOS, NTFS, ReFS and exFAT on Windows, UFS and ZFS on FreeBSD. It leaves out read-only mounts, network filesystems, and container and snapshot paths (<code>/var/lib/docker/</code>, <code>/run/</code>, <code>/snap/</code>...). On macOS <code>/</code> is skipped on purpose: watch <code>/System/Volumes/Data</code>. <code>uptight-agent test</code> lists the disks it would watch.</p>
+<p>Disks present when the agent starts are reported at once. A mount that appears while the agent runs is watched only after it has stayed mounted for <code>long_running</code> (5 minutes). Servers → <a href="using-uptight.html#disks">Disks</a> lists every watched disk with its thresholds and where they come from.</p></div></details>
+<details class="qa" id="java-node"><summary>A Java or Node process is not discovered</summary><div><p>Java and Node processes are discovered on Linux, macOS, Windows and FreeBSD, and watched automatically: they never wait for approval.</p>
+<ul>
+<li>A process enters the inventory only after it has run for <code>long_running</code> (5 minutes). Discovery runs every <code>discovery_interval</code> (60 seconds).</li>
+<li>It is never listed when it has a terminal, or runs below cron, anacron, atd, a CI runner (<code>gitlab-runner</code>, <code>Runner.Worker</code> or <code>Runner.Listener</code>, <code>buildkite-agent</code>) or a Jenkins agent (<code>agent.jar</code>, <code>remoting.jar</code>).</li>
+<li>Gradle, Kotlin compile and Maven daemons are listed as <code>ignored-builtin</code> and never watched.</li>
+<li>A node process started with <code>-e</code>, <code>--eval</code>, <code>-p</code> or <code>--print</code> has no script and is not listed. Node is named by its script path (<code>/releases/&lt;x&gt;/</code> becomes <code>/current/</code>; Windows paths use forward slashes, such as <code>C:/app/server.js</code>). Java is named by its jar (a trailing version is dropped) or main class.</li>
+<li>On Windows the launcher must be <code>java.exe</code>, <code>javaw.exe</code> or <code>node.exe</code>. pm2 apps are discovered on Linux only.</li>
+<li>A discovery rule may ignore it, for example the <code>ci-hosts-java</code> and <code>ci-hosts-node</code> rules. Look under Discovered → Ignored.</li>
+</ul>
+<p>Run <code>uptight-agent test</code> on the host: it prints the inventory (<code>KIND IDENTITY STATE DESCRIPTION</code>).</p></div></details>
+<details class="qa" id="upgrade-failed"><summary>An agent upgrade failed, rolled back, or shows manual</summary><div>
+<p>Fleet shows each server's upgrade state. Check the host with <code>uptight-agent test</code>: it prints <code>Auto-upgrade: on, supported (signed self-update)</code>, <code>Auto-upgrade: on, supported (apt, through uptight-agent-upgrade)</code>, <code>Auto-upgrade: on, not supported …: &lt;reason&gt;</code> or <code>Auto-upgrade: off (auto_upgrade: false)</code>. Run from a shell, it skips the service manager check.</p>
+<table>
+<thead><tr><th>State</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>not_in_repo</code></td><td>The version is not in the host's apt sources, or, for self-update, not published at the download URL.</td></tr>
+<tr><td><code>locked</code></td><td>dpkg was busy, or <code>apt-get update</code> was locked or timed out.</td></tr>
+<tr><td><code>failed</code></td><td>apt failed (Fleet shows the tail of its output), or the download or the swap failed.</td></tr>
+<tr><td><code>invalid</code></td><td>A bad request, a downgrade, or a release whose signature, version, OS or architecture does not check out.</td></tr>
+<tr><td><code>rolled_back</code></td><td>The new binary did not reach central in time, and the previous one was put back.</td></tr>
+<tr><td><code>no_report</code></td><td>No outcome within 15 minutes.</td></tr>
+<tr><td><code>gave_up</code></td><td>3 attempts at this version failed. A failed server is retried after 1 hour until then.</td></tr>
+</tbody>
+</table>
+<p><code>held</code> is not a failure: the server waits and retries hourly.</p>
+<p><b>Rolled back.</b> A self-updated binary must push to central within 10 minutes of its first start, and within 3 starts. Otherwise it puts <code>uptight-agent.previous</code> back. The reason reads like <code>&lt;x.y.z&gt; did not reach central within 10m0s; rolled back to &lt;old&gt;</code> or <code>&lt;x.y.z&gt; could not start: …; rolled back to &lt;old&gt;</code>. A version that failed is not retried on that host for an hour.</p>
+<p><b>Refused before the swap.</b> The trial run <code>&lt;file&gt; version</code> must print <code>uptight-agent x.y.z</code>; otherwise the upgrade is <code>failed</code> ("the new binary does not run on this host: …"). Signature errors include "the signature does not verify with this build's release key" and "the binary's sha256 … does not match the signed …".</p>
+<p><b>Manual.</b> Fleet shows <i>manual</i> with the reason when the agent cannot upgrade itself:</p>
+<ul>
+<li><code>this build has no release key</code>: install an agent built by <code>make release-agents</code>.</li>
+<li><code>no upgrade_url is set and this build has none built in</code>: set <code>upgrade_url</code> in agent.yaml.</li>
+<li><code>not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)</code>: run it from the shipped unit, plist, rc.d script or service.</li>
+<li><code>cannot write /usr/local/bin: read-only file system (…)</code>: add <code>ReadWritePaths=-/usr/local/bin</code> to the systemd unit (in <code>deploy/uptight-agent.service</code> from 0.10.0).</li>
+<li><code>installed by Nix: upgrade it with Nix</code>, <code>running in a container: rebuild or pull the image to upgrade</code>.</li>
+<li>Deb installs: <code>uptight-agent-upgrade.service is not installed</code>, <code>uptight-agent-upgrade.path is disabled</code>, <code>apt-mark hold is set for uptight-agent</code>, <code>auto_upgrade is off in the agent's agent.yaml</code>.</li>
+</ul>
+<p><b>Upgrade now answers 409.</b> The reasons include <code>agent runs &lt;v&gt;; install 0.8.0 once by hand</code>, <code>agent already runs &lt;v&gt; (central is &lt;v&gt;)</code>, <code>an upgrade to &lt;v&gt; is already in progress (requested … UTC)</code> and <code>the agent's last attempt at &lt;v&gt; failed at … UTC; try again after … UTC</code>.</p>
+<p>A binary that passes <code>version</code> but crashes on every start is not rolled back. Rename <code>uptight-agent.previous</code> back by hand.</p></div></details>
 <details class="qa" id="collecting"><summary>CPU, memory or IO says "collecting samples"</summary><div><p>These checks average over a window (5 minutes by default) and say nothing until the window is covered, so a restart never raises a false alarm. Give it the window.</p></div></details>
 <details class="qa" id="windows-service"><summary>The Windows service will not install or start</summary><div><ul><li><code>access denied</code>: run the command from an elevated (Administrator) prompt.</li>
 <li><code>service uptight-agent already exists</code>: run <code>uptight-agent.exe service uninstall</code> first.</li>
 <li>It starts and stops: read <code>C:\ProgramData\Uptight\logs\uptight-agent.log</code>. A config error stops the service without restarts; fix agent.yaml and <code>Restart-Service uptight-agent</code>.</li>
 <li>SmartScreen or "this file came from another computer": <code>Unblock-File .\uptight-agent.exe</code>.</li></ul></div></details>
 <details class="qa" id="macos-blocked"><summary>macOS says the agent "cannot be opened"</summary><div><p>Gatekeeper quarantined the downloaded file. Clear it: <code>sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent</code>.</p></div></details>
+
+<h2 id="remediation">Vulnerability remediation <span class="pro">Pro</span></h2>
+<details class="qa" id="fix-now"><summary>Fix now is refused, missing, or says remediation is not supported</summary><div>
+<p>Fix now needs Pro and both switches: <code>vulnerability_remediation.enabled: true</code> in the config repository and <code>remediation.enabled: true</code> in the host's agent.yaml. The Fix now confirmation, or the skipped list of the API, gives the reason:</p>
+<ul>
+<li><code>vulnerability remediation is off at central: set vulnerability_remediation.enabled: true in the config repository</code> (the API answers 409).</li>
+<li><code>remediation is off on this server: set remediation.enabled: true in its agent.yaml</code></li>
+<li><code>this server has not reported remediation support (it needs uptight-agent 0.10.0 or later)</code></li>
+<li><code>remediation is not supported on this server: &lt;reason&gt;</code> (the host's reasons are below).</li>
+<li><code>a kernel fix: set remediation.allow_kernel: true in the server's agent.yaml (Uptight never reboots)</code></li>
+<li><code>a remediation of this CVE is already &lt;status&gt; on this server</code></li>
+<li><code>no fix is published yet</code>, <code>the feed does not name the fixed version</code>, <code>the fix is installed; the server needs a reboot, which Uptight never does</code>, <code>no meta-package of this kernel is installed: upgrade the kernel by hand</code>.</li>
+</ul>
+<p>The host says remediation is not supported when: <code>remediation is supported on Debian and Ubuntu only (os: &lt;os&gt;)</code>, <code>not installed from the deb (nix/docker/binary)</code>, <code>no dpkg on this host (remediation is supported on Debian and Ubuntu only)</code>, <code>uptight-agent-remediate.service is not installed</code> or <code>uptight-agent-remediate.path is disabled</code>.</p>
+<p><b>Refused by host.</b> The host refuses the whole request when one package is refused; the others then read <code>not attempted: another package of the request was refused</code>. Per package: <code>matches remediation.deny in agent.yaml</code>, <code>not in remediation.packages in agent.yaml</code>, <code>a kernel package; set remediation.allow_kernel: true in agent.yaml to allow it</code>, <code>Uptight's own packages upgrade through auto_upgrade, never through remediation</code>, or <code>not installed</code>.</p>
+<p><b>Package outcomes</b>: <code>upgraded</code>, <code>up_to_date</code>, <code>refused</code>, <code>held</code> (<code>apt-mark hold</code>), <code>not_available</code> (no candidate at or above the target in the host's apt sources, for example an unattached Ubuntu Pro host for an ESM fix) and <code>failed</code>. When apt was locked or the package lists could not be refreshed, the result says <i>the package lists may be stale</i> and is <code>retryable</code>.</p>
+<p><b>It expired.</b> A request still queued after 24 hours, sent but not started after 15 minutes, or running after 2 hours fails with the reason. If the helper never started, the agent reports "uptight-agent-remediate.path did not start the helper within 15 minutes; check systemctl status uptight-agent-remediate.path".</p>
+<p><b>The automatic policy skipped a server.</b> It does not retry a CVE whose last fix on a server failed or was refused for 24 hours (1 hour when <code>retryable</code>). Fix now still works.</p>
+<p>Check the host with <code>sudo uptight-agent test</code>. It prints <code>Remediation: on, supported</code>, <code>Remediation: off (remediation.enabled: false), supported</code> or <code>Remediation: on, not supported: &lt;reason&gt;</code>.</p></div></details>
 
 <h2 id="sources">Data sources</h2>
 <details class="qa" id="push-401"><summary>A push answers 401 unknown source or invalid token</summary><div><p>The source name in the URL (<code>/ingest/v1/sources/&lt;name&gt;</code>) must be a <code>type: push</code> source in the config, and the bearer token must equal its <code>token</code>. Both mistakes answer the same way on purpose, so the API does not reveal source names.</p></div></details>
@@ -76,13 +135,27 @@
 <details class="qa" id="snmp-timeout"><summary>SNMP targets time out</summary><div><p>Check, from central: UDP port 161 is open to the target, the community string is right and allowed from central's address (net-snmp: <code>rocommunity &lt;community&gt; &lt;central-ip&gt;</code> in <code>snmpd.conf</code>), and the agent answers <code>snmpwalk -v2c -c &lt;community&gt; &lt;target&gt; 1.3.6.1.2.1.25</code>.</p></div></details>
 
 <h2 id="alerts">Alerts and checks</h2>
-<details class="qa" id="held"><summary>A check page says "Alerts held until …"</summary><div><p>A config reload added or changed the check less than <code>config_quiet</code> ago (5 minutes by default), so its alerts are held while you look at it. An incident still open when the quiet ends is announced as usual. Set <code>config_quiet: 0s</code> on the check, or in <code>defaults</code>, to turn it off.</p></div></details>
+<details class="qa" id="held"><summary>A check page says "Alerts held until …"</summary><div><p>A config reload added or changed the check less than <code>config_quiet</code> ago (5 minutes by default), so its alerts are held while you look at it. An incident still open when the quiet ends is announced as usual. Set <code>config_quiet: 0s</code> on the check, or in <code>defaults</code>, to turn it off.</p>
+<p>While the quiet is on, the dashboard counts the check as muted. Only reloads start a quiet: a server start or a standby taking over quiets nothing.</p></div></details>
 <details class="qa" id="no-alert"><summary>A check is down but nobody was alerted</summary><div><ul><li>Is it muted, in a maintenance window, or held after a config change? Its check page says so at the top.</li>
 <li>Does an alert rule match it? Settings → Alerting → "Who gets told?" answers for one check.</li>
 <li>Did the delivery fail? The dashboard shows a banner for failed or retrying deliveries; Settings → Channels has Send test.</li></ul></div></details>
 
 <h2 id="web">The web UI</h2>
-<details class="qa" id="web-502"><summary>Every page answers 502</summary><div><p>uptight-web cannot reach central or central refuses its token. Check <code>UPTIGHT_API_URL</code> and <code>UPTIGHT_API_TOKEN</code> in <code>/etc/uptight/web.env</code>; <code>journalctl -u uptight-web | grep -i token</code> names the problem.</p></div></details>
+<details class="qa" id="web-502"><summary>Every page answers 502</summary><div><p>uptight-web cannot reach central or central refuses its token. Check <code>UPTIGHT_API_URL</code> and <code>UPTIGHT_API_TOKEN</code> in <code>/etc/uptight/web.env</code>, then restart uptight-web. To test:</p>
+<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-User: install-check' localhost:8091/   # 200 when fine
+journalctl -u uptight-web | grep -i 'refused UPTIGHT_API_TOKEN\|summary unavailable'          # empty when fine</code></pre></div></details>
+<details class="qa" id="demo-readonly"><summary>"This is a read-only demo: changes are turned off"</summary><div><p>uptight-web runs with <code>UPTIGHT_WEB_DEMO=1</code>: every request that is not GET or HEAD is refused. A form comes back with the note "This is a read-only demo: changes are turned off. Install Uptight to try them", and a script request gets 403. That is how <a href="https://demo.uptight.io">demo.uptight.io</a> works. On your own install, remove <code>UPTIGHT_WEB_DEMO</code> from <code>/etc/uptight/web.env</code> and run <code>systemctl restart uptight-web</code>.</p></div></details>
+<details class="qa" id="no-oncall"><summary>The On call now line is missing</summary><div><p>It is hidden when there are no on-call rotations, or when the on-call list cannot be loaded (the rest of the page still works). A rotation with nobody on call right now is left out of the line.</p></div></details>
+<details class="qa" id="no-security"><summary>There is no Security page, How to fix or Fix now</summary><div><p>They are Pro. The Community build has no Security page, and its vulnerability API answers 404. A Pro build without a valid licence runs as Community: <code>GET /api/v1/edition</code> and central's log say why. Fix now also needs both switches (<a href="#fix-now">above</a>).</p></div></details>
+<details class="qa" id="run-now"><summary>Run now gives no result, or is refused</summary><div><p>After the expected wait plus 30 seconds the page says <code>No result yet from &lt;host&gt;. Its agent may be busy or older than 0.3.8; the next scheduled result will appear on this page.</code> It happens when central restarted or the leader changed (requests are kept in the leader's memory), the check was already running, the agent is backing off after failed pushes, or it is still sending results it buffered.</p>
+<p>A 409 refusal names the reason: heartbeat and internal checks cannot be run; <code>agent &lt;host&gt; is silent (last seen …); it cannot run checks now</code>; a revoked or retired agent; <code>agent &lt;host&gt; runs &lt;v&gt;; Run now needs 0.3.8 or newer</code>.</p></div></details>
+<details class="qa" id="mcp"><summary>The MCP server answers 404, 401 or 502</summary><div><ul>
+<li><b>404</b>: no MCP token is set. An upgraded install has none: add one under <code>mcp: tokens:</code> in server.yaml (or set <code>UPTIGHT_MCP_TOKEN</code>) and restart central. See <a href="using-uptight.html#mcp-tokens">MCP tokens</a>.</li>
+<li><b>401</b>: the token is wrong. <code>api_token</code> does not open <code>/mcp</code>; use an MCP token.</li>
+<li><b>502 or 503</b> through a follower: the cluster has no reachable leader. Check <code>GET /api/v1/cluster</code> on each node directly.</li>
+<li>Connect to central (<code>:8090</code>), not to uptight-web: <code>/mcp</code> is on central's listener.</li>
+</ul></div></details>
 <details class="qa" id="second-node"><summary>Central: "another Uptight node holds the leader lease"</summary><div><p>Two central servers point at the same database. Running more than one node is high availability, which needs Pro; otherwise stop the other one.</p></div></details>
 </main>
 </div>
@@ -90,7 +163,7 @@
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3FB950"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#06140A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/brandonmc21/uptight">GitHub</a></nav>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

@@ -22,7 +22,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agent/discover"
 )
 
 // factsRoot builds a host filesystem root for the fact readers: an

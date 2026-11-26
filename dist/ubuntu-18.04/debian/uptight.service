@@ -1,6 +1,6 @@
 [Unit]
 Description=Uptight monitoring server
-Documentation=https://github.com/brandonmc21/uptight
+Documentation=https://github.com/uptight-io/uptight
 After=network-online.target postgresql.service
 Wants=network-online.target
 # The package creates server.yaml; this only guards against its removal.

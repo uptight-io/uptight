@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/factory"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/factory"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 func TestFactoryBuildsEachType(t *testing.T) {

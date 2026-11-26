@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 // The servers inventory: GET /api/v1/servers lists every server Uptight
@@ -456,6 +456,9 @@ func (s *Server) handleServer(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	_, rows := s.liveRows(silent, open, now)
 	detail := buildServerDetail(host, withoutVulnChecks(rows), open, now)
+	for i := range detail.Incidents {
+		detail.Incidents[i].Value = s.incidentValue(detail.Incidents[i])
+	}
 	if err := s.fillServerHistory(r.Context(), detail.Checks, now); err != nil {
 		writeAdminError(w, r, err)
 		return

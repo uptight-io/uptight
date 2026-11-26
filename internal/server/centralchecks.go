@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 // Central-owned checks are checks central itself creates and evaluates.

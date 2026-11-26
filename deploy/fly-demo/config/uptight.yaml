@@ -1,0 +1,60 @@
+# The public demo's config: outside checks, a push data source, services,
+# and a rule. Nothing here can send anything: the one channel is a webhook
+# to a closed local port.
+checks:
+  - name: wikipedia
+    type: http
+    env: prod
+    severity: critical
+    url: https://www.wikipedia.org/
+  - name: github
+    type: http
+    env: prod
+    severity: critical
+    url: https://github.com/
+  - name: github-cert
+    type: cert
+    env: prod
+    severity: warning
+    host: github.com
+  - name: dns-cloudflare
+    type: tcp
+    env: prod
+    severity: warning
+    host: 1.1.1.1
+    port: 53
+  - name: payments-api
+    type: http
+    env: prod
+    severity: critical
+    url: http://127.0.0.1:9/health
+  - name: status-page
+    type: http
+    env: prod
+    severity: info
+    url: http://127.0.0.1:8080/healthz
+
+services:
+  - name: public-web
+    display: Public website
+    members:
+      checks: [wikipedia, github]
+  - name: checkout
+    display: Checkout
+    members:
+      checks: [payments-api]
+
+channels:
+  - name: on-call
+    type: webhook
+    url: http://127.0.0.1:9/hook
+
+alert_rules:
+  - name: everything
+    channels: [on-call]
+
+sources:
+  - name: fleet
+    type: push
+    env: prod
+    token: ${secret:push_token}

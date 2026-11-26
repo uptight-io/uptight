@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/agents"
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 const (
@@ -226,6 +226,44 @@ type DashboardView struct {
 	// TypeCounts is typeCounts of every row, whatever the view, filters or
 	// page: the issues per check type across the fleet. Never nil.
 	TypeCounts []TypeCount `json:"type_counts"`
+	// ByType is typeProblems of TypeCounts: the check types with a down or
+	// warning check, across every row. Never nil.
+	ByType []TypeProblems `json:"by_type"`
+}
+
+// TypeProblems is one check type with problems: how many of its checks are
+// down (critical ones included) and how many warning. It is an entry of
+// DashboardView.ByType and SummaryView.ByType.
+type TypeProblems struct {
+	Type    string `json:"type"`
+	Title   string `json:"title"` // typeTitle(Type)
+	Down    int    `json:"down"`
+	Warning int    `json:"warning"`
+}
+
+// typeProblems keeps the types of counts (typeCounts) with a down or
+// warning check, most down first, then most warning, then by title and
+// type. Unknown checks are not problems here. Never nil.
+func typeProblems(counts []TypeCount) []TypeProblems {
+	out := []TypeProblems{}
+	for _, tc := range counts {
+		if tc.Counts.Down+tc.Counts.Warning > 0 {
+			out = append(out, TypeProblems{Type: tc.Type, Title: tc.Title, Down: tc.Counts.Down, Warning: tc.Counts.Warning})
+		}
+	}
+	slices.SortFunc(out, func(a, b TypeProblems) int {
+		if d := b.Down - a.Down; d != 0 {
+			return d
+		}
+		if d := b.Warning - a.Warning; d != 0 {
+			return d
+		}
+		if c := strings.Compare(a.Title, b.Title); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Type, b.Type)
+	})
+	return out
 }
 
 // TypeCount is one check type's entry of DashboardView.TypeCounts.
@@ -505,10 +543,11 @@ type dashGroup struct {
 // maps agent ids to their group headers and services lists the configured
 // services. A group's status, counts, hosts affected and rank come from all
 // its rows; the filters only choose the rows shipped and counted in
-// RowsTotal. TypeCounts always covers every row.
+// RowsTotal. TypeCounts and ByType always cover every row.
 func buildDashboard(rows []CheckStatus, agents map[string]GroupAgent, services []ServiceMeta, q DashboardQuery) DashboardView {
 	view := DashboardView{View: q.View, Sort: q.Sort, Page: q.Page, PerPage: q.PerPage, TotalChecks: len(rows),
 		Groups: []DashboardGroup{}, WaitingSystemd: WaitingSummary{Sample: []string{}}, TypeCounts: typeCounts(rows)}
+	view.ByType = typeProblems(view.TypeCounts)
 	f := rowFilter{types: q.Types, statuses: q.Statuses, tags: q.Tags, lq: strings.ToLower(q.Q)}
 	filtered := len(q.Types) > 0 || len(q.Statuses) > 0 || len(q.Tags) > 0 || q.Q != ""
 	var matched []CheckStatus
@@ -842,6 +881,9 @@ type SummaryView struct {
 	// Vulnerabilities is the Security badge: the number of actionable CVEs,
 	// read from the leader's cached counts (no query).
 	Vulnerabilities *SummaryVulns `json:"vulnerabilities"`
+	// ByType is typeProblems of the counted checks: the check types with a
+	// down or warning check, as on the dashboard. Never nil.
+	ByType []TypeProblems `json:"by_type"`
 }
 
 // SummaryVulns is SummaryView.Vulnerabilities. Pending is true until the
@@ -877,7 +919,9 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, rows := s.liveRows(silent, open, now)
-	for _, row := range withoutVulnChecks(rows) {
+	counted := withoutVulnChecks(rows)
+	sum.ByType = typeProblems(typeCounts(counted))
+	for _, row := range counted {
 		switch row.Status {
 		case check.StatusUp:
 			sum.Up++

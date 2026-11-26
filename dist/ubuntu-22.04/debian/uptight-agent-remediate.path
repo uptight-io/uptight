@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for a remediation request from central (acted on only when agent.yaml enables remediation)
+
+[Path]
+PathExists=/var/lib/uptight-agent/remediate/request
+Unit=uptight-agent-remediate.service
+
+[Install]
+WantedBy=paths.target

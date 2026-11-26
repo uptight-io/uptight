@@ -87,3 +87,15 @@ vulnerability_alerts:
   enabled: false
   severity: warning
   envs: []
+
+# Vulnerability remediation (0.10.0, Pro): Fix now on the Security page and
+# the automatic policy. Off unless enabled: true here AND remediation.enabled:
+# true in a host's agent.yaml; commit it only after every central node and
+# the uptight binary CI uses for `uptight validate` run 0.10.0. auto.min: kev
+# (default), critical or high; auto.envs: [] is every environment.
+vulnerability_remediation:
+  enabled: false
+  auto:
+    enabled: false
+    min: kev
+    envs: []

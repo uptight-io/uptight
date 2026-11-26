@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
 	"github.com/ohler55/ojg/jp"
 	"github.com/ohler55/ojg/oj"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
 )
 
 // response is what a step received, as seen by the assertions.

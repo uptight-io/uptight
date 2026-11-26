@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/discover"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/agent/discover"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 func noSecrets(t *testing.T) secrets.Resolver {

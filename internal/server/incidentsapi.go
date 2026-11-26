@@ -3,15 +3,18 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
 )
 
 const (
@@ -60,6 +63,43 @@ type IncidentView struct {
 	// INTERMITTENT warning (some of the check's last runs failed without it
 	// going down).
 	Kind string `json:"kind"`
+	// Value is incidentValue: the live % of an open disk, cpu, memory or io
+	// incident's check, null for any other incident or without a
+	// measurement.
+	Value *int `json:"value"`
+}
+
+// resourceTypes are the check types whose incidents have a live Value.
+var resourceTypes = []string{"disk", "cpu", "memory", "io"}
+
+// liveValue is the engine's latest measurement of check name of type typ:
+// a disk's used %, a cpu or io check's busy % or a memory check's used %.
+// ok is false for any other type, or when central has no measurement of the
+// check (none since it started, or the latest result carried none).
+func (s *Server) liveValue(name, typ string) (int, bool) {
+	switch typ {
+	case "disk":
+		if d, ok := s.engine.LatestDisk(name); ok {
+			return d.UsedPct, true
+		}
+	case "cpu", "memory", "io":
+		if h, ok := s.engine.LatestHost(name); ok && h.Pct != nil {
+			return *h.Pct, true
+		}
+	}
+	return 0, false
+}
+
+// incidentValue is v's Value: liveValue of its check while it is open,
+// else nil.
+func (s *Server) incidentValue(v IncidentView) *int {
+	if v.ResolvedAt != nil {
+		return nil
+	}
+	if n, ok := s.liveValue(v.Check, v.Type); ok {
+		return &n
+	}
+	return nil
 }
 
 // The IncidentView kinds.
@@ -111,7 +151,7 @@ func (s *Server) incidentViews(sums []store.IncidentSummary, now time.Time) []In
 			end = *sm.ResolvedAt
 		}
 		v := IncidentView{ID: sm.ID, Check: sm.Incident.Check, Type: sm.Type, Env: sm.Env, Severity: sm.Severity,
-			AgentID: sm.AgentID, Host: sm.DisplayHost, Level: sm.Level, LevelLabel: alert.LevelLabel(sm.Type, sm.Level), OpenedAt: sm.OpenedAt,
+			AgentID: sm.AgentID, Host: sm.Host, Level: sm.Level, LevelLabel: alert.LevelLabel(sm.Type, sm.Level), OpenedAt: sm.OpenedAt,
 			ResolvedAt: sm.ResolvedAt, DurationMS: max(0, end.Sub(sm.OpenedAt).Milliseconds()),
 			Message: sm.Message, Channels: sm.Channels, AckedAt: sm.AckedAt, AckedBy: sm.AckedBy,
 			Held: sm.ResolvedAt == nil && sm.HeldEvent != "", Kind: incidentKindStatus}
@@ -127,6 +167,7 @@ func (s *Server) incidentViews(sums []store.IncidentSummary, now time.Time) []In
 		if lc, ok := live[sm.Incident.Check]; ok {
 			v.Muted = s.muted(lc.Name, lc.Check, lc.Services, now)
 		}
+		v.Value = s.incidentValue(v)
 		out[i] = v
 	}
 	return out
@@ -178,26 +219,189 @@ func (s *Server) writeIncidentList(w http.ResponseWriter, r *http.Request, f sto
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// incidentSortValue is the sort=value of GET /api/v1/incidents (valueSorted).
+// It needs the engine's live measurements, so it is not a store sort.
+const incidentSortValue = "value"
+
+// incidentSorts are the values of GET /api/v1/incidents ?sort=; newest is
+// the default.
+var incidentSorts = []string{store.IncidentSortNewest, store.IncidentSortOldest, store.IncidentSortLevel,
+	store.IncidentSortDuration, incidentSortValue}
+
+const (
+	// maxIncidentOffset caps ?offset= of the incident list; past the last
+	// page a page is just empty.
+	maxIncidentOffset = 1_000_000
+	// maxHostPrefix caps ?host= of the incident list (a DNS name's length).
+	maxHostPrefix = 253
+	// maxValueSorted caps the open incidents sort=value ranks by their live
+	// value. Any beyond it (a fleet with more open disk, cpu, memory and io
+	// incidents than that) follow the ranked ones, newest first.
+	maxValueSorted = 10_000
+)
+
+var (
+	errInvalidState      = errors.New("invalid state")
+	errInvalidBeforeID   = errors.New("invalid before_id")
+	errInvalidHost       = errors.New("invalid host")
+	errCursorNeedsNewest = errors.New("invalid before_id: the before_id cursor pages sort=newest only; use offset")
+	errCursorWithOffset  = errors.New("invalid offset: use before_id or offset, not both")
+)
+
+// IncidentList is the GET /api/v1/incidents response: the listResponse
+// envelope plus the sort and offset paging. NextCursor is set for
+// sort=newest when more incidents follow: pass it back as before_id.
+// NextOffset and PrevOffset are the offsets of the next and previous pages
+// (null when there is none, and always null on a page asked for with
+// before_id); the first page is offset 0.
+type IncidentList struct {
+	Items      []IncidentView `json:"items"`
+	NextCursor *string        `json:"next_cursor"`
+	Sort       string         `json:"sort"`
+	Offset     int            `json:"offset"`
+	NextOffset *int           `json:"next_offset"`
+	PrevOffset *int           `json:"prev_offset"`
+}
+
+// parseIncidentQuery reads GET /api/v1/incidents' state, check, env,
+// severity, type (a comma list), host (a prefix), sort, limit, offset and
+// before_id into a store filter (its Limit is the page size, its Sort may be
+// incidentSortValue). now is the duration sort's now and the start of
+// state=recent's window.
+func parseIncidentQuery(q url.Values, now time.Time) (store.IncidentFilter, error) {
+	f := store.IncidentFilter{State: q.Get("state"), Check: q.Get("check"), Env: q.Get("env"),
+		Severity: q.Get("severity"), Types: commaList(q.Get("type")), HostPrefix: strings.TrimSpace(q.Get("host")),
+		Sort: q.Get("sort"), Now: now}
+	if f.State == "" {
+		f.State = "open"
+	}
+	if !slices.Contains([]string{"open", "recent", "all"}, f.State) {
+		return f, errInvalidState
+	}
+	if f.State == "recent" {
+		f.Since = now.Add(-recentIncidents)
+	}
+	if f.Sort == "" {
+		f.Sort = store.IncidentSortNewest
+	}
+	if !slices.Contains(incidentSorts, f.Sort) {
+		return f, errInvalidSort
+	}
+	if len(f.HostPrefix) > maxHostPrefix {
+		return f, errInvalidHost
+	}
+	var err error
+	if f.Limit, err = parseLimit(q, listLimit, maxListLimit); err != nil {
+		return f, err
+	}
+	if v := q.Get("offset"); v != "" {
+		if f.Offset, err = strconv.Atoi(v); err != nil || f.Offset < 0 || f.Offset > maxIncidentOffset {
+			return f, errInvalidOffset
+		}
+	}
+	if v := q.Get("before_id"); v != "" {
+		if f.BeforeID, err = strconv.ParseInt(v, 10, 64); err != nil || f.BeforeID < 1 {
+			return f, errInvalidBeforeID
+		}
+		switch {
+		case f.Sort != store.IncidentSortNewest:
+			return f, errCursorNeedsNewest
+		case q.Has("offset"):
+			return f, errCursorWithOffset
+		}
+	}
+	return f, nil
+}
+
+// handleIncidents lists incidents (parseIncidentQuery) in the asked sort,
+// paged by the before_id cursor (sort=newest) or by offset (any sort).
 func (s *Server) handleIncidents(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	state := q.Get("state")
-	if state == "" {
-		state = "open"
-	}
-	if !slices.Contains([]string{"open", "recent", "all"}, state) {
-		writeJSON(w, http.StatusBadRequest, errorBody("invalid state"))
+	f, err := parseIncidentQuery(r.URL.Query(), time.Now())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody(err.Error()))
 		return
 	}
-	limit, before, ok := listParams(w, r)
-	if !ok {
+	limit := f.Limit
+	f.Limit = limit + 1 // one extra row says whether there is a next page
+	var sums []store.IncidentSummary
+	if f.Sort == incidentSortValue {
+		sums, err = s.valueSorted(r.Context(), f)
+	} else {
+		sums, err = s.st.ListIncidents(r.Context(), f)
+	}
+	if err != nil {
+		writeAdminError(w, r, err)
 		return
 	}
-	f := store.IncidentFilter{State: state, Check: q.Get("check"), Env: q.Get("env"), Severity: q.Get("severity"),
-		BeforeID: before, Limit: limit}
-	if state == "recent" {
-		f.Since = time.Now().Add(-recentIncidents)
+	resp := IncidentList{Items: []IncidentView{}, Sort: f.Sort, Offset: f.Offset}
+	more := len(sums) > limit
+	if more {
+		sums = sums[:limit]
+		if f.Sort == store.IncidentSortNewest {
+			cursor := strconv.FormatInt(sums[limit-1].ID, 10)
+			resp.NextCursor = &cursor
+		}
 	}
-	s.writeIncidentList(w, r, f)
+	if f.BeforeID == 0 {
+		if more {
+			resp.NextOffset = new(f.Offset + limit)
+		}
+		if f.Offset > 0 {
+			resp.PrevOffset = new(max(0, f.Offset-limit))
+		}
+	}
+	resp.Items = append(resp.Items, s.incidentViews(sums, time.Now())...)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// valueSorted returns f.Limit incidents matching f from f.Offset on, in
+// value order: first the open disk, cpu, memory and io incidents whose
+// check has a live value (liveValue), highest first and ties newest first;
+// then every other matching incident (resolved ones, other types, and
+// those without a measurement), newest first. The ranked incidents are at
+// most maxValueSorted open ones, read in Go; the rest are paged in SQL.
+func (s *Server) valueSorted(ctx context.Context, f store.IncidentFilter) ([]store.IncidentSummary, error) {
+	types := resourceTypes
+	if len(f.Types) > 0 {
+		types = slices.DeleteFunc(slices.Clone(f.Types), func(t string) bool { return !slices.Contains(resourceTypes, t) })
+	}
+	type ranked struct {
+		sum   store.IncidentSummary
+		value int
+	}
+	var top []ranked
+	if len(types) > 0 { // an empty Types would match every type
+		of := f
+		of.State, of.Types, of.Sort, of.Offset, of.Limit = "open", types, store.IncidentSortNewest, 0, maxValueSorted
+		open, err := s.st.ListIncidents(ctx, of)
+		if err != nil {
+			return nil, err
+		}
+		for _, sum := range open {
+			if v, ok := s.liveValue(sum.Incident.Check, sum.Type); ok {
+				top = append(top, ranked{sum, v})
+			}
+		}
+		// Stable: open is newest first, so ties stay newest first.
+		slices.SortStableFunc(top, func(a, b ranked) int { return b.value - a.value })
+	}
+	out := make([]store.IncidentSummary, 0, f.Limit)
+	for _, r := range top[min(f.Offset, len(top)):min(f.Offset+f.Limit, len(top))] {
+		out = append(out, r.sum)
+	}
+	if len(out) == f.Limit {
+		return out, nil
+	}
+	rest := f
+	rest.Sort, rest.Offset, rest.Limit = store.IncidentSortNewest, max(0, f.Offset-len(top)), f.Limit-len(out)
+	for _, r := range top {
+		rest.ExcludeIDs = append(rest.ExcludeIDs, r.sum.ID)
+	}
+	more, err := s.st.ListIncidents(ctx, rest)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, more...), nil
 }
 
 func (s *Server) handleCheckIncidents(w http.ResponseWriter, r *http.Request) {

@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
 )
 
 func TestRouteUnionAndReplace(t *testing.T) {

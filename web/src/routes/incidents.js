@@ -2,6 +2,7 @@
 
 const { ApiError } = require('../api');
 const { loadOncallNow } = require('../oncallnow');
+const { typeChips } = require('../typechips');
 const view = require('../view');
 
 const STATES = ['open', 'recent', 'all', 'muted'];
@@ -10,6 +11,18 @@ const ENV_SUGGESTIONS = ['prod', 'staging', 'dev'];
 const ENV = /^[A-Za-z0-9._-]{1,64}$/;
 const SEVERITIES = ['critical', 'warning', 'info'];
 const ID = /^\d{1,18}$/;
+// SORTS are the API's incident sorts; newest is the default and pages with
+// the before_id cursor (Older), the others with offset (First, Previous,
+// Next).
+const SORTS = ['newest', 'oldest', 'level', 'duration', 'value'];
+// A check type, such as disk, http-flow or agent-http.
+const TYPE = /^[A-Za-z0-9._-]{1,64}$/;
+// A host prefix: printable, at most a DNS name long.
+const HOST = /^[^\x00-\x1f\x7f]{1,253}$/u;
+const OFFSET = /^\d{1,7}$/;
+// VALUE_WORD says what a live value measures: used for disks and memory,
+// busy for cpu and io.
+const VALUE_WORD = { disk: 'used', memory: 'used', cpu: 'busy', io: 'busy' };
 
 function first(v) {
   return [].concat(v === undefined ? [] : v).find(s => typeof s === 'string');
@@ -35,12 +48,24 @@ function ackCell(i, csrf, back, nowMs) {
   return ackForm(csrf, i.id, back);
 }
 
-function incidentTable(req, items, csrf, nowMs) {
+// valueText is the plain text of an incident's live value, such as
+// "93% used" or "88% busy"; '' without one (not an open disk, cpu, memory or
+// io incident, or no measurement yet).
+function valueText(i) {
+  if (!Number.isSafeInteger(i.value) || i.value < 0) return '';
+  const word = Object.hasOwn(VALUE_WORD, i.type) ? VALUE_WORD[i.type] : '';
+  return `${i.value}%${word ? ` ${word}` : ''}`;
+}
+
+// incidentTable is the incident list's table. withValue adds a Now column
+// with each incident's live value (the Value sort).
+function incidentTable(req, items, csrf, nowMs, withValue = false) {
   const back = view.selfURL(req);
   return {
     headers: [
       { title: 'Level', modifiers: { cellValueSafe: true } },
       { title: 'What', modifiers: { cellValueSafe: true } },
+      ...(withValue ? [{ title: 'Now' }] : []),
       { title: 'Message', nowrap: false },
       { title: 'Opened' },
       { title: 'Duration' },
@@ -53,6 +78,7 @@ function incidentTable(req, items, csrf, nowMs) {
         + `${i.host ? ` <span class="help-text">on ${view.esc(i.host)}</span>` : ''}`
         + ` <span class="badge designation">${view.esc(i.env)}</span> <span class="badge designation">${view.esc(i.severity)}</span>`
         + ` <a href="/incidents/${view.esc(i.id)}" class="help-text">#${view.esc(i.id)}</a>`,
+      ...(withValue ? [valueText(i)] : []),
       i.message,
       view.ago(i.opened_at, nowMs),
       view.duration(i.duration_ms),
@@ -93,8 +119,47 @@ function muteTable(mutes, csrf) {
 }
 
 function olderHref(req, cursor) {
-  const base = view.selfURL(req, ['before_id']);
+  const base = view.selfURL(req, ['before_id', 'offset']);
   return `${base}${base.includes('?') ? '&' : '?'}${view.qs({ before_id: cursor })}`;
+}
+
+// offsetHref is the current page at offset (the first page for 0), without
+// a cursor.
+function offsetHref(req, offset) {
+  const base = view.selfURL(req, ['before_id', 'offset']);
+  if (!(offset > 0)) return base;
+  return `${base}${base.includes('?') ? '&' : '?'}${view.qs({ offset })}`;
+}
+
+// pager is the paging links of an incident list page, raw hrefs or ''.
+// Newest pages with the cursor: Older, and Newest once paged. The other
+// sorts page with offsets: First and Previous once paged, and Next.
+function pager(req, sort, data, before) {
+  if (sort === 'newest') {
+    return {
+      older: data && data.next_cursor ? olderHref(req, data.next_cursor) : '',
+      first: before ? offsetHref(req, 0) : '',
+      firstText: 'Newest',
+      prev: '',
+      next: '',
+    };
+  }
+  const offset = data && Number.isSafeInteger(data.offset) ? data.offset : 0;
+  const next = data && Number.isSafeInteger(data.next_offset) ? data.next_offset : null;
+  const prev = data && Number.isSafeInteger(data.prev_offset) ? data.prev_offset : null;
+  return {
+    older: '',
+    first: offset > 0 ? offsetHref(req, 0) : '',
+    firstText: 'First',
+    prev: prev !== null ? offsetHref(req, prev) : '',
+    next: next !== null ? offsetHref(req, next) : '',
+  };
+}
+
+// listHref is the incident list of state with the filters f and the type
+// filter type (none when undefined), on its first page.
+function listHref(state, f, type) {
+  return `/incidents?${view.qs({ state, check: f.check, env: f.env, severity: f.severity, type, host: f.host, sort: f.sort })}`;
 }
 
 async function list(req, res, api) {
@@ -107,6 +172,14 @@ async function list(req, res, api) {
   // incidents" link); the API matches it exactly.
   const rawCheck = first(req.query.check);
   const check = rawCheck !== undefined && rawCheck.length >= 1 && rawCheck.length <= 512 ? rawCheck : '';
+  // type is one check type; host a prefix of the incident's host, any case.
+  const rawType = first(req.query.type);
+  const type = rawType !== undefined && TYPE.test(rawType) ? rawType : '';
+  const rawHost = (first(req.query.host) || '').trim();
+  const host = HOST.test(rawHost) ? rawHost : '';
+  const sort = oneOf(first(req.query.sort), SORTS) || 'newest';
+  // f are the filters links keep; newest stays out of the URL.
+  const f = { check: check || undefined, env, severity, host: host || undefined, sort: sort === 'newest' ? undefined : sort };
   const locals = {
     view,
     active: 'incidents',
@@ -115,12 +188,18 @@ async function list(req, res, api) {
     env: env || '',
     severity: severity || '',
     check,
+    type,
+    host,
+    sort,
+    sorts: [['newest', 'Newest'], ['oldest', 'Oldest'], ['level', 'Level'], ['duration', 'Duration'], ['value', 'Value']],
     envSuggestions: ENV_SUGGESTIONS,
     returnTo: view.selfURL(req),
     tabs: [],
     items: [],
     mutesTable: null,
     older: '',
+    pager: null,
+    typeChips: null,
     tableOptions: null,
   };
 
@@ -130,14 +209,27 @@ async function list(req, res, api) {
     const mutes = (data && data.items) || [];
     locals.tableOptions = () => muteTable(mutes, res.locals.csrfToken);
   } else {
-    const before = first(req.query.before_id);
+    // Newest pages with the before_id cursor, the other sorts with offset.
+    const rawBefore = first(req.query.before_id);
+    const before = sort === 'newest' && rawBefore && ID.test(rawBefore) ? rawBefore : undefined;
+    const rawOffset = first(req.query.offset);
+    const offset = sort !== 'newest' && rawOffset && OFFSET.test(rawOffset) && Number(rawOffset) > 0 ? rawOffset : undefined;
     const { data } = await api.request('GET', '/api/v1/incidents', {
-      actor, query: { state, env, severity, check: check || undefined, before_id: before && ID.test(before) ? before : undefined },
+      actor,
+      query: {
+        state, env, severity, check: check || undefined, type: type || undefined, host: host || undefined,
+        sort: f.sort, before_id: before, offset,
+      },
     });
     const items = (data && data.items) || [];
-    if (state === 'open' && openCount === null && !data.next_cursor && !before) openCount = items.length;
-    locals.older = data && data.next_cursor ? olderHref(req, data.next_cursor) : '';
-    locals.tableOptions = () => incidentTable(req, items, res.locals.csrfToken, res.locals.now);
+    const filtered = check || type || host || env || severity;
+    if (state === 'open' && openCount === null && !data.next_cursor && !before && !offset && !filtered) openCount = items.length;
+    locals.pager = pager(req, sort, data, before);
+    locals.older = locals.pager.older;
+    locals.tableOptions = () => incidentTable(req, items, res.locals.csrfToken, res.locals.now, sort === 'value');
+    // The problems by type chips, from the summary's by_type (every check);
+    // a chip sets, or when active clears, the type filter.
+    locals.typeChips = typeChips(res.locals.summary && res.locals.summary.by_type, type, t => listHref(state, f, t));
   }
   // With a check filter the global open count would mislead: no count.
   locals.tabs = [

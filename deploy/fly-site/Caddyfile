@@ -1,0 +1,15 @@
+# The Uptight website: static files, compressed, cached briefly.
+:8080 {
+	root * /srv
+	encode zstd gzip
+	header {
+		Cache-Control "public, max-age=300"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	file_server
+	handle_errors {
+		@404 expression {err.status_code} == 404
+		redir @404 / 302
+	}
+}

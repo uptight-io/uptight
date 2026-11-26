@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 func points(ms []Mount) []string {

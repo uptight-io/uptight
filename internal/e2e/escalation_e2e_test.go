@@ -13,10 +13,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/server"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/server"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // escalationTmpl is the git config of the escalation e2e tests: channels

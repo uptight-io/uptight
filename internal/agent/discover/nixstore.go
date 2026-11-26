@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // NixStoreCmd lists the NixOS system closure. It is the only command the

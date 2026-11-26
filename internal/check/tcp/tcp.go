@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/check"
 )
 
 type checker struct {

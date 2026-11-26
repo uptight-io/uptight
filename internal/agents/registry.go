@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/config"
 )
 
 // CheckInfo is one live agent check as the engine sees it.

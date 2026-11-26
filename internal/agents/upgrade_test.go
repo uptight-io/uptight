@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/store"
 )
 
 // upT0 is a Tuesday, 15:00 UTC.
@@ -122,6 +122,67 @@ func TestPlanRolloutReportFields(t *testing.T) {
 	require.Nil(t, r.Agents["b"].Last)
 }
 
+// TestOutcomeRollbackAfterDone: a self-updating agent pushed once at the
+// requested version (Done) and then rolled back; its rolled_back report
+// makes the request failed, not succeeded.
+func TestOutcomeRollbackAfterDone(t *testing.T) {
+	q := store.UpgradeRequest{Version: "0.10.1", At: upT0.Add(-20 * time.Minute), Attempt: 1, Manual: true, Done: true}
+	self := func(a *RolloutAgent) { a.Report.Method = agentproto.UpgradeMethodSelf }
+
+	rolledBack := upAgent("a", "0.10.0", self, aRequested(q), aLast("0.10.1", "rolled_back", upT0.Add(-5*time.Minute)))
+	require.Equal(t, reqOutcome{kind: outcomeFailed, state: "rolled_back", at: upT0.Add(-5 * time.Minute)}, outcome(rolledBack, upT0))
+	up := planUnmatched(rolledBack, upT0)
+	require.Equal(t, UpgradeFailed, up.State)
+	require.Equal(t, "manual upgrade to 0.10.1 failed: rolled_back", up.Reason)
+	require.Equal(t, 2, nextRequest(rolledBack, AgentUpgrade{Send: "0.10.1"}, upT0).Attempt, "a rollback is a failed attempt")
+
+	// Still Done and succeeded: the agent runs the version, or the failure
+	// is older than the request, or for another version.
+	for name, a := range map[string]RolloutAgent{
+		"running it":     upAgent("a", "0.10.1", self, aRequested(q), aLast("0.10.1", "failed", upT0.Add(-5*time.Minute))),
+		"old failure":    upAgent("a", "0.10.0", self, aRequested(q), aLast("0.10.1", "rolled_back", upT0.Add(-time.Hour))),
+		"other version":  upAgent("a", "0.10.0", self, aRequested(q), aLast("0.10.0", "rolled_back", upT0.Add(-5*time.Minute))),
+		"ok for version": upAgent("a", "0.10.0", self, aRequested(q), aLast("0.10.1", "ok", upT0.Add(-5*time.Minute))),
+	} {
+		require.Equal(t, outcomeSucceeded, outcome(a, upT0).kind, name)
+	}
+}
+
+// TestPlanUnmatchedSaysWhyNot: an agent in no ring (every agent in the
+// open source build) that reported it will not upgrade by itself is
+// disabled or unmanaged with the reasons a ring gives (Pro preGate), so
+// Fleet shows *manual* and why; anything else in no ring is none.
+func TestPlanUnmatchedSaysWhyNot(t *testing.T) {
+	failed := store.UpgradeRequest{Version: "0.10.1", At: upT0.Add(-time.Hour), Attempt: 1, Manual: true}
+	pending := store.UpgradeRequest{Version: "0.10.1", At: upT0.Add(-time.Minute), Attempt: 1, Manual: true}
+	for name, tc := range map[string]struct {
+		a    RolloutAgent
+		want wantUp
+	}{
+		"auto_upgrade off": {upAgent("a", "0.10.0", aAutoOff),
+			wantUp{State: UpgradeDisabled, Reason: "auto_upgrade: false in agent.yaml"}},
+		"off and unsupported": {upAgent("a", "0.10.0", aAutoOff, aUnsupported("this build has no release key")),
+			wantUp{State: UpgradeDisabled, Reason: "auto_upgrade: false in agent.yaml"}},
+		"unsupported": {upAgent("a", "0.10.0", aUnsupported("not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)")),
+			wantUp{State: UpgradeUnmanaged, Reason: "not run by a service manager that restarts it (systemd, launchd, daemon(8) or the Windows service)"}},
+		"unsupported without a reason": {upAgent("a", "0.10.0", aUnsupported("")),
+			wantUp{State: UpgradeUnmanaged, Reason: "upgrades are not supported on this host"}},
+		"unsupported after a failed manual upgrade": {upAgent("a", "0.10.0", aUnsupported("this build has no release key"), aRequested(failed)),
+			wantUp{State: UpgradeUnmanaged, Reason: "this build has no release key"}},
+		"failed manual upgrade": {upAgent("a", "0.10.0", aRequested(failed)),
+			wantUp{State: UpgradeFailed, Reason: "manual upgrade to 0.10.1 failed: no_report"}},
+		"pending wins": {upAgent("a", "0.10.0", aAutoOff, aRequested(pending)),
+			wantUp{State: UpgradeUpgrading, Reason: upgradingReason(&pending), Send: "0.10.1"}},
+		"revoked":   {upAgent("a", "0.10.0", aAutoOff, aRevoked), wantUp{State: UpgradeNone, Reason: "revoked"}},
+		"no report": {upAgent("a", "0.10.0", aNoReport), wantUp{State: UpgradeNone, Reason: "in no agent_upgrades ring"}},
+		"can upgrade": {upAgent("a", "0.10.0"),
+			wantUp{State: UpgradeNone, Reason: "in no agent_upgrades ring"}},
+	} {
+		up := planUnmatched(tc.a, upT0)
+		require.Equal(t, tc.want, wantUp{State: up.State, Reason: up.Reason, Send: up.Send, New: up.New}, name)
+	}
+}
+
 func TestPlanRolloutKeepsInputOrder(t *testing.T) {
 	in := []RolloutAgent{upAgent("c", "0.8.0"), upAgent("a", "0.8.0"), upAgent("b", "0.8.0")}
 	PlanRollout([]config.AgentUpgradeRing{upRing("qa")}, "0.8.1", in, upT0)
@@ -154,6 +215,9 @@ func TestManualUpgradeRefusal(t *testing.T) {
 		{"already-runs", "0.8.1", upAgent("a", "0.8.1"), "agent already runs 0.8.1 (central is 0.8.1)"},
 		{"pending", "0.8.1", upAgent("a", "0.8.0", pending), "an upgrade to 0.8.1 is already in progress (requested 14:58 UTC)"},
 		{"eligible-no-ring", "0.8.1", upAgent("a", "0.8.0", aEnv("other")), ""},
+		{"eligible-self-update", "0.8.1", upAgent("a", "0.8.0", func(a *RolloutAgent) { a.Report.Method = agentproto.UpgradeMethodSelf }), ""},
+		{"self-update-unavailable", "0.8.1", upAgent("a", "0.8.0", aUnsupported("this build has no release key"),
+			func(a *RolloutAgent) { a.Report.Method = agentproto.UpgradeMethodSelf }), "this build has no release key"},
 		{"eligible-silent", "0.8.1", upAgent("a", "0.8.0", aSilent), ""},
 		{"eligible-old-failure", "0.8.1", upAgent("a", "0.8.0",
 			aRequested(store.UpgradeRequest{Version: "0.8.1", At: upT0.Add(-70 * time.Minute), Attempt: 3}),

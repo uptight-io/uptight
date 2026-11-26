@@ -11,6 +11,10 @@
 # a local build: run make build-linux first. To use the binary everywhere, add
 #   -e uptight_agent_from_apt=false
 #
+# In binary mode every run copies that binary again, which undoes a signed
+# self-update to a newer version: rebuild bin/ for each release, or set
+# auto_upgrade: false and let the play upgrade.
+#
 # Keep the enrollment token in Ansible Vault.
 - name: Install uptight-agent
   hosts: uptight_agents

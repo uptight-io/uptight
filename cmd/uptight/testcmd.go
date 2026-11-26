@@ -9,10 +9,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/check/runonce"
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/check/runonce"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
 )
 
 const testUsage = "usage: uptight test [--secrets-file F] [--ping-privileged] (--config <dir> <check-name> | <file.yaml>)"

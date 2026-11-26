@@ -105,6 +105,7 @@ function createApp({ config, logger }) {
     res.locals.csrfToken = issueToken(key, actor, Math.floor(Date.now() / 1000));
     res.locals.flash = readFlash(req.query);
     res.locals.now = Date.now();
+    res.locals.demo = !!config.demo;
     res.locals.summary = null;
     next();
   });
@@ -122,6 +123,8 @@ function createApp({ config, logger }) {
     return next();
   });
 
+  // A public demo changes nothing: refuse writes before CSRF and routes.
+  if (config.demo) app.use(require('./demo').readOnly);
   app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
 
   app.locals.hasSecurity = require('./routes').includes('security');

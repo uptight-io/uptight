@@ -10,13 +10,13 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/configsrc"
-	"github.com/brandonmc21/uptight/internal/edition"
-	"github.com/brandonmc21/uptight/internal/logging"
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/server"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/logging"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/server"
+	"uptight.io/uptight/internal/store"
 )
 
 // exitConfig is EX_CONFIG from sysexits.h. The units set

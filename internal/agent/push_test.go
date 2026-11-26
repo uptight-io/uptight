@@ -22,8 +22,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
 )
 
 // newPushAgent builds an agent on the fake host whose central is h (plain
@@ -382,7 +382,7 @@ func TestPushAppliesUpgradeOrder(t *testing.T) {
 	a.pushCycle(context.Background(), &st)
 	reqs := got()
 	require.Len(t, reqs, 1)
-	require.Equal(t, &agentproto.UpgradeReport{Auto: true, Supported: true}, reqs[0].Upgrade)
+	require.Equal(t, &agentproto.UpgradeReport{Auto: true, Supported: true, Method: "apt"}, reqs[0].Upgrade)
 	raw, err := os.ReadFile(filepath.Join(p.Dir, "request"))
 	require.NoError(t, err)
 	require.Equal(t, "0.8.1\n", string(raw))

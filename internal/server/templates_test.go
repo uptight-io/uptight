@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // Each New channel template of the web UI, filled in the way a user would,

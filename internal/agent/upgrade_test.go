@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 const dpkgStatusInstalled = `Package: adduser
@@ -283,21 +283,24 @@ func TestUpgradeReportReadsStatus(t *testing.T) {
 		require.True(t, rep.Auto)
 		require.False(t, rep.Supported)
 		require.Equal(t, notDeb, rep.Reason)
-		auto, ok, reason := UpgradeSupport(fx.cfg, fx.deps)
+		require.Empty(t, rep.Method)
+		auto, ok, method, reason := UpgradeSupport(fx.cfg, fx.deps)
 		require.True(t, auto)
 		require.False(t, ok)
+		require.Empty(t, method)
 		require.Equal(t, notDeb, reason)
 		off := false
 		fx.cfg.AutoUpgrade = &off
-		auto, _, _ = UpgradeSupport(fx.cfg, fx.deps)
+		auto, _, _, _ = UpgradeSupport(fx.cfg, fx.deps)
 		require.False(t, auto)
 	})
 
 	t.Run("UpgradeSupport never creates the dir", func(t *testing.T) {
 		p := debHost(t)
-		auto, ok, reason := UpgradeSupport(&Config{}, Deps{Upgrade: p})
+		auto, ok, method, reason := UpgradeSupport(&Config{}, Deps{Upgrade: p})
 		require.True(t, auto)
 		require.True(t, ok)
+		require.Equal(t, agentproto.UpgradeMethodApt, method)
 		require.Empty(t, reason)
 		require.NoDirExists(t, p.Dir)
 	})
@@ -306,7 +309,7 @@ func TestUpgradeReportReadsStatus(t *testing.T) {
 		p := debHost(t)
 		u := newUpgrader(false, p, "0.8.0", time.Now)
 		rep := u.report()
-		require.Equal(t, &agentproto.UpgradeReport{Auto: false, Supported: true}, rep)
+		require.Equal(t, &agentproto.UpgradeReport{Auto: false, Supported: true, Method: "apt"}, rep)
 		require.NoError(t, os.Remove(p.PathEnabled))
 		rep = u.report()
 		require.False(t, rep.Supported)

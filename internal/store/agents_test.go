@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/store"
 )
 
 var t0 = time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
@@ -420,8 +420,13 @@ func TestListAgentSummaries(t *testing.T) {
 	enroll(t, s, "bbbbbb1", "b", "kb")
 	enroll(t, s, "aaaaaa1", "a", "ka")
 	enroll(t, s, "cccccc1", "c", "kc")
-	items := []agentproto.InventoryItem{{Kind: "pm2", Identity: "x"}}
+	items := []agentproto.InventoryItem{{Kind: "pm2", Identity: "x"},
+		{Kind: "java", Identity: "a.jar", Vendor: "Azul\x00Zulu", Version: "17", VendorSource: "path"}}
 	require.NoError(t, s.SetInventory(ctx, "aaaaaa1", items, "hash"))
+	stored, serr := s.AgentByID(ctx, "aaaaaa1")
+	require.NoError(t, serr)
+	require.Equal(t, agentproto.InventoryItem{Kind: "java", Identity: "a.jar", Vendor: "Azul�Zulu", Version: "17", VendorSource: "path"},
+		stored.Inventory[1], "the java runtime is stored, cleaned")
 	require.NoError(t, s.TouchAgent(ctx, "aaaaaa1", t0, "2", "a", map[string]string{"role": "web"}))
 	require.NoError(t, s.SetAssignmentVersion(ctx, "aaaaaa1", "v1"))
 	require.NoError(t, s.RevokeAgent(ctx, "bbbbbb1", t0))
@@ -507,12 +512,12 @@ func TestSetUpgradeReportAndRequest(t *testing.T) {
 
 	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
 	require.NoError(t, s.SetUpgradeReport(ctx, "aaaaaa1", store.UpgradeState{
-		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a\x00b",
+		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a\x00b", Method: "self",
 			Last: &agentproto.UpgradeOutcome{Version: "0.8.1", State: "failed", Error: "E\x00x", At: t1}},
 		LastSeenAt: &t2,
 	}))
 	want := &store.UpgradeState{
-		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a�b",
+		UpgradeReport: agentproto.UpgradeReport{Auto: true, Supported: true, Reason: "a�b", Method: "self",
 			Last: &agentproto.UpgradeOutcome{Version: "0.8.1", State: "failed", Error: "E�x", At: t1}},
 		LastSeenAt: &t2,
 	}

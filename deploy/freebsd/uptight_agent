@@ -30,6 +30,8 @@ procname="/usr/local/bin/uptight-agent"
 command="/usr/sbin/daemon"
 # daemon(8) keeps the pid file and restarts the agent 10 s after it exits
 # (a config error too: fix agent.yaml, then service uptight_agent restart).
+# A signed self-update relies on it: the agent exits 75 after replacing
+# /usr/local/bin/uptight-agent, and daemon(8) starts the new binary.
 command_args="-r -R 10 -P ${pidfile} -o ${uptight_agent_logfile}.out ${procname} run -c ${uptight_agent_config} -log-file ${uptight_agent_logfile}"
 
 run_rc_command "$1"

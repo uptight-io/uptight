@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agentproto"
 	"github.com/stretchr/testify/require"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 func TestResourceCheckTypes(t *testing.T) {

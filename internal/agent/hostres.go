@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/agent/hostres"
-	"github.com/brandonmc21/uptight/internal/agentproto"
-	"github.com/brandonmc21/uptight/internal/check"
+	"uptight.io/uptight/internal/agent/hostres"
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/check"
 )
 
 // hostReadTimeout bounds one host sample read: under LXC, /proc/stat,

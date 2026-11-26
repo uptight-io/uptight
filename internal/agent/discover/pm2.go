@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/brandonmc21/uptight/internal/agent/rootsafe"
-	"github.com/brandonmc21/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/agent/rootsafe"
+	"uptight.io/uptight/internal/agentproto"
 )
 
 // PM2Daemon is a running pm2 God Daemon.

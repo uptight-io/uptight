@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brandonmc21/uptight/internal/config"
-	"github.com/brandonmc21/uptight/internal/secrets"
-	"github.com/brandonmc21/uptight/internal/store"
+	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/secrets"
+	"uptight.io/uptight/internal/store"
 )
 
 // errNoRuntime means no config has been applied yet.

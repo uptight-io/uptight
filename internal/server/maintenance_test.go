@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/alert"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/config"
 )
 
 // rfc3339 is t in UTC at second precision, as a maintenance start or end.

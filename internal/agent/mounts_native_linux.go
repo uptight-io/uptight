@@ -2,7 +2,7 @@
 
 package agent
 
-import "github.com/brandonmc21/uptight/internal/agent/discover"
+import "uptight.io/uptight/internal/agent/discover"
 
 // nativeMounts is the mount list of platforms without /proc; Linux reads
 // mountinfo instead.

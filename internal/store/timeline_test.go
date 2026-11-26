@@ -9,9 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 func syncRows(t *testing.T, s *store.Store, rows ...store.CheckRow) {
@@ -146,6 +146,117 @@ func TestListIncidentsCursorOldOpenOnce(t *testing.T) {
 	require.Greater(t, seen[0], seen[1])
 	require.Greater(t, seen[1], seen[2])
 	require.Equal(t, cID, seen[2])
+}
+
+// sortEnv is four checks with incidents for the type, host and sort tests:
+//
+//   - web1:disk:/ on agent aaaaaa1 (display host web1): disk, down at t0,
+//     open;
+//   - db-01:cpu, a data source check tagged host=DB-01: cpu, warning at
+//     t0+1m, open;
+//   - site (http, no host) down at t0+2m, resolved at t0+3m (1m long);
+//   - db-01:memory tagged host=db-01: memory, warning at t0+4m, open.
+//
+// It returns the incident ids in that order.
+func sortEnv(t *testing.T, s *store.Store) (disk, cpu, site, mem int64) {
+	t.Helper()
+	ctx := context.Background()
+	enroll(t, s, "aaaaaa1", "web1", "k1")
+	dr := arow("web1:disk:/")
+	dr.Type = "disk"
+	_, err := s.SyncAgentChecks(ctx, "aaaaaa1", []store.AgentCheckRow{dr}, t0)
+	require.NoError(t, err)
+	cpuRow, memRow := row("db-01:cpu"), row("db-01:memory")
+	cpuRow.Type, memRow.Type = "cpu", "memory"
+	syncRows(t, s, cpuRow, memRow, row("site"))
+
+	ev := func(name, typ, host string, at time.Time, level check.Status) store.Evaluation {
+		e := openEv(name, at, level)
+		e.Subject.Type = typ
+		if host != "" {
+			e.Subject.Tags = map[string]string{"host": host}
+		}
+		return e
+	}
+	// The agent's own host tag is stale: the display host wins.
+	disk = apply(t, s, ev("web1:disk:/", "disk", "old-web1", t0, check.StatusDown)).ID
+	cpu = apply(t, s, ev("db-01:cpu", "cpu", "DB-01", t0.Add(time.Minute), check.StatusWarning)).ID
+	site = apply(t, s, ev("site", "http", "", t0.Add(2*time.Minute), check.StatusDown)).ID
+	apply(t, s, resEv("site", t0.Add(3*time.Minute)))
+	mem = apply(t, s, ev("db-01:memory", "memory", "db-01", t0.Add(4*time.Minute), check.StatusWarning)).ID
+	return disk, cpu, site, mem
+}
+
+func TestListIncidentsTypeAndHost(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	disk, cpu, site, mem := sortEnv(t, s)
+	list := func(f store.IncidentFilter) []int64 {
+		t.Helper()
+		got, err := s.ListIncidents(ctx, f)
+		require.NoError(t, err)
+		return ids(got)
+	}
+
+	all, err := s.ListIncidents(ctx, store.IncidentFilter{})
+	require.NoError(t, err)
+	hosts := map[int64]string{}
+	for _, i := range all {
+		hosts[i.ID] = i.Host
+	}
+	require.Equal(t, map[int64]string{disk: "web1", cpu: "DB-01", site: "", mem: "db-01"}, hosts)
+
+	require.Equal(t, []int64{disk}, list(store.IncidentFilter{Types: []string{"disk"}}))
+	require.Equal(t, []int64{mem, cpu}, list(store.IncidentFilter{Types: []string{"cpu", "memory"}}))
+	require.Empty(t, list(store.IncidentFilter{Types: []string{"pm2"}}))
+
+	// A case-insensitive prefix of the host.
+	require.Equal(t, []int64{mem, cpu}, list(store.IncidentFilter{HostPrefix: "db"}))
+	require.Equal(t, []int64{mem, cpu}, list(store.IncidentFilter{HostPrefix: "DB-01"}))
+	require.Equal(t, []int64{disk}, list(store.IncidentFilter{HostPrefix: "web1"}))
+	require.Empty(t, list(store.IncidentFilter{HostPrefix: "old-web1"}), "the stale tag loses to the display host")
+	require.Empty(t, list(store.IncidentFilter{HostPrefix: "b-01"}), "a prefix, not a substring")
+	require.Empty(t, list(store.IncidentFilter{HostPrefix: "%"}), "LIKE wildcards are plain text")
+	require.Empty(t, list(store.IncidentFilter{HostPrefix: "_b"}))
+
+	require.Equal(t, []int64{cpu}, list(store.IncidentFilter{Types: []string{"cpu"}, HostPrefix: "db"}))
+	require.Equal(t, []int64{mem, disk}, list(store.IncidentFilter{State: "open", ExcludeIDs: []int64{cpu}}))
+}
+
+func TestListIncidentsSorts(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	disk, cpu, site, mem := sortEnv(t, s)
+	list := func(f store.IncidentFilter) []int64 {
+		t.Helper()
+		got, err := s.ListIncidents(ctx, f)
+		require.NoError(t, err)
+		return ids(got)
+	}
+	now := t0.Add(10 * time.Minute)
+
+	require.Equal(t, []int64{mem, site, cpu, disk}, list(store.IncidentFilter{}))
+	require.Equal(t, []int64{mem, site, cpu, disk}, list(store.IncidentFilter{Sort: store.IncidentSortNewest}))
+	require.Equal(t, []int64{disk, cpu, site, mem}, list(store.IncidentFilter{Sort: store.IncidentSortOldest}))
+	// Down before warning, each newest first.
+	require.Equal(t, []int64{site, disk, mem, cpu}, list(store.IncidentFilter{Sort: store.IncidentSortLevel}))
+	// Open ones last until now (10m, 9m, 6m); site lasted 1m.
+	require.Equal(t, []int64{disk, cpu, mem, site}, list(store.IncidentFilter{Sort: store.IncidentSortDuration, Now: now}))
+	require.Equal(t, []int64{disk, cpu, mem}, list(store.IncidentFilter{State: "open", Sort: store.IncidentSortDuration, Now: now}))
+
+	// Offset pages any sort; it composes with Limit.
+	require.Equal(t, []int64{disk, mem}, list(store.IncidentFilter{Sort: store.IncidentSortLevel, Offset: 1, Limit: 2}))
+	require.Equal(t, []int64{cpu}, list(store.IncidentFilter{Sort: store.IncidentSortLevel, Offset: 3, Limit: 2}))
+	require.Empty(t, list(store.IncidentFilter{Sort: store.IncidentSortLevel, Offset: 4}))
+	require.Equal(t, []int64{cpu, disk}, list(store.IncidentFilter{Offset: 2}))
+	// The newest cursor still works, alone or with an offset.
+	require.Equal(t, []int64{cpu, disk}, list(store.IncidentFilter{BeforeID: site}))
+	require.Equal(t, []int64{disk}, list(store.IncidentFilter{BeforeID: site, Offset: 1}))
+
+	_, err := s.ListIncidents(ctx, store.IncidentFilter{Sort: store.IncidentSortLevel, BeforeID: site})
+	require.Error(t, err, "a cursor needs newest")
+	_, err = s.ListIncidents(ctx, store.IncidentFilter{Sort: "value"})
+	require.Error(t, err)
 }
 
 func TestIncidentByIDAgentCheck(t *testing.T) {

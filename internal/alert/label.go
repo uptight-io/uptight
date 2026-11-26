@@ -1,8 +1,8 @@
 package alert
 
 import (
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/config"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/config"
 )
 
 // LabelCritical is the label of the down level of a resource check.

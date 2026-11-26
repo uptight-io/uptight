@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
-	"github.com/brandonmc21/uptight/internal/check"
-	"github.com/brandonmc21/uptight/internal/store"
-	"github.com/brandonmc21/uptight/internal/testutil"
+	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/store"
+	"uptight.io/uptight/internal/testutil"
 )
 
 // partitionsOf lists the partitions of parent, sorted by name.
@@ -67,7 +67,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 13
+const latestMigration = 14
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -458,7 +458,7 @@ func TestMigration00013(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, s.Migrate(ctx))
-	require.EqualValues(t, 13, appliedVersion(t, s))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
 	var hash string
 	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT packages_hash FROM agents WHERE id = 'aaaaaa1'`).Scan(&hash))
 	require.Empty(t, hash)
@@ -484,7 +484,7 @@ func TestMigration00013DownUp(t *testing.T) {
 	require.Equal(t, 1, n)
 
 	require.NoError(t, s.Migrate(ctx))
-	require.EqualValues(t, 13, appliedVersion(t, s))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
 	require.Equal(t, vulnTables, existingTables(t, s, vulnTables))
 	require.True(t, packagesHashColumn(t, s))
 }
