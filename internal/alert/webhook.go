@@ -14,6 +14,10 @@ type webhookSender struct {
 	client *http.Client
 }
 
+// Send posts n as JSON. Text fields are data, sent exactly; rendering them
+// safely is the receiver's job. json.Marshal also writes "<", ">" and "&"
+// as \u003c, \u003e and \u0026, so a receiver that pastes the raw body
+// into HTML or a chat message cannot be handed live markup.
 func (s *webhookSender) Send(ctx context.Context, n Notification) error {
 	b, err := json.Marshal(withLevelLabels(n))
 	if err != nil {

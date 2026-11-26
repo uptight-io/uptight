@@ -33,7 +33,13 @@ func (s *slackSender) Send(ctx context.Context, n Notification) error {
 	case n.Level == check.StatusWarning:
 		emoji = ":large_orange_circle:"
 	}
-	b, err := json.Marshal(map[string]string{"text": emoji + " *" + Title(n) + "*\n" + Body(n)})
+	// Title and Body carry text Uptight does not control (check names
+	// from discovered items, messages, response excerpts, later log
+	// lines): escaped, they cannot mention @channel or a user, or forge a
+	// link. mrkdwn stays on for the bold title, so "*", "_", "~" and
+	// backticks in that text may still style it; Slack has no escape for
+	// those, and styling cannot ping anyone or hide a link target.
+	b, err := json.Marshal(map[string]string{"text": emoji + " *" + slackEscape(Title(n)) + "*\n" + slackEscape(Body(n))})
 	if err != nil {
 		return err
 	}
