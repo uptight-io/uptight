@@ -893,6 +893,5 @@ a:focus > .uptight-inc { opacity: .7; }
 .uptight-plan-banner { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: center;
   padding: 8px 16px; font-size: 14px; text-align: center; border-bottom: 1px solid var(--border); }
 .uptight-plan-banner a { text-decoration: underline; }
-.uptight-plan-banner.info { background: color-mix(in srgb, var(--info) 8%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--info) 45%, var(--border)); }
 .uptight-plan-banner.warning { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
 .uptight-plan-banner.danger { background: color-mix(in srgb, var(--down) 12%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--down) 55%, var(--border)); }

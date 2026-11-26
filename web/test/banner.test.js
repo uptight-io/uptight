@@ -69,10 +69,28 @@ test('a licence notice is shown, escaped', async t => {
   assert.match(strip, /class="uptight-plan-banner warning"/);
   assert.match(strip, /Licence: the licence expired on 2027-01-01; paid features stop on &lt;b&gt;2027-01-15&lt;\/b&gt;\./);
 
-  const [info] = strips(await page(t, { ...SUMMARY, edition: { edition: 'community', features: [],
-    notice: 'no licence key found; running as the Community edition' } }));
-  assert.match(info, /class="uptight-plan-banner info"/);
-  assert.match(info, /Licence: no licence key found; running as the Community edition\./);
+  // A paid build without a usable key runs as Community: paid features are
+  // off, so it is a warning too, not a blue note.
+  for (const notice of ['no licence key found; running as the Community edition',
+    'licence not read: open /etc/uptight/license.key: permission denied; running as the Community edition']) {
+    const [warn] = strips(await page(t, { ...SUMMARY, edition: { edition: 'community', features: [], notice } }));
+    assert.match(warn, /class="uptight-plan-banner warning" role="status" data-dismiss-key="notice:/);
+    assert.ok(warn.includes(`Licence: ${notice}.`), warn);
+  }
+});
+
+test('an expired licence: a danger strip that cannot be dismissed, saying paid features are off', async t => {
+  const expired = { edition: 'community', features: [], licensee: 'Example Ltd', expires: '2027-01-01T00:00:00Z',
+    notice: 'the licence expired on 2027-01-01; running as the Community edition' };
+  const [strip, ...rest] = strips(await page(t, { ...SUMMARY, edition: expired }));
+  assert.equal(rest.length, 0);
+  assert.match(strip, /class="uptight-plan-banner danger" role="alert">/);
+  assert.match(strip, /Licence: the licence expired on 2027-01-01; running as the Community edition\. Paid features are off, escalation and on-call paging included\./);
+  assert.ok(!strip.includes('data-dismiss'));
+
+  const [b] = planBanners({ edition: expired });
+  assert.equal(b.level, 'danger');
+  assert.equal(b.dismissKey, null);
 });
 
 test('planBanners reads only well-formed fields', () => {

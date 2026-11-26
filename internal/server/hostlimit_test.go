@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,20 @@ func TestHostLimit(t *testing.T) {
 	v, err = s.hostUsage(ctx, later.Add(time.Hour))
 	require.NoError(t, err)
 	require.Equal(t, &HostUsage{Hosts: 2, MaxHosts: 2, State: hostsOK, CheckedAt: later.Add(time.Hour)}, v)
+
+	// Over again, and logged. A new leadership term (maintainLoop) logs its
+	// first check, though this node logged the same state in its last term.
+	s.sourceChecks.Store(sourceHosts("DB-01", "cache-01"))
+	require.NoError(t, s.checkHostLimit(ctx, later.Add(2*time.Hour)))
+	logs := captureServerLogs(t)
+	lctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); s.maintainLoop(lctx) }()
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs.String(), "host limit: the installation monitors more hosts than its licence covers")
+	}, waitFor, tick)
+	cancel()
+	<-done
 
 	// A count under another limit is not shown until the next check.
 	withHostLimit(t, 50)

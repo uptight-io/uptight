@@ -2,10 +2,11 @@
 
 // The licence strip at the top of every page, read from the summary's
 // edition (GET /api/v1/summary .edition): the host count over the licence's
-// host limit, and the licence notice (a licence in its grace period, or a
-// key a paid build could not use). An older central has no edition and
-// shows nothing. The host limit is soft: the text says monitoring and
-// alerting continue, because they do.
+// host limit, and the licence notice (a licence in its grace period, one
+// that has expired, or a key a paid build could not use). An older central
+// has no edition and shows nothing. The host limit is soft: the text says
+// monitoring and alerting continue, because they do. An expired licence is
+// not: its paid features are off, so its strip is red and stays.
 
 const TIERS = { team: 'Team', business: 'Business', enterprise: 'Enterprise' };
 
@@ -23,7 +24,7 @@ function count(n) {
   return `${n} host${n === 1 ? '' : 's'}`;
 }
 
-// planBanners returns the strips to show, each { level: info|warning|danger,
+// planBanners returns the strips to show, each { level: warning|danger,
 // text, servers: [before, after] (text around a link to Servers, or null),
 // dismissKey (null when it cannot be dismissed; a dismissed strip stays
 // hidden in that browser for 7 days, see assets/js/ui.mjs) }.
@@ -51,11 +52,20 @@ function planBanners(summary) {
     }
   }
   if (typeof ed.notice === 'string' && ed.notice) {
+    // Only a paid build sends a notice. A paid edition with one is in its
+    // grace period; a Community one with the licence's dates has expired
+    // (its paid features are off); any other Community one has no usable
+    // key, so its paid features are off too.
     const paid = typeof ed.edition === 'string' && ed.edition !== 'community';
-    out.push({
-      level: paid ? 'warning' : 'info', text: `Licence: ${ed.notice}.`, servers: null,
-      dismissKey: `notice:${ed.notice}`,
-    });
+    const expired = !paid && typeof ed.expires === 'string' && ed.expires !== '';
+    if (expired) {
+      out.push({
+        level: 'danger', text: `Licence: ${ed.notice}. Paid features are off, escalation and on-call paging included.`,
+        servers: null, dismissKey: null,
+      });
+    } else {
+      out.push({ level: 'warning', text: `Licence: ${ed.notice}.`, servers: null, dismissKey: `notice:${ed.notice}` });
+    }
   }
   return out;
 }

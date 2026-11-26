@@ -928,6 +928,9 @@ func (s *Server) pollLoop(ctx context.Context) {
 func (s *Server) maintainLoop(ctx context.Context) {
 	t := time.NewTicker(maintainInterval)
 	defer t.Stop()
+	// maintainLoop runs once per leadership term: forget the state the last
+	// term logged, so the new leader's log says where the host count stands.
+	s.hostLimit.swap("")
 	s.maintainHostLimit(ctx)
 	for {
 		select {
