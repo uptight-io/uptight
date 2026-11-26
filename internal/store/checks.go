@@ -320,33 +320,97 @@ type AgentCheckRow struct {
 // SyncAgentChecks upserts the checks of one agent and retires that agent's
 // checks that are no longer listed. A retired check of another agent is taken
 // over (its check_state is dropped); any other conflict is an error.
+//
+// It runs on every inventory change under the agent's lock, so it writes only
+// what changed: a listed row that is the agent's, live, and has the same type,
+// env, severity and spec (compared as jsonb) is only read, keeping its row
+// version and updated_at, and is not even locked. A name listed twice takes
+// the last row.
 func (s *Store) SyncAgentChecks(ctx context.Context, agentID string, rows []AgentCheckRow, at time.Time) (SyncResult, error) {
 	res := SyncResult{IDs: make(map[string]int64, len(rows)), Retired: []string{}}
+	byName := make(map[string]int, len(rows))
+	names := make([]string, 0, len(rows)) // never nil: <> ALL(NULL) would retire nothing
+	var types, envs, sevs, specs []string
+	for _, r := range rows {
+		if i, dup := byName[r.Name]; dup {
+			types[i], envs[i], sevs[i], specs[i] = r.Type, r.Env, r.Severity, string(r.Spec)
+			continue
+		}
+		byName[r.Name] = len(names)
+		names, types, envs = append(names, r.Name), append(types, r.Type), append(envs, r.Env)
+		sevs, specs = append(sevs, r.Severity), append(specs, string(r.Spec))
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return res, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	names := make([]string, 0, len(rows))
-	for _, r := range rows {
-		var id int64
-		err := tx.QueryRow(ctx, `
-			INSERT INTO checks (name, type, env, severity, owner, agent_id, spec, created_at, updated_at, retired_at)
-			VALUES ($1, $2, $3, $4, 'agent', $5, $6, $7, $7, NULL)
-			ON CONFLICT (name) DO UPDATE SET type = EXCLUDED.type, env = EXCLUDED.env,
-				severity = EXCLUDED.severity, spec = EXCLUDED.spec,
-				retired_at = NULL, updated_at = EXCLUDED.updated_at
-			WHERE checks.owner = 'agent' AND checks.agent_id = EXCLUDED.agent_id
-			RETURNING id`, r.Name, r.Type, r.Env, r.Severity, agentID, []byte(r.Spec), at).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			id, err = takeOverAgentCheck(ctx, tx, agentID, r, at)
-		}
+	if len(names) > 0 {
+		// Diff first, read only: an unchanged row gets no write and no row
+		// lock (ON CONFLICT DO UPDATE ... WHERE false would still lock it).
+		rs, err := tx.Query(ctx, `
+			SELECT u.ord, c.id
+			FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[])
+				WITH ORDINALITY AS u(name, type, env, severity, spec, ord)
+			JOIN checks c ON c.name = u.name
+			WHERE c.owner = 'agent' AND c.agent_id = $6 AND c.retired_at IS NULL
+				AND c.type = u.type AND c.env = u.env AND c.severity = u.severity AND c.spec = u.spec::jsonb`,
+			names, types, envs, sevs, specs, agentID)
 		if err != nil {
-			return res, err
+			return res, fmt.Errorf("diff agent checks: %w", err)
 		}
-		res.IDs[r.Name] = id
-		names = append(names, r.Name)
+		same := make([]bool, len(names))
+		for rs.Next() {
+			var ord, id int64
+			if err := rs.Scan(&ord, &id); err != nil {
+				rs.Close()
+				return res, fmt.Errorf("diff agent checks: %w", err)
+			}
+			same[ord-1] = true
+			res.IDs[names[ord-1]] = id
+		}
+		rs.Close()
+		if err := rs.Err(); err != nil {
+			return res, fmt.Errorf("diff agent checks: %w", err)
+		}
+
+		var cn, ct, ce, cs, cp []string
+		for i, n := range names {
+			if !same[i] {
+				cn, ct, ce = append(cn, n), append(ct, types[i]), append(ce, envs[i])
+				cs, cp = append(cs, sevs[i]), append(cp, specs[i])
+			}
+		}
+		if len(cn) > 0 {
+			rs, err := tx.Query(ctx, `
+				INSERT INTO checks (name, type, env, severity, owner, agent_id, spec, created_at, updated_at, retired_at)
+				SELECT u.name, u.type, u.env, u.severity, 'agent', $6, u.spec::jsonb, $7, $7, NULL
+				FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS u(name, type, env, severity, spec)
+				ON CONFLICT (name) DO UPDATE SET type = EXCLUDED.type, env = EXCLUDED.env,
+					severity = EXCLUDED.severity, spec = EXCLUDED.spec,
+					retired_at = NULL, updated_at = EXCLUDED.updated_at
+				WHERE checks.owner = 'agent' AND checks.agent_id = EXCLUDED.agent_id
+				RETURNING name, id`, cn, ct, ce, cs, cp, agentID, at)
+			if err != nil {
+				return res, fmt.Errorf("sync agent checks: %w", err)
+			}
+			if err := collectNameIDs(rs, res.IDs); err != nil {
+				return res, fmt.Errorf("sync agent checks: %w", err)
+			}
+			// A name not returned is held by another owner or agent.
+			for i, n := range cn {
+				if _, ok := res.IDs[n]; ok {
+					continue
+				}
+				id, err := takeOverAgentCheck(ctx, tx, agentID,
+					AgentCheckRow{Name: n, Type: ct[i], Env: ce[i], Severity: cs[i], Spec: json.RawMessage(cp[i])}, at)
+				if err != nil {
+					return res, err
+				}
+				res.IDs[n] = id
+			}
+		}
 	}
 
 	rs, err := tx.Query(ctx, `
