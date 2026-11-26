@@ -23,8 +23,10 @@ func init() {
 
 // cleanContainerInfo returns a deep copy of a result's container detail
 // with every text field passed through clean (storeResult's scrub and
-// CleanText); nil stays nil. The agent already scrubbed the health output
-// with its own secrets; this scrubs central's.
+// CleanText); nil stays nil. The agent scrubbed every text field of the
+// detail, the health output included, of every secret value it knows (its
+// secrets file and UPTIGHT_SECRET_* variables) before sending it; this
+// scrubs central's own secrets.
 func cleanContainerInfo(ci *check.ContainerInfo, clean func(string) string) *check.ContainerInfo {
 	if ci == nil {
 		return nil

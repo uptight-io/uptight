@@ -797,3 +797,28 @@ func TestAgentPushesContainers(t *testing.T) {
 	require.Equal(t, "container", r.Container.Kind)
 	require.Contains(t, logs.String(), "central does not accept containers")
 }
+
+// TestContainersHealthOutputScrubbed: a health output that prints a local
+// secret in a shape the redaction misses still reaches no result: the
+// container checker scrubs every secret value the agent knows (the
+// secrets file and UPTIGHT_SECRET_*).
+func TestContainersHealthOutputScrubbed(t *testing.T) {
+	h := newCtrHarness(t, ContainersAuto)
+	h.eng.Add(composeCtr("a", "shop", "web", 1, func(c *dockertest.Container) {
+		c.Health, c.HealthOutput = "unhealthy", "auth failed for key s3cr3tvalue; db said hunter2x"
+	}))
+	h.step(0)
+	res := secretsRes(t, map[string]string{"api_key": "s3cr3tvalue"})
+	t.Setenv("UPTIGHT_SECRET_DB", "hunter2x")
+	o := &Observer{subs: []Subsystem{h.w}}
+	c, err := BuildChecker(agentproto.CheckSpec{Name: "app-01:container:shop-web", Kind: "container", Target: "shop/web"},
+		o, res, ProbeConfig{})
+	require.NoError(t, err)
+	r := c.Run(context.Background())
+	require.Equal(t, check.StatusDown, r.Status, r.Message)
+	require.Equal(t, "auth failed for key [redacted]; db said [redacted]", r.Container.HealthOutput)
+	b, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "s3cr3tvalue")
+	require.NotContains(t, string(b), "hunter2x")
+}

@@ -218,7 +218,8 @@ func (s ContainerState) HealthStatus() string {
 
 // HealthOutput is the last health check's output, at most
 // maxHealthOutput bytes, with control characters replaced and credential
-// shapes redacted (RedactHealthOutput). The caller scrubs known secrets.
+// shapes redacted (RedactHealthOutput). The agent's container checker
+// then scrubs every local secret value from it (scrubContainerInfo).
 func (s ContainerState) HealthOutput() string {
 	if s.Health == nil || len(s.Health.Log) == 0 {
 		return ""
@@ -233,6 +234,9 @@ const maxHealthOutput = 200
 // key=value or "key": value pairs whose key names a secret.
 var (
 	userinfoRe   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@`)
+	secretKeys   = `(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth|authorization|credential)s?["']?\s*[:=]\s*`
+	secretDQRe   = regexp.MustCompile(`(?i)(` + secretKeys + `)"[^"]*"`)
+	secretSQRe   = regexp.MustCompile(`(?i)(` + secretKeys + `)'[^']*'`)
 	secretKVRe   = regexp.MustCompile(`(?i)((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|auth|authorization|credential)s?["']?\s*[:=]\s*["']?)(?:bearer\s+|basic\s+)?[^\s"'&,;]+`)
 	bearerRe     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]{8,}`)
 	whitespaceRe = regexp.MustCompile(`\s+`)
@@ -253,6 +257,9 @@ func RedactHealthOutput(s string) string {
 		return r
 	}, s)
 	s = userinfoRe.ReplaceAllString(s, "${1}[redacted]@")
+	// A quoted value is redacted whole, spaces included.
+	s = secretDQRe.ReplaceAllString(s, `${1}"[redacted]"`)
+	s = secretSQRe.ReplaceAllString(s, `${1}'[redacted]'`)
 	s = secretKVRe.ReplaceAllString(s, "${1}[redacted]")
 	s = bearerRe.ReplaceAllString(s, "$1 [redacted]")
 	s = strings.TrimSpace(whitespaceRe.ReplaceAllString(s, " "))

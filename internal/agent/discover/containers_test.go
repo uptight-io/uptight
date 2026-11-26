@@ -140,6 +140,8 @@ func TestRedactHealthOutput(t *testing.T) {
 		`{"token": "abc.def.ghi", "ok": false}`:        `{"token": "[redacted]", "ok": false}`,
 		"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.x": "Authorization: [redacted]",
 		"API_KEY=sk_live_123 DB_PASSWORD=hunter2":      "API_KEY=[redacted] DB_PASSWORD=[redacted]",
+		"password: 'my secret phrase' ok":              "password: '[redacted]' ok",
+		`{"password": "a b c", "x": 1}`:                `{"password": "[redacted]", "x": 1}`,
 		"a\x00b\x1b[31mc\r\nd":                         "a b [31mc d",
 	} {
 		got := discover.RedactHealthOutput(in)

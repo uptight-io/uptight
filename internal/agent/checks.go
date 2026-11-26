@@ -189,7 +189,8 @@ func expandLocal(s string, res secrets.Resolver) (string, error) {
 // BuildChecker builds the checker for one assigned spec. Target and HealthURL
 // are expanded with the local resolver at build time; a missing secret yields
 // a checker that reports Unknown. Every message and step it returns is
-// scrubbed of the secret values it used.
+// scrubbed of the secret values it used, and a result's container detail
+// (and message) of every secret value the agent knows.
 //
 // Probes follow pc: no link-local addresses unless allowed, only the allowed
 // hosts when set, and a ${secret:x} only towards loopback or
@@ -317,8 +318,18 @@ func BuildChecker(spec agentproto.CheckSpec, o *Observer, res secrets.Resolver, 
 		}
 		inner = c
 	}
+	// Container detail carries text the containers printed (the health
+	// output), which no reference names: it is scrubbed of every secret
+	// value the agent knows (the secrets file and UPTIGHT_SECRET_*).
+	local := sync.OnceValue(func() *secrets.Scrubber {
+		return secrets.NewScrubber(append(slices.Clone(values), secrets.AllValues(res)...))
+	})
 	return checkerFunc(func(ctx context.Context) check.Result {
 		r := inner.Run(ctx)
+		if r.Container != nil {
+			r.Container = scrubContainerInfo(r.Container, local())
+			r.Message = local().Scrub(r.Message)
+		}
 		r.Message = sc.Scrub(r.Message)
 		if len(r.Steps) > 0 {
 			steps := make([]check.StepResult, len(r.Steps))

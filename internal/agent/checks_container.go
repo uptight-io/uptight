@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/secrets"
 )
 
 // startingTooLong: a container whose health check is still starting after
@@ -207,6 +209,22 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 		}
 	}
 	return check.Result{Status: st, Message: msg, At: now, Container: info}
+}
+
+// scrubContainerInfo returns a copy of ci with every text field scrubbed by
+// sc: the health output a container printed, and the rest for good measure.
+func scrubContainerInfo(ci *check.ContainerInfo, sc *secrets.Scrubber) *check.ContainerInfo {
+	out := *ci
+	for _, f := range []*string{&out.Image, &out.ImageVersion, &out.ImageRevision, &out.Project, &out.Service,
+		&out.Health, &out.HealthOutput, &out.Recreated, &out.Version, &out.APIVersion, &out.Socket} {
+		*f = sc.Scrub(*f)
+	}
+	out.Replicas = slices.Clone(ci.Replicas)
+	for i := range out.Replicas {
+		r := &out.Replicas[i]
+		r.Name, r.Image, r.State, r.Health = sc.Scrub(r.Name), sc.Scrub(r.Image), sc.Scrub(r.State), sc.Scrub(r.Health)
+	}
+	return &out
 }
 
 func crashLoop(restarts int) string {
