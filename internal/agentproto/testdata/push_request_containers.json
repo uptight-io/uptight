@@ -1,0 +1,51 @@
+{
+  "agent_id": "0123456789abcdef0123456789abcdef",
+  "hostname": "app-01",
+  "version": "0.10.0",
+  "assignment_version": "v1",
+  "inventory_hash": "952fc6f5b379d624",
+  "inventory": [
+    {
+      "kind": "container-runtime",
+      "identity": "docker",
+      "display": "Docker Engine",
+      "state": "running",
+      "container": {
+        "runtime": "docker",
+        "version": "29.5.2",
+        "api_version": "1.54",
+        "socket": "/var/run/docker.sock"
+      }
+    },
+    {
+      "kind": "container",
+      "identity": "shop/web",
+      "display": "shop/web",
+      "state": "running",
+      "container": {
+        "runtime": "docker",
+        "image": "registry.example.com/shop/web:1.4.2",
+        "project": "shop",
+        "service": "web",
+        "watch": "true",
+        "replicas": [
+          {
+            "name": "shop-web-1",
+            "restart_policy": "unless-stopped"
+          },
+          {
+            "name": "shop-web-2",
+            "restart_policy": "unless-stopped"
+          }
+        ]
+      }
+    }
+  ],
+  "results": [],
+  "sent_at": "2026-11-26T09:30:00Z",
+  "builtin_counts": {
+    "container:auto-remove": 3,
+    "container:ci": 2,
+    "container:kubernetes": 41
+  }
+}

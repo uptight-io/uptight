@@ -1,9 +1,12 @@
 package config
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"time"
+
+	"uptight.io/uptight/internal/kinds"
 )
 
 // Settings are the effective per-check settings after all defaults apply.
@@ -142,11 +145,14 @@ func Effective(d Defaults, c Check) Settings {
 	if slices.Contains(AgentCheckTypes, c.Type) {
 		s.Interval = 30 * time.Second
 		s.FailThreshold = 3
-		switch {
-		case c.Type == "agent":
+		if c.Type == kinds.HeartbeatType {
 			s.FailThreshold, s.RecoveryThreshold = 1, 1
-		case IsResourceType(c.Type):
-			s.Interval, s.FailThreshold = 60*time.Second, 2
+		}
+		// A kind's own built-ins (resource checks: 60s, down after 2).
+		if k, ok := kinds.ByCheckType(c.Type); ok {
+			s.Interval = cmp.Or(k.Interval, s.Interval)
+			s.FailThreshold = cmp.Or(k.FailThreshold, s.FailThreshold)
+			s.RecoveryThreshold = cmp.Or(k.RecoveryThreshold, s.RecoveryThreshold)
 		}
 	}
 	s.apply(d.SettingsPatch)

@@ -675,6 +675,21 @@ func TestDecisionAcceptsDiskKind(t *testing.T) {
 	require.JSONEq(t, `{"error":"invalid kind"}`, body)
 }
 
+// TestDecisionAcceptsContainerKinds: decisions take every discovery kind
+// of the kinds registry, containers included, and refuse an agent check
+// kind that is never discovered.
+func TestDecisionAcceptsContainerKinds(t *testing.T) {
+	e := newAgentEnv(t)
+	for _, k := range [][2]string{{"container", "shop/web"}, {"container-runtime", "docker"}} {
+		code, body := admin(t, http.MethodPost, e.url+"/api/v1/discovery/decisions",
+			`{"agent_id":"","kind":"`+k[0]+`","identity":"`+k[1]+`","action":"ignore"}`)
+		require.Equal(t, http.StatusCreated, code, body)
+	}
+	code, body := admin(t, http.MethodPost, e.url+"/api/v1/discovery/decisions",
+		`{"agent_id":"","kind":"tcp","identity":"h:1","action":"ignore"}`)
+	require.Equal(t, http.StatusBadRequest, code, body)
+}
+
 // TestAdminAgentsPaging: GET /api/v1/agents pages with limit and offset like
 // GET /api/v1/checks, and answers every agent without them.
 func TestAdminAgentsPaging(t *testing.T) {

@@ -67,6 +67,9 @@ func TestResultValues(t *testing.T) {
 		{"host warming up", Result{Host: &HostInfo{WarmingUp: true, Pct: new(99), PressurePct: new(50), WindowS: 300, CoveredS: 20}}, nil, nil},
 		{"host partial window", Result{Host: &HostInfo{Pct: new(97), WindowS: 300, CoveredS: 60}}, nil, nil},
 		{"host full window", Result{Host: &HostInfo{Pct: new(97), WindowS: 300, CoveredS: 305}}, 97, nil},
+		{"container", Result{Container: &ContainerInfo{Kind: "container", CPUPct: new(12), MemPct: new(64)}}, 12, 64},
+		{"container unmeasured", Result{Container: &ContainerInfo{Kind: "container", Running: 2, Total: 3}}, nil, nil},
+		{"container runtime", Result{Container: &ContainerInfo{Kind: "container-runtime", Version: "29.5.2"}}, nil, nil},
 		{"neither", Result{}, nil, nil},
 	}
 	for _, c := range cases {
@@ -88,4 +91,10 @@ func TestResultValues(t *testing.T) {
 	*v, *v2 = 1, 2
 	require.Equal(t, 40, *h.Host.Pct)
 	require.Equal(t, 7, *h.Host.PressurePct)
+
+	c := Result{Container: &ContainerInfo{CPUPct: new(12), MemPct: new(64)}}
+	v, v2 = c.Values()
+	*v, *v2 = 1, 2
+	require.Equal(t, 12, *c.Container.CPUPct, "the returned pointers are copies")
+	require.Equal(t, 64, *c.Container.MemPct)
 }

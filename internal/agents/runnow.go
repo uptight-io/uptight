@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/kinds"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -19,9 +20,9 @@ const runNowSince = "0.3.8"
 // runNowTTL is how long a queued run request waits for its agent's push.
 const runNowTTL = 2 * time.Minute
 
-// RunNowTypes are the agent check types Run now accepts.
-var RunNowTypes = []string{"pm2", "java", "node", "systemd", "disk", "agent-tcp", "agent-http",
-	"cpu", "memory", "io"}
+// RunNowTypes are the agent check types Run now accepts: those of every
+// kind (kinds.CheckTypes), never the heartbeat.
+var RunNowTypes = kinds.CheckTypes()
 
 // NoLiveAgentMsg refuses Run now for an agent check no live agent runs.
 const NoLiveAgentMsg = "this check is not assigned to a live agent (its agent was revoked or retired, or the check left its assignment); it cannot run now"

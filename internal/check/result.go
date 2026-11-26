@@ -158,11 +158,14 @@ type Result struct {
 	Certs   []CertInfo
 	Disk    *DiskInfo // set by disk checks
 	Host    *HostInfo // set by cpu, memory and io checks
-	At      time.Time
+	// Container is set by container and container-runtime checks.
+	Container *ContainerInfo
+	At        time.Time
 }
 
 // Values are the numbers a result keeps in its history: a disk's used %
-// and inode used %, or a host check's main % and pressure %. A host result
+// and inode used %, a host check's main % and pressure %, or a container's
+// CPU % and memory % (nil when not measured). A host result
 // over a partial window (warming up, or an OOM warning before the window
 // is covered) keeps none, so a boot spike never becomes an hourly peak.
 // The returned pointers are copies.
@@ -181,6 +184,8 @@ func (r Result) Values() (v, v2 *int) {
 			return nil, nil
 		}
 		return cp(r.Host.Pct), cp(r.Host.PressurePct)
+	case r.Container != nil:
+		return cp(r.Container.CPUPct), cp(r.Container.MemPct)
 	}
 	return nil, nil
 }

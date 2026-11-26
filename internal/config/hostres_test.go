@@ -119,8 +119,8 @@ func TestValidateHost(t *testing.T) {
 	const a = `a.yaml: agent_check "ac": `
 	type row struct{ name, yaml, want string }
 	rows := []row{
-		{"rule kind", rule("docker", "watch", ""), r + "kind must be one of pm2, java, node, systemd, disk, cpu, memory, io"},
-		{"agent check kind", ac("docker", "    target: x\n"), a + "kind must be one of systemd, pm2, java, node, tcp, http, disk, cpu, memory, io"},
+		{"rule kind", rule("docker", "watch", ""), r + "kind must be one of pm2, java, node, systemd, disk, cpu, memory, io, container, container-runtime"},
+		{"agent check kind", ac("docker", "    target: x\n"), a + "kind must be one of pm2, java, node, systemd, tcp, http, disk, cpu, memory, io, container"},
 		{"cross-level", ch + "discovery:\n  memory: {crit_pct: 90}\n  rules:\n    - name: r\n      action: watch\n      kind: memory\n      memory: {warn_pct: 92}\n",
 			r + "memory: warn_pct (92) must be below crit_pct (90)"},
 		{"cross-level agent check", ch + "discovery:\n  cpu: {warn_pct: 50}\n" + "agent_checks:\n  - name: ac\n    kind: cpu\n    severity: info\n    on: {host: h}\n    cpu: {crit_pct: 40}\n",

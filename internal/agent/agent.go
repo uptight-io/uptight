@@ -740,7 +740,7 @@ func (a *Agent) handleResult(name string, r check.Result) {
 	msg := agentproto.ResultMsg{
 		Check: name, Status: r.Status, Message: r.Message,
 		LatencyMS: int(r.Latency.Milliseconds()), At: r.At, Steps: r.Steps, Disk: r.Disk,
-		Certs: r.Certs, Host: r.Host,
+		Certs: r.Certs, Host: r.Host, Container: r.Container,
 	}
 	if err := a.buf.Add(msg); err != nil {
 		slog.Error("buffer result", "check", name, "error", err)

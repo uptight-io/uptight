@@ -1,0 +1,10 @@
+{
+  "name": "app-01:container:shop-web",
+  "kind": "container",
+  "target": "shop/web",
+  "interval_ms": 60000,
+  "timeout_ms": 10000,
+  "container": {
+    "removed_level": "down"
+  }
+}

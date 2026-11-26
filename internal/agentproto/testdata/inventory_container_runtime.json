@@ -1,0 +1,12 @@
+{
+  "kind": "container-runtime",
+  "identity": "docker",
+  "display": "Docker Engine",
+  "state": "running",
+  "container": {
+    "runtime": "docker",
+    "version": "29.5.2",
+    "api_version": "1.54",
+    "socket": "/var/run/docker.sock"
+  }
+}

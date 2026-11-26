@@ -15,16 +15,6 @@ import (
 	"uptight.io/uptight/internal/store"
 )
 
-func TestSupportsHostChecks(t *testing.T) {
-	for v, want := range map[string]bool{
-		"0.5.2": false, "0.5.99": false, "0.4.0": false,
-		"0.6.0": true, "v0.6.1": true, "1.0.0": true, "dev": true, "": true, "0.6.0-rc1": true,
-	} {
-		require.Equal(t, want, supportsHostChecks(v), v)
-	}
-	require.Equal(t, "0.6.0", HostSince)
-}
-
 func TestSanitizeHost(t *testing.T) {
 	require.Nil(t, sanitizeHost("cpu", nil))
 	require.Nil(t, sanitizeHost("cpu", &check.HostInfo{Kind: "memory"}))
@@ -74,32 +64,6 @@ func TestHasHostKindItem(t *testing.T) {
 	require.False(t, hasHostKindItem(nil))
 	require.False(t, hasHostKindItem([]agentproto.InventoryItem{pm2Item("worker")}))
 	require.True(t, hasHostKindItem(append([]agentproto.InventoryItem{pm2Item("worker")}, hostInv()[2])))
-}
-
-func TestWithoutHostChecks(t *testing.T) {
-	cfg := &config.Config{Discovery: config.Discovery{Rules: []config.DiscoveryRule{
-		{Name: "no-io", Action: "ignore", Kind: "io"}}}}
-	o := Compute(cfg, AgentInput{ID: "a1", DisplayHost: "app-01",
-		Inventory: append(hostInv(), pm2Item("worker"))}, nil)
-	require.Contains(t, o.Why, "cpu|cpu")
-	require.NotEmpty(t, o.Ignored)
-	w := withoutHostChecks(o)
-	require.Equal(t, []string{"app-01:agent", "app-01:pm2:worker"}, names(w))
-	require.Len(t, w.Assignment.Checks, 1)
-	require.Equal(t, "pm2", w.Assignment.Checks[0].Kind)
-	require.NotEqual(t, o.Assignment.Version, w.Assignment.Version)
-	require.Equal(t, w.Assignment.ComputeVersion(), w.Assignment.Version)
-	require.Empty(t, w.Ignored)
-	require.NotContains(t, w.Why, "cpu|cpu")
-	require.NotContains(t, w.Why, "memory|memory")
-	require.NotContains(t, w.Why, "io|io")
-	require.Contains(t, w.Why, "pm2|worker")
-	require.Contains(t, o.Why, "cpu|cpu", "the input is not changed")
-	require.Len(t, o.Checks, 4)
-
-	plain := Compute(&config.Config{}, AgentInput{ID: "a1", DisplayHost: "app-01",
-		Inventory: []agentproto.InventoryItem{pm2Item("worker")}}, nil)
-	require.Equal(t, plain.Assignment.Version, withoutHostChecks(plain).Assignment.Version)
 }
 
 func TestAskHost(t *testing.T) {

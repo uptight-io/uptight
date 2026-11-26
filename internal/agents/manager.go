@@ -575,12 +575,11 @@ func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decisio
 			d.Settings.CertWarnDays = agentCertWarnDays(a.Version, d.Spec.CertWarnDays)
 		}
 	}
-	// cpu, memory and io checks go only to agents that run them; an older
-	// agent's (an agent check of a host kind, or a downgraded agent's kept
+	// Checks of a kind go only to agents that run it (cpu, memory and io
+	// since 0.6.0, containers since kinds.ContainersSince); an older
+	// agent's (an agent check of such a kind, or a downgraded agent's kept
 	// items) are retired instead of left silent.
-	if !supportsHostChecks(a.Version) {
-		out = withoutHostChecks(out)
-	}
+	out = gateKinds(a.Version, out)
 	out.Version = a.Version
 	// Probe specs (run_from checks this agent is a location of) go only to
 	// agents that run them.

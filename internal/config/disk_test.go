@@ -96,8 +96,8 @@ func TestValidateDisk(t *testing.T) {
 	const r = `a.yaml: discovery_rule "r": `
 	const a = `a.yaml: agent_check "ac": `
 	for _, tc := range []struct{ name, yaml, want string }{
-		{"rule kind", rule("docker", "watch", ""), r + "kind must be one of pm2, java, node, systemd, disk, cpu, memory, io"},
-		{"agent check kind", ac("docker", "/x", ""), a + "kind must be one of systemd, pm2, java, node, tcp, http, disk, cpu, memory, io"},
+		{"rule kind", rule("docker", "watch", ""), r + "kind must be one of pm2, java, node, systemd, disk, cpu, memory, io, container, container-runtime"},
+		{"agent check kind", ac("docker", "/x", ""), a + "kind must be one of pm2, java, node, systemd, tcp, http, disk, cpu, memory, io, container"},
 		{"rule disk on pm2", rule("pm2", "watch", "      disk: {warn_pct: 80}\n"), r + "disk is only allowed for kind disk"},
 		{"agent check disk on tcp", ac("tcp", "h:1", "    disk: {warn_pct: 80}\n"), a + "disk is only allowed for kind disk"},
 		{"ignore rule disk", rule("disk", "ignore", "      disk: {warn_pct: 80}\n"), r + "disk is only allowed on watch rules"},
