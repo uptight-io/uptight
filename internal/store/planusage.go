@@ -38,7 +38,8 @@ func (s *Store) RecordPlanUsage(ctx context.Context, hosts, maxHosts int, now ti
 }
 
 // LoadPlanUsage returns the plan_usage row, or nil when there is none (no
-// host limit, or not counted yet).
+// host limit has been counted yet). The row stays when the edition has no
+// limit, so it may be under another limit than the running one.
 func (s *Store) LoadPlanUsage(ctx context.Context) (*PlanUsage, error) {
 	var u PlanUsage
 	err := s.pool.QueryRow(ctx, `SELECT hosts, max_hosts, over_since, checked_at FROM plan_usage`).
@@ -50,10 +51,4 @@ func (s *Store) LoadPlanUsage(ctx context.Context) (*PlanUsage, error) {
 		return nil, err
 	}
 	return &u, nil
-}
-
-// ClearPlanUsage removes the plan_usage row: the edition has no host limit.
-func (s *Store) ClearPlanUsage(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM plan_usage`)
-	return err
 }

@@ -160,14 +160,29 @@ func TestHostLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, v)
 
-	// No limit (Community, or an unlimited licence): no record, no hosts.
+	// No limit (Community, or an unlimited licence): no hosts shown, but the
+	// record is kept.
 	withHostLimit(t, 0)
-	require.NoError(t, s.checkHostLimit(ctx, later))
-	u, err := e.st.LoadPlanUsage(ctx)
+	require.NoError(t, s.checkHostLimit(ctx, later.Add(3*time.Hour)))
+	v, err = s.hostUsage(ctx, later.Add(3*time.Hour))
 	require.NoError(t, err)
-	require.Nil(t, u)
+	require.Nil(t, v)
 	_, body = get(t, e.url+"/api/v1/edition", testToken)
 	require.NotContains(t, body, `"hosts"`)
+	u, err := e.st.LoadPlanUsage(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, u)
+
+	// The licence is read again (a restart that missed the key, then one
+	// that read it): the same limit keeps when it went over, so the grace
+	// period does not start again.
+	withHostLimit(t, 2)
+	require.NoError(t, s.checkHostLimit(ctx, later.Add(4*time.Hour)))
+	v, err = s.hostUsage(ctx, later.Add(4*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, hostsOver, v.State)
+	require.True(t, v.OverSince.Equal(later.Add(2*time.Hour)), "over since %v", v.OverSince)
+	require.True(t, v.GraceEnds.Equal(later.Add(2*time.Hour).Add(hostLimitGrace)))
 }
 
 func keysOf(m map[string]any) []string {
