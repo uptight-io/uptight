@@ -29,6 +29,7 @@ func exited(code int) func(*ctrView) {
 	return func(v *ctrView) { v.state, v.exitCode, v.finishedAt = "exited", code, t0.Add(-time.Minute) }
 }
 func restarts(n int) func(*ctrView) { return func(v *ctrView) { v.restartCount = n } }
+func img(tag string) func(*ctrView) { return func(v *ctrView) { v.image = "shop/web:" + tag } }
 func restarting(n int) func(*ctrView) {
 	return func(v *ctrView) {
 		v.state, v.restartCount, v.exitCode, v.finishedAt = "restarting", n, 1, t0.Add(-time.Second)
@@ -115,6 +116,24 @@ func TestContainerStateTable(t *testing.T) {
 			{0, []ctrView{rep("a", "w1"), rep("b", "w2"), rep("c", "w3")}, 0, check.StatusUp, ""},
 			{time.Minute, []ctrView{rep("d", "w1"), rep("e", "w2"), rep("f", "w3")}, 0, check.StatusUp, "recreated"},
 			{2 * time.Minute, []ctrView{rep("g", "w1"), rep("h", "w2"), rep("i", "w3")}, 0, check.StatusUp, "recreated"},
+		}},
+		{"deploys of new images are quiet", []step{
+			{0, []ctrView{rep("a", "w", img("v0"))}, 0, check.StatusUp, ""},
+			{90 * time.Second, []ctrView{rep("b", "w", img("v1"))}, 0, check.StatusUp, "recreated: shop/web:v0 -> shop/web:v1"},
+			{3 * time.Minute, []ctrView{rep("c", "w", img("v2"))}, 0, check.StatusUp, ""},
+			{270 * time.Second, []ctrView{rep("d", "w", img("v3"))}, 0, check.StatusUp, ""},
+			{6 * time.Minute, []ctrView{rep("e", "w", img("v4"))}, 0, check.StatusUp, ""},
+			{450 * time.Second, []ctrView{rep("f", "w", img("v5"))}, 0, check.StatusUp, ""},
+			{9 * time.Minute, []ctrView{rep("g", "w", img("v6"))}, 0, check.StatusUp, "recreated: shop/web:v5 -> shop/web:v6"},
+		}},
+		{"a deploy replacing a failed container counts", []step{
+			{0, []ctrView{rep("a", "w", img("v0"))}, 0, check.StatusUp, ""},
+			{time.Minute, []ctrView{rep("a", "w", img("v0"), exited(1))}, 0, check.StatusDown, "exited (code 1)"},
+			{2 * time.Minute, []ctrView{rep("b", "w", img("v1"))}, 0, check.StatusUp, "recreated"},
+			{3 * time.Minute, []ctrView{rep("b", "w", img("v1"), exited(1))}, 0, check.StatusDown, ""},
+			{4 * time.Minute, []ctrView{rep("c", "w", img("v2"))}, 0, check.StatusUp, ""},
+			{5 * time.Minute, []ctrView{rep("c", "w", img("v2"), exited(1))}, 0, check.StatusDown, ""},
+			{6 * time.Minute, []ctrView{rep("d", "w", img("v3"))}, 0, check.StatusWarning, "crash loop: 3 restarts"},
 		}},
 		{"dockerd restart is not a restart", []step{
 			{0, []ctrView{rep("a", "w1"), rep("b", "w2")}, 0, check.StatusUp, ""},

@@ -68,7 +68,11 @@ type containerTrack struct {
 	removed bool           // the previous run found no container
 	base    map[string]int // container ID → restart count already counted
 	image   string         // the newest container's image at the previous run
-	loop    restartLoop
+	// failed holds the IDs seen at the previous run that were not running
+	// cleanly: restarting, dead, created, or exited with a code other than
+	// 0. A deploy that replaces one of them counts as a run.
+	failed map[string]bool
+	loop   restartLoop
 }
 
 // eval is the container check's result for reps, the identity's
@@ -87,8 +91,10 @@ type containerTrack struct {
 //	up:      otherwise.
 //
 // A run is a check run that saw a container's restart count go up or a
-// new container ID for the identity, so a deploy is one run and a recreate
-// alone is quiet ("recreated: a -> b" in the message).
+// new container ID for the identity, so a recreate loop counts and a
+// recreate is otherwise quiet ("recreated: a -> b" in the message). A
+// deploy (new containers of a new image, replacing none that had failed)
+// is not a run at all, so frequent deploys never read as a crash loop.
 func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.Status) check.Result {
 	info := &check.ContainerInfo{Kind: agentproto.ContainerKind, Runtime: agentproto.RuntimeDocker,
 		RunsWindowS: int(loopWindow / time.Second)}
@@ -116,18 +122,27 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 		}
 		base[r.id] = max(r.restartCount, r.restartBase, b)
 	}
+	goneFailed := false
 	for id := range t.base {
 		if _, ok := base[id]; !ok {
 			gone = true
+			goneFailed = goneFailed || t.failed[id]
 		}
 	}
-	runs, restarts := t.loop.note(now, ups+fresh)
 	newest := reps[0]
 	for _, r := range reps[1:] {
 		if r.created.After(newest.created) {
 			newest = r
 		}
 	}
+	// A deploy is quiet: new containers of another image, replacing none
+	// that had failed. The same image again (a recreate loop), or a
+	// replacement for a failed container, counts as a run.
+	counted := fresh
+	if fresh > 0 && t.image != "" && newest.image != t.image && !goneFailed {
+		counted = 0
+	}
+	runs, restarts := t.loop.note(now, ups+counted)
 	if fresh > 0 && (gone || t.removed) {
 		info.Recreated = newest.image
 		if t.image != "" && t.image != newest.image {
@@ -136,6 +151,12 @@ func (t *containerTrack) eval(now time.Time, reps []ctrView, removedLevel check.
 		info.Recreated = truncateUTF8(info.Recreated, agentproto.MaxContainerField)
 	}
 	t.base, t.primed, t.removed, t.image = base, true, false, newest.image
+	t.failed = map[string]bool{}
+	for _, r := range reps {
+		if !r.running() && r.state != "paused" && (r.state != "exited" || r.exitCode != 0) {
+			t.failed[r.id] = true
+		}
+	}
 
 	// The state of the identity now. A paused or restarting container is
 	// still there (Docker's State.Running): a paused one is a warning, and
