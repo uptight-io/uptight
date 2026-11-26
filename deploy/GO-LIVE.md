@@ -20,11 +20,27 @@ To publish changes later: run `deploy/cloudflare-pages/deploy.sh` again.
 
 ## 2. Live demo on Fly.io (about $3-4 a month)
 
+The public demo runs the Pro build (Security, staged upgrades, every data
+source), so it is deployed from the private Pro repository's
+`deploy/fly-demo-pro`, which builds this tree with the Pro overlay and
+reuses `deploy/fly-demo` here (Dockerfile, entrypoint, feeder, config). Its
+README ("Public demo") has the steps; in short, from the Pro repository:
+
 ```sh
 fly auth login                              # once; Fly asks for a card
-deploy/fly-demo/deploy.sh                   # creates the app uptight-demo and deploys it
+fly apps create uptight-demo                # once
+LICENSE_KEY_FILE=demo.key deploy/fly-demo-pro/deploy.sh   # checks the key, stores it as the app's secret, builds and deploys
 fly certs add demo.uptight.io --app uptight-demo
 ```
+
+The demo's licence key expires (90 days as the Pro README issues it): put
+a reminder in the calendar a month before. `deploy.sh` refuses a key with
+fewer than 30 days left.
+
+`deploy/fly-demo/deploy.sh APP-NAME` here deploys the Community edition to
+an app of your own. It needs the app name, and refuses `uptight-demo` and
+any app that holds a licence key, so it cannot replace the Pro demo by
+accident (`FORCE_PUBLIC_DEMO=1` overrides).
 
 In the Cloudflare dashboard → uptight.io → DNS, add a record:
 
@@ -34,7 +50,7 @@ In the Cloudflare dashboard → uptight.io → DNS, add a record:
 
 Keep it DNS only so Fly can issue the certificate (`fly certs show
 demo.uptight.io --app uptight-demo` says when it is ready). To redeploy after
-changes: run `deploy/fly-demo/deploy.sh` again; the demo restarts fresh.
+changes: run `deploy/fly-demo-pro/deploy.sh` again; the demo restarts fresh.
 
 ## 3. Before announcing
 
