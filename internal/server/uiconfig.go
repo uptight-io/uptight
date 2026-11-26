@@ -99,6 +99,7 @@ func (s *Server) validate(cfg *config.Config) (problems, warnings []string, err 
 		return nil, nil, err
 	}
 	warnings, err = config.Validate(cfg, config.ValidateOptions{Secrets: res, StrictSecrets: true})
+	warnings = append(warnings, editionWarnings(cfg)...)
 	var verr *config.ValidationError
 	if errors.As(err, &verr) {
 		return verr.Problems, warnings, nil
@@ -190,7 +191,23 @@ func (s *Server) dryRun(ctx context.Context, k config.Kind, upsert *config.Confi
 			warnings = append(warnings, w)
 		}
 	}
+	if gatedByEdition(k, upsert) {
+		warnings = append(warnings, editionWarnings(merged)...)
+	}
 	return problems, warnings, nil
+}
+
+// gatedByEdition reports whether a UI write of kind k (upsert's item) is
+// about escalation or on-call, so its dry run also says when the running
+// edition does not run them.
+func gatedByEdition(k config.Kind, upsert *config.Config) bool {
+	switch k.DB {
+	case "escalation", "oncall":
+		return true
+	case "alert_rule":
+		return upsert != nil && slices.ContainsFunc(upsert.AlertRules, func(r config.AlertRule) bool { return r.Escalation != "" })
+	}
+	return false
 }
 
 // retireSuperseded retires the live UI objects that git now defines, with a

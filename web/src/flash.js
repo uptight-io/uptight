@@ -40,6 +40,7 @@ const FLASH = Object.freeze({
   remediation_queued: ['success', 'Fix queued; each server applies it on its next push'],
   remediation_none: ['warning', 'Nothing queued'],
   remediation_canceled: ['success', 'Fix canceled'],
+  needs_licence: ['warning', 'Not available in this edition'],
   error: ['danger', 'Action failed'],
 });
 

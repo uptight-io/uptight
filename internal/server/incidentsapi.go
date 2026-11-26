@@ -14,6 +14,7 @@ import (
 
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -522,7 +523,13 @@ type AuditView struct {
 	Detail     json.RawMessage `json:"detail"`
 }
 
+// handleAudit lists the audit log. Reading it needs the audit_log feature;
+// rows are recorded in every edition (Server.audit and the store).
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	if !edition.Has(edition.AuditLog) {
+		writeNeedsFeature(w, edition.AuditLog)
+		return
+	}
 	limit, before, ok := listParams(w, r)
 	if !ok {
 		return

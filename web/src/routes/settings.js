@@ -34,7 +34,7 @@ const SUMMARY_TITLE = {
 
 const TARGET_KINDS = ['incident', 'mute', 'check', 'channel', 'alert_rule', 'service', 'discovery_rule', 'tag_rule',
   'agent', 'decision', 'config', 'notice', 'maintenance', 'status_page',
-  'escalation', 'oncall', 'maintenance_window'];
+  'escalation', 'oncall', 'maintenance_window', 'remediation', 'vulnerability'];
 const REVISIONS = 20;
 const ID = /^\d{1,18}$/;
 const FLEET = '/settings?tab=fleet';
@@ -310,10 +310,21 @@ async function auditTab(req, res, api) {
   const target = first(req.query.target) || '';
   const before = first(req.query.before_id);
   const filters = { target_kind: TARGET_KINDS.includes(kind) ? kind : '', target };
-  const { data } = await api.request('GET', '/api/v1/audit', {
-    actor: res.locals.actor,
-    query: { ...filters, before_id: before && ID.test(before) ? before : undefined },
-  });
+  let data;
+  try {
+    ({ data } = await api.request('GET', '/api/v1/audit', {
+      actor: res.locals.actor,
+      query: { ...filters, before_id: before && ID.test(before) ? before : undefined },
+    }));
+  } catch (err) {
+    // Central's edition does not show the audit log (403 with the reason);
+    // the entries are still recorded.
+    if (err instanceof ApiError && err.status === 403) {
+      const needs = err.message.charAt(0).toUpperCase() + err.message.slice(1);
+      return { partial: 'settings-audit', needs, filters, targetKinds: TARGET_KINDS, older: '', tableOptions: null };
+    }
+    throw err;
+  }
   const items = (data && data.items) || [];
   const next = data && data.next_cursor;
   let older = '';

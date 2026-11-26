@@ -32,6 +32,8 @@ import (
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/server"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
@@ -1254,6 +1256,7 @@ type resultList struct {
 }
 
 func TestAgentRunNow(t *testing.T) {
+	editiontest.With(t, edition.AuditLog)
 	rc := newReceiver(t)
 	// worker's scheduled runs are an hour apart, and pushes four seconds
 	// apart: without the early push, a Run now result would arrive one push

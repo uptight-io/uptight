@@ -15,6 +15,8 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/ha"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
@@ -526,6 +528,7 @@ func TestPromoteStopsEarlierTermLoops(t *testing.T) {
 }
 
 func TestLeaderEscalationPlan(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
 	st := openStore(t, testutil.NewDB(t))
 	dir := t.TempDir()
 	writeConfig(t, dir, `channels:

@@ -1,8 +1,13 @@
 <%#
   The incident's escalation chains (locals.escalation.chains): each chain's
-  state, its next step and the steps sent so far.
+  state, its next step and the steps sent so far. escalation.notRunning is
+  set when central's edition does not run escalations: no step is sent and
+  a chain left from before may still read as running.
 -%>
 <h3>Escalation</h3>
+<% if (escalation.notRunning) { -%>
+<div class="alert warning margin-bottom" data-escalation-not-running><span class="alert-content">Escalation is not running: <%= escalation.notRunning %>. The alert rule's own channels are still notified; no escalation step is sent.</span></div>
+<% } -%>
 <ul class="list margin-bottom">
 <% escalation.chains.forEach(c => { -%>
 <li>

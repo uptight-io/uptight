@@ -13,6 +13,7 @@ import (
 
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -71,6 +72,9 @@ type OnCallView struct {
 	Current   ShiftView      `json:"current"`
 	Shifts    []ShiftView    `json:"shifts"`
 	Overrides []OverrideView `json:"overrides"`
+	// NotRunning says why nobody is paged from the rotation, when the
+	// running edition lacks escalations; "" when it runs.
+	NotRunning string `json:"not_running,omitempty"`
 }
 
 func (s *Server) oncallRoutes(api *http.ServeMux) {
@@ -169,12 +173,14 @@ func (s *Server) handleOnCall(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
+	off := notRunning(edition.Escalations)
 	for _, rot := range rt.Config.OnCall {
 		v, err := onCallView(rot, overrides, rt.ChannelSet, now)
 		if err != nil {
 			writeAdminError(w, r, err)
 			return
 		}
+		v.NotRunning = off
 		items = append(items, v)
 	}
 	slices.SortFunc(items, func(a, b OnCallView) int { return strings.Compare(a.Name, b.Name) })
@@ -227,8 +233,13 @@ func newOverride(rot config.OnCall, channels map[string]bool, channel, startsAt,
 }
 
 // handleCreateOverride stores an override of a rotation, audited as
-// oncall.override.create.
+// oncall.override.create. It needs the escalations feature; deleting an
+// override does not, as cleanup is never harmful.
 func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) {
+	if !edition.Has(edition.Escalations) {
+		writeNeedsFeature(w, edition.Escalations)
+		return
+	}
 	rt, rot, ok := s.findRotation(w, r)
 	if !ok {
 		return

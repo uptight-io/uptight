@@ -301,7 +301,7 @@ var Tools = []Tool{
 	},
 	{
 		Name: "audit_log", Title: "Audit log", Route: "/api/v1/audit",
-		Description: "The audit log newest first: who (actor) did what (action, such as incident.ack, mute.create, config.update, config.reload, agent.revoke) to which target (target_kind, target), with details. Filter by target_kind and exact target. Paged: pass next_cursor back as before_id.",
+		Description: "The audit log newest first: who (actor) did what (action, such as incident.ack, mute.create, config.update, config.reload, agent.revoke) to which target (target_kind, target), with details. Filter by target_kind and exact target. Paged: pass next_cursor back as before_id. Needs Uptight Team or up; otherwise the API answers 403 with the reason (entries are still recorded).",
 		Params: []Param{
 			str("target_kind", "exact target kind, such as check, incident, mute or agent"),
 			str("target", "exact target, such as a check name or incident id"),
@@ -327,12 +327,12 @@ var Tools = []Tool{
 	},
 	{
 		Name: "who_is_on_call", Title: "Who is on call", Route: "/api/v1/oncall",
-		Description: "Every on-call rotation with who is on call now (the channel that is paged, after overrides) and until when, the shifts of the next 4 weeks with handoff times in UTC and the rotation's time zone, and the active and upcoming overrides with who created them and why.",
+		Description: "Every on-call rotation with who is on call now (the channel that is paged, after overrides) and until when, the shifts of the next 4 weeks with handoff times in UTC and the rotation's time zone, and the active and upcoming overrides with who created them and why. A rotation with not_running set is configured but nobody is paged from it (the running edition lacks escalation and on-call; not_running says why); alert rules still notify their own channels.",
 		Narrow:      "there are many rotations; call list_config with kind=oncall for their definitions",
 	},
 	{
 		Name: "incident_escalation", Title: "Incident escalation", Route: "/api/v1/incidents/{id}/escalation",
-		Description: "The escalation chains of one incident (and of its storm group): each chain's state (running, paused with the reason, or stopped because it was acknowledged by someone, resolved, finished or removed), the steps sent with time and channels, and the next step with its due time and targets.",
+		Description: "The escalation chains of one incident (and of its storm group): each chain's state (running, paused with the reason, or stopped because it was acknowledged by someone, resolved, finished or removed), the steps sent with time and channels, and the next step with its due time and targets. When not_running is set, the running edition lacks escalation and on-call: no step is sent and chains do not advance (a chain may still read running), while the alert rule's own channels are still notified.",
 		Params:      []Param{{Name: "id", Path: true, Kind: KindInt, Required: true, Description: "incident id, as in list_incidents"}},
 		Narrow:      "this incident has a long escalation history; call get_incident for the timeline",
 	},

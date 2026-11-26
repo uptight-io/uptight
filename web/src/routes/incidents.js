@@ -304,17 +304,21 @@ function escalationText(c) {
   return `step ${c.next_step} of ${c.steps}${due ? ` due ${due}` : ''}${notify ? ` → ${notify}` : ''}`;
 }
 
-// escalationChains loads the incident's escalation chains. A central without
-// the route (0.4) or an unreachable API shows no panel rather than failing
-// the incident page.
+// escalationChains loads the incident's escalation chains, and notRunning:
+// the API's not_running, set when central's edition does not run the
+// incident's escalations. A central without the route (0.4) or an
+// unreachable API shows no panel rather than failing the incident page.
 async function escalationChains(api, id, actor) {
   try {
     const { data } = await api.request('GET', `/api/v1/incidents/${id}/escalation`, { actor });
     const chains = data && Array.isArray(data.chains) ? data.chains : [];
-    return chains.filter(c => c && typeof c === 'object' && typeof c.escalation === 'string')
-      .map(c => ({ ...c, sends: (Array.isArray(c.sends) ? c.sends : []).filter(x => x && typeof x === 'object') }));
+    return {
+      chains: chains.filter(c => c && typeof c === 'object' && typeof c.escalation === 'string')
+        .map(c => ({ ...c, sends: (Array.isArray(c.sends) ? c.sends : []).filter(x => x && typeof x === 'object') })),
+      notRunning: data && typeof data.not_running === 'string' ? data.not_running : '',
+    };
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.transport)) return [];
+    if (err instanceof ApiError && (err.status === 404 || err.transport)) return { chains: [], notRunning: '' };
     throw err;
   }
 }
@@ -326,10 +330,10 @@ function clock(iso) {
 
 async function detail(req, res, api) {
   let data;
-  let chains;
+  let escalation;
   const actor = res.locals.actor;
   try {
-    [{ data }, chains] = await Promise.all([
+    [{ data }, escalation] = await Promise.all([
       api.request('GET', `/api/v1/incidents/${req.params.id}`, { actor }),
       escalationChains(api, req.params.id, actor),
     ]);
@@ -345,7 +349,7 @@ async function detail(req, res, api) {
     clock,
     timelineText,
     escalationText,
-    escalation: { chains },
+    escalation,
     active: 'incidents',
     title: `Incident #${i.id}`,
     i,

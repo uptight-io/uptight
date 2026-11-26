@@ -82,13 +82,13 @@
 <dd>
 <% escs.forEach(x => { -%>
 <div class="margin-bottom">
-<strong><%= x.name %></strong><% if (!x.applies) { %> <span class="help-text">does not run at <%= e.level %> (runs at <%= x.starts_at %> or worse)</span><% } %>
+<strong><%= x.name %></strong><% if (x.not_running) { %> <span class="badge designation" title="<%= x.not_running %>">not running</span><% } %><% if (!x.applies) { %> <span class="help-text">does not run at <%= e.level %> (runs at <%= x.starts_at %> or worse)</span><% } %>
 <ol class="list compact no-margin">
 <% (x.steps || []).forEach(st => { -%>
 <li><%= Number(st.after_ms) > 0 ? `after ${view.duration(st.after_ms)}` : 'at once' %> without an ack:
 <% (st.notify || []).forEach(n => { %><code><%= n %></code> <% }) %>
 <% const told = st.already_told || []; -%>
-<% if ((st.now_goes_to || []).length) { %><span class="help-text">now goes to</span> <% st.now_goes_to.forEach(c => { %><span class="badge actionable"><%= c %></span><% if (told.includes(c)) { %> <span class="help-text">(already told when it opened)</span><% } %> <% }) } else { %><strong class="uptight-failed">nobody on call</strong><% } %>
+<% if ((st.now_goes_to || []).length) { %><span class="help-text">now goes to</span> <% st.now_goes_to.forEach(c => { %><span class="badge actionable"><%= c %></span><% if (told.includes(c)) { %> <span class="help-text">(already told when it opened)</span><% } %> <% }) } else if (x.not_running) { %><span class="help-text">not running: needs Uptight Team</span><% } else { %><strong class="uptight-failed">nobody on call</strong><% } %>
 </li>
 <% }) -%>
 </ol>

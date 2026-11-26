@@ -21,6 +21,8 @@ import (
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/edition/editiontest"
 	"uptight.io/uptight/internal/server"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
@@ -177,6 +179,7 @@ func (c *webCentral) openIncident(t *testing.T, check string) (server.IncidentVi
 }
 
 func TestUIConfigMuteAckFlow(t *testing.T) {
+	editiontest.With(t, edition.AuditLog)
 	rc := newReceiver(t)
 	bad := newTarget(t, http.StatusInternalServerError)
 	good := newTarget(t, http.StatusOK)
