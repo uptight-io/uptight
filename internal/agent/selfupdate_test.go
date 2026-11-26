@@ -236,11 +236,19 @@ func TestUpgradeURLConfig(t *testing.T) {
 			continue
 		}
 		require.NoError(t, err)
-		su := NewSelfUpdater(cfg, "0.10.0")
+		su := NewSelfUpdater(cfg, "0.10.0", "")
 		require.Equal(t, cfg.UpgradeURL, su.BaseURL)
 	}
 	cfg := &Config{StateDir: dir}
 	selfupdate.DefaultBaseURL = "https://built.in/agent"
 	t.Cleanup(func() { selfupdate.DefaultBaseURL = "" })
-	require.Equal(t, "https://built.in/agent", NewSelfUpdater(cfg, "0.10.0").BaseURL)
+	require.Equal(t, "https://built.in/agent", NewSelfUpdater(cfg, "0.10.0", "").BaseURL)
+
+	// The trial run of a download gets agent.yaml as an absolute path: it
+	// runs in the executable's directory.
+	t.Chdir(dir)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(wd, "agent.yaml"), NewSelfUpdater(cfg, "0.10.0", "agent.yaml").ConfigPath)
+	require.Empty(t, NewSelfUpdater(cfg, "0.10.0", "").ConfigPath)
 }

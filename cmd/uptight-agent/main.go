@@ -67,6 +67,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return runService(args[1:], stdout, stderr)
 		case "remediate-apply":
 			return runRemediateApply(args[1:], stderr)
+		case "selftest":
+			// Not in the usage: run by a self-update on a new release
+			// before it is swapped in (selfupdate.RunSelftest).
+			return runSelftest(args[1:], stdout, stderr)
 		}
 	}
 	fmt.Fprintf(stderr, usage+"\n", agent.DefaultConfigPath)
@@ -124,23 +128,7 @@ func runAgentCtx(ctx context.Context, path, logFile string, stdout io.Writer) in
 	if err != nil {
 		slog.Error("logging to stdout only", "error", err)
 	}
-	cfg, err := agent.LoadConfig(path)
-	if err == nil && cfg.EnrollmentToken == "" {
-		// Central refuses an empty token, so without a saved key the agent
-		// could never enroll.
-		if _, serr := os.Stat(filepath.Join(cfg.StateDir, "agent.key")); serr != nil {
-			err = errors.New("enrollment_token is required until the agent has enrolled")
-		}
-	}
-	if err == nil {
-		// agent.New would fail on these as well; checked here so a bad
-		// ca_file or secrets_file is a config error too.
-		if _, cerr := agent.NewClient(cfg, Version); cerr != nil {
-			err = cerr
-		} else if _, serr := secrets.NewResolver(cfg.SecretsFile); serr != nil {
-			err = fmt.Errorf("secrets_file: %w", serr)
-		}
-	}
+	cfg, err := loadRunConfig(path)
 	if err != nil {
 		// A new version that a self-update just put in place and that
 		// refuses this agent.yaml rolls back instead of staying stopped.
@@ -152,7 +140,7 @@ func runAgentCtx(ctx context.Context, path, logFile string, stdout io.Writer) in
 	}
 	d := deps()
 	if testDeps == nil {
-		d.SelfUpdate = agent.NewSelfUpdater(cfg, Version)
+		d.SelfUpdate = agent.NewSelfUpdater(cfg, Version, path)
 		if d.SelfUpdate.Boot() {
 			slog.Warn("uptight-agent exiting so its service manager starts the previous version", "exit_status", selfupdate.ExitRestart)
 			return selfupdate.ExitRestart
@@ -178,6 +166,64 @@ func runAgentCtx(ctx context.Context, path, logFile string, stdout io.Writer) in
 	return 0
 }
 
+// loadRunConfig loads agent.yaml for `run` and checks what makes it a
+// config error (exit 78) rather than a failure to start: cfg is nil when
+// the file itself is refused.
+func loadRunConfig(path string) (*agent.Config, error) {
+	cfg, err := agent.LoadConfig(path)
+	if err == nil && cfg.EnrollmentToken == "" {
+		// Central refuses an empty token, so without a saved key the agent
+		// could never enroll.
+		if _, serr := os.Stat(filepath.Join(cfg.StateDir, "agent.key")); serr != nil {
+			err = errors.New("enrollment_token is required until the agent has enrolled")
+		}
+	}
+	if err == nil {
+		// agent.New would fail on these as well; checked here so a bad
+		// ca_file or secrets_file is a config error too.
+		if _, cerr := agent.NewClient(cfg, Version); cerr != nil {
+			err = cerr
+		} else if _, serr := secrets.NewResolver(cfg.SecretsFile); serr != nil {
+			err = fmt.Errorf("secrets_file: %w", serr)
+		}
+	}
+	return cfg, err
+}
+
+// runSelftest implements the hidden `uptight-agent selftest [-c
+// agent.yaml]`: the start-up of `run` as far as it goes without side
+// effects (flags, agent.yaml with this version's rules, the enrollment,
+// ca_file and secrets_file checks, the self-updater, and the agent built
+// by agent.Selftest), then "uptight-agent <version>" on stdout and exit 0.
+// It writes no file, opens no log file and contacts nothing. A refused
+// agent.yaml exits 78, any other failure 1; the reason is on stderr.
+//
+// A self-updating agent runs it on a verified download, against its own
+// agent.yaml, before swapping it in (selfupdate.RunSelftest).
+func runSelftest(args []string, stdout, stderr io.Writer) int {
+	path, _, ok := configFlag("selftest", args, stderr)
+	if !ok {
+		return 2
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
+	cfg, err := loadRunConfig(path)
+	if err != nil {
+		fmt.Fprintln(stderr, "agent config error: "+err.Error())
+		return exitConfig
+	}
+	d := deps()
+	if testDeps == nil {
+		// Built as run builds it, never booted or applied.
+		d.SelfUpdate = agent.NewSelfUpdater(cfg, Version, path)
+	}
+	if err := agent.Selftest(cfg, Version, d); err != nil {
+		fmt.Fprintln(stderr, "start agent: "+err.Error())
+		return 1
+	}
+	fmt.Fprintln(stdout, "uptight-agent "+Version)
+	return 0
+}
+
 // failStart rolls back an unconfirmed self-update when the new version
 // cannot start (reason): it reports whether it did, so the agent exits
 // with selfupdate.ExitRestart. Without a loaded config the state is looked
@@ -188,7 +234,7 @@ func failStart(cfg *agent.Config, reason string) bool {
 	if cfg == nil {
 		cfg = &agent.Config{StateDir: agent.DefaultStateDir}
 	}
-	return agent.NewSelfUpdater(cfg, Version).FailStart(reason)
+	return agent.NewSelfUpdater(cfg, Version, "").FailStart(reason)
 }
 
 // runTest implements `uptight-agent test`: one discovery pass, printed. It
@@ -283,7 +329,7 @@ func itemDescription(it agentproto.InventoryItem) string {
 // supervisorNote says so. The running agent checks it and reports it to
 // central (Fleet).
 func shellSelfUpdater(cfg *agent.Config) *selfupdate.Updater {
-	su := agent.NewSelfUpdater(cfg, Version)
+	su := agent.NewSelfUpdater(cfg, Version, "")
 	su.Supervised = func() bool { return true }
 	return su
 }

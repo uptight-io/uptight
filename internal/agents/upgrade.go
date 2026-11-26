@@ -227,15 +227,23 @@ func upgradingReason(q *store.UpgradeRequest) string {
 }
 
 // planUnmatched is the state of an agent in no ring (rules 1-3): only a
-// manual request is ever followed (Judgment s).
+// manual request is ever followed (Judgment s). An agent that reported it
+// will not upgrade by itself is disabled (auto_upgrade: false) or
+// unmanaged (with the agent's reason), with the same reasons as in a ring
+// (ringPlan.preGate in the Pro build), so Fleet shows *manual* and why.
 func planUnmatched(a RolloutAgent, now time.Time) AgentUpgrade {
 	up := baseUpgrade(a)
 	oc := outcome(a, now)
+	r := a.Report
 	switch {
 	case a.Revoked:
 		up.State, up.Reason = UpgradeNone, "revoked"
 	case oc.kind == outcomePending:
 		up.State, up.Reason, up.Send = UpgradeUpgrading, upgradingReason(a.Requested), a.Requested.Version
+	case r != nil && !r.Auto:
+		up.State, up.Reason = UpgradeDisabled, upgradeDisabledReason
+	case r != nil && !r.Supported:
+		up.State, up.Reason = UpgradeUnmanaged, cmp.Or(r.Reason, upgradeUnsupportedReason)
 	case oc.kind == outcomeFailed && a.Requested.Manual:
 		up.State, up.Reason = UpgradeFailed, fmt.Sprintf("manual upgrade to %s failed: %s", a.Requested.Version, oc.state)
 	default:
@@ -243,6 +251,12 @@ func planUnmatched(a RolloutAgent, now time.Time) AgentUpgrade {
 	}
 	return up
 }
+
+// Reasons of an agent that reported it does not upgrade by itself.
+const (
+	upgradeDisabledReason    = "auto_upgrade: false in agent.yaml"
+	upgradeUnsupportedReason = "upgrades are not supported on this host"
+)
 
 // nextRequest is the request central records before it sends up.Send to a
 // (up.New): attempt 1 for a new target, the same attempt after a held
