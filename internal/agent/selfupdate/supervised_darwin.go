@@ -13,6 +13,12 @@ import (
 // launchctlTimeout bounds each `launchctl print` Supervised runs.
 const launchctlTimeout = 3 * time.Second
 
+// maxLaunchctlOutput is how much of `launchctl print` is kept. The job's
+// pid line comes after its environment blocks, which a plist's
+// EnvironmentVariables (a long NO_PROXY, say) can grow past the 4 KiB kept
+// of a trial run's output.
+const maxLaunchctlOutput = 64 << 10
+
 // Supervised reports whether launchd runs the agent as a job
 // (launchdSupervised): the plist's KeepAlive (SuccessfulExit false) starts
 // it again after any non-zero exit, ExitRestart included.
@@ -29,7 +35,7 @@ func launchctlPrint(target string) (string, error) {
 	cmd := exec.CommandContext(ctx, "/bin/launchctl", "print", target)
 	cmd.Env = []string{}
 	cmd.Dir = "/"
-	var out capped
+	out := capped{max: maxLaunchctlOutput}
 	cmd.Stdout = &out
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {

@@ -129,11 +129,19 @@ func outputNote(s string) string {
 	return ": " + cleanError(s)
 }
 
-// capped keeps the first maxProbeOutput bytes written to it.
-type capped struct{ bytes.Buffer }
+// capped keeps the first max bytes written to it (maxProbeOutput when max
+// is 0) and drops the rest.
+type capped struct {
+	bytes.Buffer
+	max int
+}
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := maxProbeOutput - c.Len(); room > 0 {
+	limit := c.max
+	if limit == 0 {
+		limit = maxProbeOutput
+	}
+	if room := limit - c.Len(); room > 0 {
 		c.Buffer.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil

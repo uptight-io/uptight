@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -164,13 +165,26 @@ func TestFailedReasonHasTheAgentsError(t *testing.T) {
 	a = upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "not_in_repo", at), withErr("E: Version '0.10.1' for 'uptight-agent' was not found\n"))
 	require.Equal(t, "manual upgrade to 0.10.1 failed: not_in_repo: E: Version '0.10.1' for 'uptight-agent' was not found", planUnmatched(a, upT0).Reason)
 
-	long := strings.Repeat("dpkg: error processing package x\n", 100)
+	// A long error is apt's output: the line that says what went wrong is
+	// last, so the reason keeps the end.
+	long := strings.Repeat("Get:1 http://archive.ubuntu.com/ubuntu noble/main amd64 libfoo amd64 1.2.3 [100 kB]\n", 20) +
+		"E: Failed to fetch http://archive.ubuntu.com/uptight-agent_0.10.1_amd64.deb  404  Not Found\n"
 	a = upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "failed", at), withErr(long))
 	r := planUnmatched(a, upT0).Reason
-	require.True(t, strings.HasPrefix(r, "manual upgrade to 0.10.1 failed: dpkg: error processing package x dpkg:"), r)
-	require.True(t, strings.HasSuffix(r, "…"), r)
+	require.True(t, strings.HasPrefix(r, "manual upgrade to 0.10.1 failed: …"), r)
+	require.True(t, strings.HasSuffix(r, "E: Failed to fetch http://archive.ubuntu.com/uptight-agent_0.10.1_amd64.deb 404 Not Found"), r)
 	require.NotContains(t, r, "\n")
-	require.LessOrEqual(t, len(r), len("manual upgrade to 0.10.1 failed: ")+maxDetailError+len("…"))
+	require.LessOrEqual(t, len(r), len("manual upgrade to 0.10.1 failed: …")+maxDetailError)
+
+	hits := strings.Repeat("Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n", 10) + "no uptight-agent 0.10.1 in the apt sources\n"
+	a = upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "not_in_repo", at), withErr(hits))
+	r = planUnmatched(a, upT0).Reason
+	require.True(t, strings.HasPrefix(r, "manual upgrade to 0.10.1 failed: not_in_repo: …"), r)
+	require.True(t, strings.HasSuffix(r, "no uptight-agent 0.10.1 in the apt sources"), r)
+
+	// The cut never splits a multi-byte character.
+	a = upAgent("a", "0.10.0", aRequested(q), aLast("0.10.1", "failed", at), withErr(strings.Repeat("é", 400)))
+	require.True(t, utf8.ValidString(planUnmatched(a, upT0).Reason))
 
 	require.Equal(t, "no_report", reqOutcome{state: "no_report"}.detail())
 }

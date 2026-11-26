@@ -190,14 +190,16 @@ const maxDetailError = 300
 
 // detail is a failed outcome for a reason: the agent's own error when it
 // gave one (on one line, clipped), after the state unless that is just
-// "failed"; else the state.
+// "failed"; else the state. A long error keeps its end, as the agent and
+// sanitizeUpgradeReport do: apt prints package lists and Hit: lines first
+// and the E: line or "no uptight-agent X in the apt sources" last.
 func (oc reqOutcome) detail() string {
 	e := strings.Join(strings.Fields(oc.err), " ")
 	switch {
 	case e == "":
 		return oc.state
 	case len(e) > maxDetailError:
-		e = truncate(e, maxDetailError) + "…"
+		e = "…" + tail(e, maxDetailError)
 	}
 	if oc.state == upgradeStateFailed {
 		return e
