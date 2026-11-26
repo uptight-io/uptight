@@ -288,6 +288,6 @@ func TestMigration00014DownUp(t *testing.T) {
 	require.NoError(t, store.MigrateDownTo(ctx, s, 13))
 	require.Empty(t, existingTables(t, s, tables))
 	require.NoError(t, s.Migrate(ctx))
-	require.EqualValues(t, 14, appliedVersion(t, s))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
 	require.Equal(t, tables, existingTables(t, s, tables))
 }

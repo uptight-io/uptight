@@ -67,7 +67,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 14
+const latestMigration = 15
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()

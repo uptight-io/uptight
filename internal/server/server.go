@@ -104,6 +104,8 @@ type Server struct {
 	// it (see sources.go).
 	sourceChecks atomic.Pointer[sourceCheckSet]
 	sources      sourceState
+	// hostLimit is the host limit state the leader last logged.
+	hostLimit hostLimitLog
 
 	// mutes is the set of active mutes, reloaded on mute create and end.
 	mutes atomic.Pointer[MuteSet]
@@ -932,6 +934,10 @@ func (s *Server) pollLoop(ctx context.Context) {
 func (s *Server) maintainLoop(ctx context.Context) {
 	t := time.NewTicker(maintainInterval)
 	defer t.Stop()
+	// maintainLoop runs once per leadership term: forget the state the last
+	// term logged, so the new leader's log says where the host count stands.
+	s.hostLimit.swap("")
+	s.maintainHostLimit(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -940,7 +946,15 @@ func (s *Server) maintainLoop(ctx context.Context) {
 			if err := s.st.Maintain(ctx, time.Now(), s.retention()); err != nil && ctx.Err() == nil {
 				slog.Error("maintain", "error", err)
 			}
+			s.maintainHostLimit(ctx)
 		}
+	}
+}
+
+// maintainHostLimit is checkHostLimit with its error logged.
+func (s *Server) maintainHostLimit(ctx context.Context) {
+	if err := s.checkHostLimit(ctx, time.Now()); err != nil && ctx.Err() == nil {
+		slog.Error("host limit check", "error", err)
 	}
 }
 
