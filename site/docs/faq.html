@@ -76,13 +76,13 @@
 <h2 id="packages">Can I see which packages my servers run?</h2>
 <p>Yes, free in every edition. Inventory → <a href="using-uptight.html#packages">Packages</a> searches the installed packages of every Ubuntu, Debian and NixOS server, with the versions each one runs, and each server's page lists its own. <span class="pro">Team</span> also matches them against known vulnerabilities.</p>
 <h2 id="scope">Does Uptight do Kubernetes, logs or APM?</h2>
-<p>Not yet, and not all of it ever. Uptight watches servers (VMs, bare metal and cloud instances) and the services, disks and processes on them, plus anything you can reach with an outside check. On the way:</p>
+<p>Not yet, and not all of it ever. Today Uptight watches servers (VMs, bare metal and cloud instances), the services, disks and processes on them, and anything you can reach with an outside check. Coming, as monitoring rather than a new stack:</p>
 <ul>
-<li><b>Containers:</b> Docker and Podman containers in the inventory, with alerts for stopped containers, restart loops and failing health checks.</li>
-<li><b>Kubernetes:</b> nodes, workloads and pods, with alerts for crash loops, image pull failures, out-of-memory kills, stuck pods and missing replicas.</li>
-<li><b>Log checks:</b> alerts on patterns in log files, journald and container logs, keeping the matching lines as evidence.</li>
+<li><b>Containers:</b> the agent finds Docker containers on Linux hosts (Podman follows). Each compose service or long-running container becomes a check that alerts when it exits, turns unhealthy, crash-loops or is killed for running out of memory, or when the Docker daemon dies.</li>
+<li><b>Kubernetes:</b> one small read-only reader per cluster watches nodes and every Deployment, StatefulSet, DaemonSet and CronJob, and alerts on missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs. Pod problems are named in the workload's alert, so a big cluster doesn't become thousands of checks.</li>
+<li><b>Log checks:</b> an agent check counts lines matching your patterns in log files or journald (container logs later) and alerts on a threshold, such as more than 5 errors in 5 minutes. Only the matching lines leave the server, with secrets redacted, and they are kept as incident evidence.</li>
 </ul>
-<p>Uptight won't store and search all your logs, or trace requests (APM). Keep a log store such as Loki or Elasticsearch, and an APM tool, next to it; Uptight stays one binary and one Postgres database.</p>
+<p>Uptight won't ship, store or search all your logs, trace requests (APM), draw per-pod metric dashboards or act on your cluster. Keep Loki or Elasticsearch, Prometheus and Grafana, and an APM tool for those jobs. Uptight stays one binary and one Postgres database: it tells you something is wrong and shows the lines that prove it.</p>
 <h2 id="sso">Does it support single sign-on?</h2>
 <p>Yes, through the proxy you already use: put uptight-web behind an SSO proxy such as oauth2-proxy, Pomerium or your load balancer's sign-in, which passes the signed-in user in a header (<code>X-Forwarded-User</code> by default). Every action is recorded under that user. See <a href="install-central.html">installing central</a>. Built-in single sign-on and role-based access are planned for the Business plan.</p>
 <h2 id="quiet">Why did a new check not alert straight away?</h2>

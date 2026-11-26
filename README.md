@@ -2495,9 +2495,9 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 
 | Item | What |
 |---|---|
-| Containers | Docker and Podman containers in the inventory, with checks for stopped containers, restart loops and failing health checks |
-| Kubernetes | Cluster inventory (nodes, workloads, pods) and alerts for nodes that aren't ready, crash-looping pods, image pull failures, out-of-memory kills, stuck pods, deployments missing replicas and failed jobs; a Helm chart with read-only access |
-| Log checks | Alert on patterns in log files, journald and container logs (for example more than 5 errors in 5 minutes), keeping only the matching lines as incident evidence; not log storage or search |
+| Containers | Docker containers on Linux hosts in the inventory (Podman next), with checks for exited, unhealthy, crash-looping and out-of-memory-killed containers and a dead Docker daemon |
+| Kubernetes | A read-only reader per cluster: nodes and workloads (Deployments, StatefulSets, DaemonSets, CronJobs) in the inventory, with alerts for missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs, one check per workload; a Helm chart |
+| Log checks | Alert on patterns in log files and journald, container logs later (for example more than 5 errors in 5 minutes), keeping only the matching lines, redacted, as incident evidence; not log storage or search |
 
 ### Later
 
