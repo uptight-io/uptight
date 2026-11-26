@@ -145,6 +145,12 @@ type Engine struct {
 	// hosts is each cpu, memory and io check's latest measurement, warm-up
 	// results included; memory only, like disks.
 	hosts map[string]check.HostInfo
+	// latest is each check's latest kind detail (latestinfo.go), up results
+	// included; memory only and leader only, like disks.
+	latest map[string]any
+	// infoOf picks the detail latest keeps from a scrubbed result;
+	// NewEngine sets it to latestInfo.
+	infoOf func(check.Result) any
 	// certHolds is the sticky cert warnings per check (eval.ApplyCertHold);
 	// memory only, leader only.
 	certHolds map[string]certHoldEntry
@@ -187,6 +193,8 @@ func NewEngine(st *store.Store, rt func() *Runtime, reg func() *agents.Registry,
 		open:           map[string]openIncident{},
 		disks:          map[string]check.DiskInfo{},
 		hosts:          map[string]check.HostInfo{},
+		latest:         map[string]any{},
+		infoOf:         latestInfo,
 		certHolds:      map[string]certHoldEntry{},
 		probes:         map[string]*probeState{},
 		windows:        map[string]eval.Window{},
@@ -217,6 +225,9 @@ func (e *Engine) Load(ctx context.Context) error {
 	// as leader, as a restart would.
 	e.disks = map[string]check.DiskInfo{}
 	e.hosts = map[string]check.HostInfo{}
+	// So is the latest kind detail: blank after a failover until each
+	// check's next result.
+	e.latest = map[string]any{}
 	// Cert holds are memory only too: a new term starts without any.
 	e.certHolds = map[string]certHoldEntry{}
 	// So are the run_from locations: every location is pending again.
@@ -509,6 +520,8 @@ func (e *Engine) HandleResult(ctx context.Context, name string, r check.Result) 
 		e.mu.Lock()
 		delete(e.windows, name)
 		delete(e.intermittentIn, name)
+		// LatestInfo covers plain checks only.
+		delete(e.latest, name)
 		e.mu.Unlock()
 		// HandleProbeResult takes the check lock itself and stores the row.
 		e.HandleProbeResult(ctx, name, agents.Location{Key: agents.CentralLocation, Name: agents.CentralLocation}, r)
@@ -539,6 +552,9 @@ func (e *Engine) HandleResult(ctx context.Context, name string, r check.Result) 
 		slog.Debug("not leader; result not evaluated", "check", name)
 		return
 	}
+	// Before commit: the detail is the latest result's even when its
+	// evaluation is not applied.
+	e.setLatest(name, r)
 
 	e.mu.Lock()
 	ent := e.certHolds[name]
@@ -1015,6 +1031,7 @@ func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time
 	delete(e.open, name)
 	delete(e.disks, name)
 	delete(e.hosts, name)
+	delete(e.latest, name)
 	delete(e.certHolds, name)
 	// The reset state starts a new life: no seed this term reads a row from
 	// before it (Judgment call r).
