@@ -29,14 +29,18 @@ README ("Public demo") has the steps; in short, from the Pro repository:
 ```sh
 fly auth login                              # once; Fly asks for a card
 fly apps create uptight-demo                # once
-fly secrets set --app uptight-demo --stage UPTIGHT_LICENSE=...   # the demo's licence key
-deploy/fly-demo-pro/deploy.sh               # builds and deploys it
+LICENSE_KEY_FILE=demo.key deploy/fly-demo-pro/deploy.sh   # checks the key, stores it as the app's secret, builds and deploys
 fly certs add demo.uptight.io --app uptight-demo
 ```
 
-`deploy/fly-demo/deploy.sh` here deploys the Community edition, by default
-to the same app: run it only with another app name
-(`deploy/fly-demo/deploy.sh my-demo`), or it replaces the Pro demo.
+The demo's licence key expires (90 days as the Pro README issues it): put
+a reminder in the calendar a month before. `deploy.sh` refuses a key with
+fewer than 30 days left.
+
+`deploy/fly-demo/deploy.sh APP-NAME` here deploys the Community edition to
+an app of your own. It needs the app name, and refuses `uptight-demo` and
+any app that holds a licence key, so it cannot replace the Pro demo by
+accident (`FORCE_PUBLIC_DEMO=1` overrides).
 
 In the Cloudflare dashboard → uptight.io → DNS, add a record:
 
