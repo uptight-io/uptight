@@ -184,7 +184,27 @@ func TestContainerVersionGate(t *testing.T) {
 		_, ok := out.Why["container|shop/web"]
 		require.Equal(t, want, ok, version)
 		require.Equal(t, out.Assignment.ComputeVersion(), out.Assignment.Version, version)
+		if want {
+			require.Nil(t, out.Gated, version)
+		} else {
+			require.Equal(t, map[string]string{"container": "0.10.0", "container-runtime": "0.10.0"}, out.Gated, version)
+		}
 	}
+}
+
+// TestGatedKindsLogged: an agent the version gate stops from running a
+// kind is logged once, when that changes, not on every push.
+func TestGatedKindsLogged(t *testing.T) {
+	logs := captureLogs(t)
+	m, _, _ := newTestManager(t)
+	gated := Output{Version: "0.9.2", Gated: map[string]string{"container": "0.10.0"}}
+	m.setOutput("a1", gated)
+	m.setOutput("a1", gated)
+	require.Equal(t, 1, strings.Count(logs.String(), "agent too old for some kinds"))
+	require.Contains(t, logs.String(), "needs=\"container ≥ 0.10.0\"")
+	m.setOutput("a1", Output{Version: "0.10.0"})
+	m.setOutput("a1", gated)
+	require.Equal(t, 2, strings.Count(logs.String(), "agent too old for some kinds"))
 }
 
 func TestSanitizeContainerItem(t *testing.T) {

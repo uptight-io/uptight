@@ -370,8 +370,19 @@ func (m *Manager) lockFor(id string) *sync.Mutex {
 func (m *Manager) setOutput(id string, out Output) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old, ok := m.outputs[id]; !ok || outputChanged(old, out) {
+	old, ok := m.outputs[id]
+	if !ok || outputChanged(old, out) {
 		m.outGen++
+	}
+	if len(out.Gated) > 0 && !maps.Equal(old.Gated, out.Gated) {
+		// Once per change: the gated checks and items are simply absent,
+		// so say why.
+		var needs []string
+		for _, k := range slices.Sorted(maps.Keys(out.Gated)) {
+			needs = append(needs, k+" ≥ "+out.Gated[k])
+		}
+		slog.Warn("agent too old for some kinds: their checks are not assigned until it is upgraded",
+			"agent", id, "version", out.Version, "needs", strings.Join(needs, ", "))
 	}
 	m.outputs[id] = out
 	var since map[string]time.Time

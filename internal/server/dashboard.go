@@ -14,6 +14,7 @@ import (
 	"uptight.io/uptight/internal/agents"
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/kinds"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -297,7 +298,8 @@ var typeTitles = map[string]string{
 }
 
 // typeTitle is the display title of check type t: a friendly name for the
-// well-known types ("Disk", "CPU"), "No type" for an empty type, else t.
+// well-known types ("Disk", "CPU") and for a kind with a title in the
+// kinds registry ("Container"), "No type" for an empty type, else t.
 func typeTitle(t string) string {
 	if title, ok := typeTitles[t]; ok {
 		return title
@@ -305,7 +307,7 @@ func typeTitle(t string) string {
 	if t == "" {
 		return "No type"
 	}
-	return t
+	return kinds.Title(t)
 }
 
 // hostsAffected counts the distinct servers of the rows that are not up: a

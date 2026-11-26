@@ -36,6 +36,7 @@ func TestParseContainersQuery(t *testing.T) {
 		"status=critical": errCriticalStatus, "sort=size": errInvalidSort, "page=0": errInvalidPage,
 		"per_page=201": errInvalidPerPage, "q=" + url.QueryEscape(long): errInvalidContainerFilter,
 		"image=" + url.QueryEscape(long): errInvalidContainerFilter,
+		"server=a/b":                     errInvalidContainerServer, "server=" + string(make([]byte, 65)): errInvalidContainerServer,
 	} {
 		vals, err := url.ParseQuery(v)
 		require.NoError(t, err)
@@ -174,6 +175,9 @@ func TestCollectContainers(t *testing.T) {
 	require.Equal(t, "waiting", api.Verdict, "the item's own verdict; an agent check watches it")
 	require.True(t, api.Watched)
 	require.Equal(t, "db-01:billing-api", api.Check)
+	require.Equal(t, "agent_check", api.CheckSource, "a config agent check, which a decision does not change")
+	require.Equal(t, "discovered", web.CheckSource)
+	require.Empty(t, job.CheckSource)
 	require.Equal(t, "unhealthy", api.Health)
 	require.True(t, api.OOMKilled)
 	require.Equal(t, new(4), api.Runs)
@@ -213,6 +217,7 @@ func TestBuildContainersFiltersAndFacets(t *testing.T) {
 		"plain text matches within the reference")
 	require.Equal(t, []string{"db-01 billing/api"}, containerIDs(q("project=BILLING").Containers))
 	require.Equal(t, []string{"app-01 ci/job"}, containerIDs(q("verdict=waiting&host=app").Containers))
+	require.Equal(t, []string{"db-01 billing/api"}, containerIDs(q("server=a2").Containers), "one server, exactly")
 	require.Equal(t, []string{"db-01 billing/api", "app-01 shop/old"}, containerIDs(q("status=down,warning").Containers))
 	require.Equal(t, []string{"app-01 shop/web"}, containerIDs(q("q=SHOP-WEB").Containers), "q matches the check name")
 	require.Equal(t, []string{"db-01 billing/api", "app-01 shop/web", "app-01 shop/old", "app-01 ci/job", "app-01 tools/x"},
@@ -240,6 +245,12 @@ func TestServerContainers(t *testing.T) {
 	sc = serverContainers(f.outputs["a2"], nil)
 	require.Equal(t, &ServerContainers{Items: 1, Watched: 1, BuiltinCounts: map[string]int{}}, sc)
 	require.Nil(t, serverContainers(agents.Output{}, nil))
+	// An agent too old for containers: the block says what it needs.
+	gated := agents.Output{Version: "0.9.2", Gated: map[string]string{"container": "0.10.0", "container-runtime": "0.10.0"}}
+	require.Equal(t, &ServerContainers{NeedsAgent: "0.10.0", BuiltinCounts: map[string]int{}}, serverContainers(gated, nil))
+	off := agents.Output{Items: map[string][]agentproto.InventoryItem{"container-runtime": {{Kind: "container-runtime",
+		Identity: "docker", State: "disabled", Container: &agentproto.ContainerItem{Runtime: "docker"}}}}}
+	require.Equal(t, "disabled", serverContainers(off, nil).State)
 	require.Equal(t, &ServerContainers{BuiltinCounts: map[string]int{"container:ci": 1}},
 		serverContainers(agents.Output{}, map[string]int{"container:ci": 1}))
 }
@@ -293,7 +304,7 @@ func TestContainersAPI(t *testing.T) {
 	var sd ServerDetail
 	e.adminGet(t, "/api/v1/servers/"+agentID(1), &sd)
 	require.Equal(t, &ServerContainers{Runtime: "docker", Version: "29.5.2", APIVersion: "1.54",
-		Check: "app-01:docker-daemon", Items: 3, Watched: 1,
+		Check: "app-01:docker-daemon", State: "running", Items: 3, Watched: 1,
 		BuiltinCounts: map[string]int{"container:auto-remove": 2, "container:kubernetes": 7}}, sd.Containers)
 
 	code, body = admin(t, http.MethodGet, e.url+"/api/v1/checks/"+url.PathEscape("app-01:container:shop-web"), "")
@@ -333,4 +344,42 @@ func TestContainersAPI(t *testing.T) {
 	n, err := s.countHosts(context.Background(), time.Now())
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
+}
+
+// TestContainersServerFilter: ?server= keeps one server's rows exactly,
+// where ?host= is a prefix (web-1 also matches web-10).
+func TestContainersServerFilter(t *testing.T) {
+	out := func(identity string) agents.Output {
+		return agents.Output{Items: map[string][]agentproto.InventoryItem{"container": {ctr(identity, "nginx", "", "", "", "always")}},
+			Why: map[string]agents.Why{"container|" + identity: {Action: "waiting"}}}
+	}
+	in := containerSources{servers: []containerServer{{ID: "w1", Host: "web-1"}, {ID: "w10", Host: "web-10"}},
+		outputs: map[string]agents.Output{"w1": out("a"), "w10": out("b")}}
+	rows := collectContainers(in)
+	byHost, err := parseContainersQuery(url.Values{"host": {"web-1"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"web-1 a", "web-10 b"}, containerIDs(buildContainers(rows, byHost).Containers))
+	byServer, err := parseContainersQuery(url.Values{"server": {"w1"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"web-1 a"}, containerIDs(buildContainers(rows, byServer).Containers))
+}
+
+// TestContainersNeedsAgent: the servers whose agent the version gate stops
+// from watching containers are listed, so an empty inventory says why.
+func TestContainersNeedsAgent(t *testing.T) {
+	in := containerFixture()
+	in.outputs["a3"] = agents.Output{Version: "0.9.2", Gated: map[string]string{"container": "0.10.0"}}
+	in.outputs["a4"] = agents.Output{Version: "0.9.2", Gated: map[string]string{"cpu": "0.6.0"}}
+	in.servers = append(in.servers, containerServer{ID: "a4", Host: "old-cpu"})
+	require.Equal(t, []ContainerAgentNote{{ServerID: "a3", Host: "none", Version: "0.9.2", Needs: "0.10.0"}},
+		containersNeedsAgent(in, ""))
+	require.Empty(t, containersNeedsAgent(in, "a1"))
+	require.NotNil(t, buildContainers(nil, ContainersQuery{Sort: "status", Page: 1, PerPage: 50}).NeedsAgent)
+}
+
+func TestTypeTitleOfKinds(t *testing.T) {
+	require.Equal(t, "Container", typeTitle("container"))
+	require.Equal(t, "Container runtime", typeTitle("container-runtime"))
+	require.Equal(t, "Disk", typeTitle("disk"))
+	require.Equal(t, "custom", typeTitle("custom"))
 }

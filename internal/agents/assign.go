@@ -134,6 +134,10 @@ type Output struct {
 	// inventory order (first report of an identity only); nil when none.
 	// Shared: never modified.
 	Items map[string][]agentproto.InventoryItem
+	// Gated maps each kind the version gate removed something of (a check,
+	// an item, a verdict) to the agent release it needs: what pages show as
+	// "needs agent ≥ X". nil when nothing was gated.
+	Gated map[string]string
 }
 
 func globAny(globs []string, s string) bool {

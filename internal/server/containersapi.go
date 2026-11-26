@@ -58,6 +58,7 @@ var (
 	containerVerdicts = []string{"watch", "ignore", "waiting"}
 
 	errInvalidContainerFilter = errors.New("invalid filter: host, q, project and image are at most 256 bytes")
+	errInvalidContainerServer = errors.New("invalid server: want an agent id")
 	errInvalidContainerState  = errors.New("invalid state: want running, stopped or removed")
 	errInvalidHealth          = errors.New("invalid health: want healthy, unhealthy, starting, none or unknown")
 	errInvalidVerdict         = errors.New("invalid verdict: want watch, ignore or waiting")
@@ -65,6 +66,8 @@ var (
 
 // ContainersQuery is a parsed GET /api/v1/inventory/containers query.
 type ContainersQuery struct {
+	// Server keeps the rows of this one server (its agent id, exactly).
+	Server string
 	// Host keeps the rows whose display host starts with it
 	// (case-insensitive).
 	Host string
@@ -97,15 +100,21 @@ func oneOfList(v string, allowed []string, bad error) ([]string, error) {
 	return list, nil
 }
 
-// parseContainersQuery reads host, q, project, image, state, health,
-// verdict, status, sort, page and per_page.
+// parseContainersQuery reads server, host, q, project, image, state,
+// health, verdict, status, sort, page and per_page.
 func parseContainersQuery(v url.Values) (ContainersQuery, error) {
-	q := ContainersQuery{Host: strings.TrimSpace(v.Get("host")), Q: strings.TrimSpace(v.Get("q")),
-		Project: strings.TrimSpace(v.Get("project")), Image: strings.TrimSpace(v.Get("image")), Sort: v.Get("sort")}
+	q := ContainersQuery{Server: strings.TrimSpace(v.Get("server")), Host: strings.TrimSpace(v.Get("host")),
+		Q: strings.TrimSpace(v.Get("q")), Project: strings.TrimSpace(v.Get("project")),
+		Image: strings.TrimSpace(v.Get("image")), Sort: v.Get("sort")}
 	for _, s := range []string{q.Host, q.Q, q.Project, q.Image} {
 		if len(s) > maxContainerFilter {
 			return ContainersQuery{}, errInvalidContainerFilter
 		}
+	}
+	if len(q.Server) > 64 || strings.ContainsFunc(q.Server, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && r != '-' && r != '_'
+	}) {
+		return ContainersQuery{}, errInvalidContainerServer
 	}
 	if q.Sort == "" {
 		q.Sort = containerSorts[0]
@@ -172,9 +181,13 @@ type ContainerRow struct {
 	Note    string `json:"note"`
 	// Watched is true when a live check watches the item (its discovered
 	// check, or an agent check of kind container naming it), and Check
-	// names that check; "" when none.
-	Watched bool   `json:"watched"`
-	Check   string `json:"check"`
+	// names that check; "" when none. CheckSource is where that check
+	// comes from: discovered (a discovery decision, rule, label or default
+	// decides it, so Watch and Ignore apply) or agent_check (an agent_checks
+	// entry of the config, which a decision does not change); "" when none.
+	Watched     bool   `json:"watched"`
+	Check       string `json:"check"`
+	CheckSource string `json:"check_source"`
 	// Status, StatusLabel, Message and LastResultAt are the check's; ""
 	// (and null) when no check watches the item.
 	Status       string     `json:"status"`
@@ -213,6 +226,20 @@ type ContainersView struct {
 	States     map[string]int `json:"states"`
 	Healths    map[string]int `json:"healths"`
 	Containers []ContainerRow `json:"containers"`
+	// NeedsAgent lists the servers whose agent is too old for container
+	// checks (the version gate), so their containers are neither listed
+	// nor watched; [] when none. The server filter applies to it.
+	NeedsAgent []ContainerAgentNote `json:"needs_agent"`
+}
+
+// ContainerAgentNote is a server whose agent needs upgrading to watch its
+// containers.
+type ContainerAgentNote struct {
+	ServerID string `json:"server_id"`
+	Host     string `json:"host"`
+	// Version is the agent's version and Needs the release it needs.
+	Version string `json:"version"`
+	Needs   string `json:"needs"`
 }
 
 // containerServer is one server whose container items collectContainers
@@ -232,22 +259,50 @@ type containerSources struct {
 	latest func(name string) (check.ContainerInfo, bool)
 }
 
+// containerWatcher is the live check watching a container identity.
+type containerWatcher struct {
+	name, source string
+}
+
 // containerWatchers maps each container identity of out to the live check
 // watching it: its discovered check, or else an agent check of kind
 // container naming it.
-func containerWatchers(out agents.Output) map[string]string {
-	m := map[string]string{}
+func containerWatchers(out agents.Output) map[string]containerWatcher {
+	m := map[string]containerWatcher{}
 	for _, src := range []string{"discovered", "agent_check"} {
 		for _, c := range out.Checks { // sorted by name: the first one wins
 			if c.Kind != agentproto.ContainerKind || c.Source != src {
 				continue
 			}
 			if _, ok := m[c.Identity]; !ok {
-				m[c.Identity] = c.Name
+				m[c.Identity] = containerWatcher{name: c.Name, source: c.Source}
 			}
 		}
 	}
 	return m
+}
+
+// containersGated is the release an agent's Output needs for its
+// containers, or "" when the version gate removed none.
+func containersGated(out agents.Output) string {
+	return cmp.Or(out.Gated[agentproto.ContainerKind], out.Gated[agentproto.ContainerRuntimeKind])
+}
+
+// containersNeedsAgent lists, in the order of in.servers, the servers kept
+// by server (all when "") whose agent the version gate stops from watching
+// containers.
+func containersNeedsAgent(in containerSources, server string) []ContainerAgentNote {
+	notes := []ContainerAgentNote{}
+	for _, s := range in.servers {
+		out, ok := in.outputs[s.ID]
+		if !ok || (server != "" && s.ID != server) {
+			continue
+		}
+		if needs := containersGated(out); needs != "" {
+			notes = append(notes, ContainerAgentNote{ServerID: s.ID, Host: s.Host, Version: out.Version, Needs: needs})
+		}
+	}
+	return notes
 }
 
 // restartPolicyOf is always or unless-stopped when a replica has it, else
@@ -312,7 +367,7 @@ func collectContainers(in containerSources) []ContainerRow {
 			why := out.Why[agentproto.ContainerKind+"|"+it.Identity]
 			r := ContainerRow{ServerID: s.ID, Host: s.Host, Identity: it.Identity, Display: it.Display,
 				State: it.State, Verdict: cmp.Or(why.Action, "waiting"), Reason: why.Reason, Rule: why.RuleName,
-				Note: why.Note, Check: watchers[it.Identity]}
+				Note: why.Note, Check: watchers[it.Identity].name, CheckSource: watchers[it.Identity].source}
 			if c := it.Container; c != nil {
 				r.Runtime, r.Image, r.Project, r.Service = c.Runtime, c.Image, c.Project, c.Service
 				r.Replicas, r.RestartPolicy = len(c.Replicas), restartPolicyOf(c)
@@ -332,29 +387,33 @@ func collectContainers(in containerSources) []ContainerRow {
 			why := out.Why[agentproto.ContainerKind+"|"+identity]
 			r := ContainerRow{ServerID: s.ID, Host: s.Host, Identity: identity, Display: identity,
 				State: containerRemoved, Verdict: "watch", Reason: why.Reason, Rule: why.RuleName, Note: why.Note,
-				Check: watchers[identity]}
+				Check: watchers[identity].name, CheckSource: watchers[identity].source}
 			rows = append(rows, withContainerCheck(r, in))
 		}
 	}
 	return rows
 }
 
-// containerFilter holds a query's text filters in lower case.
+// containerFilter holds a query's text filters in lower case, and its
+// server as is.
 type containerFilter struct {
+	server                  string
 	host, q, project, image string
 	imageGlob               bool
 }
 
 func newContainerFilter(q ContainersQuery) containerFilter {
-	return containerFilter{host: strings.ToLower(q.Host), q: strings.ToLower(q.Q),
+	return containerFilter{server: q.Server, host: strings.ToLower(q.Host), q: strings.ToLower(q.Q),
 		project: strings.ToLower(q.Project), image: strings.ToLower(q.Image),
 		imageGlob: strings.ContainsAny(q.Image, "*?")}
 }
 
-// matchText reports whether r passes the host, q, project and image
-// filters.
+// matchText reports whether r passes the server, host, q, project and
+// image filters.
 func (f containerFilter) matchText(r ContainerRow) bool {
 	switch {
+	case f.server != "" && r.ServerID != f.server:
+		return false
 	case f.host != "" && !strings.HasPrefix(strings.ToLower(r.Host), f.host):
 		return false
 	case f.project != "" && !strings.EqualFold(r.Project, f.project):
@@ -431,7 +490,8 @@ func facet(values []string) map[string]int {
 // buildContainers filters, counts, sorts and pages rows. It is pure.
 func buildContainers(rows []ContainerRow, q ContainersQuery) ContainersView {
 	view := ContainersView{Sort: q.Sort, Page: q.Page, PerPage: q.PerPage, Total: len(rows),
-		States: facet(containerStates), Healths: facet(containerHealths), Containers: []ContainerRow{}}
+		States: facet(containerStates), Healths: facet(containerHealths), Containers: []ContainerRow{},
+		NeedsAgent: []ContainerAgentNote{}}
 	f := newContainerFilter(q)
 	var kept []ContainerRow
 	for _, r := range rows {
@@ -468,6 +528,14 @@ type ServerContainers struct {
 	Version    string `json:"version"`
 	APIVersion string `json:"api_version"`
 	Check      string `json:"check"`
+	// State is the engine item's state: running, stopped (the engine does
+	// not answer) or disabled (containers.enabled: false on the agent: no
+	// container is watched); "" without an engine item.
+	State string `json:"state"`
+	// NeedsAgent is the agent release this server's agent needs before
+	// central assigns it container checks (the version gate), "" when it
+	// runs them: its containers are then neither listed nor watched.
+	NeedsAgent string `json:"needs_agent"`
 	// Items counts the container items the agent reports, and Watched the
 	// live checks watching a container identity (reported or removed).
 	Items   int `json:"items"`
@@ -483,16 +551,18 @@ type ServerContainers struct {
 func serverContainers(out agents.Output, builtins map[string]int) *ServerContainers {
 	runtimes, items := out.Items[agentproto.ContainerRuntimeKind], out.Items[agentproto.ContainerKind]
 	watchers := containerWatchers(out)
-	if len(runtimes) == 0 && len(items) == 0 && len(watchers) == 0 && len(builtins) == 0 {
+	needs := containersGated(out)
+	if len(runtimes) == 0 && len(items) == 0 && len(watchers) == 0 && len(builtins) == 0 && needs == "" {
 		return nil
 	}
-	sc := &ServerContainers{Items: len(items), Watched: len(watchers), BuiltinCounts: map[string]int{}}
+	sc := &ServerContainers{Items: len(items), Watched: len(watchers), BuiltinCounts: map[string]int{},
+		NeedsAgent: needs}
 	for k, n := range builtins {
 		sc.BuiltinCounts[k] = n
 	}
 	if len(runtimes) > 0 {
 		rt := runtimes[0]
-		sc.Runtime = rt.Identity
+		sc.Runtime, sc.State = rt.Identity, rt.State
 		if c := rt.Container; c != nil {
 			sc.Runtime, sc.Version, sc.APIVersion = cmp.Or(c.Runtime, rt.Identity), c.Version, c.APIVersion
 		}
@@ -537,5 +607,7 @@ func (s *Server) handleContainers(w http.ResponseWriter, r *http.Request) {
 			in.checks[lc.Name] = rows[i]
 		}
 	}
-	writeJSON(w, http.StatusOK, buildContainers(collectContainers(in), q))
+	view := buildContainers(collectContainers(in), q)
+	view.NeedsAgent = containersNeedsAgent(in, q.Server)
+	writeJSON(w, http.StatusOK, view)
 }

@@ -11,7 +11,8 @@ import (
 // The version gate: central never assigns a check whose kind needs a newer
 // agent (kinds.Kind.MinAgent). An older agent would never run it, so the
 // check would sit silent until it read "no data"; instead it is not made at
-// all, and pages show the kind as needing a newer agent (NeedsAgent).
+// all, and pages show the kind as needing a newer agent (Output.Gated,
+// NeedsAgent), and central logs it once per agent.
 
 // HostSince is the first uptight-agent release that runs cpu, memory and
 // io checks, for messages and docs tests. It must equal the release
@@ -52,12 +53,19 @@ func supportsHostChecks(version string) bool { return kindSupported(version, "cp
 // checks and assignment specs of kinds that need a newer agent, their keys
 // from out.Why, and their items from out.Ignored, out.Waiting, out.Java and
 // out.Items, recomputing the assignment version only when a check was
-// removed. out is returned as is when nothing is gated; otherwise out
-// itself is not changed. An agent check of a gated kind, and an
+// removed, and recording each gated kind in out.Gated. out is returned as
+// is when nothing is gated; otherwise out itself is not changed. An agent check of a gated kind, and an
 // upgraded-then-downgraded agent's kept items, are so retired instead of
 // left silent.
 func gateKinds(version string, out Output) Output {
-	gated := func(kind string) bool { return !kindSupported(version, kind) }
+	kinds := map[string]string{}
+	gated := func(kind string) bool {
+		if kindSupported(version, kind) {
+			return false
+		}
+		kinds[kind] = NeedsAgent(version, kind)
+		return true
+	}
 	if !gatesAny(out, gated) {
 		return out
 	}
@@ -94,37 +102,31 @@ func gateKinds(version string, out Output) Output {
 	if removed {
 		out.Assignment.Version = out.Assignment.ComputeVersion()
 	}
+	out.Gated = kinds
 	return out
 }
 
-// gatesAny reports whether gated holds for the kind of anything in out.
+// gatesAny reports whether gated holds for the kind of anything in out. It
+// asks gated of every kind in out (which records them).
 func gatesAny(out Output, gated func(string) bool) bool {
+	hit := false
 	for _, c := range out.Checks {
-		if gated(c.Kind) {
-			return true
-		}
+		hit = gated(c.Kind) || hit
 	}
 	for _, s := range out.Assignment.Checks {
-		if gated(s.Kind) {
-			return true
-		}
+		hit = gated(s.Kind) || hit
 	}
 	for k := range out.Why {
-		if kind, _, _ := strings.Cut(k, "|"); gated(kind) {
-			return true
-		}
+		kind, _, _ := strings.Cut(k, "|")
+		hit = gated(kind) || hit
 	}
 	for kind := range out.Items {
-		if gated(kind) {
-			return true
-		}
+		hit = gated(kind) || hit
 	}
 	for _, l := range [][]WaitingItem{out.Ignored, out.Waiting, out.Java} {
 		for _, w := range l {
-			if gated(w.Kind) {
-				return true
-			}
+			hit = gated(w.Kind) || hit
 		}
 	}
-	return false
+	return hit
 }
