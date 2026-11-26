@@ -25,8 +25,13 @@ Fly secret `UPTIGHT_LICENSE`, which `entrypoint.sh` writes to
 brew install flyctl
 fly auth login
 deploy/fly-demo/deploy.sh my-demo         # app my-demo (region: primary_region in fly.toml)
-deploy/fly-demo/deploy.sh                 # app uptight-demo: replaces the Pro demo there
 ```
+
+The app name is required: with none, `deploy.sh` prints its usage and
+exits. It refuses `uptight-demo` and any app that already holds an
+`UPTIGHT_LICENSE` secret, so the Community build never replaces the Pro
+demo (`FORCE_PUBLIC_DEMO=1` overrides both checks; don't). demo.uptight.io
+is deployed from the Pro repository's `deploy/fly-demo-pro`.
 
 Cost: one `shared-cpu-1x` machine with 512 MB, always on: about $3-4 a
 month (the demo uses about 170 MB, about 300 MB as the Pro build with

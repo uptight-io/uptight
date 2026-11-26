@@ -50,7 +50,7 @@
 <li>uptight-web listens on <code>127.0.0.1:8091</code> by default (<code>UPTIGHT_WEB_LISTEN</code>).</li>
 <li>It has no login of its own. It trusts the <code>X-Forwarded-User</code> header set by your SSO proxy for who is acting. Without that header, actions are recorded as <code>web</code> (<code>UPTIGHT_WEB_DEFAULT_USER</code>).</li>
 <li>The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, while a panel or modal is open, or while you are editing a control on the page.</li>
-<li>Every UI action is in Settings → Audit, and in <code>GET /api/v1/audit</code>.</li>
+<li>Every UI action is recorded in every edition. Viewing it in Settings → Audit, <code>GET /api/v1/audit</code> or the MCP <code>audit_log</code> tool needs <span class="pro">Team</span>; without it the API answers 403.</li>
 </ul>
 
 <h2 id="nav">The top navigation</h2>
@@ -94,7 +94,7 @@
 <h3 id="hide">Hide checks</h3>
 <p><b>Hide checks</b> on an open group header collapses that group even while it has problems. The header keeps its status, its counts (such as <code>2 of 47 down</code>), when the agent was last seen, and a <b>hidden</b> badge. <b>Show checks</b> opens it again. The choice is remembered per browser in a cookie and is not shared with other users. Healthy groups start collapsed with <b>Show N checks</b>.</p>
 <h3 id="on-call-now">On call now</h3>
-<p>The line reads like <code>On call now: pushover-alice (sre-primary) · pushover-carol (db) +2 more</code>. It names up to three rotations, and <b>+2 more</b> opens the On-call page. A rotation with nobody on call right now is left out. The line is hidden when there are no rotations, or when the on-call list cannot be loaded. It is also on the Incidents page.</p>
+<p>The line reads like <code>On call now: pushover-alice (sre-primary) · pushover-carol (db) +2 more</code>. It names up to three rotations, and <b>+2 more</b> opens the On-call page. A rotation with nobody on call right now is left out. The line is hidden when there are no rotations, when the rotations are not running (without <span class="pro">Team</span>), or when the on-call list cannot be loaded. It is also on the Incidents page.</p>
 
 <h2 id="checks">Checks and the check page</h2>
 <p>The Checks list shows every check with its owner, type, env, severity and interval. Click one to open its page.</p>
@@ -211,6 +211,7 @@
 
 <h2 id="oncall">On-call</h2>
 <p>Each rotation's current person (its channel) and until when, the shifts of the next 4 weeks, and active and upcoming overrides. A form adds an override, and each override has a Delete button.</p>
+<p>Paging from a rotation needs <span class="pro">Team</span>. Without it the rotations still load and the page shows them, with a notice that they are not running: nobody is paged from them, the override form is not shown and adding an override is refused (403).</p>
 
 <h2 id="status-pages">Status Pages</h2>
 <p>Every status page with a preview, its incident note, and the editor for UI-owned pages.</p>
@@ -233,7 +234,7 @@
 <tr><td>Fleet</td><td>Every agent: hostname, OS, platform, tags, version, last seen and actionable vulnerabilities, with Revoke, Retire, Reset key and Upgrade now.</td></tr>
 <tr><td>Data sources</td><td>Each <a href="data-sources.html">data source</a> with its status, hosts, checks and last data, and how to push to it.</td></tr>
 <tr><td>Config</td><td>The live commit, the last reload result, notices, cluster nodes and <b>Reload now</b>. It shows the <code>claude mcp add</code> command when MCP is on.</td></tr>
-<tr><td>Audit</td><td>Every UI action and config reload, with its user, time and target.</td></tr>
+<tr><td>Audit <span class="pro">Team</span></td><td>Every UI action and config reload, with its user, time and target. They are recorded in every edition; without Team the tab says that viewing them needs a Team licence.</td></tr>
 </tbody>
 </table>
 <h3 id="fleet">Fleet and agent upgrades</h3>
@@ -263,7 +264,7 @@
       token: &lt;hex&gt;</code></pre>
 <p>Then run <code>sudo systemctl restart uptight</code>. Or set <code>UPTIGHT_MCP_TOKEN</code> in <code>/etc/uptight/env</code>. A token is at least 16 characters and must differ from <code>api_token</code> and every enrollment token.</p>
 <h3 id="mcp-tools">Tools</h3>
-<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Pro adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Team</span>.</p>
+<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>find_package</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Without <span class="pro">Team</span>, <code>audit_log</code> answers that it needs a Team licence, and <code>who_is_on_call</code> and <code>incident_escalation</code> say the rotations and escalations are not running. Pro adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Team</span>.</p>
 <p><code>list_incidents</code> takes the same <code>type</code>, <code>host</code> (prefix) and <code>sort</code> (newest, oldest, level, duration, value) as the Incidents page.</p>
 <h3 id="mcp-security">Security</h3>
 <ul>
