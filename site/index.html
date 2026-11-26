@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uptight · Know what's running. Know when it isn't.</title>
-<meta name="description" content="Uptight is open source system inventory and monitoring. Use its agent on Linux, macOS, Windows and FreeBSD, or feed it from Telegraf or any script through the push API (Prometheus, SNMP, SSH and others with Pro), and it pages the right person when something breaks.">
+<meta name="description" content="Open source server inventory, monitoring and alerting in one Go binary and one Postgres database. Use the agent on Linux, macOS, Windows and FreeBSD, or feed it from Telegraf, Prometheus, SNMP and more.">
 <link rel="canonical" href="https://uptight.io/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Uptight">
 <meta property="og:title" content="Uptight · Know what&#x27;s running. Know when it isn&#x27;t.">
-<meta property="og:description" content="Uptight is open source system inventory and monitoring. Use its agent on Linux, macOS, Windows and FreeBSD, or feed it from Telegraf or any script through the push API (Prometheus, SNMP, SSH and others with Pro), and it pages the right person when something breaks.">
+<meta property="og:description" content="Open source server inventory, monitoring and alerting in one Go binary and one Postgres database. Use the agent on Linux, macOS, Windows and FreeBSD, or feed it from Telegraf, Prometheus, SNMP and more.">
 <meta property="og:url" content="https://uptight.io/">
 <meta property="og:image" content="https://uptight.io/og.png">
 <meta property="og:image:width" content="1200">
@@ -24,7 +24,7 @@
 </head>
 <body>
 
-<!-- Payment link: when the Stripe Payment Link exists, replace the data-buy span with <a class="btn btn-primary" href="(the link)" data-buy="pro">Buy Pro</a>. -->
+<!-- Payment links: when a Stripe Payment Link exists, replace each data-buy span with <a class="btn btn-primary" href="(the link)" data-buy="team">Buy Team</a> (and business). Replace the data-contact span with a mailto: link once there is a sales address. -->
 
 <header class="nav">
   <div class="wrap nav-in">
@@ -107,7 +107,7 @@
       <article class="card">
         <span class="num">03</span>
         <h3>Alerting</h3>
-        <p>Rules route incidents to Slack, email, Pushover or a webhook, with escalation and an on-call rota; the Dashboard and Incidents pages say who is on call now. Storm grouping and flap detection keep one outage from becoming two hundred messages.</p>
+        <p>Rules route incidents to Slack, email, Pushover or a webhook. On Team, escalation and on-call rotations page whoever is on call, and the Dashboard says who that is. Storm grouping and flap detection keep one outage from becoming two hundred messages.</p>
       </article>
     </div>
   </div>
@@ -135,7 +135,7 @@
       <div class="feat"><h3>Checks as code</h3><p>Checks, channels and rules are YAML in a git repository, so every change has a review and a history. The UI can own the rest.</p></div>
       <div class="feat"><h3>Servers inventory</h3><p>Every server with its facts, its checks and its open incidents on one page, whether an agent or a data source reports it.</p></div>
       <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page, fullest first, with its warning and critical thresholds and where they come from: a default, a discovery rule, an agent check or a data source.</p></div>
-      <div class="feat"><h3>Vulnerabilities <em class="tag">Pro</em></h3><p>Matches installed packages on Ubuntu and NixOS servers against public CVE feeds, shows which hosts need a fix, and says exactly what to run on each one, including a kernel that needs a reboot.</p></div>
+      <div class="feat"><h3>Vulnerabilities <em class="tag">Team</em></h3><p>Matches installed packages on Ubuntu and NixOS servers against public CVE feeds, shows which hosts need a fix, and says exactly what to run on each one, including a kernel that needs a reboot.</p></div>
       <div class="feat"><h3>Checks from inside</h3><p>Run an outside check from an agent to reach things the central server can't, such as a private load balancer.</p></div>
       <div class="feat"><h3>Status pages</h3><p>Public pages on their own listener, so the internet never touches the admin interface.</p></div>
       <div class="feat"><h3>Dead-man's switch</h3><p>Uptight pings an outside heartbeat, so you find out when the monitoring itself has stopped.</p></div>
@@ -147,7 +147,7 @@
         <div class="feat"><h3>Java inventory</h3><p>Every Java process with its vendor and version, such as Eclipse Temurin or Azul Zulu, read from the JDK's release file or guessed from its install path.</p></div>
         <div class="feat"><h3>Issues by type</h3><p>Problems-by-type chips and a By issue type tab show how many disk, CPU or HTTP problems you have, on how many hosts. Filter incidents by type and host, and sort them by newest, oldest, level, duration or live value.</p></div>
         <div class="feat"><h3>Works with AI assistants</h3><p>A read-only MCP server lets an assistant answer what is down, who is on call, and which servers or disks need attention, from live data.</p></div>
-        <div class="feat"><h3>Fix now, if you want it <em class="tag">Pro</em></h3><p>Optionally upgrade vulnerable apt packages from the Security page or by policy. Off until both central and the host turn it on, and it never removes, downgrades or reboots.</p></div>
+        <div class="feat"><h3>Fix now, if you want it <em class="tag">Team</em></h3><p>Optionally upgrade vulnerable apt packages from the Security page or by policy. Off until both central and the host turn it on, and it never removes, downgrades or reboots.</p></div>
       </div>
     </details>
   </div>
@@ -201,9 +201,9 @@
           <tr><th scope="row">systemd units</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
           <tr><th scope="row">Container-aware limits (cgroups) and pressure</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
           <tr><th scope="row">Installed package reports</th><td class="y">✓ <small>Ubuntu, Debian, NixOS</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
-          <tr><th scope="row">Vulnerability matching <em class="tag">Pro</em></th><td class="y">✓ <small>Ubuntu, NixOS</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
-          <tr><th scope="row">Vulnerability fixes (Fix now) <em class="tag">Pro</em></th><td class="y">✓ <small>Ubuntu, Debian (deb)</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
-          <tr><th scope="row">Upgrades from central <small>Upgrade now; scheduled rings <em class="tag">Pro</em></small></th><td class="y">✓ <small>apt (deb), signed self-update (binary)</small></td><td class="y">✓ <small>signed self-update</small></td><td class="y">✓ <small>signed self-update</small></td><td class="y">✓ <small>signed self-update</small></td></tr>
+          <tr><th scope="row">Vulnerability matching <em class="tag">Team</em></th><td class="y">✓ <small>Ubuntu, NixOS</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">Vulnerability fixes (Fix now) <em class="tag">Team</em></th><td class="y">✓ <small>Ubuntu, Debian (deb)</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">Upgrades from central <small>Upgrade now; scheduled rings <em class="tag">Team</em></small></th><td class="y">✓ <small>apt (deb), signed self-update (binary)</small></td><td class="y">✓ <small>signed self-update</small></td><td class="y">✓ <small>signed self-update</small></td><td class="y">✓ <small>signed self-update</small></td></tr>
         </tbody>
       </table>
     </div>
@@ -218,12 +218,12 @@
     <p class="sub">Hosts you can't or won't install the agent on still get CPU, memory, IO and disk checks, with the same names, thresholds and alerts.</p>
     <div class="sources">
       <article class="source"><h3>Push API &amp; Telegraf</h3><p>POST metrics from any script or cron job, or point Telegraf's http output at Uptight.</p><span class="ed">Community</span></article>
-      <article class="source"><h3>Prometheus</h3><p>Reads node_exporter metrics through Prometheus's query API.</p><span class="ed pro">Pro</span></article>
-      <article class="source"><h3>InfluxDB</h3><p>Reads Telegraf's cpu, mem, disk and diskio from InfluxDB 1, 2 or 3.</p><span class="ed pro">Pro</span></article>
-      <article class="source"><h3>SNMP</h3><p>Switches, NAS boxes, printers and appliances through the standard HOST-RESOURCES-MIB (SNMPv2c).</p><span class="ed pro">Pro</span></article>
-      <article class="source"><h3>SSH</h3><p>Linux hosts with nothing installed: Uptight logs in with a key and reads /proc and df.</p><span class="ed pro">Pro</span></article>
-      <article class="source"><h3>Netdata</h3><p>Reads CPU, memory, disk space, inodes and disk utilisation from a Netdata agent's API.</p><span class="ed pro">Pro</span></article>
-      <article class="source"><h3>Glances</h3><p>Reads a Glances server's REST API, handy for small boxes and home labs.</p><span class="ed pro">Pro</span></article>
+      <article class="source"><h3>Prometheus</h3><p>Reads node_exporter metrics through Prometheus's query API.</p><span class="ed pro">Team</span></article>
+      <article class="source"><h3>InfluxDB</h3><p>Reads Telegraf's cpu, mem, disk and diskio from InfluxDB 1, 2 or 3.</p><span class="ed pro">Team</span></article>
+      <article class="source"><h3>SNMP</h3><p>Switches, NAS boxes, printers and appliances through the standard HOST-RESOURCES-MIB (SNMPv2c).</p><span class="ed pro">Team</span></article>
+      <article class="source"><h3>SSH</h3><p>Linux hosts with nothing installed: Uptight logs in with a key and reads /proc and df.</p><span class="ed pro">Team</span></article>
+      <article class="source"><h3>Netdata</h3><p>Reads CPU, memory, disk space, inodes and disk utilisation from a Netdata agent's API.</p><span class="ed pro">Team</span></article>
+      <article class="source"><h3>Glances</h3><p>Reads a Glances server's REST API, handy for small boxes and home labs.</p><span class="ed pro">Team</span></article>
       <article class="source"><h3>Anything else</h3><p>If it can make an HTTPS request, it can feed Uptight: the push API takes plain JSON.</p><span class="ed">Community</span></article>
     </div>
     <div class="code source-code">
@@ -270,8 +270,8 @@ make up</code></pre>
   <div class="wrap">
     <p class="kicker">Pricing</p>
     <h2>Free to run. Pay when a team depends on it.</h2>
-    <p class="sub">Flat price per installation. No per-host, per-check or per-user fees.</p>
-    <div class="plans">
+    <p class="sub">Flat plans by host band: no per-check or per-user fees, and no surprise overage bills. Going over your band shows a notice; monitoring never stops.</p>
+    <div class="plans four">
       <article class="plan">
         <h3>Community</h3>
         <p class="price"><b>$0</b><span>forever</span></p>
@@ -279,12 +279,12 @@ make up</code></pre>
         <ul>
           <li>Unlimited hosts and checks</li>
           <li>Agent for Linux, macOS, Windows and more</li>
-          <li>Inventory, discovery and the push data source</li>
-          <li>Incidents, rules and all alert channels</li>
-          <li>Escalation and on-call</li>
+          <li>Inventory: servers, disks, Java and packages</li>
+          <li>Discovery and the push data source</li>
+          <li>Incidents, alert rules and every alert channel</li>
           <li>One public status page</li>
-          <li>One-click agent upgrades (apt or signed self-update)</li>
-          <li>Audit log of every UI action and config reload</li>
+          <li>One-click agent upgrades</li>
+          <li>Audit history recorded <em>viewable on Team</em></li>
           <li>MCP server for AI assistants</li>
           <li>Community support on GitHub</li>
         </ul>
@@ -292,31 +292,45 @@ make up</code></pre>
       </article>
       <article class="plan featured">
         <span class="badge">Most teams</span>
-        <h3>Pro</h3>
-        <p class="price"><b>$49</b><span>per month, per installation</span></p>
-        <p class="plan-for">For teams that run production on it.</p>
+        <h3>Team</h3>
+        <p class="price"><b>$79</b><span>per month, or $65 billed yearly</span></p>
+        <p class="plan-for">Up to 50 hosts. For teams that run production on it.</p>
         <ul>
           <li>Everything in Community</li>
-          <li>A drop-in Pro build: same config, same database</li>
+          <li>On-call rotations and escalation</li>
+          <li>Audit log viewer</li>
           <li>High availability across nodes</li>
           <li>Staged agent auto-upgrades</li>
-          <li>Vulnerability view with how-to-fix steps</li>
-          <li>Fix now: upgrade vulnerable packages from the Security page, or by policy (off by default)</li>
+          <li>Vulnerabilities with how-to-fix steps, and opt-in Fix now</li>
           <li>Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources</li>
           <li>Unlimited status pages</li>
         </ul>
-        <span class="btn btn-ghost btn-off" aria-disabled="true" data-buy="pro">Buy Pro</span>
+        <span class="btn btn-ghost btn-off" aria-disabled="true" data-buy="team">Buy Team</span>
       </article>
       <article class="plan">
         <h3>Business</h3>
-        <p class="price"><b>$199</b><span>per month, per installation</span></p>
-        <p class="plan-for">For companies that need access control.</p>
+        <p class="price"><b>$249</b><span>per month, or $199 billed yearly</span></p>
+        <p class="plan-for">Up to 250 hosts. For companies with legal and support needs.</p>
         <ul>
-          <li>Everything in Pro</li>
+          <li>Everything in Team</li>
+          <li>Commercial licence: no AGPL obligations</li>
+          <li>Priority support</li>
           <li>Single sign-on <em>planned</em></li>
           <li>Role-based access <em>planned</em></li>
         </ul>
-        <span class="btn btn-ghost btn-off" aria-disabled="true">Coming soon</span>
+        <span class="btn btn-ghost btn-off" aria-disabled="true" data-buy="business">Buy Business</span>
+      </article>
+      <article class="plan">
+        <h3>Enterprise</h3>
+        <p class="price"><b>Custom</b></p>
+        <p class="plan-for">More than 250 hosts, or terms of your own.</p>
+        <ul>
+          <li>Everything in Business</li>
+          <li>Any number of hosts</li>
+          <li>Support agreement with response times</li>
+          <li>Invoicing and procurement paperwork</li>
+        </ul>
+        <span class="btn btn-ghost btn-off" aria-disabled="true" data-contact>Contact us</span>
       </article>
     </div>
     <p class="roadmap"><b>On the roadmap:</b> Uptight Cloud, a hosted version for teams that would rather not run it.</p>
