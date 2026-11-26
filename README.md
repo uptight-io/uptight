@@ -2,6 +2,10 @@
 
 Uptight is a monitoring server. It runs outside checks (HTTP, multi-step HTTP flows with login, TCP, ping, TLS certificate and DNS), turns results into incidents using failure and recovery thresholds, and sends opened, escalated, reminder and resolved alerts to Slack, email, Pushover and webhooks. Checks, channels and alert rules live in YAML, in a directory or a git repository. History is stored in plain PostgreSQL 16+ (no extensions).
 
+![The Uptight dashboard: checks grouped by server, problems first, with problems by type and a 24-hour bar per check](site/img/dashboard.png)
+
+Website and docs: [uptight.io](https://uptight.io). Try the read-only [live demo](https://demo.uptight.io).
+
 Design: [docs/superpowers/specs/2026-11-06-uptight-design.md](docs/superpowers/specs/2026-11-06-uptight-design.md)
 
 ## Quick start
