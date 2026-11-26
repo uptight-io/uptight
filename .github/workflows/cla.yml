@@ -1,6 +1,10 @@
 # Asks each pull request author to sign CLA.md once, by commenting on the
-# pull request. Signatures are stored in this repository on the
-# cla-signatures branch (created on the first signature).
+# pull request. Signatures are stored in this repository in
+# signatures/cla.json on the cla-signatures branch. The action does not
+# create that branch or file (v2.6.1 fails with "Could not retrieve
+# repository contents. Status: 404" when they are missing), so the first
+# step creates them: a branch with that one file and no history. Keep the
+# branch unprotected: the action commits each signature to it.
 name: CLA
 
 on:
@@ -20,6 +24,27 @@ jobs:
     if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     steps:
+      - name: Signatures branch
+        if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
+        # Uses only the repository's name, never anything from the pull
+        # request.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          file=signatures/cla.json
+          if ! gh api "repos/$REPO/branches/cla-signatures" >/dev/null 2>&1; then
+            tree=$(jq -n --arg path "$file" '{tree: [{path: $path, mode: "100644", type: "blob", content: "{\"signedContributors\": []}\n"}]}' |
+              gh api -X POST "repos/$REPO/git/trees" --input - --jq .sha)
+            commit=$(gh api -X POST "repos/$REPO/git/commits" -f message="CLA signatures" -f tree="$tree" --jq .sha)
+            # Another run may have created it meanwhile: then it exists.
+            gh api -X POST "repos/$REPO/git/refs" -f ref=refs/heads/cla-signatures -f sha="$commit" >/dev/null ||
+              gh api "repos/$REPO/branches/cla-signatures" >/dev/null
+          elif ! gh api "repos/$REPO/contents/$file?ref=cla-signatures" >/dev/null 2>&1; then
+            gh api -X PUT "repos/$REPO/contents/$file" -f message="CLA signatures" -f branch=cla-signatures \
+              -f content="$(printf '{"signedContributors": []}\n' | base64 | tr -d '\n')" >/dev/null
+          fi
       - name: CLA check
         if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
         # v2.6.1, pinned by commit. It only reads the pull request's metadata
