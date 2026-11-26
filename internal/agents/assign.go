@@ -34,6 +34,9 @@ type AgentInput struct {
 	// Now is the compute time, which ages missing items (KindHooks.Missing).
 	// With a zero Now only a policy without grace retires an item.
 	Now time.Time
+	// Version is the agent's version: an item of a kind it does not run
+	// (the version gate) covers no other item. "" counts as current.
+	Version string
 }
 
 // Decision is a one-off discovery decision (AgentID "" is global). It mirrors
@@ -90,6 +93,9 @@ type CheckDef struct {
 	// ItemTags is the item tag layer merged into Check.Tags (a discovered
 	// check of a kind with a KindHooks.ItemTags hook); nil otherwise.
 	ItemTags map[string]string
+	// Image is a discovered container check's item image, as last reported
+	// (carried over while the item is missing); "" otherwise.
+	Image string
 }
 
 // WaitingItem is an inventory item as Output lists it: in Waiting (no
@@ -266,18 +272,13 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		why            Why
 		item           *agentproto.InventoryItem // nil for a missing item
 		itemTags       map[string]string
+		image          string
 	}
 	var watched []disc
 	out := Output{Why: map[string]Why{}}
 	seen := map[string]bool{}
-	vc := VerdictContext{Host: host, Tags: tags, Inventory: in.Inventory,
-		covered: kinds.Covered(host, in.Inventory)}
-	for _, it := range in.Inventory {
-		key := it.Kind + "|" + it.Identity
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
+	// itemWhy is the verdict on a reported item.
+	itemWhy := func(it agentproto.InventoryItem, vc VerdictContext) (Why, *config.DiscoveryRule) {
 		why, rule := verdict(cfg, decisions, in.ID, it.Kind, it.Identity, itemImage(it), host, tags)
 		if why.Reason == WhyDefault {
 			// no decision or rule: the kind's own default, if it has one
@@ -289,10 +290,32 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			// the agent never watches it (a build-tool daemon)
 			why, rule = Why{Action: "ignore", Reason: WhyBuiltin}, nil
 		}
-		_, wasWatched := in.Previous[key]
-		if why.Action == "waiting" && wasWatched {
+		if _, wasWatched := in.Previous[it.Kind+"|"+it.Identity]; why.Action == "waiting" && wasWatched {
 			why = Why{Action: "watch", Reason: WhyKept}
 		}
+		return why, rule
+	}
+	vc := VerdictContext{Host: host, Tags: tags, Inventory: in.Inventory}
+	// Only an item that is itself watched, of a kind the agent runs, covers
+	// others (the Docker runtime's docker.service): an ignored or gated
+	// runtime check exists nowhere to cover them.
+	var covering []agentproto.InventoryItem
+	for _, it := range in.Inventory {
+		if !kinds.HasCovers(it.Kind) || !kindSupported(in.Version, it.Kind) {
+			continue
+		}
+		if why, _ := itemWhy(it, vc); why.Action == "watch" {
+			covering = append(covering, it)
+		}
+	}
+	vc.covered = kinds.Covered(host, covering)
+	for _, it := range in.Inventory {
+		key := it.Kind + "|" + it.Identity
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		why, rule := itemWhy(it, vc)
 		out.Why[key] = why
 		action := why.Action
 		w := WaitingItem{Kind: it.Kind, Identity: it.Identity, Display: it.Display, State: it.State, Description: it.Description,
@@ -308,7 +331,7 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		}
 		switch action {
 		case "watch":
-			d := disc{kind: it.Kind, identity: it.Identity, rule: rule, why: why}
+			d := disc{kind: it.Kind, identity: it.Identity, rule: rule, why: why, image: itemImage(it)}
 			item := it
 			d.item = &item
 			if h, _ := hooksFor(it.Kind); h.ItemTags != nil {
@@ -332,8 +355,10 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			continue
 		}
 		h, _ := hooksFor(kind)
-		// A missing item has no image: image rules no longer select it.
-		why, rule := verdict(cfg, decisions, in.ID, kind, identity, "", host, tags)
+		prev := in.PrevChecks[key]
+		// A missing container keeps the image it was last reported with, so
+		// a rule's image patterns still select it (its severity included).
+		why, rule := verdict(cfg, decisions, in.ID, kind, identity, prev.Image, host, tags)
 		if why.Action == "ignore" {
 			continue
 		}
@@ -342,16 +367,20 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		if why.Action == "waiting" || (why.Reason == WhyDefault && hasDefaultVerdict(kind)) {
 			why = Why{Action: "watch", Reason: WhyKept}
 		}
-		if h.Missing.Retire {
+		policy := h.Missing
+		if h.MissingOf != nil {
+			policy = h.MissingOf(prev.Spec, in.Inventory)
+		}
+		if policy.Retire {
 			since := in.MissingSince[key]
 			if since.IsZero() || since.After(in.Now) {
 				since = in.Now
 			}
-			if in.Now.Sub(since) >= h.Missing.After {
+			if in.Now.Sub(since) >= policy.After {
 				if out.Expired == nil {
 					out.Expired = map[string]string{}
 				}
-				out.Expired[prevName] = cmp.Or(h.Missing.Reason, ReasonRemoved)
+				out.Expired[prevName] = cmp.Or(policy.Reason, ReasonRemoved)
 				continue
 			}
 			why.MissingSince = since
@@ -360,7 +389,7 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		out.Why[key] = why
 		// The tags the item had when last reported keep routing its check.
 		watched = append(watched, disc{kind: kind, identity: identity, rule: rule, why: why,
-			itemTags: in.PrevChecks[key].ItemTags})
+			itemTags: prev.ItemTags, image: prev.Image})
 	}
 	sort.Slice(watched, func(i, j int) bool {
 		if watched[i].kind != watched[j].kind {
@@ -524,7 +553,7 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			itemTags = maps.Clone(d.itemTags)
 		}
 		defs = append(defs, CheckDef{Name: name, Check: c, Settings: st, Spec: spec,
-			Source: "discovered", Kind: d.kind, Identity: d.identity, ItemTags: itemTags})
+			Source: "discovered", Kind: d.kind, Identity: d.identity, ItemTags: itemTags, Image: d.image})
 	}
 	defs = append(defs, agentDefs...)
 

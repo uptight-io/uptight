@@ -21,6 +21,8 @@ type CheckInfo struct {
 	// check (PrevCheck).
 	ItemTags map[string]string
 	Spec     *agentproto.CheckSpec
+	// Image is the CheckDef's Image, carried over likewise.
+	Image string
 }
 
 // Registry is an immutable set of live agent checks keyed by check name,

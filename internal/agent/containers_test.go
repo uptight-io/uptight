@@ -518,12 +518,20 @@ func TestContainersEnabledModes(t *testing.T) {
 		h := newCtrHarness(t, ContainersOff)
 		h.eng.Add(composeCtr("web1", "shop", "web", 1))
 		h.step(0)
-		require.Empty(t, h.w.Inventory())
-		require.Empty(t, h.eng.Requests(), "containers off: the socket is never touched")
+		// The runtime alone, disabled: central retires the container checks.
+		require.Equal(t, []agentproto.InventoryItem{{Kind: "container-runtime", Identity: "docker", Display: "Docker",
+			State: agentproto.ContainerStateDisabled, Description: "Docker Engine (containers.enabled: false)",
+			Container: &agentproto.ContainerItem{Runtime: "docker", Socket: h.eng.Socket}}}, h.w.Inventory())
+		require.Empty(t, h.eng.Requests(), "containers off: the socket is never connected to")
 		r := h.run(h.checker("container", "shop/web", 0))
 		require.Equal(t, check.StatusUnknown, r.Status)
 		require.Contains(t, r.Message, "containers.enabled: false")
 		require.Equal(t, []string{"Runtimes: none (containers.enabled: false)"}, h.w.Summary())
+
+		// Without an engine on the host, nothing at all.
+		h.w = h.watch(ContainersOff, missing, qualifyDockerSocket)
+		h.step(0)
+		require.Empty(t, h.w.Inventory())
 	})
 	t.Run("unsupported system", func(t *testing.T) {
 		h := newCtrHarness(t, ContainersOn)

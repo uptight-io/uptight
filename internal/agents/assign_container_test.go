@@ -11,6 +11,7 @@ import (
 	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/kinds"
 )
 
 // imgItem is ctrItem with an image.
@@ -95,9 +96,9 @@ func TestContainerImageRuleOnlyContainers(t *testing.T) {
 	require.Equal(t, "ignore", o.Why["container|shop/y"].Action)
 }
 
-// TestContainerRemovedKeepsRuleChoice: a container a rule watched keeps a
-// down removed level once it is gone, although its image no longer selects
-// it.
+// TestContainerRemovedKeepsRuleChoice: a container an image rule watched
+// keeps a down removed level once it is gone: its last image still
+// selects it.
 func TestContainerRemovedKeepsRuleChoice(t *testing.T) {
 	cfg := &config.Config{Discovery: config.Discovery{Rules: []config.DiscoveryRule{
 		{Name: "nginx", Action: "watch", Kind: "container", Image: config.StringList{"nginx"}},
@@ -110,7 +111,8 @@ func TestContainerRemovedKeepsRuleChoice(t *testing.T) {
 	in.Previous, in.PrevChecks = prevFrom(o)
 	in.Inventory = nil
 	o = Compute(cfg, in, nil)
-	require.Equal(t, WhyKept, o.Why["container|shop/web"].Reason)
+	require.Equal(t, WhyRule, o.Why["container|shop/web"].Reason)
+	require.Equal(t, "nginx", o.Why["container|shop/web"].RuleName)
 	require.True(t, o.Why["container|shop/web"].Missing)
 	require.Equal(t, check.StatusDown, checkDef(t, o, "app-01:container:shop-web").Spec.Container.RemovedLevel)
 	require.Empty(t, o.Items["container"], "a missing item is no inventory item")
@@ -340,4 +342,140 @@ func TestPushContainers(t *testing.T) {
 		InventoryHash: agentproto.InventoryHash(items), SentAt: time.Now()})
 	require.NoError(t, err)
 	require.Nil(t, m.BuiltinCounts(id))
+}
+
+// TestContainerRemovedKeepsImageRuleSeverity: a container a warning image
+// rule watched keeps the rule's severity once its containers are gone (it
+// never turns critical as it starts reporting removed), and the image it
+// was last reported with survives a central restart (StoredSpec).
+func TestContainerRemovedKeepsImageRuleSeverity(t *testing.T) {
+	cfg := &config.Config{Discovery: config.Discovery{Rules: []config.DiscoveryRule{
+		{Name: "shop-img", Action: "watch", Kind: "container", Image: config.StringList{"shop/*"}, Severity: "warning"},
+	}}}
+	in := AgentInput{ID: "a1", DisplayHost: "app-01", Inventory: []agentproto.InventoryItem{
+		imgItem("shop/web", "registry.example.com/shop/web:3", "", agentproto.RestartNo),
+	}}
+	o := Compute(cfg, in, nil)
+	web := checkDef(t, o, "app-01:container:shop-web")
+	require.Equal(t, "warning", web.Check.Severity)
+	require.Equal(t, "registry.example.com/shop/web:3", web.Image)
+	in.Previous, in.PrevChecks = prevFrom(o)
+	in.Inventory = nil
+	o = Compute(cfg, in, nil)
+	web = checkDef(t, o, "app-01:container:shop-web")
+	require.Equal(t, "warning", web.Check.Severity, "the rule still decides the missing item")
+	require.Equal(t, check.StatusDown, web.Spec.Container.RemovedLevel)
+	require.Equal(t, Why{Action: "watch", Reason: WhyRule, RuleName: "shop-img", Missing: true}, o.Why["container|shop/web"])
+	require.Equal(t, "registry.example.com/shop/web:3", web.Image, "carried while missing")
+}
+
+// TestDockerServiceCoverNeedsWatchedRuntime: docker.service and
+// containerd.service are covered only while the runtime item is itself
+// watched by a check the agent runs: not when a decision or rule ignores
+// it, it is disabled, or the agent is too old for it.
+func TestDockerServiceCoverNeedsWatchedRuntime(t *testing.T) {
+	runtime := agentproto.InventoryItem{Kind: agentproto.ContainerRuntimeKind, Identity: agentproto.RuntimeDocker,
+		State: agentproto.ContainerStateRunning, Container: &agentproto.ContainerItem{Runtime: "docker"}}
+	units := []agentproto.InventoryItem{{Kind: "systemd", Identity: "docker.service"},
+		{Kind: "systemd", Identity: "containerd.service"}}
+	compute := func(cfg *config.Config, rt agentproto.InventoryItem, version string, decs []Decision) Output {
+		return Compute(cfg, AgentInput{ID: "a1", DisplayHost: "app-01", Version: version,
+			Inventory: append([]agentproto.InventoryItem{rt}, units...)}, decs)
+	}
+	o := compute(&config.Config{}, runtime, "", nil)
+	require.Equal(t, "covered by app-01:docker-daemon", o.Why["systemd|docker.service"].Note)
+	checkDef(t, o, "app-01:docker-daemon")
+
+	uncovered := func(t *testing.T, o Output) {
+		t.Helper()
+		for _, u := range units {
+			w := o.Why["systemd|"+u.Identity]
+			require.Equal(t, "waiting", w.Action, u.Identity)
+			require.Empty(t, w.Note, u.Identity)
+		}
+		for _, c := range o.Checks {
+			require.NotEqual(t, "app-01:docker-daemon", c.Name)
+		}
+	}
+	t.Run("decision", func(t *testing.T) {
+		uncovered(t, compute(&config.Config{}, runtime, "", []Decision{{AgentID: "a1", Kind: agentproto.ContainerRuntimeKind,
+			Identity: agentproto.RuntimeDocker, Action: "ignore"}}))
+	})
+	t.Run("rule", func(t *testing.T) {
+		cfg := &config.Config{Discovery: config.Discovery{Rules: []config.DiscoveryRule{
+			{Name: "no-runtime", Action: "ignore", Kind: agentproto.ContainerRuntimeKind},
+		}}}
+		uncovered(t, compute(cfg, runtime, "", nil))
+	})
+	t.Run("disabled", func(t *testing.T) {
+		off := runtime
+		off.State = agentproto.ContainerStateDisabled
+		o := compute(&config.Config{}, off, "", nil)
+		uncovered(t, o)
+		require.Equal(t, Why{Action: "ignore", Reason: WhyDefault, Note: "containers.enabled: false on this host"},
+			o.Why["container-runtime|docker"])
+	})
+	t.Run("gated", func(t *testing.T) {
+		m := &Manager{now: time.Now}
+		a := factTestAgent()
+		a.DisplayHost, a.Version = "app-01", "0.9.2"
+		a.Inventory = append([]agentproto.InventoryItem{runtime}, units...)
+		uncovered(t, m.compute(&config.Config{}, a, nil, nil))
+	})
+}
+
+// TestContainersDisabledRetiresChecks: an agent that reports its runtime
+// disabled (containers.enabled: false) gets no container or runtime check:
+// the watched ones are retired at once, with a reason that says why,
+// instead of each turning into a 'no data' warning.
+func TestContainersDisabledRetiresChecks(t *testing.T) {
+	runtime := agentproto.InventoryItem{Kind: agentproto.ContainerRuntimeKind, Identity: agentproto.RuntimeDocker,
+		State: agentproto.ContainerStateRunning, Container: &agentproto.ContainerItem{Runtime: "docker"}}
+	cfg := &config.Config{Discovery: config.Discovery{Rules: []config.DiscoveryRule{
+		{Name: "shop", Action: "watch", Kind: "container", Identity: config.StringList{"shop/*"}},
+	}}}
+	in := AgentInput{ID: "a1", DisplayHost: "app-01", Now: time.Now(), Inventory: []agentproto.InventoryItem{runtime,
+		ctrItem("shop/web", "", agentproto.RestartNo), ctrItem("tools/db", "", agentproto.RestartAlways)}}
+	o := Compute(cfg, in, nil)
+	require.Equal(t, []string{"app-01:agent", "app-01:container:shop-web", "app-01:container:tools-db",
+		"app-01:docker-daemon"}, names(o))
+	in.Previous, in.PrevChecks = prevFrom(o)
+	off := runtime
+	off.State = agentproto.ContainerStateDisabled
+	in.Inventory = []agentproto.InventoryItem{off}
+	o = Compute(cfg, in, nil)
+	require.Equal(t, []string{"app-01:agent"}, names(o))
+	require.Equal(t, map[string]string{
+		"app-01:container:shop-web": kinds.ReasonContainersOff,
+		"app-01:container:tools-db": kinds.ReasonContainersOff,
+	}, o.Expired)
+	require.Equal(t, "ignore", o.Why["container-runtime|docker"].Action)
+}
+
+// TestContainerRemovedDefaultRetiresAfterGrace: a default-watched container
+// (restart policy) whose containers are gone reports removed for
+// kinds.RemovedGrace, then its check is retired, so torn-down review apps
+// and CI stacks do not warn for ever; a chosen watch stays.
+func TestContainerRemovedDefaultRetiresAfterGrace(t *testing.T) {
+	cfg := &config.Config{Discovery: config.Discovery{Rules: []config.DiscoveryRule{
+		{Name: "shop", Action: "watch", Kind: "container", Identity: config.StringList{"shop/*"}},
+	}}}
+	t0 := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	in := AgentInput{ID: "a1", DisplayHost: "ci-01", Now: t0, Inventory: []agentproto.InventoryItem{
+		ctrItem("ci-1234/web", "", agentproto.RestartUnlessStopped), ctrItem("shop/web", "", agentproto.RestartNo)}}
+	o := Compute(cfg, in, nil)
+	require.Equal(t, []string{"ci-01:agent", "ci-01:container:ci-1234-web", "ci-01:container:shop-web"}, names(o))
+	in.Previous, in.PrevChecks = prevFrom(o)
+	in.Inventory = nil
+	o = Compute(cfg, in, nil)
+	require.Equal(t, []string{"ci-01:agent", "ci-01:container:ci-1234-web", "ci-01:container:shop-web"}, names(o))
+	require.Equal(t, t0, o.Why["container|ci-1234/web"].MissingSince)
+	require.True(t, o.Why["container|shop/web"].MissingSince.IsZero(), "a chosen watch is kept")
+	require.Nil(t, o.Expired)
+
+	in.MissingSince = map[string]time.Time{"container|ci-1234/web": t0}
+	in.Now = t0.Add(kinds.RemovedGrace)
+	o = Compute(cfg, in, nil)
+	require.Equal(t, []string{"ci-01:agent", "ci-01:container:shop-web"}, names(o))
+	require.Equal(t, map[string]string{"ci-01:container:ci-1234-web": ReasonRemoved}, o.Expired)
 }

@@ -24,10 +24,14 @@ const RuntimeDocker = "docker"
 
 // The State of a container InventoryItem: coarse on purpose, so that a
 // restart or a recreate never changes the inventory hash. A container item
-// is running when any of its replicas runs.
+// is running when any of its replicas runs. A container-runtime item is
+// running or stopped (the engine answers or not), or disabled: the host has
+// an engine but containers.enabled: false in agent.yaml, so the agent
+// watches none of its containers (central then retires their checks).
 const (
-	ContainerStateRunning = "running"
-	ContainerStateStopped = "stopped"
+	ContainerStateRunning  = "running"
+	ContainerStateStopped  = "stopped"
+	ContainerStateDisabled = "disabled"
 )
 
 // The restart policies of a ContainerReplica (Docker HostConfig.RestartPolicy.Name;

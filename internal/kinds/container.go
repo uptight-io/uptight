@@ -26,16 +26,20 @@ func init() {
 			MinAgent: ContainersSince, DefaultSeverity: "critical",
 			Interval: time.Minute, FailThreshold: 2, RecoveryThreshold: 2,
 			Missing:        MissingKeep,
+			MissingOf:      containerMissing,
 			DefaultVerdict: containerVerdict,
 			Spec:           containerSpec,
+			Title:          "Container",
 		},
 		Kind{
 			Name: agentproto.ContainerRuntimeKind, Discovery: true,
 			Runs:     RunsBare,
 			MinAgent: ContainersSince, DefaultSeverity: "critical",
-			Missing:   MissingKeep,
-			Covers:    runtimeCovers,
-			CheckName: RuntimeCheckName,
+			Missing:        MissingKeep,
+			DefaultVerdict: runtimeVerdict,
+			Covers:         runtimeCovers,
+			CheckName:      RuntimeCheckName,
+			Title:          "Container runtime",
 		},
 	)
 }
@@ -56,6 +60,52 @@ func containerVerdict(it agentproto.InventoryItem) Verdict {
 		return Verdict{Action: ActionWatch, Note: "restart policy always or unless-stopped"}
 	}
 	return Verdict{Action: ActionWaiting, Note: "no restart policy keeps it running"}
+}
+
+// RemovedGrace is how long the check of a default-watched container (no
+// rule, decision or label chose it) is kept once its containers are all
+// gone, reporting "removed" as a warning, before it is retired: a review
+// app or CI stack torn down warns for a while and then goes, while a
+// chosen watch stays (down) until a decision or rule ignores it.
+const RemovedGrace = time.Hour
+
+// ReasonContainersOff is the resolve reason of the container checks of an
+// agent whose containers.enabled is false.
+const ReasonContainersOff = "containers turned off on the agent (containers.enabled: false)"
+
+// containerMissing is the container kind's missing-item policy: every
+// check is retired at once when the agent reports its runtime disabled; a
+// default watch (its last spec's RemovedLevel a warning) is retired after
+// RemovedGrace; a chosen one, or one whose spec is unknown, is kept.
+func containerMissing(prev *agentproto.CheckSpec, inv []agentproto.InventoryItem) (Missing, time.Duration, string) {
+	if ContainersDisabled(inv) {
+		return MissingRetireAfter, 0, ReasonContainersOff
+	}
+	if prev != nil && prev.Container != nil && prev.Container.RemovedLevel == check.StatusWarning {
+		return MissingRetireAfter, RemovedGrace, ""
+	}
+	return MissingKeep, 0, ""
+}
+
+// ContainersDisabled reports whether inv has a container-runtime item in
+// state disabled: the agent watches no container (containers.enabled:
+// false).
+func ContainersDisabled(inv []agentproto.InventoryItem) bool {
+	for _, it := range inv {
+		if it.Kind == agentproto.ContainerRuntimeKind && it.State == agentproto.ContainerStateDisabled {
+			return true
+		}
+	}
+	return false
+}
+
+// runtimeVerdict ignores a runtime the agent reports disabled and watches
+// every other one.
+func runtimeVerdict(it agentproto.InventoryItem) Verdict {
+	if it.State == agentproto.ContainerStateDisabled {
+		return Verdict{Action: ActionIgnore, Note: "containers.enabled: false on this host"}
+	}
+	return Verdict{Action: ActionWatch}
 }
 
 // containerSpec sets RemovedLevel: down when the watch was chosen, a
@@ -85,7 +135,7 @@ func RuntimeCheckName(host, identity string) string {
 }
 
 // runtimeCovers makes docker.service and containerd.service default to
-// ignored on a host whose inventory has the Docker runtime item.
+// ignored on a host whose Docker runtime item is watched.
 func runtimeCovers(host string, inv []agentproto.InventoryItem) map[string]string {
 	for _, it := range inv {
 		if it.Kind == agentproto.ContainerRuntimeKind && it.Identity == agentproto.RuntimeDocker {

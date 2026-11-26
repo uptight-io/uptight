@@ -115,15 +115,27 @@ type Kind struct {
 	// and MissingGrace the grace of MissingRetireAfter.
 	Missing      Missing
 	MissingGrace time.Duration
+	// MissingOf, when set, decides the policy of one missing item instead
+	// of Missing and MissingGrace, from the spec its check was last sent
+	// (nil when unknown) and the agent's whole inventory. A grace of 0
+	// with MissingRetireAfter retires the check at once; reason is the
+	// resolve reason of a check it retires ("" for the standard one).
+	MissingOf func(prev *agentproto.CheckSpec, inv []agentproto.InventoryItem) (m Missing, grace time.Duration, reason string)
+
+	// Title is how people read the kind's check type ("Container"), on
+	// the dashboard's type groups and counts; "" shows the type itself.
+	Title string
 
 	// DefaultVerdict decides an item when no decision and no rule does;
 	// nil watches. It may be called with only Kind and Identity set (a
 	// missing item).
 	DefaultVerdict func(it agentproto.InventoryItem) Verdict
-	// Covers names, for the whole inventory of an agent on host, the items
-	// of any kind that default to ignored because an item of this kind
-	// covers them, keyed "kind|identity", with the note that says why. A
-	// decision or rule still wins. nil: none.
+	// Covers names the items of any kind that default to ignored because
+	// an item of this kind covers them, keyed "kind|identity", with the
+	// note that says why; inv holds the agent's items of this kind whose
+	// own verdict is watch (and that the agent's version runs), so an
+	// ignored or gated item covers nothing. A decision or rule still wins.
+	// nil: none.
 	Covers func(host string, inv []agentproto.InventoryItem) map[string]string
 	// ItemTags are tags an item adds to its own check, over the agent's
 	// tags; they never replace host, agent or env unless
@@ -303,9 +315,10 @@ func DefaultVerdict(it agentproto.InventoryItem) Verdict {
 	return Verdict{Action: ActionWatch}
 }
 
-// Covered merges every kind's Covers over the inventory inv of an agent on
-// host: the "kind|identity" keys that default to ignored, each with its
-// note. It is never nil.
+// Covered merges every kind's Covers over inv, the watched items of an
+// agent on host that may cover others (see Kind.Covers): the
+// "kind|identity" keys that default to ignored, each with its note. It is
+// never nil.
 func Covered(host string, inv []agentproto.InventoryItem) map[string]string {
 	out := map[string]string{}
 	for _, k := range registry {
@@ -314,6 +327,20 @@ func Covered(host string, inv []agentproto.InventoryItem) map[string]string {
 		}
 	}
 	return out
+}
+
+// HasCovers reports whether items of kind may cover others (Kind.Covers).
+func HasCovers(kind string) bool {
+	k, ok := Get(kind)
+	return ok && k.Covers != nil
+}
+
+// Title is how people read check type typ: its kind's Title, else typ.
+func Title(typ string) string {
+	if k, ok := ByCheckType(typ); ok && k.Title != "" {
+		return k.Title
+	}
+	return typ
 }
 
 // ItemTags are the tags it adds to its own check (nil when none), and

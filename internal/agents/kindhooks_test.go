@@ -90,7 +90,7 @@ func prevFrom(o Output) (map[string]string, map[string]PrevCheck) {
 		spec := d.Spec
 		key := d.Kind + "|" + d.Identity
 		names[key] = d.Name
-		checks[key] = PrevCheck{Name: d.Name, ItemTags: d.ItemTags, Spec: &spec}
+		checks[key] = PrevCheck{Name: d.Name, ItemTags: d.ItemTags, Spec: &spec, Image: d.Image}
 	}
 	return names, checks
 }

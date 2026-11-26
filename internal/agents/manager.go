@@ -131,6 +131,10 @@ type StoredSpec struct {
 	// stored so a missing item keeps its routing across a restart; absent
 	// for every kind without an item tag hook, so their rows are unchanged.
 	ItemTags map[string]string `json:"item_tags,omitempty"`
+	// Image is a discovered container check's item image (CheckDef.Image),
+	// stored so a missing container keeps matching image rules across a
+	// restart; absent for every other kind.
+	Image string `json:"image,omitempty"`
 }
 
 // Manager enrolls agents, ingests their pushes and keeps their checks (the
@@ -427,7 +431,7 @@ func prevChecks(entries map[string]CheckInfo) map[string]PrevCheck {
 	prev := map[string]PrevCheck{}
 	for name, ci := range entries {
 		if ci.Source == "discovered" {
-			prev[ci.Kind+"|"+ci.Identity] = PrevCheck{Name: name, ItemTags: ci.ItemTags, Spec: ci.Spec}
+			prev[ci.Kind+"|"+ci.Identity] = PrevCheck{Name: name, ItemTags: ci.ItemTags, Spec: ci.Spec, Image: ci.Image}
 		}
 	}
 	return prev
@@ -449,7 +453,8 @@ func sameEntries(entries map[string]CheckInfo, out Output) bool {
 	for _, d := range out.Checks {
 		ci, ok := entries[d.Name]
 		if !ok || ci.Source != d.Source || ci.Kind != d.Kind || ci.Identity != d.Identity ||
-			ci.Settings != d.Settings || !reflect.DeepEqual(ci.Check, d.Check) || !maps.Equal(ci.ItemTags, d.ItemTags) {
+			ci.Settings != d.Settings || !reflect.DeepEqual(ci.Check, d.Check) || !maps.Equal(ci.ItemTags, d.ItemTags) ||
+			ci.Image != d.Image {
 			return false
 		}
 	}
@@ -649,7 +654,7 @@ func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decisio
 	out := Compute(cfg, AgentInput{
 		ID: a.ID, DisplayHost: a.DisplayHost, Facts: facts, TokenTags: m.tokenTags(a.TokenName),
 		AWSTags: aws, StaticTags: static, Inventory: a.Inventory, Previous: previous(prev),
-		PrevChecks: prevChecks(prev), MissingSince: m.missingSince(a.ID), Now: m.now(),
+		PrevChecks: prevChecks(prev), MissingSince: m.missingSince(a.ID), Now: m.now(), Version: a.Version,
 	}, decisions)
 	// The registry Settings (cert hold, check page) carry the warn days the
 	// agent really applies; the Spec keeps central's value.
@@ -716,7 +721,7 @@ func agentCertWarnDays(version string, specDays int) int {
 func (m *Manager) sync(ctx context.Context, a store.Agent, out Output, old map[string]config.Check) (map[string]CheckInfo, error) {
 	rows := make([]store.AgentCheckRow, 0, len(out.Checks))
 	for _, d := range out.Checks {
-		ss := StoredSpec{Source: d.Source, Kind: d.Kind, Identity: d.Identity, ItemTags: d.ItemTags}
+		ss := StoredSpec{Source: d.Source, Kind: d.Kind, Identity: d.Identity, ItemTags: d.ItemTags, Image: d.Image}
 		if d.Source != "heartbeat" {
 			spec := d.Spec
 			ss.Spec = &spec
@@ -738,7 +743,7 @@ func (m *Manager) sync(ctx context.Context, a store.Agent, out Output, old map[s
 	m.mu.Lock()
 	for _, d := range out.Checks {
 		ci := CheckInfo{Check: d.Check, Settings: d.Settings, ID: res.IDs[d.Name], AgentID: a.ID,
-			Source: d.Source, Kind: d.Kind, Identity: d.Identity, ItemTags: d.ItemTags}
+			Source: d.Source, Kind: d.Kind, Identity: d.Identity, ItemTags: d.ItemTags, Image: d.Image}
 		if d.Source != "heartbeat" {
 			spec := d.Spec
 			ci.Spec = &spec
@@ -827,7 +832,7 @@ func (m *Manager) Load(ctx context.Context) error {
 		olds[ref.AgentID][name] = config.Check{Name: name, Type: ref.Type, Env: ref.Env, Severity: ref.Severity}
 		if ss.Source == "discovered" {
 			prevs[ref.AgentID][name] = CheckInfo{Source: ss.Source, Kind: ss.Kind, Identity: ss.Identity,
-				ItemTags: ss.ItemTags, Spec: ss.Spec}
+				ItemTags: ss.ItemTags, Spec: ss.Spec, Image: ss.Image}
 		}
 	}
 
@@ -882,7 +887,8 @@ func storedEntries(cfg *config.Config, id string, refs map[string]store.AgentChe
 			set.MaxMS = appliedMaxMS(*ss.Spec)
 		}
 		out[name] = CheckInfo{Check: c, Settings: set, ID: ref.ID, AgentID: id,
-			Source: ss.Source, Kind: ss.Kind, Identity: ss.Identity, ItemTags: ss.ItemTags, Spec: ss.Spec}
+			Source: ss.Source, Kind: ss.Kind, Identity: ss.Identity, ItemTags: ss.ItemTags, Spec: ss.Spec,
+			Image: ss.Image}
 	}
 	return out
 }

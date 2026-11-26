@@ -45,6 +45,10 @@ type KindHooks struct {
 	// Missing is the kind's policy for a previously watched item the agent no
 	// longer reports. The zero value keeps it watched.
 	Missing MissingPolicy
+	// MissingOf, when set, is the policy of one missing item instead of
+	// Missing, from its previous check's spec (nil when unknown) and the
+	// agent's inventory.
+	MissingOf func(prev *agentproto.CheckSpec, inv []agentproto.InventoryItem) MissingPolicy
 
 	// Name is the check name of a discovered item of the kind on host; nil
 	// is DiscoveredName's default <host>:<kind>:<slug>. The name is kept for
@@ -128,6 +132,10 @@ type PrevCheck struct {
 	ItemTags map[string]string
 	// Spec is the spec the agent was sent, or nil when unknown.
 	Spec *agentproto.CheckSpec
+	// Image is the item's container image when it was last reported ("" for
+	// other kinds): a discovery rule's image patterns keep selecting a
+	// missing container by it.
+	Image string
 }
 
 // kindHooks holds the registered hooks by kind. It is written only by init
@@ -186,6 +194,15 @@ func registryHooksOf(k kinds.Kind) KindHooks {
 	if k.Missing == kinds.MissingRetireAfter {
 		h.Missing = MissingPolicy{Retire: true, After: k.MissingGrace}
 	}
+	if k.MissingOf != nil {
+		h.MissingOf = func(prev *agentproto.CheckSpec, inv []agentproto.InventoryItem) MissingPolicy {
+			m, grace, reason := k.MissingOf(prev, inv)
+			if m != kinds.MissingRetireAfter {
+				return MissingPolicy{}
+			}
+			return MissingPolicy{Retire: true, After: grace, Reason: reason}
+		}
+	}
 	if k.Spec != nil {
 		h.Spec = func(spec *agentproto.CheckSpec, sc SpecContext) {
 			k.Spec(spec, specChosen(k, sc))
@@ -227,8 +244,8 @@ func hooksFor(kind string) (KindHooks, bool) {
 	if h.Verdict == nil {
 		h.Verdict = base.Verdict
 	}
-	if h.Missing == (MissingPolicy{}) {
-		h.Missing = base.Missing
+	if h.Missing == (MissingPolicy{}) && h.MissingOf == nil {
+		h.Missing, h.MissingOf = base.Missing, base.MissingOf
 	}
 	if h.Name == nil {
 		h.Name = base.Name

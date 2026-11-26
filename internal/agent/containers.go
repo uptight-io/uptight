@@ -312,7 +312,10 @@ func (w *containerWatch) pass(ctx context.Context) {
 	w.passMu.Lock()
 	defer w.passMu.Unlock()
 	if !w.active() {
-		w.publish(func(*containerSnapshot) {})
+		// Off: the socket is looked at (never connected to), so a host that
+		// has an engine reports its runtime disabled.
+		found := w.supported && w.checkSocket() == nil
+		w.publish(func(s *containerSnapshot) { s.found = found })
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, containersPassTimeout)
@@ -747,10 +750,20 @@ func (w *containerWatch) noteProblem(msg string) {
 }
 
 // Inventory is the runtime item (once a socket qualified, or always with
-// containers.enabled: true) and the container items.
+// containers.enabled: true) and the container items. With
+// containers.enabled: false it is the runtime item alone, disabled, when
+// the host has a qualifying socket: central then retires the host's
+// container checks instead of keeping them silent.
 func (w *containerWatch) Inventory() []agentproto.InventoryItem {
 	if !w.active() {
-		return nil
+		if !w.supported || !w.snapshot().found {
+			return nil
+		}
+		return []agentproto.InventoryItem{{
+			Kind: agentproto.ContainerRuntimeKind, Identity: agentproto.RuntimeDocker, Display: "Docker",
+			State: agentproto.ContainerStateDisabled, Description: "Docker Engine (containers.enabled: false)",
+			Container: &agentproto.ContainerItem{Runtime: agentproto.RuntimeDocker, Socket: w.socket},
+		}}
 	}
 	s := w.snapshot()
 	if !s.started || (!s.found && w.mode != ContainersOn) {
@@ -795,7 +808,7 @@ func (w *containerWatch) Accept(resp agentproto.PushResponse) {
 		w.capWarned = false
 		return
 	}
-	if w.capWarned || len(w.Inventory()) == 0 {
+	if w.capWarned || !w.active() || len(w.Inventory()) == 0 {
 		return
 	}
 	w.capWarned = true
