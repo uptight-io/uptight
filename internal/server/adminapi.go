@@ -14,6 +14,7 @@ import (
 
 	"uptight.io/uptight/internal/agents"
 	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/kinds"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -26,8 +27,9 @@ const (
 	maxHostsLimit     = 500
 )
 
-// decisionKinds are the inventory kinds a discovery decision may name.
-var decisionKinds = []string{"pm2", "java", "node", "systemd", "disk", "cpu", "memory", "io"}
+// decisionKinds are the inventory kinds a discovery decision may name (from
+// the kinds registry).
+var decisionKinds = kinds.DecisionKinds()
 
 // AgentView is one entry of GET /api/v1/agents.
 type AgentView struct {

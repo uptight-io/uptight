@@ -21,6 +21,7 @@ import (
 	"github.com/ohler55/ojg/jp"
 	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/check/extract"
+	"uptight.io/uptight/internal/kinds"
 	"uptight.io/uptight/internal/secrets"
 )
 
@@ -28,8 +29,9 @@ var (
 	KnownCheckTypes   = []string{"http", "http-flow", "tcp", "ping", "cert", "dns"}
 	KnownChannelTypes = []string{"slack", "email", "pushover", "webhook"}
 
-	// AgentCheckTypes are the check types central assigns to agents.
-	AgentCheckTypes = []string{"pm2", "java", "node", "systemd", "agent-tcp", "agent-http", "agent", "disk", "cpu", "memory", "io"}
+	// AgentCheckTypes are the check types central assigns to agents (from
+	// the kinds registry, with the heartbeat's).
+	AgentCheckTypes = kinds.AgentCheckTypes()
 
 	// ResourceCheckTypes are the agent check types that measure how full or
 	// busy a resource is. Their down level reads CRITICAL in alerts and the
@@ -38,8 +40,11 @@ var (
 	// kinds so a new host kind reads CRITICAL too.
 	ResourceCheckTypes = append([]string{"disk"}, agentproto.HostKinds...)
 
-	discoveryKinds  = []string{"pm2", "java", "node", "systemd", "disk", "cpu", "memory", "io"}
-	agentCheckKinds = []string{"systemd", "pm2", "java", "node", "tcp", "http", "disk", "cpu", "memory", "io"}
+	// discoveryKinds and agentCheckKinds are the kinds a discovery rule (or
+	// discovery.severity key) and an agent check may name, from the kinds
+	// registry.
+	discoveryKinds  = kinds.DiscoveryKinds()
+	agentCheckKinds = kinds.AgentCheckKinds()
 )
 
 // IsResourceType reports whether checkType is in ResourceCheckTypes (exact,
@@ -931,7 +936,9 @@ func (v *validator) validateTagRule(it item, r TagRule) {
 		case agentproto.IsHostKind(e.Kind):
 			v.problem(it, field, fmt.Sprintf("%q is not allowed: every agent reports it", e.Kind))
 		case !slices.Contains(RunsKinds, e.Kind):
-			v.problem(it, field, fmt.Sprintf("unknown kind %q (want pm2, java, node or systemd, optionally followed by :glob)", e.Kind))
+			v.problem(it, field, fmt.Sprintf("unknown kind %q (%s)", e.Kind, runsKindsHint()))
+		case s != e.Kind && !slices.Contains(kinds.RunsGlobKinds(), e.Kind):
+			v.problem(it, field, fmt.Sprintf("%q: %s takes no pattern; name the bare kind %q", s, e.Kind, e.Kind))
 		case e.Glob == "" && s != e.Kind:
 			v.problem(it, field, fmt.Sprintf("%q has an empty pattern", s))
 		case e.Glob != "":
@@ -971,7 +978,7 @@ func (v *validator) validateDiscoverySeverity(d Discovery) {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if k != "agent" && !contains(discoveryKinds, k) {
+		if k != kinds.HeartbeatType && !contains(discoveryKinds, k) {
 			v.problems = append(v.problems, fmt.Sprintf("discovery: severity: unknown kind %q", k))
 		}
 		if !contains(severities, d.Severity[k]) {
@@ -1112,20 +1119,20 @@ func (v *validator) validateDiscoveryRule(it item, r DiscoveryRule, d Discovery)
 	if r.Action != "watch" && r.Action != "ignore" {
 		v.problem(it, "", "action must be watch or ignore")
 	}
+	k, known := kinds.Get(r.Kind)
 	if !contains(discoveryKinds, r.Kind) {
-		v.problem(it, "", "kind must be one of pm2, java, node, systemd, disk, cpu, memory, io")
-	}
-	if r.Kind == "disk" || agentproto.IsHostKind(r.Kind) {
-		if r.HealthURL != "" {
+		v.problem(it, "", "kind must be one of "+kinds.List(discoveryKinds))
+	} else {
+		if r.HealthURL != "" && !k.HealthURL {
 			v.problem(it, "", "health_url is not supported for "+r.Kind+" checks")
 		}
-		if r.Expect != nil {
+		if r.Expect != nil && !k.Expect {
 			v.problem(it, "", "expect is not supported for "+r.Kind+" checks")
 		}
 	}
 	// A host item's identity always equals its kind, so a rule has nothing
 	// to select on there.
-	if agentproto.IsHostKind(r.Kind) && len(r.Identity) > 0 && (len(r.Identity) != 1 || r.Identity[0] != r.Kind) {
+	if known && k.FixedIdentity && len(r.Identity) > 0 && (len(r.Identity) != 1 || r.Identity[0] != r.Kind) {
 		v.problem(it, "", "identity is not used for "+r.Kind+" checks; leave it out")
 	}
 	if r.Disk != nil {
@@ -1163,9 +1170,11 @@ func (v *validator) validateDiscoveryRule(it item, r DiscoveryRule, d Discovery)
 }
 
 func (v *validator) validateAgentCheck(it item, c AgentCheck, skipRefs bool, channelNames map[string]bool, d Discovery) {
-	host := agentproto.IsHostKind(c.Kind)
-	if !contains(agentCheckKinds, c.Kind) {
-		v.problem(it, "", "kind must be one of systemd, pm2, java, node, tcp, http, disk, cpu, memory, io")
+	k, _ := kinds.Get(c.Kind)
+	known := contains(agentCheckKinds, c.Kind)
+	host := known && k.FixedIdentity
+	if !known {
+		v.problem(it, "", "kind must be one of "+kinds.List(agentCheckKinds))
 	}
 	// An entry of another kind named like a host kind takes the discovered
 	// item's <host>:<name>, so that item becomes <host>:<name>-2. An entry
@@ -1208,11 +1217,18 @@ func (v *validator) validateAgentCheck(it item, c AgentCheck, skipRefs bool, cha
 		if !strings.HasPrefix(c.Target, "/") || path.Clean(c.Target) != c.Target || strings.Contains(c.Target, "${") {
 			v.problem(it, "", "target must be an absolute mount point path, like /var")
 		}
+	case c.Kind == agentproto.ContainerKind:
+		// An identity is matched literally against the agent's container
+		// items: the uptight.name label, <project>/<service>, or the
+		// container name.
+		if strings.Contains(c.Target, "|") || strings.Contains(c.Target, "${") || len(c.Target) > agentproto.MaxContainerField {
+			v.problem(it, "", "target must be a container identity (an uptight.name label, <project>/<service> or a container name), without | or variables")
+		}
 	}
-	if c.HealthURL != "" && (c.Kind == "tcp" || c.Kind == "http" || c.Kind == "disk" || host) {
-		v.problem(it, "", "health_url is only allowed for pm2, java, node and systemd")
+	if known && c.HealthURL != "" && !k.HealthURL {
+		v.problem(it, "", "health_url is only allowed for "+kinds.ListAnd(healthURLKinds()))
 	}
-	if (c.Kind == "disk" || host) && c.Expect != nil {
+	if known && c.Expect != nil && !k.Expect {
 		v.problem(it, "", "expect is not supported for "+c.Kind+" checks")
 	}
 	if c.Disk != nil {
@@ -1747,4 +1763,32 @@ func (v *validator) emitMaxMS(objs []maxMSObject) {
 				k.ms, k.timeout, len(g), kind, names(g), maxMSHint))
 		}
 	}
+}
+
+// runsKindsHint lists what a runs entry may name, for a message: "want
+// pm2, java, node or systemd, optionally followed by :glob, or container
+// or container-runtime".
+func runsKindsHint() string {
+	var bare []string
+	for _, k := range RunsKinds {
+		if !slices.Contains(kinds.RunsGlobKinds(), k) {
+			bare = append(bare, k)
+		}
+	}
+	hint := "want " + kinds.ListOr(kinds.RunsGlobKinds()) + ", optionally followed by :glob"
+	if len(bare) > 0 {
+		hint += ", or " + kinds.ListOr(bare)
+	}
+	return hint
+}
+
+// healthURLKinds are the agent check kinds that take a health_url.
+func healthURLKinds() []string {
+	var out []string
+	for _, n := range agentCheckKinds {
+		if k, _ := kinds.Get(n); k.HealthURL {
+			out = append(out, n)
+		}
+	}
+	return out
 }
