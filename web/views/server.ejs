@@ -90,6 +90,10 @@
 </table>
 </div>
 </div>
+<%# Feature sections, partials/server-<section>.ejs (src/viewhooks.js). -%>
+<% hooks.serverSections.forEach(section => { -%>
+<%- include(section) %>
+<% }) -%>
 <% const pk = packages; -%>
 <h2 id="packages">Packages<% if (pk.reported && pk.format) { %> <span class="badge designation" data-package-count><%= pk.count %></span><% } %></h2>
 <% if (pk.note) { -%>
