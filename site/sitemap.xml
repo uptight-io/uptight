@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://uptight.io/</loc></url>
+  <url><loc>https://uptight.io/docs/agent-config</loc></url>
+  <url><loc>https://uptight.io/docs/agent-freebsd</loc></url>
+  <url><loc>https://uptight.io/docs/agent-linux</loc></url>
+  <url><loc>https://uptight.io/docs/agent-macos</loc></url>
+  <url><loc>https://uptight.io/docs/agent-windows</loc></url>
+  <url><loc>https://uptight.io/docs/data-sources</loc></url>
+  <url><loc>https://uptight.io/docs/faq</loc></url>
+  <url><loc>https://uptight.io/docs/</loc></url>
+  <url><loc>https://uptight.io/docs/install-central</loc></url>
+  <url><loc>https://uptight.io/docs/troubleshooting</loc></url>
+  <url><loc>https://uptight.io/docs/using-uptight</loc></url>
+</urlset>

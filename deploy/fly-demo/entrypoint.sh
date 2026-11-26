@@ -22,6 +22,11 @@ su-exec postgres initdb -D "$PGDATA" -U postgres --auth=trust >/dev/null
 su-exec postgres pg_ctl -D "$PGDATA" -o "-c listen_addresses=127.0.0.1" -w -l /var/lib/postgresql/log start >/dev/null
 su-exec postgres createdb -U postgres -h 127.0.0.1 uptight
 
+# A local stand-in for the on-call webhook: it accepts every delivery, so
+# the demo shows alerts going out rather than a "deliveries failing" banner.
+su-exec node node -e "require('http').createServer((q, r) => { q.resume(); q.on('end', () => { r.writeHead(204); r.end(); }); }).listen(9099, '127.0.0.1')" &
+SINK=$!
+
 # Central.
 mkdir -p /etc/uptight /var/lib/uptight-agent
 cp -R /opt/uptight-demo/config /etc/uptight/config
@@ -47,7 +52,7 @@ YAML
 chown -R uptight /etc/uptight
 chmod 0600 /etc/uptight/server.yaml /etc/uptight/secrets.yaml
 su-exec uptight uptight server -c /etc/uptight/server.yaml &
-PIDS=$!
+PIDS="$SINK $!"
 until curl -sf http://127.0.0.1:8090/healthz >/dev/null 2>&1; do sleep 1; done
 
 # The web UI, read-only, the only public listener.

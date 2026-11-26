@@ -83,6 +83,24 @@ func TestFlowHostHeaderSetsRequestHost(t *testing.T) {
 	require.Equal(t, []string{"analytics.example.com", "other.example.com", strings.TrimPrefix(srv.URL, "http://")}, got)
 }
 
+// TestFlowUserAgent: steps name Uptight as the client (sites such as
+// Wikipedia refuse Go's default User-Agent), and a configured User-Agent
+// header, in any letter case, replaces it.
+func TestFlowUserAgent(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.UserAgent())
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+	res := run(t, []config.Step{
+		{Method: "GET", URL: srv.URL + "/a", Expect: config.Expect{Status: status(200)}},
+		{Method: "GET", URL: srv.URL + "/b", Headers: map[string]string{"user-agent": "probe/2"}, Expect: config.Expect{Status: status(200)}},
+	}, Options{})
+	require.Equal(t, check.StatusUp, res.Status, res.Message)
+	require.Equal(t, []string{UserAgent, "probe/2"}, got)
+}
+
 func TestFlowVariablesInterpolated(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)

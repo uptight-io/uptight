@@ -1,18 +1,19 @@
 :root {
-  --bg: #0D1117;
-  --bg-alt: #10151C;
-  --panel: #161B22;
-  --panel-2: #1C222B;
-  --border: #262C36;
-  --text: #E6EDF3;
-  --muted: #9AA4B2;
-  --accent: #3FB950;
-  --accent-ink: #06140A;
-  --accent-soft: rgba(63, 185, 80, .14);
-  --bad: #F85149;
-  --warn: #D29922;
-  --info: #58A6FF;
-  --shadow: 0 30px 80px rgba(0, 0, 0, .55);
+  /* Precision Ops: carbon green surfaces, emerald accent. */
+  --bg: #090D0B;
+  --bg-alt: #0C120F;
+  --panel: #101714;
+  --panel-2: #16201B;
+  --border: #1E2D26;
+  --text: #ECFDF5;
+  --muted: #9CAEA5;
+  --accent: #22C55E;
+  --accent-ink: #052E14;
+  --accent-soft: rgba(34, 197, 94, .14);
+  --bad: #EF4444;
+  --warn: #F59E0B;
+  --info: #38BDF8;
+  --shadow: 0 30px 80px rgba(0, 0, 0, .6);
   --display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -26,9 +27,9 @@
     --border: #D8DEE4;
     --text: #1F2328;
     --muted: #59636E;
-    --accent: #1A7F37;
+    --accent: #15803D;
     --accent-ink: #FFFFFF;
-    --accent-soft: rgba(26, 127, 55, .10);
+    --accent-soft: rgba(21, 128, 61, .10);
     --bad: #CF222E;
     --warn: #9A6700;
     --info: #0969DA;
@@ -222,3 +223,12 @@ h3 { font-size: 18px; font-weight: 600; }
   html { scroll-behavior: auto; }
   .btn { transition: none; }
 }
+
+/* Collapsible "everything else" lists on the homepage. */
+.more-feats { margin-top: 34px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.more-feats > summary { cursor: pointer; padding: 16px 20px; font: 600 15px/1.3 var(--display); list-style: none; display: flex; align-items: center; gap: 10px; }
+.more-feats > summary::-webkit-details-marker { display: none; }
+.more-feats > summary::before { content: "+"; font: 600 16px/1 var(--mono); color: var(--accent); width: 14px; }
+.more-feats[open] > summary::before { content: "−"; }
+.more-feats > .grid { margin: 6px 20px 24px; }
+.more-feats > .matrix-wrap { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 14px 14px; }

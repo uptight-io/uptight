@@ -27,6 +27,11 @@ import (
 
 const failBodyMax = 4096
 
+// UserAgent is the User-Agent every step sends unless the step sets one.
+// Go's default (Go-http-client/1.1) gets a 403 from sites such as
+// Wikipedia that refuse unnamed clients.
+const UserAgent = "Uptight (+https://uptight.io)"
+
 // Options tunes a Flow. Zero values take the documented defaults.
 type Options struct {
 	Timeout            time.Duration
@@ -301,6 +306,9 @@ func buildRequest(ctx context.Context, st config.Step, rawURL string, vars map[s
 	if err != nil {
 		return nil, err
 	}
+	// Some sites (Wikipedia, some CDNs) refuse Go's default User-Agent with
+	// a 403; a configured User-Agent header replaces this one.
+	req.Header.Set("User-Agent", UserAgent)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

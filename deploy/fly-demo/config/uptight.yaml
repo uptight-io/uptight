@@ -1,6 +1,7 @@
 # The public demo's config: outside checks, a push data source, services,
-# and a rule. Nothing here can send anything: the one channel is a webhook
-# to a closed local port.
+# and a rule. Nothing here can send anything outside the machine: the one
+# channel is a webhook to a local receiver that accepts and drops it.
+# payments-api is down on purpose (a closed local port), to show an incident.
 checks:
   - name: wikipedia
     type: http
@@ -47,7 +48,7 @@ services:
 channels:
   - name: on-call
     type: webhook
-    url: http://127.0.0.1:9/hook
+    url: http://127.0.0.1:9099/hook   # a local receiver started by entrypoint.sh
 
 alert_rules:
   - name: everything

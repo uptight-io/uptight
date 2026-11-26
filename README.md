@@ -413,6 +413,8 @@ defaults:
 
 The value is a whole number of days from 1 to 3650. Precedence: the built-in 5, then `defaults.cert_warn_days`, then `defaults.by_type[type]`, then each matching `defaults.overrides` entry in order; a check's own `cert.warn_days` always wins. Check types without certificates (`tcp`, `ping`, `dns`, disk and process checks without a health URL) ignore it, with no warning. Agent http and health-URL checks get the value from central. Agents up to 0.4.2 keep 21 days until they are upgraded, and the check page then shows 21. In `by_type` and `match.type`, agent http checks are `agent-http`, and health-URL checks use their process type (`pm2`, `java`, `node`, `systemd`). The check page's Settings list shows the effective value (`Certificate warning: N days before expiry`), so you can see which override applied.
 
+**User-Agent.** Every request names Uptight as the client: `User-Agent: Uptight (+https://uptight.io)`. Some sites (Wikipedia, some CDNs) answer Go's default `Go-http-client/1.1` with a 403. A `User-Agent` in the check's or step's `headers` replaces it.
+
 **Basic authentication.** `basic_auth: { username, password }` logs in with HTTP Basic authentication. Uptight builds the `Authorization: Basic` header from `username` and `password`, so never base64 anything yourself.
 
 - Migrating: replace a hand-written `headers: { Authorization: "Basic …" }` with `basic_auth`. Validation warns about hand-encoded Basic headers.
@@ -2483,6 +2485,10 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 | Dependency vulnerabilities on every OS (Pro) | Match the npm, Python, Java, Go and Rust packages inside deployed apps against OSV, on Linux, macOS and Windows alike |
 | SNMPv3 | Authenticated and encrypted SNMP for the snmp data source |
 | Business edition | Single sign-on and role-based access |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Contributors sign the [Contributor License Agreement](CLA.md) once, on their first pull request. Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
