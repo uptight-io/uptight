@@ -1,0 +1,226 @@
+{
+  "Id": "3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5",
+  "Created": "2026-11-26T20:44:29.374946815Z",
+  "Path": "sleep",
+  "Args": [
+    "100000"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 465665,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-26T20:44:29.4042252Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "Health": {
+      "Status": "healthy",
+      "FailingStreak": 0,
+      "Log": [
+        {
+          "Start": "2026-11-26T12:44:35.608858485-08:00",
+          "End": "2026-11-26T12:44:35.6598487-08:00",
+          "ExitCode": 0,
+          "Output": "ok\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:37.667624437-08:00",
+          "End": "2026-11-26T12:44:37.694451484-08:00",
+          "ExitCode": 0,
+          "Output": "ok\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:39.699137966-08:00",
+          "End": "2026-11-26T12:44:39.752122809-08:00",
+          "ExitCode": 0,
+          "Output": "ok\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:41.761751048-08:00",
+          "End": "2026-11-26T12:44:41.813023805-08:00",
+          "ExitCode": 0,
+          "Output": "ok\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:43.813805653-08:00",
+          "End": "2026-11-26T12:44:43.838176238-08:00",
+          "ExitCode": 0,
+          "Output": "ok\n"
+        }
+      ]
+    }
+  },
+  "Image": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+  "ResolvConfPath": "/var/lib/docker/containers/3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5/hostname",
+  "HostsPath": "/var/lib/docker/containers/3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5/hosts",
+  "LogPath": "/var/lib/docker/containers/3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5/3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5-json.log",
+  "Name": "/uptight-c1fx-web",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "docker-default",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": null,
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "bridge",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": null,
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": null,
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": [],
+    "BlkioDeviceReadBps": [],
+    "BlkioDeviceWriteBps": [],
+    "BlkioDeviceReadIOps": [],
+    "BlkioDeviceWriteIOps": [],
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": [],
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "Mounts": [],
+  "Config": {
+    "Hostname": "3cdf3fb4462e",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "AttachStderr": false,
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "DB_PASSWORD=hunter2-supersecret-pw",
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "Cmd": [
+      "sleep",
+      "100000"
+    ],
+    "Healthcheck": {
+      "Test": [
+        "CMD-SHELL",
+        "echo ok"
+      ],
+      "Interval": 2000000000
+    },
+    "Image": "debian:12",
+    "Volumes": null,
+    "WorkingDir": "",
+    "Entrypoint": [],
+    "Labels": {
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.project": "shop",
+      "com.docker.compose.service": "web",
+      "org.opencontainers.image.revision": "abc123",
+      "org.opencontainers.image.version": "1.4.2",
+      "traefik.http.middlewares.auth.basicauth.users": "admin:$apr1$Zx9c$Xb0Qn0SecretHashValue"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "a855e4ec08bf7a08a25bddb5d2ad1b10a5cb6bda0e739521460343294930d331",
+    "SandboxKey": "/var/run/docker/netns/a855e4ec08bf",
+    "Ports": {},
+    "Networks": {
+      "bridge": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": null,
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "8a178500782e3c6538b60477d033fd482537abbe3fa33601568c561e579491d6",
+        "EndpointID": "bd3ca8c876c80c23a382835e5814113d52769f0adac54de3fde5c8587b3738e5",
+        "Gateway": "172.17.0.1",
+        "IPAddress": "172.17.0.4",
+        "MacAddress": "3a:5a:01:ca:9c:8e",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": null
+      }
+    }
+  }
+}
