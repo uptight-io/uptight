@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"uptight.io/uptight/internal/agentproto"
@@ -30,8 +31,15 @@ import (
 //     what its report says (format, OS, when central stored it).
 //
 // Both read agent_package_items (one row per package and server, indexed by
-// server and by name), never the reports' jsonb, and only for the live
-// (enrolled, not retired, not revoked) agents.
+// server and by name), never the reports' jsonb. The search covers the live
+// (enrolled, not retired, not revoked) agents; a revoked agent's page says
+// it is revoked and lists nothing, a retired one has no page.
+//
+// The rows of a report central stored before migration 00016 (or that an
+// older central stored during a rolling upgrade) are rebuilt in the
+// background (packageItemsLoop), never by a read: until then the search
+// counts such a server in coverage.building and misses its packages, and
+// its own page rebuilds its rows (one agent, quick) before it answers.
 
 const (
 	// packagesPerPage is the default page size of GET /api/v1/packages
@@ -133,8 +141,8 @@ type PackageServer struct {
 
 // PackageExact is the exact package of GET /api/v1/packages: every
 // version (newest first, at most maxExactVersions) and the servers that
-// have it (by host, at most maxExactRows rows; Truncated when there are
-// more, RowsTotal counts them).
+// have it (by host, at most maxExactRows rows: the first by host, then
+// version and arch; Truncated when there are more, RowsTotal counts them).
 type PackageExact struct {
 	Name      string           `json:"name"`
 	Servers   int              `json:"servers"`
@@ -165,6 +173,10 @@ type PackageCoverage struct {
 	// Truncated counts the servers whose list was cut to the limit of
 	// 20,000 packages.
 	Truncated int `json:"truncated"`
+	// Building counts the reporting servers whose list central is still
+	// indexing (after an upgrade): their packages are missing from the
+	// search until it is done.
+	Building int `json:"building"`
 }
 
 // PackagesView is the GET /api/v1/packages response.
@@ -242,6 +254,9 @@ func packageCoverage(scope []pkgServer, infos []store.PackageReportInfo) Package
 			if in.Truncated {
 				c.Truncated++
 			}
+			if !in.Indexed {
+				c.Building++
+			}
 		default:
 			r := in.Unsupported
 			if r == "" {
@@ -302,14 +317,53 @@ func (s *Server) packageRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/servers/{id}/packages", s.handleServerPackages)
 }
 
-// syncPackageItems brings the package rows up to date with the stored
-// reports. A failure is logged, not answered: the inventory then shows
-// the rows as they were.
-func (s *Server) syncPackageItems(ctx context.Context) {
-	if n, err := s.st.SyncPackageItems(ctx); err != nil {
-		slog.Warn("package inventory: sync package rows", "error", err, "synced", n)
-	} else if n > 0 {
-		slog.Info("package inventory: rebuilt package rows", "agents", n)
+// packageItemsEvery is how often packageItemsLoop looks for stale package
+// rows without being kicked: a report an older central stored during a
+// rolling upgrade.
+const packageItemsEvery = 5 * time.Minute
+
+// packageItemsSync wakes packageItemsLoop. Its zero value is ready.
+type packageItemsSync struct {
+	once sync.Once
+	c    chan struct{}
+}
+
+func (p *packageItemsSync) ch() chan struct{} {
+	p.once.Do(func() { p.c = make(chan struct{}, 1) })
+	return p.c
+}
+
+// kick asks packageItemsLoop to run soon; it never blocks.
+func (p *packageItemsSync) kick() {
+	select {
+	case p.ch() <- struct{}{}:
+	default:
+	}
+}
+
+// packageItemsLoop rebuilds the stale package rows of the live agents in
+// the background (every node runs it; they share the work): at startup,
+// which after the upgrade to migration 00016 is every report, when a read
+// finds a stale report, and every packageItemsEvery.
+func (s *Server) packageItemsLoop(ctx context.Context) {
+	t := time.NewTicker(packageItemsEvery)
+	defer t.Stop()
+	for {
+		start := time.Now()
+		if n, err := s.st.SyncPackageItems(ctx); err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("package inventory: rebuild package rows", "error", err, "agents", n)
+			}
+		} else if n > 0 {
+			slog.Info("package inventory: rebuilt package rows", "agents", n,
+				"took", time.Since(start).Round(time.Millisecond))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.pkgItems.ch():
+		case <-t.C:
+		}
 	}
 }
 
@@ -340,12 +394,14 @@ func (s *Server) packagesView(ctx context.Context, q PackagesQuery, scope []pkgS
 	for i, sv := range scope {
 		ids[i], hosts[sv.ID] = sv.ID, sv.Host
 	}
-	s.syncPackageItems(ctx)
 	infoList, err := s.st.PackageReportInfos(ctx, ids)
 	if err != nil {
 		return PackagesView{}, err
 	}
 	view.Coverage = packageCoverage(scope, infoList)
+	if slices.ContainsFunc(infoList, func(in store.PackageReportInfo) bool { return !in.Indexed }) {
+		s.pkgItems.kick()
+	}
 	exact := cmp.Or(q.Name, q.Q)
 	names, total, err := s.st.SearchPackageNames(ctx, ids, q.Q, exact, q.PerPage, (q.Page-1)*q.PerPage)
 	if err != nil {
@@ -370,6 +426,7 @@ func (s *Server) packagesView(ctx context.Context, q PackagesQuery, scope []pkgS
 	if err != nil || len(exactCounts) == 0 {
 		return view, err
 	}
+	// ids are in scope's host order: a truncated list keeps the first hosts.
 	items, rowsTotal, servers, err := s.st.PackageInstalls(ctx, ids, exact, q.Version, maxExactRows)
 	if err != nil {
 		return PackagesView{}, err
@@ -402,6 +459,11 @@ type ServerPackagesView struct {
 	// AgentVersion is the server's uptight-agent version; "" for a
 	// server a data source reports, which never reports packages.
 	AgentVersion string `json:"agent_version"`
+	// Revoked is true when the server's agent is revoked: central no
+	// longer takes its pushes, and lists none of its packages (the fleet
+	// search leaves it out too) until its key is reset and it enrolls
+	// again.
+	Revoked bool `json:"revoked"`
 	// Reported is true when central holds a package report of the
 	// server. Without one the fields below are empty.
 	Reported bool `json:"reported"`
@@ -472,11 +534,22 @@ func (s *Server) handleServerPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.Host, view.AgentVersion = list[i].DisplayHost, list[i].Version
-	s.syncPackageItems(r.Context())
+	if list[i].RevokedAt != nil {
+		view.Revoked = true
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
 	infos, err := s.st.PackageReportInfos(r.Context(), []string{id})
 	if err != nil {
 		writeAdminError(w, r, err)
 		return
+	}
+	if len(infos) == 1 && !infos[0].Indexed {
+		// Rows still stale after an upgrade: this agent's alone, now (the
+		// background rebuild does the others).
+		if _, err := s.st.SyncAgentPackageItems(r.Context(), id); err != nil {
+			slog.Warn("package inventory: rebuild package rows", "agent", id, "error", err)
+		}
 	}
 	if len(infos) == 1 {
 		in := infos[0]

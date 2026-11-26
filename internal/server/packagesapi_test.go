@@ -77,12 +77,12 @@ func TestVersionSpread(t *testing.T) {
 func TestPackageCoverage(t *testing.T) {
 	scope := []pkgServer{{"a", "a"}, {"b", "b"}, {"c", "c"}, {"d", "d"}, {"e", "e"}}
 	c := packageCoverage(scope, []store.PackageReportInfo{
-		{AgentID: "a", Format: "dpkg", Count: 10},
+		{AgentID: "a", Format: "dpkg", Count: 10, Indexed: true},
 		{AgentID: "b", Format: "nix", Count: 10, Truncated: true},
 		{AgentID: "c", Unsupported: "report_packages is false in agent.yaml"},
 		{AgentID: "d", Unsupported: "macos has no supported package manager"},
 	})
-	require.Equal(t, PackageCoverage{Servers: 5, Reporting: 2, NoReport: 1, Truncated: 1, Unsupported: []PackageReason{
+	require.Equal(t, PackageCoverage{Servers: 5, Reporting: 2, NoReport: 1, Truncated: 1, Building: 1, Unsupported: []PackageReason{
 		{"macos has no supported package manager", 1}, {"report_packages is false in agent.yaml", 1},
 	}}, c)
 	c = packageCoverage(nil, nil)
@@ -248,11 +248,43 @@ func TestPackagesAPI(t *testing.T) {
 	code, _ = admin(t, http.MethodGet, e.url+"/api/v1/servers/"+agentID(2)+"/packages", "")
 	require.Equal(t, http.StatusNotFound, code)
 
-	// Rows an older central left stale are rebuilt on read.
+	// Rows left stale (by the upgrade, or an older central) are rebuilt in
+	// the background: the search answers at once, counting the server as
+	// building, and kicks the rebuild.
 	_, err := e.st.Pool().Exec(t.Context(), `DELETE FROM agent_package_items; UPDATE agent_packages SET items_hash = ''`)
 	require.NoError(t, err)
 	e.adminGet(t, "/api/v1/packages?name=libssl3t64", &v)
-	require.Equal(t, 1, v.Exact.Servers)
+	require.Equal(t, 1, v.Coverage.Building)
+	require.Equal(t, 1, v.Coverage.Reporting)
+	require.Nil(t, v.Exact, "the stale rows are not searched")
+	require.Eventually(t, func() bool {
+		e.adminGet(t, "/api/v1/packages?name=libssl3t64", &v)
+		return v.Coverage.Building == 0 && v.Exact != nil && v.Exact.Servers == 1
+	}, waitFor, tick)
+
+	// A server's page rebuilds its own rows before it answers.
+	_, err = e.st.Pool().Exec(t.Context(), `DELETE FROM agent_package_items WHERE agent_id = $1`, agentID(1))
+	require.NoError(t, err)
+	_, err = e.st.Pool().Exec(t.Context(), `UPDATE agent_packages SET items_hash = '' WHERE agent_id = $1`, agentID(1))
+	require.NoError(t, err)
+	e.adminGet(t, "/api/v1/servers/"+agentID(1)+"/packages", &sp)
+	require.Equal(t, 1, sp.Matched)
+	require.Equal(t, "libssl3t64", sp.Packages[0].Name)
+
+	// A revoked agent's page lists nothing and says why; the search
+	// leaves it out.
+	code, body = admin(t, http.MethodPost, e.url+"/api/v1/agents/"+agentID(1)+"/revoke", "")
+	require.Equal(t, http.StatusNoContent, code, body)
+	sp = ServerPackagesView{}
+	e.adminGet(t, "/api/v1/servers/"+agentID(1)+"/packages", &sp)
+	require.True(t, sp.Revoked)
+	require.False(t, sp.Reported)
+	require.Equal(t, "web1", sp.Host)
+	require.NotNil(t, sp.Packages)
+	require.Empty(t, sp.Packages)
+	e.adminGet(t, "/api/v1/packages?name=libssl3t64", &v)
+	require.Nil(t, v.Exact)
+	require.Equal(t, 2, v.Coverage.Servers)
 
 	b, err := json.Marshal(PackagesView{})
 	require.NoError(t, err)

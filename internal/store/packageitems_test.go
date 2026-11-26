@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,14 @@ func agentItems(t *testing.T, s *store.Store, id string) []store.PackageItem {
 	require.NoError(t, err)
 	require.Len(t, items, total)
 	return items
+}
+
+func nameList(names []store.PackageNameCount) []string {
+	out := []string{}
+	for _, n := range names {
+		out = append(out, n.Name)
+	}
+	return out
 }
 
 func itemCount(t *testing.T, s *store.Store) int {
@@ -121,12 +130,81 @@ func TestSyncPackageItems(t *testing.T) {
 	require.Zero(t, n)
 }
 
-// TestPackageSearch: names by substring, exact name first, paging and
-// totals, version counts and the servers of one name, all within the
-// agent ids asked for.
-func TestPackageSearch(t *testing.T) {
+// TestSyncPackageItemsLiveOnly: the background rebuild skips retired and
+// revoked agents and an agent a push (or another central) holds;
+// SyncAgentPackageItems rebuilds one agent; Indexed says which reports'
+// rows are current.
+func TestSyncPackageItemsLiveOnly(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
+	ids := []string{"aaaaaa1", "aaaaaa2", "aaaaaa3", "aaaaaa4"}
+	for i, id := range ids {
+		enroll(t, s, id, "h-"+id, "k-"+id)
+		setPackages(t, s, id, fmt.Sprint("h", i), dpkgReport(pkg("bash", "5.2")))
+	}
+	_, err := s.Pool().Exec(ctx, `DELETE FROM agent_package_items; UPDATE agent_packages SET items_hash = ''`)
+	require.NoError(t, err)
+	require.NoError(t, s.RevokeAgent(ctx, "aaaaaa2", t0))
+	_, err = s.RetireAgent(ctx, "aaaaaa3", t0)
+	require.NoError(t, err)
+	indexed := func() map[string]bool {
+		infos, err := s.PackageReportInfos(ctx, ids)
+		require.NoError(t, err)
+		out := map[string]bool{}
+		for _, in := range infos {
+			out[in.AgentID] = in.Indexed
+		}
+		return out
+	}
+	require.Equal(t, map[string]bool{"aaaaaa1": false, "aaaaaa2": false, "aaaaaa3": false, "aaaaaa4": false}, indexed())
+
+	// A push storing aaaaaa4's report holds its row: the rebuild skips it.
+	tx, err := s.Pool().Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `SELECT 1 FROM agent_packages WHERE agent_id = 'aaaaaa4' FOR UPDATE`)
+	require.NoError(t, err)
+	n, err := s.SyncPackageItems(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.NoError(t, tx.Rollback(ctx))
+	require.Equal(t, map[string]bool{"aaaaaa1": true, "aaaaaa2": false, "aaaaaa3": false, "aaaaaa4": false}, indexed())
+	n, err = s.SyncPackageItems(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the held agent on the next run")
+	require.Len(t, agentItems(t, s, "aaaaaa4"), 1)
+	n, err = s.SyncPackageItems(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n, "retired and revoked agents are never rebuilt")
+	require.Empty(t, agentItems(t, s, "aaaaaa2"))
+	require.Empty(t, agentItems(t, s, "aaaaaa3"))
+
+	synced, err := s.SyncAgentPackageItems(ctx, "aaaaaa2")
+	require.NoError(t, err)
+	require.True(t, synced)
+	require.Len(t, agentItems(t, s, "aaaaaa2"), 1)
+	synced, err = s.SyncAgentPackageItems(ctx, "aaaaaa2")
+	require.NoError(t, err)
+	require.False(t, synced, "already current")
+	synced, err = s.SyncAgentPackageItems(ctx, "nope")
+	require.NoError(t, err)
+	require.False(t, synced)
+}
+
+// TestPackageSearch: names by substring, exact name first, paging and
+// totals, version counts and the servers of one name, all within the
+// agent ids asked for; both for a small scope (its rows aggregated) and a
+// large one (the names walked through the index).
+func TestPackageSearch(t *testing.T) {
+	for _, small := range []int{64, 0} {
+		t.Run(fmt.Sprintf("small=%d", small), func(t *testing.T) {
+			defer store.SetSmallPackageScope(small)()
+			testPackageSearch(t, newStore(t))
+		})
+	}
+}
+
+func testPackageSearch(t *testing.T, s *store.Store) {
+	ctx := context.Background()
 	for _, id := range []string{"aaaaaa1", "aaaaaa2", "aaaaaa3"} {
 		enroll(t, s, id, "h-"+id, "k-"+id)
 	}
@@ -175,6 +253,23 @@ func TestPackageSearch(t *testing.T) {
 	_, total, err = s.SearchPackageNames(ctx, all, "%", "", 100, 0)
 	require.NoError(t, err)
 	require.Zero(t, total)
+	// The exact name leads every name; the pages after the first shift by one.
+	names, total, err = s.SearchPackageNames(ctx, all, "", "openssl", 2, 0)
+	require.NoError(t, err)
+	require.Equal(t, 4, total)
+	require.Equal(t, []string{"openssl", "bash"}, nameList(names))
+	names, _, err = s.SearchPackageNames(ctx, all, "", "openssl", 2, 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"libssl3t64", "OpenSSL-Extra"}, nameList(names))
+	names, _, err = s.SearchPackageNames(ctx, all, "bash", "openssl", 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"bash"}, nameList(names), "an exact name q does not match is not listed")
+	names, _, err = s.SearchPackageNames(ctx, []string{"aaaaaa3"}, "", "bash", 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"openssl"}, nameList(names), "an exact name off the scope is not listed")
+	names, _, err = s.SearchPackageNames(ctx, all, "", "OPENSSL", 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"bash", "libssl3t64", "openssl", "OpenSSL-Extra"}, nameList(names), "exact is case-sensitive")
 
 	counts, err := s.PackageVersionCounts(ctx, all, []string{"openssl", "bash", "nope"})
 	require.NoError(t, err)
@@ -200,6 +295,23 @@ func TestPackageSearch(t *testing.T) {
 	require.Equal(t, 3, servers, "servers counts every version")
 	require.Len(t, items, 1)
 	require.Equal(t, "aaaaaa1", items[0].AgentID)
+
+	// The rows follow the order of ids (the caller's host order).
+	items, rows, _, err = s.PackageInstalls(ctx, []string{"aaaaaa3", "aaaaaa2", "aaaaaa1"}, "openssl", "", 2)
+	require.NoError(t, err)
+	require.Equal(t, 4, rows)
+	require.Equal(t, []store.PackageItem{
+		{AgentID: "aaaaaa3", Name: "openssl", Version: "3.0.13-0ubuntu3.4", Arch: "amd64"},
+		{AgentID: "aaaaaa2", Name: "openssl", Version: "3.0.13-0ubuntu3.5", Arch: "amd64"},
+	}, items)
+	items, rows, servers, err = s.PackageInstalls(ctx, all, "OpenSSL", "", 10)
+	require.NoError(t, err)
+	require.Zero(t, rows+servers, "the name is case-sensitive")
+	require.Empty(t, items)
+	items, rows, _, err = s.PackageInstalls(ctx, []string{}, "openssl", "", 10)
+	require.NoError(t, err)
+	require.Zero(t, rows)
+	require.NotNil(t, items)
 
 	items, matched, err := s.AgentPackageItems(ctx, "aaaaaa1", "SSL", 1, 0)
 	require.NoError(t, err)

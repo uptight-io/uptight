@@ -15,6 +15,9 @@
 <button type="submit" class="button primary">Search</button>
 <a class="button link" href="<%= clearHref %>">Clear</a>
 </form>
+<% if (invalid) { -%>
+<p class="frame frame-section" data-packages-invalid><%= invalid %></p>
+<% } else { -%>
 <p class="help-text margin-bottom" data-coverage><%= coverageText(coverage) %></p>
 <% if (exact) { const versionFilter = filters.version; -%>
 <h2 class="word-break" data-exact="<%= exact.name %>"><%= exact.name %> <span class="badge designation"><%= plural(exact.servers, 'server') %></span></h2>
@@ -70,11 +73,12 @@
 </tr>
 <% }) -%>
 <% if (!packages.length) { -%>
-<tr class="empty-row"><td colspan="3"><% if (coverage.reporting === 0) { %>No server reports packages yet. <%= platforms %> <%= switchNote %><% } else if (filters.q || filters.name) { %>No package name contains “<%= filters.q || filters.name %>”<% } else { %>No packages<% } %></td></tr>
+<tr class="empty-row"><td colspan="3" data-packages-empty><% if (coverage.servers === 0) { %><%= filters.host ? `No server matches host “${filters.host}”.` : 'No agent is enrolled yet.' %><% } else if (coverage.reporting === 0) { %>No server reports packages yet. <%= platforms %> <%= switchNote %><% } else if (coverage.building === coverage.reporting) { %>Central is still indexing the package lists after an upgrade; they show here when it is done. Reload in a minute.<% } else if (filters.q || filters.name) { %>No package name contains “<%= filters.q || filters.name %>”<% } else { %>No packages<% } %></td></tr>
 <% } -%>
 </tbody>
 </table>
 </div>
 </div>
+<% } -%>
 <% } -%>
 <%- include('partials/bottom') %>

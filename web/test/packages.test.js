@@ -173,6 +173,42 @@ test('empty states say which platforms report packages', async t => {
   assert.match(body, /data-packages-note>This central does not provide the package inventory yet/);
 });
 
+test('a host filter that matches no server says so, not that no server reports packages', async t => {
+  const none = listBody({ host: 'zzz', matched: 0, packages: [], coverage: { servers: 0, reporting: 0, no_report: 0, truncated: 0, unsupported: [] } });
+  const { app, state } = await withApp(t, { list: [200, none] });
+  let { body } = await get(app, `/inventory/packages?host=${encodeURIComponent(EVIL)}`);
+  assert.match(body, /data-coverage>No server matches host “&lt;script&gt;alert\(&#34;x&#34;\)&lt;\/script&gt;”</);
+  assert.match(body, /data-packages-empty>No server matches host “&lt;script&gt;alert\(&#34;x&#34;\)&lt;\/script&gt;”\.</);
+  assert.ok(!body.includes('No server reports packages yet'));
+  assert.ok(!body.includes(EVIL));
+
+  ({ body } = await get(app, '/inventory/packages'));
+  assert.match(body, /data-coverage>No agent is enrolled</);
+  assert.match(body, /data-packages-empty>No agent is enrolled yet\.</);
+
+  state.list = [200, listBody({ matched: 0, packages: [], coverage: { ...COVERAGE, building: 2 } })];
+  ({ body } = await get(app, '/inventory/packages'));
+  assert.match(body, /data-coverage>2 of 4 servers report packages · .* · 2 lists still being indexed after an upgrade, not in the results yet</);
+  assert.match(body, /data-packages-empty>Central is still indexing the package lists after an upgrade/);
+});
+
+test('filters are bounded in bytes and pages as central bounds them; a refused search keeps the form', async t => {
+  const { app, api, state } = await withApp(t);
+  const lastCall = () => api.calls.filter(c => c.path === '/api/v1/packages').at(-1);
+  await get(app, `/inventory/packages?q=${encodeURIComponent('包'.repeat(100))}&page=2000000`);
+  assert.equal(lastCall().query.get('q'), null, '300 bytes of UTF-8: dropped, as central would refuse it');
+  assert.equal(lastCall().query.get('page'), '1000000');
+  await get(app, `/inventory/packages?q=${encodeURIComponent('包'.repeat(85))}`);
+  assert.equal(lastCall().query.get('q'), '包'.repeat(85), '255 bytes pass');
+
+  state.list = [400, { error: 'invalid page' }];
+  const { status, body } = await get(app, '/inventory/packages?q=ssl&page=3');
+  assert.equal(status, 200);
+  assert.match(body, /data-packages-invalid>Central could not run this search: invalid page\.</);
+  assert.match(body, /id="f-q" type="search" name="q" value="ssl"/);
+  assert.ok(!body.includes('id="packages-table"'));
+});
+
 test('the pager shows when the names fill more than a page', async t => {
   const { app } = await withApp(t, { list: [200, listBody({ matched: 120, per_page: 50 })] });
   const { body } = await get(app, '/inventory/packages?q=lib');
@@ -237,6 +273,12 @@ test('a server page says why it lists no packages', async t => {
   ({ body } = await get(app, `/servers/${ID1}?pkg=zzz`));
   assert.match(body, /data-packages-empty>No package matches “zzz”\./);
 
+  state.pkgs = [200, serverPackages({ revoked: true, reported: false, format: '', count: 0, matched: 0, reported_at: null, packages: [] })];
+  ({ body } = await get(app, `/servers/${ID1}`));
+  assert.match(body, /data-packages-empty>This agent is revoked: central no longer takes its pushes and lists none of its packages\./);
+  assert.ok(!body.includes('data-packages-report'));
+  assert.ok(!body.includes('confirms it on every push'));
+
   state.pkgs = [404, { error: 'not found' }];
   ({ body } = await get(app, `/servers/${ID1}`));
   assert.match(body, /data-packages-note>This central does not provide the package inventory yet/);
@@ -264,4 +306,6 @@ test('helpers', () => {
     [{ name: 'x', servers: 0, versionCount: 1, versions: [{ version: '1', servers: 2 }] }]);
   assert.equal(packages.cleanExact({ name: '' }), null);
   assert.equal(packages.coverageText(packages.cleanCoverage({ servers: 1, reporting: 1, truncated: 1 })), '1 of 1 server reports packages · 1 list cut at 20,000 packages');
+  assert.equal(packages.coverageText(packages.cleanCoverage({ servers: 1, reporting: 1, building: 1 })), '1 of 1 server reports packages · 1 list still being indexed after an upgrade, not in the results yet');
+  assert.equal(packages.coverageText(packages.cleanCoverage({}), 'web'), 'No server matches host “web”');
 });

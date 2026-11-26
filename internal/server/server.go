@@ -193,6 +193,9 @@ type Server struct {
 	// history caches the per-service histories of status pages.
 	history historyCache
 
+	// pkgItems wakes packageItemsLoop (packagesapi.go).
+	pkgItems packageItemsSync
+
 	// probeLocs returns a run_from check's locations (the Manager's
 	// ProbeLocations); a field so tests can fake the location set.
 	probeLocs func(name string) (agents.LocationSet, bool, bool)
@@ -768,6 +771,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { s.pollLoop(bg) })
+	wg.Go(func() { s.packageItemsLoop(bg) })
 
 	// ReadTimeout bounds a slow upload of a 14 MiB agent push body.
 	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second}

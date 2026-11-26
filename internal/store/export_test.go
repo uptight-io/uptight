@@ -63,3 +63,12 @@ func EnsurePartitions(ctx context.Context, s *Store, now time.Time) error {
 		return s.ensureMonth(ctx, tx, now.Truncate(time.Hour).Add(-3*time.Hour))
 	})
 }
+
+// SetSmallPackageScope sets the largest scope a package search aggregates
+// directly (0 makes every search walk the names); it returns a func
+// restoring the default.
+func SetSmallPackageScope(n int) (restore func()) {
+	old := smallPackageScope
+	smallPackageScope = n
+	return func() { smallPackageScope = old }
+}

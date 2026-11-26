@@ -15,7 +15,9 @@ const { ApiError, apiPath } = require('../api');
 const view = require('../view');
 
 const PAGE = /^\d{1,7}$/;
-// MAX_FILTER bounds each filter, as central does.
+// MAX_PAGE is central's highest page number.
+const MAX_PAGE = 1000000;
+// MAX_FILTER bounds each filter in UTF-8 bytes, as central does.
 const MAX_FILTER = 256;
 // SERVER_PER_PAGE is how many packages a server's page shows at once.
 const SERVER_PER_PAGE = 100;
@@ -40,15 +42,18 @@ function count(v) {
   return Number.isSafeInteger(v) && v >= 0 ? v : 0;
 }
 
-// filterValue is query parameter name, trimmed, or '' when missing or too long.
+// filterValue is query parameter name, trimmed, or '' when missing or
+// longer than central takes (MAX_FILTER bytes of UTF-8).
 function filterValue(req, name) {
   const v = (first(req.query[name]) || '').trim();
-  return v.length <= MAX_FILTER ? v : '';
+  return Buffer.byteLength(v, 'utf8') <= MAX_FILTER ? v : '';
 }
 
+// pageValue is query parameter name as a page number: 1 when missing or
+// invalid, at most MAX_PAGE.
 function pageValue(req, name) {
   const raw = first(req.query[name]);
-  return raw && PAGE.test(raw) && Number(raw) > 0 ? Number(raw) : 1;
+  return raw && PAGE.test(raw) && Number(raw) > 0 ? Math.min(Number(raw), MAX_PAGE) : 1;
 }
 
 // pageHref is the Packages page with filters f (empty values dropped).
@@ -98,6 +103,7 @@ function cleanCoverage(c) {
   const o = obj(c);
   return {
     servers: count(o.servers), reporting: count(o.reporting), noReport: count(o.no_report), truncated: count(o.truncated),
+    building: count(o.building),
     unsupported: (Array.isArray(o.unsupported) ? o.unsupported : [])
       .filter(u => u && typeof u === 'object' && str(u.reason))
       .map(u => ({ reason: u.reason, servers: count(u.servers) })),
@@ -110,12 +116,15 @@ function plural(n, one, many = `${one}s`) {
 }
 
 // coverageText is the line above the list: how many of the servers searched
-// report packages and why the others do not. Plain text for <%= %>.
-function coverageText(c) {
+// report packages and why the others do not; host is the host filter.
+// Plain text for <%= %>.
+function coverageText(c, host = '') {
+  if (c.servers === 0) return host ? `No server matches host “${host}”` : 'No agent is enrolled';
   const parts = [`${c.reporting} of ${plural(c.servers, 'server')} ${c.servers === 1 ? 'reports' : 'report'} packages`];
   for (const u of c.unsupported) parts.push(`${plural(u.servers, 'server')} without a list: ${u.reason}`);
   if (c.noReport) parts.push(`${c.noReport} sent no package report yet (agents before 0.9.0, or a first report on its way)`);
   if (c.truncated) parts.push(`${plural(c.truncated, 'list')} cut at 20,000 packages`);
+  if (c.building) parts.push(`${plural(c.building, 'list')} still being indexed after an upgrade, not in the results yet`);
   return parts.join(' · ');
 }
 
@@ -154,8 +163,9 @@ async function page(req, res, api) {
   };
   const pageNo = pageValue(req, 'page');
   const locals = {
-    view, active: 'servers', title: 'Packages', filters, note: '', packages: [], exact: null, matched: 0, pager: '',
-    coverage: cleanCoverage({}), coverageText, spreadCell: p => spreadCell(p, filters), spreadBar, serverHref, pageHref,
+    view, active: 'servers', title: 'Packages', filters, note: '', invalid: '', packages: [], exact: null, matched: 0, pager: '',
+    coverage: cleanCoverage({}), coverageText: c => coverageText(c, filters.host), spreadCell: p => spreadCell(p, filters),
+    spreadBar, serverHref, pageHref,
     plural, platforms: PLATFORMS, switchNote: SWITCH, clearHref: '/inventory/packages',
   };
   let data;
@@ -170,6 +180,12 @@ async function page(req, res, api) {
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
       locals.note = OLD_CENTRAL;
+      return res.render('packages', locals);
+    }
+    if (err instanceof ApiError && err.status === 400) {
+      // A search central refuses (too long a filter, too far a page): the
+      // form stays, to change it.
+      locals.invalid = `Central could not run this search: ${err.message}.`;
       return res.render('packages', locals);
     }
     throw err;
@@ -206,6 +222,9 @@ function sectionHref(id, q, p) {
 // emptyText says why a server's section lists no package. Plain text.
 function emptyText(s, isAgent) {
   if (!isAgent) return 'Only uptight-agent reports installed packages; this server is reported by another source.';
+  if (s.revoked) {
+    return 'This agent is revoked: central no longer takes its pushes and lists none of its packages. Reset its key in Settings → Fleet so it can enroll again.';
+  }
   if (!s.reported) {
     if (olderThan090(s.agentVersion)) return `This agent runs ${s.agentVersion}. ${PLATFORMS} Upgrade it to see its packages.`;
     return `No package list from this server yet. ${PLATFORMS} ${SWITCH}`;
@@ -229,7 +248,7 @@ async function serverSection(req, res, api, id) {
   const q = filterValue(req, 'pkg');
   const p = pageValue(req, 'pkg_page');
   const s = {
-    q, page: p, perPage: SERVER_PER_PAGE, note: '', reported: false, format: '', os: '', release: '', codename: '',
+    q, page: p, perPage: SERVER_PER_PAGE, note: '', revoked: false, reported: false, format: '', os: '', release: '', codename: '',
     kernel: '', unsupported: '', truncated: false, count: 0, reportedAt: '', agentVersion: '', matched: 0, rows: [],
     prevHref: '', nextHref: '', clearHref: sectionHref(id, '', 1), action: `${serverHref(id)}#packages`,
   };
@@ -245,7 +264,7 @@ async function serverSection(req, res, api, id) {
   }
   const d = obj(data);
   Object.assign(s, {
-    reported: d.reported === true, format: str(d.format), os: str(d.os), release: str(d.release), codename: str(d.codename),
+    revoked: d.revoked === true, reported: d.reported === true, format: str(d.format), os: str(d.os), release: str(d.release), codename: str(d.codename),
     kernel: str(d.kernel), unsupported: str(d.unsupported), truncated: d.truncated === true, count: count(d.count),
     reportedAt: str(d.reported_at), agentVersion: str(d.agent_version), matched: count(d.matched),
   });

@@ -12,8 +12,9 @@ import (
 // The package inventory reads agent_package_items, one row per package of
 // each stored report (migration 00016), never the reports' jsonb.
 // syncPackageItems keeps the rows in step with the report in the
-// transaction that stores it; SyncPackageItems catches up the reports
-// whose rows were built from an older report (items_hash <> hash).
+// transaction that stores it; SyncPackageItems (in the background) and
+// SyncAgentPackageItems (one server's page) catch up the reports whose rows
+// were built from an older report (items_hash <> hash).
 
 // PackageItem is one installed package of one agent's report.
 type PackageItem struct {
@@ -41,6 +42,11 @@ type PackageReportInfo struct {
 	Count                                                       int
 	Truncated                                                   bool
 	UpdatedAt                                                   time.Time
+	// Indexed is true when the report's agent_package_items rows were
+	// built from it; until SyncPackageItems rebuilds them (after the
+	// upgrade to migration 00016, or a report an older central stored)
+	// the search misses the report's packages.
+	Indexed bool
 }
 
 // syncPackageItems makes agent id's agent_package_items rows the packages
@@ -74,14 +80,16 @@ func syncPackageItems(ctx context.Context, tx pgx.Tx, id string) error {
 	return err
 }
 
-// SyncPackageItems rebuilds the agent_package_items rows of every stored
-// report they were not built from (items_hash <> hash): every report after
-// migration 00016, and a report an older central stored. Each agent is
-// rebuilt in its own transaction; it returns how many were. Concurrent
-// calls are safe: an agent another call or a push rebuilt meanwhile is
-// skipped.
+// SyncPackageItems rebuilds the agent_package_items rows of every live
+// (not retired, not revoked) agent's stored report they were not built
+// from (items_hash <> hash): every report after migration 00016, and a
+// report an older central stored. Central runs it in the background (a
+// read never waits for it); each agent is rebuilt in its own transaction,
+// and one another call or a push holds is skipped, so several centrals
+// share the work. It returns how many agents it rebuilt.
 func (s *Store) SyncPackageItems(ctx context.Context) (int, error) {
-	rs, err := s.pool.Query(ctx, `SELECT agent_id FROM agent_packages WHERE items_hash <> hash ORDER BY agent_id`)
+	rs, err := s.pool.Query(ctx, `SELECT p.agent_id FROM agent_packages p JOIN agents a ON a.id = p.agent_id
+		WHERE p.items_hash <> p.hash AND a.retired_at IS NULL AND a.revoked_at IS NULL ORDER BY p.agent_id`)
 	if err != nil {
 		return 0, err
 	}
@@ -91,31 +99,53 @@ func (s *Store) SyncPackageItems(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, id := range ids {
-		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			var stale bool
-			err := tx.QueryRow(ctx, `SELECT items_hash <> hash FROM agent_packages WHERE agent_id = $1 FOR UPDATE`, id).
-				Scan(&stale)
-			if errors.Is(err, pgx.ErrNoRows) || err == nil && !stale {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			n++
-			return syncPackageItems(ctx, tx, id)
-		})
+		synced, err := s.syncAgentPackageItems(ctx, id, true)
 		if err != nil {
 			return n, err
 		}
+		if synced {
+			n++
+		}
 	}
 	return n, nil
+}
+
+// SyncAgentPackageItems rebuilds agent id's agent_package_items rows when
+// they were not built from its stored report, waiting for a push or a
+// SyncPackageItems that holds it; it reports whether it rebuilt them.
+func (s *Store) SyncAgentPackageItems(ctx context.Context, id string) (bool, error) {
+	return s.syncAgentPackageItems(ctx, id, false)
+}
+
+func (s *Store) syncAgentPackageItems(ctx context.Context, id string, skipLocked bool) (bool, error) {
+	lock := `FOR UPDATE`
+	if skipLocked {
+		lock = `FOR UPDATE SKIP LOCKED`
+	}
+	synced := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var stale bool
+		err := tx.QueryRow(ctx, `SELECT items_hash <> hash FROM agent_packages WHERE agent_id = $1 `+lock, id).
+			Scan(&stale)
+		// No row: the report is gone, or (SKIP LOCKED) a push or another
+		// sync holds it and brings the rows up to date itself.
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !stale {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		synced = true
+		return syncPackageItems(ctx, tx, id)
+	})
+	return synced && err == nil, err
 }
 
 // PackageReportInfos returns the scalar part of the stored package report
 // of each of ids that has one, by agent id.
 func (s *Store) PackageReportInfos(ctx context.Context, ids []string) ([]PackageReportInfo, error) {
 	rs, err := s.pool.Query(ctx, `SELECT agent_id, format, os, release, codename, kernel, unsupported, count,
-			truncated, updated_at
+			truncated, updated_at, items_hash = hash
 		FROM agent_packages WHERE agent_id = ANY($1) ORDER BY agent_id`, ids)
 	if err != nil {
 		return nil, err
@@ -123,47 +153,143 @@ func (s *Store) PackageReportInfos(ctx context.Context, ids []string) ([]Package
 	return pgx.CollectRows(rs, func(row pgx.CollectableRow) (PackageReportInfo, error) {
 		var p PackageReportInfo
 		err := row.Scan(&p.AgentID, &p.Format, &p.OS, &p.Release, &p.Codename, &p.Kernel, &p.Unsupported,
-			&p.Count, &p.Truncated, &p.UpdatedAt)
+			&p.Count, &p.Truncated, &p.UpdatedAt, &p.Indexed)
 		return p, err
 	})
 }
 
+// The fleet-wide reads below never aggregate every row of the table for
+// one page. agent_package_items_name orders the rows by lower(name)
+// COLLATE "C", name COLLATE "C" (the order names are listed in), then
+// version and agent id, so:
+//
+//   - a scope of more than smallPackageScope agents walks the distinct
+//     names through the index (one probe per name, packageNamesCTE), keeps
+//     those that match q and are installed on an agent of the scope (the
+//     first row of the name usually is), and aggregates the rows of the
+//     page's names only;
+//   - a smaller scope aggregates its agents' rows (the primary key reads
+//     them), which are few.
+//
+// They run with QueryExecModeExec (customPlan): Postgres plans each call
+// with its arguments, never with a generic plan cached after five calls,
+// which knows neither q nor how many agents the scope has, and which
+// loses the hashed lookup of "agent_id = ANY(ids)". The scope test is
+// "(agent_id = ANY(ids)) IS TRUE" where a name's rows are read through the
+// name index, so it stays a hashed filter instead of becoming an index
+// condition probed once per id.
+
+// customPlan runs a query planned for its arguments (see above).
+const customPlan = pgx.QueryExecModeExec
+
+// smallPackageScope is the largest scope whose rows a search aggregates
+// directly; a variable for the tests.
+var smallPackageScope = 64
+
+// packageNamesCTE walks the distinct names of agent_package_items in
+// list order, as n(k, name): k is lower(name). It reads one index entry
+// per name.
+const packageNamesCTE = `WITH RECURSIVE n(k, name) AS (
+	(SELECT lower(name) COLLATE "C", name COLLATE "C" FROM agent_package_items ORDER BY 1, 2 LIMIT 1)
+	UNION ALL
+	SELECT x.k, x.name FROM n CROSS JOIN LATERAL (
+		SELECT lower(i.name) COLLATE "C" AS k, i.name COLLATE "C" AS name FROM agent_package_items i
+		WHERE (lower(i.name) COLLATE "C", i.name COLLATE "C") > (n.k, n.name) ORDER BY 1, 2 LIMIT 1) x)`
+
+// inScope is true when name n.name is installed on an agent of $1.
+const inScope = `EXISTS (SELECT 1 FROM agent_package_items i
+	WHERE lower(i.name) COLLATE "C" = n.k AND i.name COLLATE "C" = n.name AND (i.agent_id = ANY($1)) IS TRUE)`
+
 // SearchPackageNames returns the package names installed on any of ids
 // whose lower case contains q in lower case ("" matches every name), with
 // the number of those agents each is on and its distinct versions: the
-// name equal to exact first (when there is one), then by name ignoring
-// case (byte order), limit names from offset. total is the number of names that match.
+// name equal to exact first (when there is one and it matches q), then by
+// name ignoring case (byte order), limit names from offset. total is the
+// number of names that match.
 func (s *Store) SearchPackageNames(ctx context.Context, ids []string, q, exact string, limit, offset int) (
 	names []PackageNameCount, total int, err error) {
-	rs, err := s.pool.Query(ctx, `SELECT name, count(DISTINCT agent_id), count(DISTINCT version), count(*) OVER ()
-		FROM agent_package_items
-		WHERE agent_id = ANY($1) AND ($2 = '' OR strpos(lower(name), $2) > 0)
-		GROUP BY name ORDER BY name = $3 DESC, lower(name) COLLATE "C", name COLLATE "C" LIMIT $4 OFFSET $5`,
-		ids, strings.ToLower(q), exact, limit, offset)
+	names = []PackageNameCount{}
+	if len(ids) == 0 {
+		return names, 0, nil
+	}
+	lq := strings.ToLower(q)
+	if total, err = s.countPackageNames(ctx, ids, lq); err != nil || total == 0 {
+		return names, total, err
+	}
+	if exact != "" {
+		e := PackageNameCount{Name: exact}
+		if err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT agent_id), count(DISTINCT version)
+			FROM agent_package_items WHERE lower(name) COLLATE "C" = lower($1) AND name COLLATE "C" = $1
+				AND (agent_id = ANY($2)) IS TRUE AND ($3 = '' OR strpos(lower(name), $3) > 0)`,
+			customPlan, exact, ids, lq).Scan(&e.Servers, &e.Versions); err != nil {
+			return nil, 0, err
+		}
+		if e.Servers > 0 {
+			// The exact name is the first of all: the others shift by one.
+			if offset == 0 {
+				names, limit = append(names, e), limit-1
+			} else {
+				offset--
+			}
+		}
+	}
+	if limit <= 0 {
+		return names, total, nil
+	}
+	sql := `SELECT name COLLATE "C", count(DISTINCT agent_id), count(DISTINCT version) FROM agent_package_items
+		WHERE agent_id = ANY($1) AND ($2 = '' OR strpos(lower(name), $2) > 0) AND name <> $3
+		GROUP BY lower(name) COLLATE "C", name COLLATE "C" ORDER BY lower(name) COLLATE "C", name COLLATE "C"
+		LIMIT $4 OFFSET $5`
+	if len(ids) > smallPackageScope {
+		sql = packageNamesCTE + `,
+		m AS (SELECT k, name FROM n WHERE ($2 = '' OR strpos(k, $2) > 0) AND name <> $3 AND ` + inScope + `
+			ORDER BY k, name LIMIT $4 OFFSET $5)
+		SELECT m.name, c.servers, c.versions FROM m CROSS JOIN LATERAL (
+			SELECT count(DISTINCT i.agent_id) AS servers, count(DISTINCT i.version) AS versions FROM agent_package_items i
+			WHERE lower(i.name) COLLATE "C" = m.k AND i.name COLLATE "C" = m.name AND (i.agent_id = ANY($1)) IS TRUE) c
+		ORDER BY m.k, m.name`
+	}
+	rs, err := s.pool.Query(ctx, sql, customPlan, ids, lq, exact, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
-	names, err = pgx.CollectRows(rs, func(row pgx.CollectableRow) (PackageNameCount, error) {
+	page, err := pgx.CollectRows(rs, func(row pgx.CollectableRow) (PackageNameCount, error) {
 		var c PackageNameCount
-		err := row.Scan(&c.Name, &c.Servers, &c.Versions, &total)
+		err := row.Scan(&c.Name, &c.Servers, &c.Versions)
 		return c, err
 	})
 	if err != nil {
 		return nil, 0, err
 	}
-	if len(names) == 0 && offset > 0 {
-		// Past the last page: the window count came with no row.
-		err = s.pool.QueryRow(ctx, `SELECT count(DISTINCT name) FROM agent_package_items
-			WHERE agent_id = ANY($1) AND ($2 = '' OR strpos(lower(name), $2) > 0)`, ids, strings.ToLower(q)).Scan(&total)
+	return append(names, page...), total, nil
+}
+
+// countPackageNames is how many package names installed on any of ids
+// contain lq (lower case; "" counts every name).
+func (s *Store) countPackageNames(ctx context.Context, ids []string, lq string) (int, error) {
+	sql := `SELECT count(DISTINCT name) FROM agent_package_items
+		WHERE agent_id = ANY($1) AND ($2 = '' OR strpos(lower(name), $2) > 0)`
+	if len(ids) > smallPackageScope {
+		sql = packageNamesCTE + `
+		SELECT count(*) FROM n WHERE ($2 = '' OR strpos(k, $2) > 0) AND ` + inScope
 	}
-	return names, total, err
+	var total int
+	err := s.pool.QueryRow(ctx, sql, customPlan, ids, lq).Scan(&total)
+	return total, err
 }
 
 // PackageVersionCounts returns, for each of names, its versions installed
 // on any of ids and on how many of those agents each is, in no order.
 func (s *Store) PackageVersionCounts(ctx context.Context, ids, names []string) ([]PackageVersionCount, error) {
-	rs, err := s.pool.Query(ctx, `SELECT name, version, count(DISTINCT agent_id) FROM agent_package_items
-		WHERE name = ANY($1) AND agent_id = ANY($2) GROUP BY name, version`, names, ids)
+	if len(ids) == 0 || len(names) == 0 {
+		return []PackageVersionCount{}, nil
+	}
+	rs, err := s.pool.Query(ctx, `SELECT name COLLATE "C", version, count(DISTINCT agent_id)
+		FROM agent_package_items
+		WHERE lower(name) COLLATE "C" = ANY(ARRAY(SELECT lower(x) FROM unnest($1::text[]) x))
+			AND name = ANY($1) AND (agent_id = ANY($2)) IS TRUE
+		GROUP BY lower(name) COLLATE "C", name COLLATE "C", version`,
+		customPlan, names, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -175,18 +301,27 @@ func (s *Store) PackageVersionCounts(ctx context.Context, ids, names []string) (
 }
 
 // PackageInstalls returns the rows of package name on any of ids (only
-// version when it is not ""), at most limit of them by agent id, version
-// and arch; rows counts them all and servers the agents of ids that have
-// name in any version.
+// version when it is not ""), at most limit of them in the order of ids
+// (the caller's display order), then by version and arch (byte order);
+// rows counts them all and servers the agents of ids that have name in any
+// version.
 func (s *Store) PackageInstalls(ctx context.Context, ids []string, name, version string, limit int) (
 	items []PackageItem, rows, servers int, err error) {
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE $2 = '' OR version = $2), count(DISTINCT agent_id)
-		FROM agent_package_items WHERE name = $1 AND agent_id = ANY($3)`, name, version, ids).Scan(&rows, &servers); err != nil {
+	if len(ids) == 0 {
+		return []PackageItem{}, 0, 0, nil
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE $2 = '' OR version = $2),
+			count(DISTINCT agent_id)
+		FROM agent_package_items WHERE lower(name) COLLATE "C" = lower($1) AND name COLLATE "C" = $1
+			AND (agent_id = ANY($3)) IS TRUE`,
+		customPlan, name, version, ids).Scan(&rows, &servers); err != nil {
 		return nil, 0, 0, err
 	}
-	rs, err := s.pool.Query(ctx, `SELECT agent_id, name, version, arch, source, source_version FROM agent_package_items
-		WHERE name = $1 AND ($2 = '' OR version = $2) AND agent_id = ANY($3)
-		ORDER BY agent_id COLLATE "C", version COLLATE "C", arch COLLATE "C" LIMIT $4`, name, version, ids, limit)
+	rs, err := s.pool.Query(ctx, `SELECT i.agent_id, i.name, i.version, i.arch, i.source, i.source_version
+		FROM unnest($3::text[]) WITH ORDINALITY AS s(id, ord) JOIN agent_package_items i ON i.agent_id = s.id
+		WHERE lower(i.name) COLLATE "C" = lower($1) AND i.name COLLATE "C" = $1 AND ($2 = '' OR i.version = $2)
+		ORDER BY s.ord, i.version COLLATE "C", i.arch COLLATE "C" LIMIT $4`,
+		customPlan, name, version, ids, limit)
 	if err != nil {
 		return nil, 0, 0, err
 	}
