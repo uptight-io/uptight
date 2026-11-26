@@ -139,8 +139,13 @@ type Server struct {
 	// by applyMu.
 	lastRejected string
 	// warnings are the validation warnings of the live config. Guarded by
-	// applyMu.
+	// applyMu. The edition warning is not among them: it depends on the
+	// licence, which can change at runtime, so the status view adds it when
+	// read.
 	warnings []string
+	// escLogged is the escalations feature as last logged (escOn, escOff,
+	// or 0 before any), so the sweep logs a runtime licence change once.
+	escLogged atomic.Int32
 	// status is the outcome of the last reload, read without a lock.
 	status atomic.Pointer[configStatus]
 	// applyHook, when set (tests only), runs first in applyUI; a non-nil
@@ -643,6 +648,7 @@ func (s *Server) load(ctx context.Context, dir, rev string) (problems, warnings 
 	for _, w := range warnings {
 		slog.Warn("config warning", "revision", rev, "warning", w)
 	}
+	s.logEditionWarnings(merged, rev)
 	if problems = append(problems, vp...); len(problems) > 0 {
 		return problems, warnings, nil
 	}

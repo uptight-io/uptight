@@ -92,14 +92,14 @@ func appendItems(dst, src *config.Config) {
 }
 
 // validate checks cfg with a fresh secrets resolver and strict secrets. A
-// validation failure is returned as problems, not as err.
+// validation failure is returned as problems, not as err. The warnings
+// leave out editionWarnings, which can change without a reload.
 func (s *Server) validate(cfg *config.Config) (problems, warnings []string, err error) {
 	res, err := secrets.NewResolver(s.sc.SecretsFile)
 	if err != nil {
 		return nil, nil, err
 	}
 	warnings, err = config.Validate(cfg, config.ValidateOptions{Secrets: res, StrictSecrets: true})
-	warnings = append(warnings, editionWarnings(cfg)...)
 	var verr *config.ValidationError
 	if errors.As(err, &verr) {
 		return verr.Problems, warnings, nil
@@ -137,6 +137,7 @@ func (s *Server) applyUI(ctx context.Context) error {
 	for _, w := range warnings {
 		slog.Warn("config warning", "revision", rt.Revision, "warning", w)
 	}
+	s.logEditionWarnings(merged, rt.Revision)
 	if err := s.apply(ctx, merged, rt.Revision, rt.GitConfig, ui); err != nil {
 		return err
 	}

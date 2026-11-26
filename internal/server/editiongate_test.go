@@ -191,6 +191,38 @@ func TestEditionWarningOnLoadReloadAndDryRun(t *testing.T) {
 	require.Empty(t, editionWarning(validate("escalations", "name: ui-esc2\nsteps:\n  - after: 5m\n    notify: [pager-b]\n")))
 }
 
+// TestEditionWarningFollowsRuntimeEdition: a licence change at runtime (the
+// Pro build's daily re-check calls edition.Set without a reload) shows in
+// the config status at once, in both directions, and the escalation sweep
+// logs the transition once.
+func TestEditionWarningFollowsRuntimeEdition(t *testing.T) {
+	editiontest.With(t, edition.Escalations)
+	e := newEscEnv(t)
+	ctx := context.Background()
+	require.Empty(t, editionWarning(configWarnings(t, e.cfgEnv)))
+	_, err := e.s.enqueueEscalations(ctx, time.Now(), nil)
+	require.NoError(t, err)
+	logs := captureServerLogs(t)
+
+	editiontest.Without(t, edition.Escalations)
+	require.Contains(t, editionWarning(configWarnings(t, e.cfgEnv)), "are accepted but not running",
+		"a lapse shows without a reload")
+	res := e.s.Reload(ctx, false)
+	require.True(t, res.Unchanged)
+	require.NotEmpty(t, editionWarning(configWarnings(t, e.cfgEnv)), "an unchanged poll keeps it")
+	for range 2 {
+		_, err = e.s.enqueueEscalations(ctx, time.Now(), nil)
+		require.NoError(t, err)
+	}
+	require.Equal(t, 1, strings.Count(logs.String(), "are accepted but not running"), "the sweep logs the lapse once")
+
+	editiontest.With(t, edition.Escalations)
+	require.Empty(t, editionWarning(configWarnings(t, e.cfgEnv)), "a licence shows without a reload")
+	_, err = e.s.enqueueEscalations(ctx, time.Now(), nil)
+	require.NoError(t, err)
+	require.Contains(t, logs.String(), "escalations running again", "the sweep logs the return")
+}
+
 // TestOnCallWithoutFeature: the rotation reads with not_running, a new
 // override is 403 and deleting one still works.
 func TestOnCallWithoutFeature(t *testing.T) {
