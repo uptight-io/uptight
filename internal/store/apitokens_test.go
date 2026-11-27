@@ -7,10 +7,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
-func newToken(name, kind, role string, owner int64) store.NewAPIToken {
+func newToken(name, kind string, role authz.Role, owner int64) store.NewAPIToken {
 	return store.NewAPIToken{Name: name, Kind: kind, TokenHash: tokenHash(name), Prefix: "upt_" + kind + "_" + name[:1],
 		OwnerID: owner, Role: role, CreatedBy: "root", Lifetime: 90 * 24 * time.Hour}
 }
@@ -18,9 +19,9 @@ func newToken(name, kind, role string, owner int64) store.NewAPIToken {
 func TestAPITokenRoleArithmetic(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	mkUser(t, s, "root", store.RoleAdmin)
-	owner := mkUser(t, s, "alice", store.RoleEditor)
-	k, err := s.CreateAPIToken(ctx, newToken("deploy", store.TokenKindAPI, store.RoleAdmin, owner.ID),
+	mkUser(t, s, "root", authz.RoleAdmin)
+	owner := mkUser(t, s, "alice", authz.RoleEditor)
+	k, err := s.CreateAPIToken(ctx, newToken("deploy", store.TokenKindAPI, authz.RoleAdmin, owner.ID),
 		&store.AuditEntry{Actor: "root", Action: "token.create"})
 	require.NoError(t, err)
 	require.Equal(t, "alice", k.Owner)
@@ -37,25 +38,25 @@ func TestAPITokenRoleArithmetic(t *testing.T) {
 	// min(token, owner): the owner's role bounds the token.
 	a, err := s.APITokenByHash(ctx, tokenHash("deploy"), store.TokenKindAPI, "10.0.0.1")
 	require.NoError(t, err)
-	require.Equal(t, store.RoleEditor, a.Role)
+	require.Equal(t, authz.RoleEditor, a.Role)
 	require.Equal(t, owner.ID, a.Owner.ID)
-	_, _, err = s.SetUserRole(ctx, owner.ID, store.RoleViewer, store.RoleSourceManual, "root", nil)
+	_, _, err = s.SetUserRole(ctx, owner.ID, authz.RoleViewer, store.RoleSourceManual, "root", nil)
 	require.NoError(t, err)
 	a, err = s.APITokenByHash(ctx, tokenHash("deploy"), store.TokenKindAPI, "10.0.0.1")
 	require.NoError(t, err)
-	require.Equal(t, store.RoleViewer, a.Role)
-	_, _, err = s.SetUserRole(ctx, owner.ID, store.RoleNone, store.RoleSourceManual, "root", nil)
+	require.Equal(t, authz.RoleViewer, a.Role)
+	_, _, err = s.SetUserRole(ctx, owner.ID, authz.RoleNone, store.RoleSourceManual, "root", nil)
 	require.NoError(t, err)
 	a, err = s.APITokenByHash(ctx, tokenHash("deploy"), store.TokenKindAPI, "10.0.0.1")
 	require.NoError(t, err)
-	require.Equal(t, store.RoleNone, a.Role)
-	_, _, err = s.SetUserRole(ctx, owner.ID, store.RoleAdmin, store.RoleSourceManual, "root", nil)
+	require.Equal(t, authz.RoleNone, a.Role)
+	_, _, err = s.SetUserRole(ctx, owner.ID, authz.RoleAdmin, store.RoleSourceManual, "root", nil)
 	require.NoError(t, err)
-	low, err := s.CreateAPIToken(ctx, newToken("reader", store.TokenKindMCP, store.RoleViewer, owner.ID), nil)
+	low, err := s.CreateAPIToken(ctx, newToken("reader", store.TokenKindMCP, authz.RoleViewer, owner.ID), nil)
 	require.NoError(t, err)
 	a, err = s.APITokenByHash(ctx, tokenHash("reader"), store.TokenKindMCP, "")
 	require.NoError(t, err)
-	require.Equal(t, store.RoleViewer, a.Role, "an admin's viewer token stays viewer")
+	require.Equal(t, authz.RoleViewer, a.Role, "an admin's viewer token stays viewer")
 
 	// An mcp token opens only /mcp, an api token only /api/.
 	_, err = s.APITokenByHash(ctx, tokenHash("reader"), store.TokenKindAPI, "")
@@ -66,9 +67,9 @@ func TestAPITokenRoleArithmetic(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrTokenNotFound)
 
 	// role none is not a token role; every token expires.
-	_, err = s.CreateAPIToken(ctx, newToken("none", store.TokenKindAPI, store.RoleNone, owner.ID), nil)
+	_, err = s.CreateAPIToken(ctx, newToken("none", store.TokenKindAPI, authz.RoleNone, owner.ID), nil)
 	require.Error(t, err)
-	forever := newToken("forever", store.TokenKindAPI, store.RoleViewer, owner.ID)
+	forever := newToken("forever", store.TokenKindAPI, authz.RoleViewer, owner.ID)
 	forever.Lifetime = 0
 	_, err = s.CreateAPIToken(ctx, forever, nil)
 	require.Error(t, err)
@@ -84,23 +85,23 @@ func TestAPITokenRoleArithmetic(t *testing.T) {
 
 	// A disabled owner's tokens stop at once.
 	svc, err := s.CreateUser(ctx, store.NewUser{Username: "ci", Kind: store.KindService, Origin: store.OriginNative,
-		Role: store.RoleResponder, CreatedBy: "root", CreatedVia: "api"}, nil)
+		Role: authz.RoleResponder, CreatedBy: "root", CreatedVia: "api"}, nil)
 	require.NoError(t, err)
-	_, err = s.CreateAPIToken(ctx, newToken("ci-token", store.TokenKindAPI, store.RoleResponder, svc.ID), nil)
+	_, err = s.CreateAPIToken(ctx, newToken("ci-token", store.TokenKindAPI, authz.RoleResponder, svc.ID), nil)
 	require.NoError(t, err)
 	_, err = s.DisableUser(ctx, svc.ID, "root", nil)
 	require.NoError(t, err)
 	_, err = s.APITokenByHash(ctx, tokenHash("ci-token"), store.TokenKindAPI, "")
 	require.ErrorIs(t, err, store.ErrUserDisabled)
-	_, err = s.CreateAPIToken(ctx, newToken("ci-token2", store.TokenKindAPI, store.RoleResponder, svc.ID), nil)
+	_, err = s.CreateAPIToken(ctx, newToken("ci-token2", store.TokenKindAPI, authz.RoleResponder, svc.ID), nil)
 	require.ErrorIs(t, err, store.ErrUserDisabled)
 }
 
 func TestAPITokenLastUse(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleEditor)
-	k, err := s.CreateAPIToken(ctx, newToken("deploy", store.TokenKindAPI, store.RoleViewer, u.ID), nil)
+	u := mkUser(t, s, "alice", authz.RoleEditor)
+	k, err := s.CreateAPIToken(ctx, newToken("deploy", store.TokenKindAPI, authz.RoleViewer, u.ID), nil)
 	require.NoError(t, err)
 	require.Nil(t, k.LastUsedAt)
 	_, err = s.APITokenByHash(ctx, tokenHash("deploy"), store.TokenKindAPI, "10.0.0.1")
@@ -126,17 +127,17 @@ func TestAPITokenLastUse(t *testing.T) {
 func TestAPITokenRevokeAndNames(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	alice := mkUser(t, s, "alice", store.RoleEditor)
-	bob := mkUser(t, s, "bob", store.RoleEditor)
-	k, err := s.CreateAPIToken(ctx, newToken("deploy", store.TokenKindAPI, store.RoleViewer, alice.ID), nil)
+	alice := mkUser(t, s, "alice", authz.RoleEditor)
+	bob := mkUser(t, s, "bob", authz.RoleEditor)
+	k, err := s.CreateAPIToken(ctx, newToken("deploy", store.TokenKindAPI, authz.RoleViewer, alice.ID), nil)
 	require.NoError(t, err)
-	dup := newToken("deploy", store.TokenKindMCP, store.RoleViewer, alice.ID)
+	dup := newToken("deploy", store.TokenKindMCP, authz.RoleViewer, alice.ID)
 	dup.TokenHash = tokenHash("other")
 	dup.Name = "DEPLOY"
 	_, err = s.CreateAPIToken(ctx, dup, nil)
 	require.ErrorIs(t, err, store.ErrTokenNameTaken, "names are unique per owner, ignoring case")
 	_, err = s.CreateAPIToken(ctx, store.NewAPIToken{Name: "deploy", Kind: store.TokenKindAPI, TokenHash: tokenHash("bobs"),
-		Prefix: "upt_api_b", OwnerID: bob.ID, Role: store.RoleViewer, CreatedBy: "bob", Lifetime: time.Hour}, nil)
+		Prefix: "upt_api_b", OwnerID: bob.ID, Role: authz.RoleViewer, CreatedBy: "bob", Lifetime: time.Hour}, nil)
 	require.NoError(t, err, "another owner may use the name")
 
 	// A user revokes only their own tokens.

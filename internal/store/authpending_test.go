@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -77,7 +78,7 @@ func TestTakePendingConcurrent(t *testing.T) {
 func TestAttemptPending(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleAdmin)
+	u := mkUser(t, s, "alice", authz.RoleAdmin)
 	_, err := s.CreatePending(ctx, store.Pending{TokenHash: tokenHash("mfa"), Kind: store.PendingMFA, UserID: u.ID}, 5*time.Minute)
 	require.NoError(t, err)
 	for i := 1; i <= 5; i++ {

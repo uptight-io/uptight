@@ -7,12 +7,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"uptight.io/uptight/internal/auth"
+	"uptight.io/uptight/internal/authz"
 )
 
 // API token kinds: an api token opens only /api/, an mcp token only /mcp.
+// They are internal/auth's kinds, which pick the token's prefix.
 const (
-	TokenKindAPI = "api"
-	TokenKindMCP = "mcp"
+	TokenKindAPI = auth.KindAPI
+	TokenKindMCP = auth.KindMCP
 )
 
 // tokenTouchEvery is how often, at most, a token's last use is written.
@@ -34,7 +38,7 @@ type APIToken struct {
 	Name, Kind, Prefix string
 	OwnerID            int64
 	Owner              string
-	Role               string
+	Role               authz.Role
 	CreatedAt          time.Time
 	CreatedBy          string
 	ExpiresAt          time.Time
@@ -74,7 +78,7 @@ type NewAPIToken struct {
 	TokenHash  []byte
 	Prefix     string
 	OwnerID    int64
-	Role       string
+	Role       authz.Role
 	CreatedBy  string
 	Lifetime   time.Duration
 }
@@ -127,7 +131,7 @@ func (s *Store) CreateAPIToken(ctx context.Context, n NewAPIToken, audit *AuditE
 type TokenAuth struct {
 	Token APIToken
 	Owner User
-	Role  string
+	Role  authz.Role
 }
 
 // APITokenByHash authenticates a request's token of kind: an unknown hash,
@@ -150,7 +154,7 @@ func (s *Store) APITokenByHash(ctx context.Context, tokenHash []byte, kind, ip s
 	if !a.Owner.Active() {
 		return TokenAuth{}, ErrUserDisabled
 	}
-	a.Role = MinRole(a.Token.Role, a.Owner.Role)
+	a.Role = authz.MinRole(a.Token.Role, a.Owner.Role)
 	if a.Token.LastUsedAt == nil || time.Since(*a.Token.LastUsedAt) >= tokenTouchEvery || a.Token.LastUsedIP != ip {
 		// The time test is repeated in SQL with the database clock; the Go
 		// test only skips the statement on most requests.

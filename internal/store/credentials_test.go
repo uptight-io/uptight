@@ -9,13 +9,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
 func TestPassword(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleViewer)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
 	_, err := s.PasswordOf(ctx, u.ID)
 	require.ErrorIs(t, err, store.ErrNoCredential)
 
@@ -30,7 +31,7 @@ func TestPassword(t *testing.T) {
 	cur := mkSession(t, s, u.ID, "cur")
 	mkSession(t, s, u.ID, "other1")
 	mkSession(t, s, u.ID, "other2")
-	other := mkUser(t, s, "bob", store.RoleViewer)
+	other := mkUser(t, s, "bob", authz.RoleViewer)
 	mkSession(t, s, other.ID, "bobs")
 	n, err = s.SetPassword(ctx, u.ID, "h2", cur.ID, &store.AuditEntry{Actor: "alice", Action: "auth.password_changed"})
 	require.NoError(t, err)
@@ -60,7 +61,7 @@ func TestPassword(t *testing.T) {
 func TestTOTP(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleAdmin)
+	u := mkUser(t, s, "alice", authz.RoleAdmin)
 	_, err := s.TOTPOf(ctx, u.ID)
 	require.ErrorIs(t, err, store.ErrNoCredential)
 

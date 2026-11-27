@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"uptight.io/uptight/internal/authz"
 )
 
 var (
@@ -61,7 +63,7 @@ func TestAuthAbsentIsHeaderModeAsBefore(t *testing.T) {
 	require.False(t, a.Native())
 	require.True(t, a.HeaderAllowed())
 	require.False(t, a.Combined())
-	require.Equal(t, "admin", a.Header.DefaultRole, "upgraded installs keep everyone admin")
+	require.Equal(t, authz.RoleAdmin, a.Header.DefaultRole, "upgraded installs keep everyone admin")
 	require.Equal(t, "admin", a.APITokenAccess)
 	require.Empty(t, a.WebTokens)
 	require.Equal(t, 8*time.Hour, a.Session.IdleTimeout.Duration)
@@ -82,7 +84,7 @@ func TestAuthAbsentIsHeaderModeAsBefore(t *testing.T) {
 	// A header-mode block needs nothing else, not even a secret key.
 	c, err = loadAuthYAML(t, authBase()+"auth:\n  mode: header\n  header:\n    default_role: viewer\n")
 	require.NoError(t, err)
-	require.Equal(t, "viewer", c.Auth.Header.DefaultRole)
+	require.Equal(t, authz.RoleViewer, c.Auth.Header.DefaultRole)
 }
 
 func TestAuthNativeDefaults(t *testing.T) {
@@ -92,7 +94,7 @@ func TestAuthNativeDefaults(t *testing.T) {
 	a := c.Auth
 	require.True(t, a.Native())
 	require.False(t, a.HeaderAllowed(), "native mode refuses X-Forwarded-User without header.enabled")
-	require.Equal(t, "none", a.Header.DefaultRole)
+	require.Equal(t, authz.RoleNone, a.Header.DefaultRole)
 	require.Equal(t, "off", a.APITokenAccess, "api_token is only the cluster secret in native mode")
 	require.Equal(t, []WebToken{{Name: "web", Token: testWebToken}}, a.WebTokens)
 	cur, prev, err := a.Keys()
@@ -324,9 +326,9 @@ func TestAuthPresets(t *testing.T) {
 		require.Equal(t, []string{"RS256"}, p.SigningAlgs, p.Name)
 		require.Equal(t, "client_secret_basic", p.ClientAuth, p.Name)
 		require.Equal(t, 60*time.Second, p.ClockSkew.Duration, p.Name)
-		require.Equal(t, "none", p.JIT.DefaultRole, p.Name)
+		require.Equal(t, authz.RoleNone, p.JIT.DefaultRole, p.Name)
 		require.Equal(t, "off", p.LinkExisting, p.Name)
-		require.Equal(t, "none", p.RoleMappingDefault, p.Name)
+		require.Equal(t, authz.RoleNone, p.RoleMappingDefault, p.Name)
 		require.Equal(t, "none", p.Logout, p.Name)
 	}
 	require.Equal(t, "generic", c.Auth.OIDC[5].Preset)
@@ -497,17 +499,20 @@ func TestAuthWarnings(t *testing.T) {
 	require.True(t, c.Auth.UsesRoleMapping())
 }
 
-func TestDecodeSecretKey(t *testing.T) {
+func TestAuthKeys(t *testing.T) {
+	// The base64 forms are tested on auth.DecodeKey; this checks Keys uses it.
 	raw := []byte(strings.Repeat("\xfb", 32))
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		b, err := DecodeSecretKey(enc.EncodeToString(raw))
-		require.NoError(t, err)
-		require.Equal(t, raw, b)
-	}
-	_, err := DecodeSecretKey(base64.StdEncoding.EncodeToString(raw[:31]))
-	require.ErrorContains(t, err, "not 31 bytes")
+	cur, prev, err := AuthConfig{SecretKey: base64.RawURLEncoding.EncodeToString(raw),
+		PreviousSecretKeys: []string{testKey}}.Keys()
+	require.NoError(t, err)
+	require.Equal(t, raw, cur)
+	require.Equal(t, [][]byte{[]byte(strings.Repeat("k", 32))}, prev)
+	_, _, err = AuthConfig{SecretKey: base64.StdEncoding.EncodeToString(raw[:31])}.Keys()
+	require.ErrorContains(t, err, "auth.secret_key must be base64 of 32 bytes, not 31 bytes")
 	_, _, err = AuthConfig{SecretKey: "x"}.Keys()
 	require.ErrorContains(t, err, "auth.secret_key must be base64 of 32 bytes")
+	_, _, err = AuthConfig{SecretKey: testKey, PreviousSecretKeys: []string{"YWJj"}}.Keys()
+	require.ErrorContains(t, err, "auth.previous_secret_keys[0] must be base64 of 32 bytes")
 }
 
 func TestMCPEnabled(t *testing.T) {
@@ -557,7 +562,7 @@ func TestAuthExamples(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, c.Auth.Native())
 			require.Equal(t, []WebToken{{Name: "web", Token: testWebToken}}, c.Auth.WebTokens)
-			require.Equal(t, "admin", c.Auth.Header.DefaultRole)
+			require.Equal(t, authz.RoleAdmin, c.Auth.Header.DefaultRole)
 
 			// The same block in native mode.
 			c, err = loadAuthYAML(t, authBase()+"secrets_file: "+sf+"\n"+strings.Replace(block, "  mode: header ", "  mode: native ", 1))

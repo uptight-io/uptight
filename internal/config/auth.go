@@ -3,7 +3,6 @@ package config
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"uptight.io/uptight/internal/auth"
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/secrets"
 )
 
@@ -39,9 +40,6 @@ const (
 	maxClockSkew       = 5 * time.Minute
 	minRevalidateEvery = time.Minute
 )
-
-// roleRank orders the five roles; an unknown role is absent.
-var roleRank = map[string]int{"none": 0, "viewer": 1, "responder": 2, "editor": 3, "admin": 4}
 
 // roleList is the roles in order, for error messages.
 const roleList = "none, viewer, responder, editor or admin"
@@ -92,15 +90,15 @@ type HeaderAuthConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// DefaultRole is the role of a new header user: admin in header mode,
 	// none in native mode. Combined mode allows only none or viewer.
-	DefaultRole string `yaml:"default_role"`
+	DefaultRole authz.Role `yaml:"default_role"`
 	// RoleMapping maps the proxy's groups to roles (Team).
 	RoleMapping []RoleMapping `yaml:"role_mapping"`
 }
 
 // RoleMapping gives members of Group the role Role (Team).
 type RoleMapping struct {
-	Group string `yaml:"group"`
-	Role  string `yaml:"role"`
+	Group string     `yaml:"group"`
+	Role  authz.Role `yaml:"role"`
 }
 
 // SessionConfig sets the session timeouts. A device session ("keep me
@@ -202,7 +200,7 @@ type OIDCProvider struct {
 	// RoleMapping, RoleMappingDefault and RequireGroup map IdP groups to
 	// roles (Team).
 	RoleMapping        []RoleMapping `yaml:"role_mapping"`
-	RoleMappingDefault string        `yaml:"role_mapping_default"`
+	RoleMappingDefault authz.Role    `yaml:"role_mapping_default"`
 	RequireGroup       bool          `yaml:"require_group"`
 	// Admins are "sub:<subject>" or "email:<verified email>" entries made
 	// admin at each login.
@@ -217,8 +215,8 @@ type OIDCProvider struct {
 
 // OIDCJIT creates users at their first sign-in.
 type OIDCJIT struct {
-	Enabled     bool   `yaml:"enabled"`
-	DefaultRole string `yaml:"default_role"` // default none (pending)
+	Enabled     bool       `yaml:"enabled"`
+	DefaultRole authz.Role `yaml:"default_role"` // default none (pending)
 }
 
 // UsernameClaims is the claims tried in order for the username.
@@ -264,33 +262,18 @@ func (a AuthConfig) UsesRoleMapping() bool {
 // when no secret_key is set.
 func (a AuthConfig) Keys() (current []byte, previous [][]byte, err error) {
 	if a.SecretKey != "" {
-		if current, err = DecodeSecretKey(a.SecretKey); err != nil {
+		if current, err = auth.DecodeKey(a.SecretKey); err != nil {
 			return nil, nil, fmt.Errorf("auth.secret_key %w", err)
 		}
 	}
 	for i, k := range a.PreviousSecretKeys {
-		b, err := DecodeSecretKey(k)
+		b, err := auth.DecodeKey(k)
 		if err != nil {
 			return nil, nil, fmt.Errorf("auth.previous_secret_keys[%d] %w", i, err)
 		}
 		previous = append(previous, b)
 	}
 	return current, previous, nil
-}
-
-// DecodeSecretKey decodes a base64 (standard or URL alphabet, padded or
-// not) secret key of exactly 32 bytes.
-func DecodeSecretKey(s string) ([]byte, error) {
-	s = strings.TrimSpace(s)
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		if b, err := enc.DecodeString(s); err == nil {
-			if len(b) != 32 {
-				return nil, fmt.Errorf("must be base64 of 32 bytes, not %d bytes (generate one with: head -c 32 /dev/urandom | base64)", len(b))
-			}
-			return b, nil
-		}
-	}
-	return nil, errors.New("must be base64 of 32 bytes (generate one with: head -c 32 /dev/urandom | base64)")
 }
 
 // Warnings returns what central logs as WARN at start about the auth block.
@@ -607,10 +590,7 @@ func validateWebTokens(c *ServerConfig, envIndex int) error {
 }
 
 // validRole reports whether r is one of the five roles.
-func validRole(r string) bool {
-	_, ok := roleRank[r]
-	return ok
-}
+func validRole(r authz.Role) bool { return r.Valid() }
 
 // validateRoleMappings checks group to role mapping entries.
 func validateRoleMappings(field string, m []RoleMapping) error {
@@ -639,7 +619,7 @@ func validateAuth(c *ServerConfig) error {
 	}
 
 	if a.SecretKey != "" {
-		if _, err := DecodeSecretKey(a.SecretKey); err != nil {
+		if _, err := auth.DecodeKey(a.SecretKey); err != nil {
 			return fmt.Errorf("auth.secret_key %w", err)
 		}
 	}
@@ -647,7 +627,7 @@ func validateAuth(c *ServerConfig) error {
 		return errors.New("auth.previous_secret_keys needs auth.secret_key")
 	}
 	for i, k := range a.PreviousSecretKeys {
-		if _, err := DecodeSecretKey(k); err != nil {
+		if _, err := auth.DecodeKey(k); err != nil {
 			return fmt.Errorf("auth.previous_secret_keys[%d] %w", i, err)
 		}
 		if k == a.SecretKey {
@@ -667,7 +647,7 @@ func validateAuth(c *ServerConfig) error {
 	if !validRole(a.Header.DefaultRole) {
 		return fmt.Errorf("auth.header.default_role %q is unknown: use %s", a.Header.DefaultRole, roleList)
 	}
-	if a.Combined() && roleRank[a.Header.DefaultRole] > roleRank["viewer"] {
+	if a.Combined() && a.Header.DefaultRole.AtLeast(authz.RoleResponder) {
 		return fmt.Errorf("auth.header.default_role must be none or viewer when auth.header.enabled is on in native mode, not %q: "+
 			"raise people one by one in Settings > Users", a.Header.DefaultRole)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -70,8 +71,8 @@ func TestAuditLatestPerItem(t *testing.T) {
 func TestAuditActorUserAndAuth(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	alice := mkUser(t, s, "alice", store.RoleAdmin)
-	bob := mkUser(t, s, "bob", store.RoleAdmin)
+	alice := mkUser(t, s, "alice", authz.RoleAdmin)
+	bob := mkUser(t, s, "bob", authz.RoleAdmin)
 	at := func(m int) time.Time { return histNow.Add(time.Duration(m) * time.Minute) }
 	for _, e := range []store.AuditEntry{
 		// before users were recorded: no actor id, matched by name

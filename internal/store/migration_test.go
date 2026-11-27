@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
@@ -546,7 +547,7 @@ func TestMigration00017(t *testing.T) {
 	require.Len(t, nodes, 1)
 	require.Empty(t, nodes[0].AuthHash)
 
-	alice, _, err := s.EnsureHeaderUser(ctx, "alice", store.RoleAdmin, nil)
+	alice, _, err := s.EnsureHeaderUser(ctx, "alice", authz.RoleAdmin, nil)
 	require.NoError(t, err)
 	require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0.Add(time.Hour), Actor: "alice", ActorUserID: alice.ID,
 		Auth: "header", Action: "mute.create", TargetKind: "check", Target: "b"}))
@@ -571,7 +572,7 @@ func TestMigration00017(t *testing.T) {
 func TestMigration00017DownUp(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleAdmin)
+	u := mkUser(t, s, "alice", authz.RoleAdmin)
 	mkSession(t, s, u.ID, "tok")
 	require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0, Actor: "alice", ActorUserID: u.ID, Auth: "session",
 		Action: "x"}))

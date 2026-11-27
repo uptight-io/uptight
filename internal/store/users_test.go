@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -22,7 +23,7 @@ func tokenHash(s string) []byte {
 }
 
 // mkUser creates an active native person.
-func mkUser(t *testing.T, s *store.Store, name, role string) store.User {
+func mkUser(t *testing.T, s *store.Store, name string, role authz.Role) store.User {
 	t.Helper()
 	u, err := s.CreateUser(context.Background(), store.NewUser{Username: name, Origin: store.OriginNative, Role: role,
 		CreatedBy: "test", CreatedVia: "cli"}, nil)
@@ -66,21 +67,11 @@ func detailOf(t *testing.T, e store.AuditEntry) map[string]any {
 	return m
 }
 
-func TestMinRole(t *testing.T) {
-	require.Equal(t, "viewer", store.MinRole("admin", "viewer"))
-	require.Equal(t, "viewer", store.MinRole("viewer", "admin"))
-	require.Equal(t, "editor", store.MinRole("editor", "editor"))
-	require.Equal(t, "none", store.MinRole("admin", "none"))
-	require.Equal(t, "none", store.MinRole("admin", "root"), "an unknown role never wins")
-	require.Equal(t, 4, store.RoleRank("admin"))
-	require.Equal(t, -1, store.RoleRank("Admin"))
-}
-
 func TestCreateUser(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	u, err := s.CreateUser(ctx, store.NewUser{Username: "Alice", Email: "a@example.com", Origin: store.OriginNative,
-		Role: store.RoleEditor, CreatedBy: "root", CreatedVia: "cli"},
+		Role: authz.RoleEditor, CreatedBy: "root", CreatedVia: "cli"},
 		&store.AuditEntry{Actor: "cli:root", Auth: "cli", Action: "user.create"})
 	require.NoError(t, err)
 	require.Equal(t, store.KindPerson, u.Kind)
@@ -97,10 +88,10 @@ func TestCreateUser(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "a@example.com", got.Email)
 
-	_, err = s.CreateUser(ctx, store.NewUser{Username: "ALICE", Origin: store.OriginHeader, Role: store.RoleViewer,
+	_, err = s.CreateUser(ctx, store.NewUser{Username: "ALICE", Origin: store.OriginHeader, Role: authz.RoleViewer,
 		CreatedBy: "x", CreatedVia: "api"}, nil)
 	require.ErrorIs(t, err, store.ErrUserExists)
-	_, err = s.CreateUser(ctx, store.NewUser{Username: "bob", Origin: store.OriginNative, Role: store.RoleViewer,
+	_, err = s.CreateUser(ctx, store.NewUser{Username: "bob", Origin: store.OriginNative, Role: authz.RoleViewer,
 		Status: store.StatusDisabled, CreatedBy: "x", CreatedVia: "api"}, nil)
 	require.Error(t, err)
 	_, err = s.UserByUsername(ctx, "nobody")
@@ -118,22 +109,22 @@ func TestEnsureHeaderUser(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	audit := &store.AuditEntry{Actor: "web", Auth: "header", Action: "user.create"}
-	u, created, err := s.EnsureHeaderUser(ctx, "web", store.RoleAdmin, audit)
+	u, created, err := s.EnsureHeaderUser(ctx, "web", authz.RoleAdmin, audit)
 	require.NoError(t, err)
 	require.True(t, created)
 	require.Equal(t, store.OriginHeader, u.Origin)
-	require.Equal(t, store.RoleAdmin, u.Role)
+	require.Equal(t, authz.RoleAdmin, u.Role)
 	require.Equal(t, store.RoleSourceDefault, u.RoleSource)
 
-	again, created, err := s.EnsureHeaderUser(ctx, "WEB", store.RoleViewer, audit)
+	again, created, err := s.EnsureHeaderUser(ctx, "WEB", authz.RoleViewer, audit)
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, u.ID, again.ID)
-	require.Equal(t, store.RoleAdmin, again.Role, "the default applies only at creation")
+	require.Equal(t, authz.RoleAdmin, again.Role, "the default applies only at creation")
 
 	// A header name never resolves to a native user.
-	native := mkUser(t, s, "carol", store.RoleViewer)
-	got, _, err := s.EnsureHeaderUser(ctx, "Carol", store.RoleAdmin, audit)
+	native := mkUser(t, s, "carol", authz.RoleViewer)
+	got, _, err := s.EnsureHeaderUser(ctx, "Carol", authz.RoleAdmin, audit)
 	require.ErrorIs(t, err, store.ErrHeaderConflict)
 	require.Equal(t, native.ID, got.ID)
 
@@ -143,7 +134,7 @@ func TestEnsureHeaderUser(t *testing.T) {
 	errs := make([]error, 20)
 	for i := range ids {
 		wg.Go(func() {
-			u, _, err := s.EnsureHeaderUser(ctx, "dave", store.RoleViewer, &store.AuditEntry{Actor: "dave",
+			u, _, err := s.EnsureHeaderUser(ctx, "dave", authz.RoleViewer, &store.AuditEntry{Actor: "dave",
 				Auth: "header", Action: "user.create"})
 			ids[i], errs[i] = u.ID, err
 		})
@@ -164,10 +155,10 @@ func TestEnsureHeaderUser(t *testing.T) {
 	// A disabled header user comes back as it is, for the caller to refuse.
 	_, err = s.DisableUser(ctx, again.ID, "admin", nil)
 	require.ErrorIs(t, err, store.ErrLastAdmin, "web is the only admin")
-	d, _, _ := s.EnsureHeaderUser(ctx, "dave", store.RoleViewer, nil)
+	d, _, _ := s.EnsureHeaderUser(ctx, "dave", authz.RoleViewer, nil)
 	_, err = s.DisableUser(ctx, d.ID, "admin", nil)
 	require.NoError(t, err)
-	d, created, err = s.EnsureHeaderUser(ctx, "dave", store.RoleViewer, nil)
+	d, created, err = s.EnsureHeaderUser(ctx, "dave", authz.RoleViewer, nil)
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, store.StatusDisabled, d.Status)
@@ -176,15 +167,15 @@ func TestEnsureHeaderUser(t *testing.T) {
 func TestSetUserRole(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	admin := mkUser(t, s, "root", store.RoleAdmin)
-	u := mkUser(t, s, "alice", store.RoleViewer)
+	admin := mkUser(t, s, "root", authz.RoleAdmin)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
 
 	audit := &store.AuditEntry{Actor: "root", ActorUserID: admin.ID, Auth: "session", Action: "user.role_change",
 		Detail: json.RawMessage(`{"note":"x"}`)}
-	before, after, err := s.SetUserRole(ctx, u.ID, store.RoleEditor, store.RoleSourceManual, "root", audit)
+	before, after, err := s.SetUserRole(ctx, u.ID, authz.RoleEditor, store.RoleSourceManual, "root", audit)
 	require.NoError(t, err)
-	require.Equal(t, store.RoleViewer, before.Role)
-	require.Equal(t, store.RoleEditor, after.Role)
+	require.Equal(t, authz.RoleViewer, before.Role)
+	require.Equal(t, authz.RoleEditor, after.Role)
 	require.Equal(t, "root", after.UpdatedBy)
 	rows := auditOf(t, s, "user.role_change")
 	require.Len(t, rows, 1)
@@ -192,23 +183,23 @@ func TestSetUserRole(t *testing.T) {
 	require.Equal(t, map[string]any{"from": "viewer", "to": "editor", "source": "manual", "note": "x"}, detailOf(t, rows[0]))
 
 	// The same role and source changes nothing.
-	_, _, err = s.SetUserRole(ctx, u.ID, store.RoleEditor, store.RoleSourceManual, "root", audit)
+	_, _, err = s.SetUserRole(ctx, u.ID, authz.RoleEditor, store.RoleSourceManual, "root", audit)
 	require.NoError(t, err)
 	require.Len(t, auditOf(t, s, "user.role_change"), 1)
 
 	// A role from server.yaml changes only through config.
-	_, _, err = s.SetUserRole(ctx, u.ID, store.RoleAdmin, store.RoleSourceConfig, "config", nil)
+	_, _, err = s.SetUserRole(ctx, u.ID, authz.RoleAdmin, store.RoleSourceConfig, "config", nil)
 	require.NoError(t, err)
-	_, _, err = s.SetUserRole(ctx, u.ID, store.RoleViewer, store.RoleSourceManual, "root", nil)
+	_, _, err = s.SetUserRole(ctx, u.ID, authz.RoleViewer, store.RoleSourceManual, "root", nil)
 	require.ErrorIs(t, err, store.ErrConfigManaged)
-	_, after, err = s.SetUserRole(ctx, u.ID, store.RoleViewer, store.RoleSourceConfig, "config", nil)
+	_, after, err = s.SetUserRole(ctx, u.ID, authz.RoleViewer, store.RoleSourceConfig, "config", nil)
 	require.NoError(t, err)
-	require.Equal(t, store.RoleViewer, after.Role)
+	require.Equal(t, authz.RoleViewer, after.Role)
 
 	// The last admin cannot be demoted.
-	_, _, err = s.SetUserRole(ctx, admin.ID, store.RoleEditor, store.RoleSourceManual, "root", nil)
+	_, _, err = s.SetUserRole(ctx, admin.ID, authz.RoleEditor, store.RoleSourceManual, "root", nil)
 	require.ErrorIs(t, err, store.ErrLastAdmin)
-	_, _, err = s.SetUserRole(ctx, 999999, store.RoleEditor, store.RoleSourceManual, "root", nil)
+	_, _, err = s.SetUserRole(ctx, 999999, authz.RoleEditor, store.RoleSourceManual, "root", nil)
 	require.ErrorIs(t, err, store.ErrUserNotFound)
 }
 
@@ -218,20 +209,20 @@ func TestLastAdminGuardConcurrent(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	for round := range 10 {
-		a := mkUser(t, s, fmt.Sprintf("a%d", round), store.RoleAdmin)
-		b := mkUser(t, s, fmt.Sprintf("b%d", round), store.RoleAdmin)
+		a := mkUser(t, s, fmt.Sprintf("a%d", round), authz.RoleAdmin)
+		b := mkUser(t, s, fmt.Sprintf("b%d", round), authz.RoleAdmin)
 		// earlier rounds' admins are disabled so a and b are the only ones
 		var wg sync.WaitGroup
 		var errA, errB error
 		start := make(chan struct{})
 		wg.Go(func() {
 			<-start
-			_, _, errA = s.SetUserRole(ctx, a.ID, store.RoleViewer, store.RoleSourceManual, "x", nil)
+			_, _, errA = s.SetUserRole(ctx, a.ID, authz.RoleViewer, store.RoleSourceManual, "x", nil)
 		})
 		wg.Go(func() {
 			<-start
 			if round%2 == 0 {
-				_, _, errB = s.SetUserRole(ctx, b.ID, store.RoleViewer, store.RoleSourceManual, "x", nil)
+				_, _, errB = s.SetUserRole(ctx, b.ID, authz.RoleViewer, store.RoleSourceManual, "x", nil)
 			} else {
 				_, errB = s.DisableUser(ctx, b.ID, "x", nil)
 			}
@@ -255,12 +246,12 @@ func TestLastAdminGuardConcurrent(t *testing.T) {
 func TestDisableUserKillsSessionsAndTokens(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	mkUser(t, s, "root", store.RoleAdmin)
-	u := mkUser(t, s, "alice", store.RoleEditor)
+	mkUser(t, s, "root", authz.RoleAdmin)
+	u := mkUser(t, s, "alice", authz.RoleEditor)
 	mkSession(t, s, u.ID, "s1")
 	mkSession(t, s, u.ID, "s2")
 	_, err := s.CreateAPIToken(ctx, store.NewAPIToken{Name: "ci", Kind: store.TokenKindAPI, TokenHash: tokenHash("t1"),
-		Prefix: "upt_api_", OwnerID: u.ID, Role: store.RoleEditor, CreatedBy: "alice", Lifetime: time.Hour}, nil)
+		Prefix: "upt_api_", OwnerID: u.ID, Role: authz.RoleEditor, CreatedBy: "alice", Lifetime: time.Hour}, nil)
 	require.NoError(t, err)
 	_, err = s.CreatePending(ctx, store.Pending{TokenHash: tokenHash("p1"), Kind: store.PendingMFA, UserID: u.ID}, time.Minute)
 	require.NoError(t, err)
@@ -311,7 +302,7 @@ func TestDisableUserKillsSessionsAndTokens(t *testing.T) {
 func TestLockout(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleViewer)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
 	l := store.Lockout{Max: 3, Window: 15 * time.Minute, Lock: 15 * time.Minute}
 	fail := func() (bool, bool, *time.Time) {
 		t.Helper()
@@ -373,7 +364,7 @@ func TestInvites(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	inv, err := s.CreateUser(ctx, store.NewUser{Username: "alice", Email: "Alice@Example.com", Origin: store.OriginNative,
-		Role: store.RoleViewer, Status: store.StatusInvited, InviteProvider: "okta", InviteTTL: 7 * 24 * time.Hour,
+		Role: authz.RoleViewer, Status: store.StatusInvited, InviteProvider: "okta", InviteTTL: 7 * 24 * time.Hour,
 		CreatedBy: "root", CreatedVia: "api"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, store.StatusInvited, inv.Status)
@@ -389,7 +380,7 @@ func TestInvites(t *testing.T) {
 	require.Equal(t, inv.ID, got.ID)
 
 	// An existing header user invited by subject.
-	hdr, _, err := s.EnsureHeaderUser(ctx, "bob", store.RoleEditor, nil)
+	hdr, _, err := s.EnsureHeaderUser(ctx, "bob", authz.RoleEditor, nil)
 	require.NoError(t, err)
 	hdr, err = s.SetUserInvite(ctx, hdr.ID, "okta", "00u2", time.Hour, "root",
 		&store.AuditEntry{Actor: "root", Action: "user.invite"})
@@ -446,7 +437,7 @@ func TestInvites(t *testing.T) {
 	require.Equal(t, store.StatusActive, again.Status)
 
 	// A disabled user is never invited nor matched.
-	mkUser(t, s, "root", store.RoleAdmin)
+	mkUser(t, s, "root", authz.RoleAdmin)
 	_, err = s.SetUserInvite(ctx, hdr.ID, "okta", "00u2", time.Hour, "root", nil)
 	require.NoError(t, err)
 	_, err = s.DisableUser(ctx, hdr.ID, "root", nil)
@@ -463,22 +454,22 @@ func TestLinkHeaderUser(t *testing.T) {
 	id := func(sub string) store.Identity {
 		return store.Identity{Provider: "kc", Issuer: "https://kc/realms/x", Subject: sub}
 	}
-	hdr, _, err := s.EnsureHeaderUser(ctx, "alice", store.RoleEditor, nil)
+	hdr, _, err := s.EnsureHeaderUser(ctx, "alice", authz.RoleEditor, nil)
 	require.NoError(t, err)
 	u, _, err := s.LinkHeaderUser(ctx, hdr.ID, id("1"), &store.AuditEntry{Actor: "alice", Action: "user.link"})
 	require.NoError(t, err)
 	require.Equal(t, store.OriginNative, u.Origin)
-	require.Equal(t, store.RoleEditor, u.Role)
+	require.Equal(t, authz.RoleEditor, u.Role)
 	// Once native, header assertions for the name are refused.
-	_, _, err = s.EnsureHeaderUser(ctx, "alice", store.RoleEditor, nil)
+	_, _, err = s.EnsureHeaderUser(ctx, "alice", authz.RoleEditor, nil)
 	require.ErrorIs(t, err, store.ErrHeaderConflict)
 
 	// Native users, header users with a password and header users with an
 	// identity are never linked.
-	native := mkUser(t, s, "bob", store.RoleViewer)
+	native := mkUser(t, s, "bob", authz.RoleViewer)
 	_, _, err = s.LinkHeaderUser(ctx, native.ID, id("2"), nil)
 	require.ErrorIs(t, err, store.ErrLinkRefused)
-	pw, _, err := s.EnsureHeaderUser(ctx, "carol", store.RoleViewer, nil)
+	pw, _, err := s.EnsureHeaderUser(ctx, "carol", authz.RoleViewer, nil)
 	require.NoError(t, err)
 	_, err = s.SetPassword(ctx, pw.ID, "$argon2id$x", 0, nil)
 	require.NoError(t, err)
@@ -491,19 +482,19 @@ func TestLinkHeaderUser(t *testing.T) {
 func TestListUsers(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	a := mkUser(t, s, "alice", store.RoleAdmin)
-	mkUser(t, s, "Bob", store.RoleNone)
-	_, _, err := s.EnsureHeaderUser(ctx, "web", store.RoleAdmin, nil)
+	a := mkUser(t, s, "alice", authz.RoleAdmin)
+	mkUser(t, s, "Bob", authz.RoleNone)
+	_, _, err := s.EnsureHeaderUser(ctx, "web", authz.RoleAdmin, nil)
 	require.NoError(t, err)
 	svc, err := s.CreateUser(ctx, store.NewUser{Username: "ci", Kind: store.KindService, Origin: store.OriginNative,
-		Role: store.RoleResponder, CreatedBy: "alice", CreatedVia: "api"}, nil)
+		Role: authz.RoleResponder, CreatedBy: "alice", CreatedVia: "api"}, nil)
 	require.NoError(t, err)
 	_, err = s.SetPassword(ctx, a.ID, "$argon2id$x", 0, nil)
 	require.NoError(t, err)
 	require.NoError(t, s.BeginTOTP(ctx, a.ID, []byte("sealed")))
 	require.NoError(t, s.ConfirmTOTP(ctx, a.ID, 1, nil, 0, nil))
 	_, err = s.CreateAPIToken(ctx, store.NewAPIToken{Name: "deploy", Kind: store.TokenKindAPI, TokenHash: tokenHash("t"),
-		Prefix: "upt_api_", OwnerID: svc.ID, Role: store.RoleResponder, CreatedBy: "alice", Lifetime: time.Hour}, nil)
+		Prefix: "upt_api_", OwnerID: svc.ID, Role: authz.RoleResponder, CreatedBy: "alice", Lifetime: time.Hour}, nil)
 	require.NoError(t, err)
 	_, err = s.APITokenByHash(ctx, tokenHash("t"), store.TokenKindAPI, "10.0.0.1")
 	require.NoError(t, err)
@@ -539,7 +530,7 @@ func TestPurgeUserPII(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	u, _, err := s.CreateUserWithIdentity(ctx, store.NewUser{Username: "alice", DisplayName: "Alice A", Email: "a@x.io",
-		Origin: store.OriginNative, Role: store.RoleNone, CreatedBy: "oidc:kc", CreatedVia: "jit"},
+		Origin: store.OriginNative, Role: authz.RoleNone, CreatedBy: "oidc:kc", CreatedVia: "jit"},
 		store.Identity{Provider: "kc", Issuer: "https://kc", Subject: "1", Email: "a@x.io"}, nil)
 	require.NoError(t, err)
 	u, err = s.PurgeUserPII(ctx, u.ID, "cli:root", &store.AuditEntry{Actor: "cli:root", Action: "user.purge"})
@@ -555,7 +546,7 @@ func TestPurgeUserPII(t *testing.T) {
 func TestAuditActorsWithoutUser(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	mkUser(t, s, "alice", store.RoleAdmin)
+	mkUser(t, s, "alice", authz.RoleAdmin)
 	for i, actor := range []string{"Alice", "bob", "bob", "api", "git", "mcp:claude", "cli:root", "carol"} {
 		require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0.Add(time.Duration(i) * time.Minute), Actor: actor,
 			Action: "x"}))

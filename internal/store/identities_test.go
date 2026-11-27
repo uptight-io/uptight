@@ -6,13 +6,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
 func TestIdentities(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	jit := store.NewUser{Username: "alice", Origin: store.OriginNative, Role: store.RoleNone, CreatedBy: "oidc:kc",
+	jit := store.NewUser{Username: "alice", Origin: store.OriginNative, Role: authz.RoleNone, CreatedBy: "oidc:kc",
 		CreatedVia: "jit"}
 	id := store.Identity{Provider: "kc", Issuer: "https://kc/realms/x", Subject: "s-1", Email: "a@x.io"}
 	u, ident, err := s.CreateUserWithIdentity(ctx, jit, id, &store.AuditEntry{Actor: "oidc:kc", Action: "user.create"})
@@ -57,7 +58,7 @@ func TestIdentities(t *testing.T) {
 	require.Equal(t, []string{"sre", "ops"}, all[1].Groups)
 	require.ErrorIs(t, s.TouchIdentity(ctx, 999999, "", nil), store.ErrIdentityNotFound)
 
-	other := mkUser(t, s, "carol", store.RoleViewer)
+	other := mkUser(t, s, "carol", authz.RoleViewer)
 	require.ErrorIs(t, s.DeleteIdentity(ctx, other.ID, second.ID, nil), store.ErrIdentityNotFound)
 	require.NoError(t, s.DeleteIdentity(ctx, u.ID, second.ID, &store.AuditEntry{Actor: "root", Action: "user.unlink"}))
 	all, err = s.IdentitiesOf(ctx, u.ID)

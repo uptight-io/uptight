@@ -10,43 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"uptight.io/uptight/internal/authz"
 )
-
-// Roles, lowest first. A user's role is one of these; an API token's role is
-// one of these except RoleNone.
-const (
-	RoleNone      = "none"
-	RoleViewer    = "viewer"
-	RoleResponder = "responder"
-	RoleEditor    = "editor"
-	RoleAdmin     = "admin"
-)
-
-// Roles lists the roles, lowest first.
-var Roles = []string{RoleNone, RoleViewer, RoleResponder, RoleEditor, RoleAdmin}
-
-// RoleRank is the position of role in Roles, or -1 for an unknown role.
-func RoleRank(role string) int {
-	for i, r := range Roles {
-		if r == role {
-			return i
-		}
-	}
-	return -1
-}
-
-// MinRole returns the lower of two roles. An unknown role counts as below
-// RoleNone, so it is never the more powerful one: the result is RoleNone.
-func MinRole(a, b string) string {
-	ra, rb := RoleRank(a), RoleRank(b)
-	if ra < 0 || rb < 0 {
-		return RoleNone
-	}
-	if ra < rb {
-		return a
-	}
-	return b
-}
 
 // User kinds, origins, role sources and statuses (section 2 of the auth plan).
 const (
@@ -95,7 +61,9 @@ type User struct {
 	ID                             int64
 	Username, DisplayName, Email   string
 	EmailVerified                  bool
-	Kind, Origin, Role, RoleSource string
+	Kind, Origin                   string
+	Role                           authz.Role
+	RoleSource                     string
 	Status                         string
 	InviteProvider, InviteSubject  string
 	InviteExpiresAt                *time.Time
@@ -184,13 +152,15 @@ func auditIn(ctx context.Context, tx pgx.Tx, audit *AuditEntry, kind, target str
 // (default active); Kind defaults to person and RoleSource to manual.
 // InviteTTL, with InviteProvider, makes an OIDC invite that expires then.
 type NewUser struct {
-	Username, DisplayName, Email   string
-	EmailVerified                  bool
-	Kind, Origin, Role, RoleSource string
-	Status                         string
-	InviteProvider, InviteSubject  string
-	InviteTTL                      time.Duration
-	CreatedBy, CreatedVia          string
+	Username, DisplayName, Email  string
+	EmailVerified                 bool
+	Kind, Origin                  string
+	Role                          authz.Role
+	RoleSource                    string
+	Status                        string
+	InviteProvider, InviteSubject string
+	InviteTTL                     time.Duration
+	CreatedBy, CreatedVia         string
 }
 
 // CreateUser creates n, with audit (target kind "user", target the
@@ -256,7 +226,7 @@ func createUser(ctx context.Context, tx pgx.Tx, n NewUser) (User, error) {
 // ErrHeaderConflict with that user: header identities never resolve to
 // native users. A disabled header user is returned as it is; the caller
 // refuses it.
-func (s *Store) EnsureHeaderUser(ctx context.Context, name, defaultRole string, audit *AuditEntry) (u User, created bool, err error) {
+func (s *Store) EnsureHeaderUser(ctx context.Context, name string, defaultRole authz.Role, audit *AuditEntry) (u User, created bool, err error) {
 	u, err = scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users u WHERE lower(u.username) = lower($1)`, name))
 	if err == nil {
 		return headerUser(u)
@@ -315,8 +285,10 @@ func (s *Store) UserByUsername(ctx context.Context, username string) (User, erro
 // UserFilter selects users; empty fields match everything. Query matches
 // part of the username, display name or email, ignoring case.
 type UserFilter struct {
-	Status, Role, Origin, Kind string
-	Query                      string
+	Status       string
+	Role         authz.Role
+	Origin, Kind string
+	Query        string
 }
 
 // UserListItem is a user with the facts the Users page shows next to it.
@@ -402,7 +374,7 @@ func lockForAdminChange(ctx context.Context, tx pgx.Tx, id int64) (User, error) 
 	if err != nil {
 		return User{}, err
 	}
-	if u.Role != RoleAdmin || u.Status != StatusActive {
+	if u.Role != authz.RoleAdmin || u.Status != StatusActive {
 		return u, nil
 	}
 	for _, a := range admins {
@@ -419,11 +391,11 @@ func lockForAdminChange(ctx context.Context, tx pgx.Tx, id int64) (User, error) 
 // from server.yaml unless source is "config" (ErrConfigManaged). A change
 // to the same role and source changes nothing and writes no audit row. It
 // returns the user before and after.
-func (s *Store) SetUserRole(ctx context.Context, id int64, role, source, by string, audit *AuditEntry) (before, after User, err error) {
+func (s *Store) SetUserRole(ctx context.Context, id int64, role authz.Role, source, by string, audit *AuditEntry) (before, after User, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		var guard error
-		if role == RoleAdmin {
+		if role == authz.RoleAdmin {
 			before, err = lockUser(ctx, tx, id)
 		} else {
 			before, err = lockForAdminChange(ctx, tx, id)

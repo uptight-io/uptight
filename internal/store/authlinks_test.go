@@ -10,14 +10,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
 func TestAuthLinks(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	mkUser(t, s, "root", store.RoleAdmin)
-	u := mkUser(t, s, "alice", store.RoleEditor)
+	mkUser(t, s, "root", authz.RoleAdmin)
+	u := mkUser(t, s, "alice", authz.RoleEditor)
 	l, err := s.CreateAuthLink(ctx, store.AuthLink{TokenHash: tokenHash("one"), UserID: u.ID, Purpose: store.LinkSetup,
 		CreatedBy: "cli:root"}, 24*time.Hour, &store.AuditEntry{Actor: "cli:root", Auth: "cli", Action: "auth.setup_link_created"})
 	require.NoError(t, err)

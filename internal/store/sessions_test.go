@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -25,7 +26,7 @@ func dbNow(t *testing.T, s *store.Store) time.Time {
 func TestSessionLifecycle(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleEditor)
+	u := mkUser(t, s, "alice", authz.RoleEditor)
 	sess := mkSession(t, s, u.ID, "tok")
 	now := dbNow(t, s)
 	require.Equal(t, 8*3600, sess.IdleSeconds)
@@ -37,7 +38,7 @@ func TestSessionLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, sess.ID, got.ID)
 	require.Equal(t, "alice", gotUser.Username)
-	require.Equal(t, store.RoleEditor, gotUser.Role)
+	require.Equal(t, authz.RoleEditor, gotUser.Role)
 	_, _, err = s.SessionByToken(ctx, tokenHash("nope"), false)
 	require.ErrorIs(t, err, store.ErrSessionNotFound)
 
@@ -57,7 +58,7 @@ func TestSessionLifecycle(t *testing.T) {
 	require.True(t, rot2.AuthAt.Equal(rot.AuthAt))
 
 	// A user revokes only their own sessions.
-	other := mkUser(t, s, "bob", store.RoleViewer)
+	other := mkUser(t, s, "bob", authz.RoleViewer)
 	_, err = s.DeleteSession(ctx, other.ID, sess.ID)
 	require.ErrorIs(t, err, store.ErrSessionNotFound)
 	mkSession(t, s, u.ID, "second")
@@ -95,7 +96,7 @@ func TestSessionLifecycle(t *testing.T) {
 func TestSessionExpiry(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleEditor)
+	u := mkUser(t, s, "alice", authz.RoleEditor)
 
 	idle := mkSession(t, s, u.ID, "idle")
 	exec(t, s, `UPDATE sessions SET last_seen_at = now() - interval '8 hours 1 second' WHERE id = $1`, idle.ID)
@@ -123,7 +124,7 @@ func TestSessionExpiry(t *testing.T) {
 func TestSessionBackgroundActivity(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleEditor)
+	u := mkUser(t, s, "alice", authz.RoleEditor)
 	sess := mkSession(t, s, u.ID, "tok")
 	lastSeen := func() time.Time {
 		t.Helper()
@@ -167,7 +168,7 @@ func TestSessionBackgroundActivity(t *testing.T) {
 func TestDeviceSession(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "noc", store.RoleViewer)
+	u := mkUser(t, s, "noc", authz.RoleViewer)
 	sess, err := s.CreateSession(ctx, store.NewSession{TokenHash: tokenHash("dev"), UserID: u.ID, Method: "password+totp",
 		Device: true, Idle: 14 * 24 * time.Hour, Absolute: 30 * 24 * time.Hour, IP: "10.0.0.9", UserAgent: "Firefox"})
 	require.NoError(t, err)
@@ -189,7 +190,7 @@ func TestDeviceSession(t *testing.T) {
 func TestSessionCap(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleViewer)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
 	for i := range 4 {
 		_, err := s.CreateSession(ctx, store.NewSession{TokenHash: tokenHash(fmt.Sprint(i)), UserID: u.ID,
 			Method: "password", Idle: time.Hour, Absolute: time.Hour, MaxPerUser: 3})
@@ -207,7 +208,7 @@ func TestSessionCap(t *testing.T) {
 func TestIdPSessions(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleViewer)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
 	mk := func(tok, sid, sub string, refresh []byte) store.Session {
 		sess, err := s.CreateSession(ctx, store.NewSession{TokenHash: tokenHash(tok), UserID: u.ID, Method: "oidc:kc",
 			Idle: time.Hour, Absolute: time.Hour, Provider: "kc", IdPSID: sid, IdPSubject: sub,
@@ -265,7 +266,7 @@ func TestIdPSessions(t *testing.T) {
 func TestPurgeAuth(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	u := mkUser(t, s, "alice", store.RoleViewer)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
 	live := mkSession(t, s, u.ID, "live")
 	idle := mkSession(t, s, u.ID, "idle")
 	abs := mkSession(t, s, u.ID, "abs")
@@ -286,7 +287,7 @@ func TestPurgeAuth(t *testing.T) {
 	exec(t, s, `UPDATE auth_links SET expires_at = now() - interval '1 second' WHERE token_hash = $1`, tokenHash("l-old"))
 	tok := func(name string) store.APIToken {
 		k, err := s.CreateAPIToken(ctx, store.NewAPIToken{Name: name, Kind: store.TokenKindAPI, TokenHash: tokenHash(name),
-			Prefix: "upt_api_", OwnerID: u.ID, Role: store.RoleViewer, CreatedBy: "x", Lifetime: time.Hour}, nil)
+			Prefix: "upt_api_", OwnerID: u.ID, Role: authz.RoleViewer, CreatedBy: "x", Lifetime: time.Hour}, nil)
 		require.NoError(t, err)
 		return k
 	}

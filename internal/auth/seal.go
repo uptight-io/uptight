@@ -45,13 +45,16 @@ func DecodeKey(s string) ([]byte, error) {
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
 		if b, err := enc.DecodeString(s); err == nil {
 			if len(b) != KeySize {
-				return nil, fmt.Errorf("secret key is %d bytes, want %d", len(b), KeySize)
+				return nil, fmt.Errorf("must be base64 of %d bytes, not %d bytes (%s)", KeySize, len(b), keyHint)
 			}
 			return b, nil
 		}
 	}
-	return nil, errors.New("secret key is not base64")
+	return nil, fmt.Errorf("must be base64 of %d bytes (%s)", KeySize, keyHint)
 }
+
+// keyHint says how to make a secret key, for DecodeKey's errors.
+const keyHint = "generate one with: head -c 32 /dev/urandom | base64"
 
 // GenerateKey returns a new random secret_key, base64 encoded.
 func GenerateKey() string {
