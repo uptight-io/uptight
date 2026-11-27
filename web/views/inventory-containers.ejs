@@ -2,7 +2,7 @@
 <%- include('partials/inventory-tabs', { tab: 'containers' }) %>
 <div class="margin-bottom">
 <h1 class="no-margin">Containers</h1>
-<p class="help-text no-margin" data-containers-intro>Docker containers the agents discovered on Linux hosts, one row per compose service (its replicas grouped) or standalone container. A container whose restart policy is <code>always</code> or <code>unless-stopped</code> is watched by default; others wait for approval. Kubernetes pods, swarm tasks, one-off and <code>--rm</code> containers are never listed.</p>
+<p class="help-text no-margin" data-containers-intro>Docker containers the agents discovered on Linux hosts, one row per compose service (its replicas grouped) or standalone container. A container whose restart policy is <code>always</code> or <code>unless-stopped</code> is watched by default; others wait for approval. Kubernetes pods, swarm tasks and one-off containers are never listed, nor are <code>--rm</code> containers and containers with generated names unless an <code>uptight.name</code> or <code>uptight.watch</code> label asks for them.</p>
 </div>
 <% if (note) { -%>
 <p class="frame frame-section" data-containers-note><%= note %></p>
