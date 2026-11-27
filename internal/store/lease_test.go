@@ -116,6 +116,29 @@ func TestClusterNodesUpsert(t *testing.T) {
 	require.Empty(t, nodes)
 }
 
+func TestClusterNodeAuthHash(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	touch := func(node, hash string) {
+		t.Helper()
+		require.NoError(t, s.TouchClusterNode(ctx, store.ClusterNode{Node: node, Holder: node + "/1", Addr: "http://" + node,
+			Version: "0.11.0", Role: "follower", ConfigOK: true, AuthHash: hash}))
+	}
+	touch("a", "h1")
+	touch("b", "h1")
+	touch("a", "h2")
+	// An older node's heartbeat (0.10, before auth_hash) leaves the column
+	// at its default.
+	exec(t, s, `INSERT INTO cluster_nodes (node, holder, addr, version, role, config_ok, config_error, last_seen_at)
+		VALUES ('c', 'c/1', 'http://c', '0.10.0', 'follower', true, '', now())`)
+	nodes, err := s.ClusterNodes(ctx, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, nodes, 3)
+	require.Equal(t, "h2", nodes[0].AuthHash)
+	require.Equal(t, "h1", nodes[1].AuthHash)
+	require.Empty(t, nodes[2].AuthHash)
+}
+
 func TestTerminateBackends(t *testing.T) {
 	ctx := context.Background()
 	url := testutil.NewDB(t)

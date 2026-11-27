@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 16
+const latestMigration = 18
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -487,4 +488,178 @@ func TestMigration00013DownUp(t *testing.T) {
 	require.EqualValues(t, latestMigration, appliedVersion(t, s))
 	require.Equal(t, vulnTables, existingTables(t, s, vulnTables))
 	require.True(t, packagesHashColumn(t, s))
+}
+
+// authTables are the tables migration 00017 creates.
+var authTables = []string{"users", "user_identities", "user_passwords", "user_totp", "user_recovery_codes",
+	"sessions", "auth_pending", "auth_links", "api_tokens"}
+
+// columnExists reports whether table has column.
+func columnExists(t *testing.T, s *store.Store, table, column string) bool {
+	t.Helper()
+	var n int
+	require.NoError(t, s.Pool().QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`, table, column).Scan(&n))
+	return n == 1
+}
+
+// auditIndex returns whether audit_log_actor_user exists, is valid, and
+// its definition.
+func auditIndex(t *testing.T, s *store.Store) (exists, valid bool, def string) {
+	t.Helper()
+	err := s.Pool().QueryRow(context.Background(), `SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'audit_log_actor_user'`).Scan(&valid, &def)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, ""
+	}
+	require.NoError(t, err)
+	return true, valid, def
+}
+
+// Upgrading a 0.10 database: header-era audit rows and node rows keep
+// their data and gain the new columns' defaults; the user filter then
+// finds the old rows by name.
+func TestMigration00017(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, testutil.NewDB(t))
+	require.NoError(t, store.MigrateTo(ctx, s, 16))
+	exec(t, s, `INSERT INTO audit_log (at, actor, action, target_kind, target, detail)
+		VALUES ($1, 'alice', 'incident.ack', 'incident', '1', '{}'), ($1, 'web', 'mute.create', 'check', 'a', '{}')`, t0)
+	exec(t, s, `INSERT INTO cluster_nodes (node, holder, addr, version, role, config_ok, last_seen_at)
+		VALUES ('a', 'a/1', 'http://a', '0.10.0', 'leader', true, now())`)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	require.Equal(t, authTables, existingTables(t, s, authTables))
+	exists, valid, _ := auditIndex(t, s)
+	require.True(t, exists)
+	require.True(t, valid)
+	rows, err := s.ListAudit(ctx, store.AuditFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for _, r := range rows {
+		require.Zero(t, r.ActorUserID)
+		require.Empty(t, r.Auth)
+	}
+	nodes, err := s.ClusterNodes(ctx, time.Hour)
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	require.Empty(t, nodes[0].AuthHash)
+
+	alice, _, err := s.EnsureHeaderUser(ctx, "alice", store.RoleAdmin, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0.Add(time.Hour), Actor: "alice", ActorUserID: alice.ID,
+		Auth: "header", Action: "mute.create", TargetKind: "check", Target: "b"}))
+	mine, err := s.ListAudit(ctx, store.AuditFilter{UserID: alice.ID, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, mine, 2, "the old row by name and the new row by id")
+
+	// The constraints hold.
+	_, err = s.Pool().Exec(ctx, `INSERT INTO users (username, origin, role, status, created_at, created_by, created_via,
+		updated_at, updated_by) VALUES ('x', 'native', 'root', 'active', now(), 'x', 'x', now(), 'x')`)
+	requireConstraint(t, err, "users_role_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO users (username, origin, role, status, created_at, created_by, created_via,
+		updated_at, updated_by) VALUES ('', 'native', 'viewer', 'active', now(), 'x', 'x', now(), 'x')`)
+	requireConstraint(t, err, "users_username_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO api_tokens (name, kind, token_hash, prefix, owner_id, role, created_at,
+		created_by, expires_at) VALUES ('x', 'api', '\x00', 'p', $1, 'none', now(), 'x', now())`, alice.ID)
+	requireConstraint(t, err, "api_tokens_role_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO auth_pending (token_hash, kind, expires_at) VALUES ('\x00', 'saml', now())`)
+	requireConstraint(t, err, "auth_pending_kind_check")
+}
+
+func TestMigration00017DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	u := mkUser(t, s, "alice", store.RoleAdmin)
+	mkSession(t, s, u.ID, "tok")
+	require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0, Actor: "alice", ActorUserID: u.ID, Auth: "session",
+		Action: "x"}))
+	require.NoError(t, s.TouchClusterNode(ctx, store.ClusterNode{Node: "a", Holder: "a/1", Addr: "http://a",
+		Version: "0.11.0", Role: "leader", ConfigOK: true, AuthHash: "h"}))
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 17))
+	require.EqualValues(t, 17, appliedVersion(t, s))
+	exists, _, _ := auditIndex(t, s)
+	require.False(t, exists)
+	require.Equal(t, authTables, existingTables(t, s, authTables))
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 16))
+	require.EqualValues(t, 16, appliedVersion(t, s))
+	require.Empty(t, existingTables(t, s, authTables))
+	require.False(t, columnExists(t, s, "audit_log", "actor_user_id"))
+	require.False(t, columnExists(t, s, "audit_log", "auth"))
+	require.False(t, columnExists(t, s, "cluster_nodes", "auth_hash"))
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE actor = 'alice'`).Scan(&n))
+	require.Equal(t, 1, n, "audit rows survive the downgrade")
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM cluster_nodes`).Scan(&n))
+	require.Equal(t, 1, n)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	require.Equal(t, authTables, existingTables(t, s, authTables))
+	_, valid, _ := auditIndex(t, s)
+	require.True(t, valid)
+}
+
+func TestMigration00017LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 16))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE audit_log IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 16, appliedVersion(t, s))
+	require.Empty(t, existingTables(t, s, authTables), "00017 rolled back as a whole")
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+// 00018 builds its index outside a transaction (CREATE INDEX CONCURRENTLY
+// refuses to run in one), and a rerun after a failed build replaces the
+// INVALID index the failure left behind instead of keeping it.
+func TestMigration00018ReplacesInvalidIndex(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, testutil.NewDB(t))
+	require.NoError(t, store.MigrateTo(ctx, s, 17))
+	exists, _, _ := auditIndex(t, s)
+	require.False(t, exists)
+
+	// A concurrent build that fails leaves an INVALID index of that name.
+	exec(t, s, `INSERT INTO audit_log (at, actor, action) VALUES (now(), 'a', 'x'), (now(), 'a', 'x')`)
+	_, err := s.Pool().Exec(ctx, `CREATE UNIQUE INDEX CONCURRENTLY audit_log_actor_user ON audit_log (actor)`)
+	require.Error(t, err)
+	exists, valid, _ := auditIndex(t, s)
+	require.True(t, exists)
+	require.False(t, valid)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	exists, valid, def := auditIndex(t, s)
+	require.True(t, exists)
+	require.True(t, valid)
+	require.NotContains(t, def, "UNIQUE")
+	require.Contains(t, def, "(actor_user_id, id DESC) WHERE (actor_user_id IS NOT NULL)")
+
+	// Down and up again, outside a transaction both ways.
+	require.NoError(t, store.MigrateDownTo(ctx, s, 17))
+	exists, _, _ = auditIndex(t, s)
+	require.False(t, exists)
+	require.NoError(t, s.Migrate(ctx))
+	_, valid, _ = auditIndex(t, s)
+	require.True(t, valid)
 }

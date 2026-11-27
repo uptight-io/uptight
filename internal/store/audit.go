@@ -13,16 +13,30 @@ import (
 
 // AuditEntry is one audit_log row. Detail is a JSON object and never holds a
 // config spec.
+//
+// ActorUserID is the users row of the actor (0 when the actor is no user:
+// a config token, the api_token, the system, a row written before users
+// existed). Auth says how the request was authenticated: session, header,
+// token:<id>, mcp:<name|id>, maintenance:<name>, api_token, relay, cli or
+// system; empty on rows written before migration 00017.
 type AuditEntry struct {
 	ID                                int64
 	At                                time.Time
 	Actor, Action, TargetKind, Target string
 	Detail                            json.RawMessage
+	ActorUserID                       int64
+	Auth                              string
 }
 
 // AuditFilter selects audit rows, newest first. BeforeID is a cursor.
+//
+// UserID keeps the rows that user acted in: rows recording their id, and,
+// for rows written before users were recorded (no actor id), rows whose
+// actor is the user's username. Action keeps rows of that action.
 type AuditFilter struct {
 	TargetKind, Target string
+	UserID             int64
+	Action             string
 	BeforeID           int64
 	Limit              int
 }
@@ -33,7 +47,8 @@ func (s *Store) RecordAudit(ctx context.Context, e AuditEntry) error {
 	return err
 }
 
-const auditInsert = `INSERT INTO audit_log (at, actor, action, target_kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)`
+const auditInsert = `INSERT INTO audit_log (at, actor, action, target_kind, target, detail, actor_user_id, auth)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
 
 // insertAudit writes one audit row inside tx.
 func insertAudit(ctx context.Context, tx pgx.Tx, e AuditEntry) error {
@@ -55,27 +70,73 @@ func auditArgs(e AuditEntry) []any {
 	if len(detail) == 0 {
 		detail = []byte("{}")
 	}
-	return []any{e.At, actor, e.Action, e.TargetKind, check.CleanText(e.Target), detail}
+	at := e.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	var userID *int64
+	if e.ActorUserID != 0 {
+		userID = &e.ActorUserID
+	}
+	return []any{at, actor, e.Action, e.TargetKind, check.CleanText(e.Target), detail, userID, check.CleanText(e.Auth)}
+}
+
+const auditCols = `id, at, actor, action, target_kind, target, detail, COALESCE(actor_user_id, 0), auth`
+
+func scanAudit(row pgx.Row, e *AuditEntry) error {
+	var detail []byte
+	if err := row.Scan(&e.ID, &e.At, &e.Actor, &e.Action, &e.TargetKind, &e.Target, &detail, &e.ActorUserID, &e.Auth); err != nil {
+		return err
+	}
+	e.Detail = json.RawMessage(detail)
+	return nil
 }
 
 // ListAudit returns audit rows newest first (by id).
 func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error) {
+	if f.UserID != 0 {
+		return s.listUserAudit(ctx, f)
+	}
 	rs, err := s.pool.Query(ctx, `
-		SELECT id, at, actor, action, target_kind, target, detail FROM audit_log
+		SELECT `+auditCols+` FROM audit_log
 		WHERE ($1 = '' OR target_kind = $1) AND ($2 = '' OR target = $2) AND ($3 = 0 OR id < $3)
-		ORDER BY id DESC LIMIT $4`, f.TargetKind, f.Target, f.BeforeID, f.Limit)
+			AND ($5 = '' OR action = $5)
+		ORDER BY id DESC LIMIT $4`, f.TargetKind, f.Target, f.BeforeID, f.Limit, f.Action)
 	if err != nil {
 		return nil, err
 	}
+	return collectAudit(rs)
+}
+
+// listUserAudit is ListAudit with a user filter. The two arms are separate
+// so the first reads audit_log_actor_user (00018) and the second only the
+// rows from before users were recorded; a user that does not exist matches
+// nothing.
+func (s *Store) listUserAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error) {
+	const rest = `AND ($1 = '' OR a.target_kind = $1) AND ($2 = '' OR a.target = $2)
+				AND ($4 = 0 OR a.id < $4) AND ($6 = '' OR a.action = $6) ORDER BY a.id DESC LIMIT $5`
+	rs, err := s.pool.Query(ctx, `
+		WITH u AS (SELECT id, username FROM users WHERE id = $3)
+		SELECT `+auditCols+` FROM (
+			(SELECT a.* FROM audit_log a, u WHERE a.actor_user_id = u.id `+rest+`)
+			UNION ALL
+			(SELECT a.* FROM audit_log a, u WHERE a.actor_user_id IS NULL AND a.actor = u.username `+rest+`)
+		) audit_log
+		ORDER BY id DESC LIMIT $5`, f.TargetKind, f.Target, f.UserID, f.BeforeID, f.Limit, f.Action)
+	if err != nil {
+		return nil, err
+	}
+	return collectAudit(rs)
+}
+
+func collectAudit(rs pgx.Rows) ([]AuditEntry, error) {
 	defer rs.Close()
 	out := []AuditEntry{}
 	for rs.Next() {
 		var e AuditEntry
-		var detail []byte
-		if err := rs.Scan(&e.ID, &e.At, &e.Actor, &e.Action, &e.TargetKind, &e.Target, &detail); err != nil {
+		if err := scanAudit(rs, &e); err != nil {
 			return nil, err
 		}
-		e.Detail = json.RawMessage(detail)
 		out = append(out, e)
 	}
 	return out, rs.Err()

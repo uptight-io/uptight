@@ -56,7 +56,8 @@ const maintainLock = `SELECT pg_advisory_xact_lock(hashtext('uptight-maintain'))
 // hours up into results_hourly, keeping each check-hour's max(value) and
 // max(value2) (a disk's peak used % and inode %). It is idempotent and safe to run from several
 // nodes at once: it runs as two transactions, each under one advisory lock,
-// so partition DDL locks are not held across the roll-up.
+// so partition DDL locks are not held across the roll-up. It then sweeps
+// expired auth state (PurgeAuth).
 func (s *Store) Maintain(ctx context.Context, now time.Time, ret Retention) error {
 	now = now.UTC()
 	hour := now.Truncate(time.Hour)
@@ -89,7 +90,7 @@ func (s *Store) Maintain(ctx context.Context, now time.Time, ret Retention) erro
 		return err
 	}
 
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, maintainLock); err != nil {
 			return fmt.Errorf("maintain lock: %w", err)
 		}
@@ -110,6 +111,11 @@ func (s *Store) Maintain(ctx context.Context, now time.Time, ret Retention) erro
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	_, err = s.PurgeAuth(ctx)
+	return err
 }
 
 // dropExpired drops child partitions of parent whose upper bound is <= cutoff.
