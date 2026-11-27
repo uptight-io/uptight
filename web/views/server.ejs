@@ -77,7 +77,7 @@
 <% checks.forEach(c => { -%>
 <tr data-id="<%= c.name %>">
 <td class="nowrap"><%- view.statusBadge(view.statusLabel(c.status_label, c.type, c.status)) %><%- view.stateBadges(c) %></td>
-<td class="nowrap"><a href="<%= view.checkHref(c.name) %>"><%= c.name %></a> <span class="badge designation"><%= c.type %></span></td>
+<td class="nowrap"><a href="<%= view.checkHref(c.name) %>"><%= c.name %></a> <span class="badge designation"><%= checkKinds.typeLabel(c.type) %></span></td>
 <td class="word-break"><%= c.message %></td>
 <td class="nowrap"><%- view.historyBar(c.history_24h) %></td>
 <td class="nowrap"><%= c.since ? view.ago(c.since, now) : '' %></td>
@@ -90,6 +90,10 @@
 </table>
 </div>
 </div>
+<%# Feature sections, partials/server-<section>.ejs (src/viewhooks.js). -%>
+<% hooks.serverSections.forEach(section => { -%>
+<%- include(section) %>
+<% }) -%>
 <% const pk = packages; -%>
 <h2 id="packages">Packages<% if (pk.reported && pk.format) { %> <span class="badge designation" data-package-count><%= pk.count %></span><% } %></h2>
 <% if (pk.note) { -%>

@@ -294,6 +294,9 @@ func runTest(args []string, stdout, stderr io.Writer) int {
 	if res.Packages != nil {
 		fmt.Fprintln(stdout, packagesLine(*res.Packages))
 	}
+	for _, line := range res.Summary {
+		fmt.Fprintln(stdout, line)
+	}
 	fmt.Fprintln(stdout, remediationLine(agent.RemediationSupport(cfg, d)))
 	if testDeps == nil {
 		d.SelfUpdate = shellSelfUpdater(cfg)

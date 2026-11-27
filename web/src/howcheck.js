@@ -7,6 +7,7 @@
 // detail is too thin to say anything.
 
 const view = require('./view');
+const checkKinds = require('./checkkinds');
 
 const TYPE_TEXT = {
   http: 'an HTTP request', 'http-flow': 'a multi-step HTTP flow', tcp: 'a TCP connection', ping: 'a ping',
@@ -43,7 +44,7 @@ function howCheckWorks(d) {
   if (!c || typeof c !== 'object') return null;
   const s = d.settings || {};
   const tags = c.tags && typeof c.tags === 'object' ? c.tags : {};
-  const what = TYPE_TEXT[c.type] || `a ${c.type} check`;
+  const what = TYPE_TEXT[c.type] || checkKinds.typeText(c.type) || `a ${c.type} check`;
   const iv = every(s.interval_ms || c.interval_ms);
   const host = c.host || tags.host || '';
   const lines = [];

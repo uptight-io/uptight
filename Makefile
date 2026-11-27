@@ -1,4 +1,4 @@
-VERSION=0.9.2
+VERSION=0.10.0
 NAME=uptight
 PKG=$(NAME)-$(VERSION)
 PKGVER=1
@@ -18,7 +18,7 @@ endif
 
 SOURCES := go.mod go.sum scripts/build.sh $(shell find cmd internal -name '*.go' -o -name '*.sql')
 
-.PHONY: ubuntu web web-test ubuntu-web clean distclean build build-linux build-agents release-agents docker up down up-ha validate-examples test test-short lint nix-hashes
+.PHONY: ubuntu web web-test ubuntu-web clean distclean build build-linux build-agents release-agents docker up down up-ha validate-examples test test-short lint nix-hashes check-containers check-containers-agent
 
 # Packages: make clean; make uptight; make distclean;
 # make ubuntu SIGN=no PKGVER=N DISTROVER=24.04
@@ -55,6 +55,20 @@ web:
 
 web-test:
 	cd web && npm test
+
+# The containers feature end to end on a real Docker Engine: central,
+# PostgreSQL and the agent in containers, a compose stack, a crash loop, an
+# unhealthy container and one-offs (needs the docker CLI with compose, or
+# COMPOSE=..., curl, python3 and the images debian:12 and
+# postgres:17-alpine; PULL=1 pulls them). About 5 minutes:
+#   make check-containers [DOCKER_HOST=unix:///path/docker.sock]
+# The agent's container watching alone (go test against the engine):
+#   make check-containers-agent
+check-containers:
+	scripts/check-containers.sh
+
+check-containers-agent:
+	scripts/check-containers-agent.sh
 
 ubuntu-web:
 	@case "$(DISTROVER)" in 22.04|24.04) ;; *) echo "uptight-web is packaged for Ubuntu 22.04 and 24.04 only"; exit 1;; esac

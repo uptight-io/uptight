@@ -593,7 +593,7 @@ func TestBuildInventoryDisksFirst(t *testing.T) {
 	for i := range units {
 		units[i] = discover.Unit{Name: fmt.Sprintf("u%04d.service", i), Load: "loaded", Active: "active", Sub: "running"}
 	}
-	inv := buildInventory(observation{}, units, disks, nil)
+	inv := buildInventory(observation{}, units, disks, nil, nil)
 	n := 0
 	for i, it := range inv {
 		if it.Kind == "disk" {

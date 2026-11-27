@@ -1,0 +1,248 @@
+{
+  "Id": "2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c",
+  "Created": "2026-11-26T20:44:29.509471719Z",
+  "Path": "sleep",
+  "Args": [
+    "100000"
+  ],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 465721,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-26T20:44:29.526080165Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "Health": {
+      "Status": "unhealthy",
+      "FailingStreak": 7,
+      "Log": [
+        {
+          "Start": "2026-11-26T12:44:35.639868331-08:00",
+          "End": "2026-11-26T12:44:35.670805677-08:00",
+          "ExitCode": 1,
+          "Output": "failing-check\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:37.671069485-08:00",
+          "End": "2026-11-26T12:44:37.695177152-08:00",
+          "ExitCode": 1,
+          "Output": "failing-check\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:39.699536592-08:00",
+          "End": "2026-11-26T12:44:39.752122309-08:00",
+          "ExitCode": 1,
+          "Output": "failing-check\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:41.761824007-08:00",
+          "End": "2026-11-26T12:44:41.813001888-08:00",
+          "ExitCode": 1,
+          "Output": "failing-check\n"
+        },
+        {
+          "Start": "2026-11-26T12:44:43.813782445-08:00",
+          "End": "2026-11-26T12:44:43.837289153-08:00",
+          "ExitCode": 1,
+          "Output": "failing-check\n"
+        }
+      ]
+    }
+  },
+  "Image": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+  "ResolvConfPath": "/var/lib/docker/containers/2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c/hostname",
+  "HostsPath": "/var/lib/docker/containers/2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c/hosts",
+  "LogPath": "/var/lib/docker/containers/2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c/2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c-json.log",
+  "Name": "/uptight-c1fx-sick",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "docker-default",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": null,
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "bridge",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "always",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": null,
+    "DnsOptions": [],
+    "DnsSearch": [],
+    "ExtraHosts": null,
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": [],
+    "BlkioDeviceReadBps": [],
+    "BlkioDeviceWriteBps": [],
+    "BlkioDeviceReadIOps": [],
+    "BlkioDeviceWriteIOps": [],
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": [],
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ]
+  },
+  "Storage": {
+    "RootFS": {
+      "Snapshot": {
+        "Name": "overlayfs"
+      }
+    }
+  },
+  "Mounts": [],
+  "Config": {
+    "Hostname": "2f26646beeba",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": false,
+    "AttachStderr": false,
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ],
+    "Cmd": [
+      "sleep",
+      "100000"
+    ],
+    "Healthcheck": {
+      "Test": [
+        "CMD-SHELL",
+        "echo failing-check; exit 1"
+      ],
+      "Interval": 2000000000,
+      "Retries": 1
+    },
+    "Image": "debian:12",
+    "Volumes": null,
+    "WorkingDir": "",
+    "Entrypoint": [],
+    "Labels": {
+      "uptight.name": "billing/api",
+      "uptight.watch": "true"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "92887fd131434b51ce08afb6a41c60b9064691b6779a1cf4ee901eed0c94a0e0",
+    "SandboxKey": "/var/run/docker/netns/92887fd13143",
+    "Ports": {},
+    "Networks": {
+      "bridge": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": null,
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "8a178500782e3c6538b60477d033fd482537abbe3fa33601568c561e579491d6",
+        "EndpointID": "d7b65118be4dfe42ef145d9ca313c6970951a03cc9e6b09f1b8a570073f80d1d",
+        "Gateway": "172.17.0.1",
+        "IPAddress": "172.17.0.5",
+        "MacAddress": "0a:f6:22:59:3c:a4",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": null
+      }
+    }
+  },
+  "ImageManifestDescriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:4184f9eb21de4caff3f5437c44cabdd00732da98610ea65135159cba2d9d31dc",
+    "size": 1041,
+    "annotations": {
+      "com.docker.official-images.bashbrew.arch": "arm64v8",
+      "org.opencontainers.image.base.name": "scratch",
+      "org.opencontainers.image.created": "2026-11-23T00:00:00Z",
+      "org.opencontainers.image.revision": "657d5664bd8e7d6833fa48225b8110774cc17666",
+      "org.opencontainers.image.source": "https://github.com/debuerreotype/docker-debian-artifacts.git",
+      "org.opencontainers.image.url": "https://hub.docker.com/_/debian",
+      "org.opencontainers.image.version": "bookworm"
+    },
+    "platform": {
+      "architecture": "arm64",
+      "os": "linux",
+      "variant": "v8"
+    }
+  }
+}

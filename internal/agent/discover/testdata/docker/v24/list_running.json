@@ -1,0 +1,129 @@
+[
+  {
+    "Id": "9c5006dcab7fdf6313f2d8029317aa615828440601ea3b48f83bb930cff8c383",
+    "Names": [
+      "/uptight-c1fx-rm"
+    ],
+    "Image": "debian:12",
+    "ImageID": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+    "Command": "sleep 100000",
+    "Created": 1795725869,
+    "Ports": [],
+    "Labels": {},
+    "State": "running",
+    "Status": "Up 14 seconds",
+    "HostConfig": {
+      "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "bridge": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "8a178500782e3c6538b60477d033fd482537abbe3fa33601568c561e579491d6",
+          "EndpointID": "03e40e5a54a64d75e18a209fadc0bab8e89e7ddd86538db048468b90edb39221",
+          "Gateway": "172.17.0.1",
+          "IPAddress": "172.17.0.6",
+          "MacAddress": "2a:ed:7c:10:82:9c",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": []
+  },
+  {
+    "Id": "2f26646beeba103339a8d25b8606f733d16b27015288b97cd04bcd2b0f9be97c",
+    "Names": [
+      "/uptight-c1fx-sick"
+    ],
+    "Image": "debian:12",
+    "ImageID": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+    "Command": "sleep 100000",
+    "Created": 1795725869,
+    "Ports": [],
+    "Labels": {
+      "uptight.name": "billing/api",
+      "uptight.watch": "true"
+    },
+    "State": "running",
+    "Status": "Up 14 seconds (unhealthy)",
+    "HostConfig": {
+      "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "bridge": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "8a178500782e3c6538b60477d033fd482537abbe3fa33601568c561e579491d6",
+          "EndpointID": "d7b65118be4dfe42ef145d9ca313c6970951a03cc9e6b09f1b8a570073f80d1d",
+          "Gateway": "172.17.0.1",
+          "IPAddress": "172.17.0.5",
+          "MacAddress": "0a:f6:22:59:3c:a4",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": []
+  },
+  {
+    "Id": "3cdf3fb4462ea066b770db710237cf5da2b9c93064ed13fcdf7cc98bbd14bdb5",
+    "Names": [
+      "/uptight-c1fx-web"
+    ],
+    "Image": "debian:12",
+    "ImageID": "sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75",
+    "Command": "sleep 100000",
+    "Created": 1795725869,
+    "Ports": [],
+    "Labels": {
+      "com.docker.compose.container-number": "1",
+      "com.docker.compose.project": "shop",
+      "com.docker.compose.service": "web",
+      "org.opencontainers.image.revision": "abc123",
+      "org.opencontainers.image.version": "1.4.2",
+      "traefik.http.middlewares.auth.basicauth.users": "admin:$apr1$Zx9c$Xb0Qn0SecretHashValue"
+    },
+    "State": "running",
+    "Status": "Up 14 seconds (healthy)",
+    "HostConfig": {
+      "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "bridge": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "8a178500782e3c6538b60477d033fd482537abbe3fa33601568c561e579491d6",
+          "EndpointID": "bd3ca8c876c80c23a382835e5814113d52769f0adac54de3fde5c8587b3738e5",
+          "Gateway": "172.17.0.1",
+          "IPAddress": "172.17.0.4",
+          "MacAddress": "3a:5a:01:ca:9c:8e",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": []
+  }
+]

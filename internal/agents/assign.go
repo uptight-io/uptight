@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"sort"
@@ -9,6 +10,7 @@ import (
 
 	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/kinds"
 )
 
 // AgentInput is everything Compute needs to know about one agent.
@@ -20,6 +22,21 @@ type AgentInput struct {
 	// Previous maps identity key "kind|identity" to the check name of items
 	// that were watched (discovered) before.
 	Previous map[string]string
+	// PrevChecks carries over, by the same key, what the previous check of a
+	// discovered item held: its item tags (kept while the item is missing)
+	// and its spec (for a kind's Spec hook). nil carries nothing; Previous
+	// alone decides what was watched.
+	PrevChecks map[string]PrevCheck
+	// MissingSince is when each missing item of a kind with a retire policy
+	// was first computed missing (Why.MissingSince of the agent's last
+	// Output); an item absent here went missing at Now.
+	MissingSince map[string]time.Time
+	// Now is the compute time, which ages missing items (KindHooks.Missing).
+	// With a zero Now only a policy without grace retires an item.
+	Now time.Time
+	// Version is the agent's version: an item of a kind it does not run
+	// (the version gate) covers no other item. "" counts as current.
+	Version string
 }
 
 // Decision is a one-off discovery decision (AgentID "" is global). It mirrors
@@ -50,6 +67,16 @@ type Why struct {
 	// reports (kept watched by step 4); every other verdict is of an
 	// inventory item.
 	Missing bool
+	// MissingSince is when a missing item of a kind that retires missing
+	// items was first computed missing; zero otherwise.
+	MissingSince time.Time
+	// Note is a kind's default verdict hook's short explanation, for
+	// example "covered by app-01:docker-daemon"; "" otherwise.
+	Note string
+	// Chosen is set by a kind's default verdict when the item itself asked
+	// for the action (a label such as uptight.watch=true): Reason stays
+	// WhyDefault, but the kind's spec treats it like a rule (kinds.Verdict).
+	Chosen bool
 }
 
 // CheckDef is one live agent check as central sees it.
@@ -63,6 +90,12 @@ type CheckDef struct {
 	Kind, Identity string
 	// File is the config file of an agent_check; "" for every other source.
 	File string
+	// ItemTags is the item tag layer merged into Check.Tags (a discovered
+	// check of a kind with a KindHooks.ItemTags hook); nil otherwise.
+	ItemTags map[string]string
+	// Image is a discovered container check's item image, as last reported
+	// (carried over while the item is missing); "" otherwise.
+	Image string
 }
 
 // WaitingItem is an inventory item as Output lists it: in Waiting (no
@@ -93,6 +126,18 @@ type Output struct {
 	// Probes are the names of the probe specs (run_from checks) in the
 	// Assignment, sorted. Checks never holds them.
 	Probes []string
+	// Expired maps the name of each check this compute retired under its
+	// kind's missing-item policy to its resolve reason; nil when none.
+	Expired map[string]string
+	// Items are the inventory items of every kind whose hooks set
+	// KindHooks.KeepItems (containers), whatever their verdict, by kind, in
+	// inventory order (first report of an identity only); nil when none.
+	// Shared: never modified.
+	Items map[string][]agentproto.InventoryItem
+	// Gated maps each kind the version gate removed something of (a check,
+	// an item, a verdict) to the agent release it needs: what pages show as
+	// "needs agent ≥ X". nil when nothing was gated.
+	Gated map[string]string
 }
 
 func globAny(globs []string, s string) bool {
@@ -104,11 +149,17 @@ func globAny(globs []string, s string) bool {
 	return false
 }
 
-func ruleMatches(r config.DiscoveryRule, kind, identity, host string, tags map[string]string) bool {
+// ruleMatches reports whether rule r selects the item kind|identity on
+// host; image is a container item's image reference ("" for every other
+// item, and for a missing one), which a rule's image patterns must match.
+func ruleMatches(r config.DiscoveryRule, kind, identity, image, host string, tags map[string]string) bool {
 	if r.Kind != "" && r.Kind != kind {
 		return false
 	}
 	if len(r.Identity) > 0 && !globAny(r.Identity, identity) {
+		return false
+	}
+	if !r.MatchesImage(image) {
 		return false
 	}
 	return r.On.Matches(host, tags)
@@ -206,29 +257,69 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		// Each check owns its tags, so nothing downstream can change another's.
 		return config.Check{Name: name, Type: typ, Env: env, Severity: sev, Tags: maps.Clone(tags)}
 	}
+	// mkItemCheck is mkCheck with an item tag layer over the agent's tags.
+	mkItemCheck := func(name, typ, sev string, item map[string]string, authoritative bool) config.Check {
+		if len(item) == 0 {
+			return mkCheck(name, typ, sev)
+		}
+		t := mergeItemTags(tags, item, authoritative)
+		e := t["env"]
+		if e == "" {
+			e = "unknown"
+		}
+		return config.Check{Name: name, Type: typ, Env: e, Severity: sev, Tags: t}
+	}
 
 	type disc struct {
 		kind, identity string
 		rule           *config.DiscoveryRule
+		why            Why
+		item           *agentproto.InventoryItem // nil for a missing item
+		itemTags       map[string]string
+		image          string
 	}
 	var watched []disc
 	out := Output{Why: map[string]Why{}}
 	seen := map[string]bool{}
+	// itemWhy is the verdict on a reported item.
+	itemWhy := func(it agentproto.InventoryItem, vc VerdictContext) (Why, *config.DiscoveryRule) {
+		why, rule := verdict(cfg, decisions, in.ID, it.Kind, it.Identity, itemImage(it), host, tags)
+		if why.Reason == WhyDefault {
+			// no decision or rule: the kind's own default, if it has one
+			if w, ok := defaultVerdict(it, vc); ok {
+				why = w
+			}
+		}
+		if it.State == agentproto.StateIgnoredBuiltin {
+			// the agent never watches it (a build-tool daemon)
+			why, rule = Why{Action: "ignore", Reason: WhyBuiltin}, nil
+		}
+		if _, wasWatched := in.Previous[it.Kind+"|"+it.Identity]; why.Action == "waiting" && wasWatched {
+			why = Why{Action: "watch", Reason: WhyKept}
+		}
+		return why, rule
+	}
+	vc := VerdictContext{Host: host, Tags: tags, Inventory: in.Inventory}
+	// Only an item that is itself watched, of a kind the agent runs, covers
+	// others (the Docker runtime's docker.service): an ignored or gated
+	// runtime check exists nowhere to cover them.
+	var covering []agentproto.InventoryItem
+	for _, it := range in.Inventory {
+		if !kinds.HasCovers(it.Kind) || !kindSupported(in.Version, it.Kind) {
+			continue
+		}
+		if why, _ := itemWhy(it, vc); why.Action == "watch" {
+			covering = append(covering, it)
+		}
+	}
+	vc.covered = kinds.Covered(host, covering)
 	for _, it := range in.Inventory {
 		key := it.Kind + "|" + it.Identity
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		why, rule := verdict(cfg, decisions, in.ID, it.Kind, it.Identity, host, tags)
-		if it.State == agentproto.StateIgnoredBuiltin {
-			// the agent never watches it (a build-tool daemon)
-			why, rule = Why{Action: "ignore", Reason: WhyBuiltin}, nil
-		}
-		_, wasWatched := in.Previous[key]
-		if why.Action == "waiting" && wasWatched {
-			why = Why{Action: "watch", Reason: WhyKept}
-		}
+		why, rule := itemWhy(it, vc)
 		out.Why[key] = why
 		action := why.Action
 		w := WaitingItem{Kind: it.Kind, Identity: it.Identity, Display: it.Display, State: it.State, Description: it.Description,
@@ -236,17 +327,30 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		if it.Kind == "java" {
 			out.Java = append(out.Java, w)
 		}
+		if h, _ := hooksFor(it.Kind); h.KeepItems {
+			if out.Items == nil {
+				out.Items = map[string][]agentproto.InventoryItem{}
+			}
+			out.Items[it.Kind] = append(out.Items[it.Kind], it)
+		}
 		switch action {
 		case "watch":
-			watched = append(watched, disc{it.Kind, it.Identity, rule})
+			d := disc{kind: it.Kind, identity: it.Identity, rule: rule, why: why, image: itemImage(it)}
+			item := it
+			d.item = &item
+			if h, _ := hooksFor(it.Kind); h.ItemTags != nil {
+				d.itemTags = h.ItemTags(it)
+			}
+			watched = append(watched, d)
 		case "ignore":
 			out.Ignored = append(out.Ignored, w)
 		default:
 			out.Waiting = append(out.Waiting, w)
 		}
 	}
-	// 4. keep-watched: previously watched items missing from the inventory
-	for key := range in.Previous {
+	// 4. keep-watched: previously watched items missing from the inventory,
+	// unless an ignore decides them or their kind retires them after a grace
+	for key, prevName := range in.Previous {
 		if seen[key] {
 			continue
 		}
@@ -254,16 +358,42 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		if !ok {
 			continue
 		}
-		why, rule := verdict(cfg, decisions, in.ID, kind, identity, host, tags)
+		h, _ := hooksFor(kind)
+		prev := in.PrevChecks[key]
+		// A missing container keeps the image it was last reported with, so
+		// a rule's image patterns still select it (its severity included).
+		why, rule := verdict(cfg, decisions, in.ID, kind, identity, prev.Image, host, tags)
 		if why.Action == "ignore" {
 			continue
 		}
-		if why.Action == "waiting" {
+		// A kind with its own default cannot run it without the item: the
+		// item was watched before, so it stays watched as kept.
+		if why.Action == "waiting" || (why.Reason == WhyDefault && hasDefaultVerdict(kind)) {
 			why = Why{Action: "watch", Reason: WhyKept}
+		}
+		policy := h.Missing
+		if h.MissingOf != nil {
+			policy = h.MissingOf(prev.Spec, in.Inventory)
+		}
+		if policy.Retire {
+			since := in.MissingSince[key]
+			if since.IsZero() || since.After(in.Now) {
+				since = in.Now
+			}
+			if in.Now.Sub(since) >= policy.After {
+				if out.Expired == nil {
+					out.Expired = map[string]string{}
+				}
+				out.Expired[prevName] = cmp.Or(policy.Reason, ReasonRemoved)
+				continue
+			}
+			why.MissingSince = since
 		}
 		why.Missing = true
 		out.Why[key] = why
-		watched = append(watched, disc{kind, identity, rule})
+		// The tags the item had when last reported keep routing its check.
+		watched = append(watched, disc{kind: kind, identity: identity, rule: rule, why: why,
+			itemTags: prev.ItemTags, image: prev.Image})
 	}
 	sort.Slice(watched, func(i, j int) bool {
 		if watched[i].kind != watched[j].kind {
@@ -316,6 +446,9 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		case agentproto.IsHostKind(ac.Kind):
 			spec.Host = hostSpec(config.EffectiveHost(ac.Kind, cfg.Discovery.Host(ac.Kind), ac.Host(ac.Kind)))
 		}
+		// The kind's own settings (a container's RemovedLevel): an agent
+		// check is a chosen watch.
+		kinds.FillSpec(&spec, true)
 		st.MaxMS = appliedMaxMS(spec)
 		agentDefs = append(agentDefs, CheckDef{Name: name, Check: c, Settings: st, Spec: spec,
 			Source: "agent_check", Kind: ac.Kind, Identity: identity, File: ac.File})
@@ -375,10 +508,14 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		if sev == "" {
 			sev = config.DefaultHostSeverity[d.kind] // "" unless a host kind
 		}
+		h, _ := hooksFor(d.kind)
+		if sev == "" {
+			sev = h.Severity
+		}
 		if sev == "" {
 			sev = "critical"
 		}
-		c := mkCheck(name, d.kind, sev)
+		c := mkItemCheck(name, d.kind, sev, d.itemTags, h.AuthoritativeEnv)
 		st := config.Effective(cfg.Defaults, c)
 		spec := agentproto.CheckSpec{
 			Name: name, Kind: d.kind, Target: d.identity,
@@ -407,9 +544,20 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 			}
 			spec.Expect = agentSpecExpect(d.rule.Expect, maxMS)
 		}
+		if h.Spec != nil {
+			sc := SpecContext{Host: host, Item: d.item, Why: d.why, Rule: d.rule}
+			if p, ok := in.PrevChecks[key]; ok {
+				sc.Prev = &p
+			}
+			h.Spec(&spec, sc)
+		}
 		st.MaxMS = appliedMaxMS(spec)
+		var itemTags map[string]string
+		if len(d.itemTags) > 0 {
+			itemTags = maps.Clone(d.itemTags)
+		}
 		defs = append(defs, CheckDef{Name: name, Check: c, Settings: st, Spec: spec,
-			Source: "discovered", Kind: d.kind, Identity: d.identity})
+			Source: "discovered", Kind: d.kind, Identity: d.identity, ItemTags: itemTags, Image: d.image})
 	}
 	defs = append(defs, agentDefs...)
 
@@ -445,10 +593,12 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 }
 
 // verdict decides one item: the agent's own decision, else the global one,
-// else the first matching rule, else the default (systemd waits, every
-// other kind is watched). The returned rule is the watch rule whose
-// settings (severity, health_url, disk) the check takes, or nil.
-func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, host string,
+// else the first matching rule, else the built-in default (systemd waits,
+// every other kind is watched), which Compute then offers to the kind's
+// default verdict hooks (KindHooks.Verdict, registerVerdict). The returned
+// rule is the watch rule whose settings (severity, health_url, disk) the
+// check takes, or nil.
+func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, image, host string,
 	tags map[string]string) (Why, *config.DiscoveryRule) {
 	var dec *Decision
 	for i := range decisions {
@@ -467,11 +617,11 @@ func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, 
 	if dec != nil && dec.Action != "" {
 		c := *dec
 		return Why{Action: c.Action, Reason: WhyDecision, Decision: &c},
-			ruleFor(cfg, kind, identity, host, tags, "watch")
+			ruleFor(cfg, kind, identity, image, host, tags, "watch")
 	}
 	for i := range cfg.Discovery.Rules {
 		r := &cfg.Discovery.Rules[i]
-		if ruleMatches(*r, kind, identity, host, tags) {
+		if ruleMatches(*r, kind, identity, image, host, tags) {
 			why := Why{Action: r.Action, Reason: WhyRule, RuleName: r.Name, RuleFile: r.File}
 			if r.Action == "watch" {
 				return why, r
@@ -488,10 +638,10 @@ func verdict(cfg *config.Config, decisions []Decision, agentID, kind, identity, 
 
 // ruleFor returns the first matching rule of the given action, used to pick
 // health_url and severity when a decision (not a rule) chose to watch.
-func ruleFor(cfg *config.Config, kind, identity, host string, tags map[string]string, action string) *config.DiscoveryRule {
+func ruleFor(cfg *config.Config, kind, identity, image, host string, tags map[string]string, action string) *config.DiscoveryRule {
 	for i := range cfg.Discovery.Rules {
 		r := &cfg.Discovery.Rules[i]
-		if r.Action == action && ruleMatches(*r, kind, identity, host, tags) {
+		if r.Action == action && ruleMatches(*r, kind, identity, image, host, tags) {
 			return r
 		}
 	}

@@ -1,0 +1,26 @@
+{
+  "check": "app-01:container:api",
+  "status": "down",
+  "message": "running 1/1 · unhealthy · api:2.0.0",
+  "latency_ms": 0,
+  "at": "2026-11-26T09:30:00Z",
+  "container": {
+    "kind": "container",
+    "runtime": "docker",
+    "image": "api:2.0.0",
+    "running": 1,
+    "total": 1,
+    "health": "unhealthy",
+    "health_output": "curl: (7) Failed to connect to localhost port 8080",
+    "runs": 0,
+    "replicas": [
+      {
+        "name": "api",
+        "id": "0123456789ab",
+        "state": "running",
+        "health": "unhealthy",
+        "restart_count": 0
+      }
+    ]
+  }
+}

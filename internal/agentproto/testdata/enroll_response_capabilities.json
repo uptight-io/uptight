@@ -1,0 +1,7 @@
+{
+  "agent_key": "k",
+  "display_host": "app-01",
+  "capabilities": [
+    "containers"
+  ]
+}

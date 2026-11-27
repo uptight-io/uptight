@@ -72,3 +72,19 @@ func TestIsRef(t *testing.T) {
 		require.False(t, IsRef(s), s)
 	}
 }
+
+func TestAllValues(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "s.yaml")
+	require.NoError(t, os.WriteFile(f, []byte("db: filevalue1\n"), 0o600))
+	t.Setenv("UPTIGHT_SECRET_API_KEY", "envvalue22")
+	r, err := NewResolver(f)
+	require.NoError(t, err)
+	got := AllValues(r)
+	require.Contains(t, got, "filevalue1")
+	require.Contains(t, got, "envvalue22")
+	require.Nil(t, AllValues(lookupOnly{}), "a resolver that cannot list its values gives none")
+}
+
+type lookupOnly struct{}
+
+func (lookupOnly) Lookup(string) (string, bool) { return "", false }

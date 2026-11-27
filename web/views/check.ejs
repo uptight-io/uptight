@@ -3,7 +3,7 @@
 <div class="margin-bottom">
 <div class="breadcrumb"><a href="/checks">Checks</a><span><%= c.name %></span></div>
 <h1 class="no-margin word-break"><%= c.name %> <%- view.statusBadge(statusLabel) %></h1>
-<p class="no-margin help-text"><span class="badge designation"><%= c.type %></span> <span class="badge designation"><%= c.env %></span> <span class="badge designation"><%= c.severity %></span><% if (statusFor) { %> · <%= statusFor %><% } %><% if (incidentId) { %> · <a href="/incidents/<%= incidentId %>">Incident #<%= incidentId %></a><% } %></p>
+<p class="no-margin help-text"><span class="badge designation"><%= checkKinds.typeLabel(c.type) %></span> <span class="badge designation"><%= c.env %></span> <span class="badge designation"><%= c.severity %></span><% if (statusFor) { %> · <%= statusFor %><% } %><% if (incidentId) { %> · <a href="/incidents/<%= incidentId %>">Incident #<%= incidentId %></a><% } %></p>
 <p class="no-margin word-break"><%= c.message %><%- view.stateBadges(c) %></p>
 <% const retired = !!d.retired_at; -%>
 <% if (retired) { -%>
@@ -148,7 +148,7 @@ Vulnerability alert · owned by central
 <% } else if (!latest) { -%>
 <p>No results yet.</p>
 <% } else if (latest.status === 'up') { -%>
-<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type)) { %><%= c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
+<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type) || checkKinds.upShowsMessage(c.type)) { %><%= c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
 <% } else { -%>
 <p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms · <%= latest.message %></p>
 <% if (Array.isArray(latest.steps) && latest.steps.length) { -%>
@@ -160,6 +160,10 @@ Vulnerability alert · owned by central
 <% } -%>
 <% if (d.host) { -%>
 <%- include('partials/host', { view, host: d.host, type: c.type }) %>
+<% } -%>
+<%# The check type's own detail, partials/check-detail-<type>.ejs, when it exists (src/viewhooks.js). -%>
+<% const detailPartial = hooks.checkDetail(c.type); if (detailPartial) { -%>
+<%- include(detailPartial) %>
 <% } -%>
 </div>
 <div id="tab-history" class="frame frame-section">

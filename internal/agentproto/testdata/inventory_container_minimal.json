@@ -1,0 +1,9 @@
+{
+  "kind": "container",
+  "identity": "cron",
+  "display": "cron",
+  "state": "stopped",
+  "container": {
+    "runtime": "docker"
+  }
+}

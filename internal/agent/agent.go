@@ -108,6 +108,14 @@ type Deps struct {
 	// request and result files live (remediate.go). The zero value means
 	// unsupported; withDefaults leaves it zero.
 	Remediation RemediationPaths
+	// DockerSocket is the Docker Engine socket containers are watched
+	// through (containers.go): /var/run/docker.sock on Linux. Empty means
+	// no socket is probed; withDefaults leaves it empty.
+	DockerSocket string
+	// SocketTrust reports why DockerSocket does not qualify (nil when it
+	// does); nil means qualifyDockerSocket: a socket owned by root, group
+	// root or docker, not world-writable. Tests replace it.
+	SocketTrust func(path string) error
 }
 
 // DefaultDeps returns the real host dependencies.
@@ -130,7 +138,17 @@ func DefaultDeps() Deps {
 		Upgrade:       DefaultUpgradePaths(),
 		PackagesRoot:  "/",
 		Remediation:   DefaultRemediationPaths(),
+		DockerSocket:  defaultDockerSocketPath(),
 	}
+}
+
+// defaultDockerSocketPath is the socket containers are probed at: Docker's
+// on Linux, none elsewhere.
+func defaultDockerSocketPath() string {
+	if containersPlatform {
+		return defaultDockerSocket
+	}
+	return ""
 }
 
 // withDefaults fills every unset dependency from DefaultDeps.
@@ -232,6 +250,10 @@ type Agent struct {
 	// another binary (a self-update or its rollback); Run then returns
 	// selfupdate.ErrRestart.
 	restarting atomic.Bool
+
+	// subs are the registered subsystems (subsystem.go), such as
+	// containers.
+	subs []Subsystem
 }
 
 // New prepares an agent: identity, client, local secrets and result buffer.
@@ -314,6 +336,8 @@ func prepare(cfg *Config, version string, deps Deps, dry bool) (*Agent, error) {
 		}
 	}
 	a.upg.self = deps.SelfUpdate
+	a.subs = newSubsystems(SubsystemEnv{Config: cfg, Deps: deps, Hostname: host})
+	a.obs.subs = a.subs
 	privileged := os.Geteuid() == 0
 	if deps.PingPrivileged != nil {
 		privileged = *deps.PingPrivileged
@@ -344,9 +368,16 @@ func (a *Agent) Run(ctx context.Context) error {
 	// so checking resumes before central answers.
 	a.observe(ctx)
 	a.loadAssignment()
+	// One pass of each subsystem, so the first inventory has its items.
+	for _, s := range a.subs {
+		s.Prime(ctx)
+	}
 	a.discover(ctx)
 
 	var wg sync.WaitGroup
+	for _, s := range a.subs {
+		wg.Go(func() { s.Run(ctx) })
+	}
 	wg.Go(func() { a.scanLoop(ctx) })
 	wg.Go(func() { a.packagesLoop(ctx) })
 	wg.Go(func() { a.pruneLoop(ctx) })
@@ -515,10 +546,10 @@ func mergeApp(a, b discover.PM2App) discover.PM2App {
 	return a
 }
 
-// buildInventory joins the host resource, process, pm2, disk and systemd
-// inventory. Host items come first and disks before the systemd units, so
-// central's item limit cuts units first.
-func buildInventory(o observation, units []discover.Unit, disks []discover.Mount, host []agentproto.InventoryItem) []agentproto.InventoryItem {
+// buildInventory joins the host resource, process, pm2, disk, subsystem
+// (container) and systemd inventory. Host items come first and the
+// systemd units last, so central's item limit cuts units first.
+func buildInventory(o observation, units []discover.Unit, disks []discover.Mount, host, subs []agentproto.InventoryItem) []agentproto.InventoryItem {
 	names := make([]string, 0, len(o.pm2))
 	for n := range o.pm2 {
 		names = append(names, n)
@@ -532,6 +563,7 @@ func buildInventory(o observation, units []discover.Unit, disks []discover.Mount
 	items = append(items, o.items...)
 	items = append(items, discover.PM2Inventory(apps)...)
 	items = append(items, discover.DiskInventory(disks)...)
+	items = append(items, subs...)
 	return append(items, discover.SystemdInventory(units)...)
 }
 
@@ -549,6 +581,8 @@ type DiscoverResult struct {
 	Facts     map[string]string
 	// Packages is the package report; nil when Deps.PackagesRoot is empty.
 	Packages *agentproto.PackageReport
+	// Summary are the subsystems' lines (containers: "Runtimes: ...").
+	Summary []string
 }
 
 // Discover runs one discovery pass and returns the inventory, the AWS tags
@@ -577,7 +611,15 @@ func Discover(ctx context.Context, cfg *Config, deps Deps) (DiscoverResult, erro
 	facts := HostFacts(FactSource{Root: deps.FactsRoot, Uname: deps.Uname, Arch: runtime.GOARCH, EC2: aws != nil,
 		Interfaces: deps.Interfaces})
 	host := discoverHost(ctx, deps)
-	res := DiscoverResult{Inventory: buildInventory(o, units, disks, host), AWS: aws, Facts: facts}
+	hostname, _ := deps.Hostname()
+	subs := newSubsystems(SubsystemEnv{Config: cfg, Deps: deps, Hostname: hostname})
+	for _, s := range subs {
+		s.Prime(ctx)
+	}
+	res := DiscoverResult{Inventory: buildInventory(o, units, disks, host, subsystemInventory(subs)), AWS: aws, Facts: facts}
+	for _, s := range subs {
+		res.Summary = append(res.Summary, s.Summary()...)
+	}
 	if deps.PackagesRoot != "" {
 		r, _ := packageReport(ctx, cfg, deps) // a read error is in r.Unsupported
 		res.Packages = &r
@@ -646,7 +688,7 @@ func (a *Agent) discover(ctx context.Context) {
 	} else {
 		disks = a.settleDisks(selectDisks(ctx, &a.obs.calls, a.deps.IsDir, o.mounts, a.preferDisk))
 	}
-	inv := buildInventory(o, units, disks, host)
+	inv := buildInventory(o, units, disks, host, subsystemInventory(a.subs))
 	h := agentproto.InventoryHash(inv)
 	a.mu.Lock()
 	a.inventory, a.invHash, a.lastDisks = inv, h, disks
@@ -737,10 +779,16 @@ func (a *Agent) tags() map[string]string {
 }
 
 func (a *Agent) handleResult(name string, r check.Result) {
+	if isSilent(r) {
+		// A subsystem check with nothing to say (a container check while
+		// its runtime is down): no result, and no early push for it.
+		a.takeRunNowWait(name)
+		return
+	}
 	msg := agentproto.ResultMsg{
 		Check: name, Status: r.Status, Message: r.Message,
 		LatencyMS: int(r.Latency.Milliseconds()), At: r.At, Steps: r.Steps, Disk: r.Disk,
-		Certs: r.Certs, Host: r.Host,
+		Certs: r.Certs, Host: r.Host, Container: r.Container,
 	}
 	if err := a.buf.Add(msg); err != nil {
 		slog.Error("buffer result", "check", name, "error", err)
@@ -1171,6 +1219,9 @@ func (a *Agent) send(ctx context.Context, batch []agentproto.ResultMsg) (agentpr
 		req.Packages = a.pkgs
 	}
 	a.mu.Unlock()
+	for _, s := range a.subs {
+		s.Contribute(&req)
+	}
 	resp, err := a.session.Push(ctx, req)
 	return resp, sent, err
 }
@@ -1199,6 +1250,9 @@ func (a *Agent) apply(resp agentproto.PushResponse, sent sentPush) {
 		a.pushEvery = centralInterval(resp.PushIntervalMS, defaultPushInterval)
 	}
 	a.mu.Unlock()
+	for _, s := range a.subs {
+		s.Accept(resp)
+	}
 	if resp.Assignment == nil {
 		return
 	}

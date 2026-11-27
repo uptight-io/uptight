@@ -207,6 +207,10 @@ type CheckDetail struct {
 	// HostSpec is a live cpu, memory or io check's effective thresholds as
 	// assigned to its agent; null as DiskSpec is.
 	HostSpec *agentproto.HostSpec `json:"host_spec"`
+	// Container is a live container or container-runtime check's latest
+	// detail (replicas, image, health output, restarts); absent otherwise,
+	// and until the check's first result on this node (latestinfo.go).
+	Container *check.ContainerInfo `json:"container,omitempty"`
 	// Discovery is the inventory item a live discovered check watches and
 	// why; null for every other check.
 	Discovery *CheckDiscovery `json:"discovery"`
@@ -437,6 +441,9 @@ func (s *Server) handleCheckDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	if hi, ok := s.engine.LatestHost(name); ok {
 		d.Host = &hi
+	}
+	if ci, ok := LatestInfoOf[check.ContainerInfo](s.engine, name); ok {
+		d.Container = &ci
 	}
 	if lc.AgentID == "" {
 		if views, q, note, ok := s.engine.Locations(name, lc.Check, lc.Settings); ok {

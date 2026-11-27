@@ -92,7 +92,8 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <h2 id="linux-extras">What Linux adds</h2>
 <ul>
 <li><b>systemd units</b>: services are discovered and wait under Discovered for you to approve them.</li>
-<li><b>Containers</b>: in a container the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
+<li><b>Docker containers</b> (0.10.0): each compose service or long-running container becomes a check, and the Docker daemon is checked as <code>&lt;host&gt;:docker-daemon</code>. The agent needs Docker's socket at <code>/var/run/docker.sock</code> (the socket itself, not a symlink), owned by root with group root or docker, not world-writable, and must run as root on the host (the packaged unit does). Containers whose restart policy is <code>always</code> or <code>unless-stopped</code> are watched; others wait for approval. See <a href="containers.html">Docker containers</a>.</li>
+<li><b>Running in a container</b>: the agent measures its cgroup's CPU and memory limits, and reports pressure (PSI) where the kernel has it.</li>
 <li><b>pm2 apps</b> are discovered with their restart counts.</li>
 <li><b>Packages</b>: the agent reports installed packages on Ubuntu, Debian and NixOS (turn it off with <code>report_packages: false</code>). Team matches them against vulnerability feeds <span class="pro">Team</span>; there is no Debian feed, so only Ubuntu and NixOS are matched.</li>
 <li><b>Vulnerability fixes</b> <span class="pro">Team</span>: a deb install can upgrade vulnerable packages when you allow it (<a href="#remediation">below</a>).</li>

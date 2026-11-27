@@ -35,6 +35,9 @@ func (s *pushoverSender) Send(ctx context.Context, n Notification) error {
 	case n.Severity == "critical" && n.Level == check.StatusDown && n.Event != EventResolved:
 		prio = 1
 	}
+	// Sent verbatim: without html=1 Pushover shows title and message as
+	// plain text (linking bare URLs only), so "<", "&" and Slack-style
+	// "<!channel>" read literally, and escaping would show entities.
 	form := url.Values{
 		"token":    {s.ch.Token},
 		"user":     {s.ch.UserKey},

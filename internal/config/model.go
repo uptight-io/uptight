@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/kinds"
 )
 
 type SettingsPatch struct {
@@ -472,9 +475,11 @@ func (m TagMatch) Selector() Selector { return Selector{Host: m.Host, Tags: m.Ta
 // IsEmpty reports whether no host, tags or runs are set.
 func (m TagMatch) IsEmpty() bool { return m.Selector().IsEmpty() && len(m.Runs) == 0 }
 
-// RunsKinds are the inventory kinds a runs entry may name. disk, cpu, memory
-// and io are left out: every host has them.
-var RunsKinds = []string{"pm2", "java", "node", "systemd"}
+// RunsKinds are the inventory kinds a runs entry may name (from the kinds
+// registry). disk, cpu, memory and io are left out: every host has them.
+// Of these, only kinds.RunsGlobKinds take a ":glob"; the others are named
+// bare.
+var RunsKinds = kinds.RunsKinds()
 
 // RunsEntry is one runs entry; Glob "" matches every identity.
 type RunsEntry struct{ Kind, Glob string }
@@ -487,19 +492,19 @@ func ParseRunsEntry(s string) RunsEntry {
 
 // RunsMatch reports whether an inventory item of kind and identity matches
 // any runs entry. An entry whose kind is not in RunsKinds (disk and the host
-// kinds included),
-// or whose glob is malformed or empty after a colon, never matches.
+// kinds included), whose glob is malformed or empty after a colon, or that
+// has a glob where the kind takes none, never matches.
 func (m TagMatch) RunsMatch(kind, identity string) bool {
 	for _, s := range m.Runs {
 		e := ParseRunsEntry(s)
 		if e.Kind != kind || !slices.Contains(RunsKinds, e.Kind) {
 			continue
 		}
-		if e.Glob == "" {
-			if s == e.Kind {
-				return true
-			}
-			continue // "kind:" with an empty pattern
+		if s == e.Kind {
+			return true
+		}
+		if e.Glob == "" || !slices.Contains(kinds.RunsGlobKinds(), e.Kind) {
+			continue // "kind:" with an empty pattern, or a pattern the kind does not take
 		}
 		if ok, err := path.Match(e.Glob, identity); err == nil && ok {
 			return true
@@ -522,6 +527,7 @@ type DiscoveryRule struct {
 	Action    string     `yaml:"action,omitempty"` // watch|ignore
 	Kind      string     `yaml:"kind,omitempty"`   // pm2|java|node|systemd|disk|cpu|memory|io
 	Identity  StringList `yaml:"identity,omitempty"`
+	Image     StringList `yaml:"image,omitempty"` // container image name patterns (rules_image.go)
 	On        Selector   `yaml:"on,omitempty"`
 	Severity  string     `yaml:"severity,omitempty"`
 	HealthURL string     `yaml:"health_url,omitempty"`
@@ -537,7 +543,7 @@ func (r *DiscoveryRule) UnmarshalYAML(n *yaml.Node) error {
 	if err := rejectBasicAuth(n, "discovery rules"); err != nil {
 		return err
 	}
-	if err := checkKeys(n, "name", "action", "kind", "identity", "on", "severity",
+	if err := checkKeys(n, "name", "action", "kind", "identity", "image", "on", "severity",
 		"health_url", "expect", "disk", "cpu", "memory", "io"); err != nil {
 		return err
 	}
@@ -622,9 +628,16 @@ var DefaultHosts = map[string]HostThresholds{
 }
 
 // DefaultHostSeverity is the severity of a discovered host check when no
-// rule or discovery.severity sets one: critical for all three, so crit_pct
-// (95%, down) reaches the critical routes while warn_pct (90%) is a warning.
-var DefaultHostSeverity = map[string]string{"cpu": "critical", "memory": "critical", "io": "critical"}
+// rule or discovery.severity sets one (from the kinds registry): critical
+// for all three, so crit_pct (95%, down) reaches the critical routes while
+// warn_pct (90%) is a warning.
+var DefaultHostSeverity = func() map[string]string {
+	out := map[string]string{}
+	for _, k := range agentproto.HostKinds {
+		out[k] = kinds.DefaultSeverity(k)
+	}
+	return out
+}()
 
 // EffectiveHost applies levels in order over DefaultHosts[kind], field by
 // field; nil levels are skipped.

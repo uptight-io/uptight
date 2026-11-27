@@ -1,0 +1,7 @@
+{
+  "name": "app-01:docker-daemon",
+  "kind": "container-runtime",
+  "target": "docker",
+  "interval_ms": 30000,
+  "timeout_ms": 10000
+}

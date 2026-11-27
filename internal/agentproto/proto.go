@@ -43,11 +43,17 @@ type EnrollRequest struct {
 type EnrollResponse struct {
 	AgentKey    string `json:"agent_key"`
 	DisplayHost string `json:"display_host"`
+	// Capabilities are what this central supports beyond the base protocol
+	// (capabilities.go). Centrals before containers shipped never
+	// send it; agents that predate a capability ignore it.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
-// InventoryItem is a discovered process, unit, disk or host resource. Kind
-// is pm2|java|node|systemd|disk|cpu|memory|io; a disk's Identity is its
-// mount point, and a host resource's Identity equals its Kind.
+// InventoryItem is a discovered process, unit, disk, host resource,
+// container or container runtime. Kind is
+// pm2|java|node|systemd|disk|cpu|memory|io|container|container-runtime; a
+// disk's Identity is its mount point, a host resource's Identity equals
+// its Kind, and a container's is described at ContainerKind.
 type InventoryItem struct {
 	Kind        string `json:"kind"`
 	Identity    string `json:"identity"`
@@ -66,6 +72,10 @@ type InventoryItem struct {
 	Vendor       string `json:"vendor,omitempty"`
 	Version      string `json:"version,omitempty"`
 	VendorSource string `json:"vendor_source,omitempty"`
+	// Container describes a container or container-runtime item (nil on
+	// every other kind; centrals drop it there). It is omitted when nil,
+	// so items without it hash as before.
+	Container *ContainerItem `json:"container,omitempty"`
 }
 
 // The VendorSource values of a java InventoryItem.
@@ -116,6 +126,9 @@ type ResultMsg struct {
 	// Host is a cpu, memory or io measurement. Agents before 0.6.0 never
 	// set it.
 	Host *check.HostInfo `json:"host,omitempty"`
+	// Container is a container or container-runtime check's detail.
+	// Agents before containers shipped never set it.
+	Container *check.ContainerInfo `json:"container,omitempty"`
 }
 
 type PushRequest struct {
@@ -143,6 +156,13 @@ type PushRequest struct {
 	// remediation (remediation.go). Agents before 0.10.0 never send it;
 	// centrals before 0.10.0 ignore it.
 	Remediation *RemediationReport `json:"remediation,omitempty"`
+	// BuiltinCounts counts, by reason (the Builtin* keys), the items the
+	// agent saw but never inventories, such as Kubernetes-managed or
+	// docker run --rm containers. It is sent on every push by an agent
+	// that has any, is not part of InventoryHash, and changes nothing
+	// central assigns. Agents before containers shipped never send it;
+	// older centrals ignore it.
+	BuiltinCounts map[string]int `json:"builtin_counts,omitempty"`
 }
 
 type PushResponse struct {
@@ -169,6 +189,11 @@ type PushResponse struct {
 	// them.
 	Remediation    *RemediationOrder `json:"remediation,omitempty"`
 	RemediationAck []string          `json:"remediation_ack,omitempty"`
+	// Capabilities are what this central supports beyond the base protocol
+	// (capabilities.go), sent with every response so an agent
+	// learns of a central upgrade or downgrade. Centrals before containers
+	// shipped never send it; agents that predate a capability ignore it.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // Package is one installed OS package. Keys are short: a host reports
@@ -258,10 +283,12 @@ type Assignment struct {
 }
 
 // CheckSpec describes one check for the agent to run. Kind is
-// pm2|java|node|systemd|disk|cpu|memory|io|tcp|http|probe. Target is the pm2
-// app name, the java/node identity, the systemd unit, the mount point for
-// disk, the kind itself for cpu, memory and io, host:port for tcp, the URL
-// for http, or empty for probe (Probe carries the check).
+// pm2|java|node|systemd|disk|cpu|memory|io|tcp|http|probe|container|container-runtime.
+// Target is the pm2 app name, the java/node identity, the systemd unit, the
+// mount point for disk, the kind itself for cpu, memory and io, host:port
+// for tcp, the URL for http, empty for probe (Probe carries the check), the
+// container identity for container, or the runtime name for
+// container-runtime.
 type CheckSpec struct {
 	Name       string    `json:"name"`
 	Kind       string    `json:"kind"`
@@ -281,6 +308,10 @@ type CheckSpec struct {
 	// Host holds a cpu, memory or io check's settings. Agents before 0.6.0
 	// never receive one.
 	Host *HostSpec `json:"host,omitempty"`
+	// Container holds a container check's settings. Agents before
+	// containers shipped never receive a container or container-runtime
+	// spec (the version gate).
+	Container *ContainerSpec `json:"container,omitempty"`
 }
 
 // ProbeSpec is an outside check central runs from this agent (CheckSpec

@@ -267,6 +267,7 @@ func TestMCPTools(t *testing.T) {
 		"list_agents":        "/api/v1/agents?limit=50",
 		"list_servers":       "/api/v1/servers?per_page=50",
 		"list_disks":         "/api/v1/inventory/disks?per_page=50",
+		"list_containers":    "/api/v1/inventory/containers?per_page=50",
 		"find_package":       "/api/v1/packages?per_page=50",
 		"get_agent_upgrades": "/api/v1/agent-upgrades",
 		"list_discovered":    "/api/v1/discovered?hosts_limit=20",

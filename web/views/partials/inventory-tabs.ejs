@@ -1,7 +1,9 @@
-<%# The Inventory tabs at the top of the Servers, Disks, Java and Packages pages.
-    Locals: tab, the current one ('servers', 'disks', 'java' or 'packages'). -%>
+<%# The Inventory tabs at the top of the Servers page and the /inventory/* pages
+    (the list is src/inventorytabs.js). Locals: tab, the current one, such as
+    'servers' or 'disks'; inventoryCapabilities, central's capabilities (set by
+    src/inventorytabs.js on those pages). -%>
 <nav class="tabs margin-bottom" aria-label="Inventory" data-inventory-tabs>
-<% [['servers', '/servers', 'Servers'], ['disks', '/inventory/disks', 'Disks'], ['java', '/inventory/java', 'Java'], ['packages', '/inventory/packages', 'Packages']].forEach(([key, href, text]) => { -%>
+<% visibleInventoryTabs(locals.inventoryCapabilities, tab).forEach(({ key, href, text }) => { -%>
 <a href="<%= href %>"<% if (key === tab) { %> class="active" aria-current="page"<% } %>><%= text %></a>
 <% }) -%>
 </nav>

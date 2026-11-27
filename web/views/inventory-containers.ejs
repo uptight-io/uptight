@@ -1,0 +1,88 @@
+<%- include('partials/top') %>
+<%- include('partials/inventory-tabs', { tab: 'containers' }) %>
+<div class="margin-bottom">
+<h1 class="no-margin">Containers</h1>
+<p class="help-text no-margin" data-containers-intro>Docker containers the agents discovered on Linux hosts, one row per compose service (its replicas grouped) or standalone container. A container whose restart policy is <code>always</code> or <code>unless-stopped</code> is watched by default; others wait for approval. Kubernetes pods, swarm tasks and one-off containers are never listed, nor are <code>--rm</code> containers and containers with generated names unless an <code>uptight.name</code> or <code>uptight.watch</code> label asks for them.</p>
+</div>
+<% if (note) { -%>
+<p class="frame frame-section" data-containers-note><%= note %></p>
+<% } else { -%>
+<% if (needsAgent) { -%>
+<p class="frame frame-section" data-containers-needs-agent>Containers are not watched on these servers until their agent is upgraded: <%- needsAgent %>.</p>
+<% } -%>
+<% if (filters.server) { -%>
+<p class="margin-bottom" data-containers-server>Server <strong><%= serverHost %></strong> only · <a href="<%= allServersHref %>">All servers</a></p>
+<% } -%>
+<div class="margin-bottom" data-state-chips>
+<span class="help-text">State</span>
+<% stateChips.forEach(c => { -%>
+<a class="button small<% if (c.active) { %> primary<% } %>" href="<%= c.href %>"<% if (c.active) { %> aria-current="true"<% } %>><%= c.text %> <span class="badge designation"><%= c.count %></span></a>
+<% }) -%>
+</div>
+<div class="margin-bottom" data-health-chips>
+<span class="help-text">Health</span>
+<% healthChips.forEach(c => { -%>
+<a class="button small<% if (c.active) { %> primary<% } %>" href="<%= c.href %>"<% if (c.active) { %> aria-current="true"<% } %>><%= c.text %> <span class="badge designation"><%= c.count %></span></a>
+<% }) -%>
+</div>
+<form method="get" action="/inventory/containers" class="frame frame-section margin-bottom uptight-filters">
+<% ['server', 'state', 'health'].forEach(k => { if (filters[k]) { -%>
+<input type="hidden" name="<%= k %>" value="<%= filters[k] %>">
+<% } }) -%>
+<% if (filters.sort !== 'status') { -%>
+<input type="hidden" name="sort" value="<%= filters.sort %>">
+<% } -%>
+<% if (filters.group !== 'server') { -%>
+<input type="hidden" name="group" value="<%= filters.group %>">
+<% } -%>
+<label for="f-host">Host starts with</label>
+<input id="f-host" type="search" name="host" value="<%= filters.host %>" placeholder="app-" maxlength="256">
+<label for="f-q">Search</label>
+<input id="f-q" type="search" name="q" value="<%= filters.q %>" placeholder="name, image or check" maxlength="256">
+<label for="f-project">Compose project</label>
+<input id="f-project" type="search" name="project" value="<%= filters.project %>" placeholder="shop" maxlength="256">
+<label for="f-image">Image</label>
+<input id="f-image" type="search" name="image" value="<%= filters.image %>" placeholder="nginx" maxlength="256">
+<label for="f-verdict">Watched</label>
+<select id="f-verdict" name="verdict">
+<option value=""<% if (!filters.verdict) { %> selected<% } %>>Any</option>
+<% verdicts.forEach(v => { -%>
+<option value="<%= v %>"<% if (filters.verdict === v) { %> selected<% } %>><%= verdictText[v] %></option>
+<% }) -%>
+</select>
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="<%= clearHref %>">Clear</a>
+</form>
+<div class="frame">
+<div class="frame-section table-bar"><span><%= matched === total ? `${total} ${total === 1 ? 'container' : 'containers'}` : `${matched} of ${total} containers` %> · Group by <span class="button-group" data-group-by><% groupChoices.forEach(g => { %><a class="button small<% if (filters.group === g) { %> primary<% } %>" href="<%= groupHref(g) %>"<% if (filters.group === g) { %> aria-current="true"<% } %>><%= groupText[g] %></a><% }) %></span></span><%- pager %></div>
+<div class="frame-section no-padding scroll-x">
+<table class="table" id="containers-table">
+<thead>
+<tr><%- sortHeader('status') %><%- sortHeader('name') %><th scope="col" class="nowrap">State</th><th scope="col" class="nowrap">Replicas</th><th scope="col" class="nowrap">Health</th><%- sortHeader('image') %><%- sortHeader('restarts') %><th scope="col" class="nowrap">Watched</th><th scope="col" class="nowrap">Actions</th></tr>
+</thead>
+<tbody>
+<% groups.forEach(g => { -%>
+<tr class="group-header" data-group="<%= g.key %>"><td colspan="9"><%- groupTitle(g) %> <span class="help-text"><%= g.rows.length %> <%= g.rows.length === 1 ? 'container' : 'containers' %></span></td></tr>
+<% g.rows.forEach(r => { -%>
+<tr data-server="<%= r.server_id %>" data-identity="<%= r.identity %>">
+<td class="nowrap"><%- statusCell(r) %></td>
+<td class="word-break"><%- nameCell(r) %></td>
+<td class="nowrap"><%- stateCell(r) %></td>
+<td class="nowrap"><%- replicasCell(r) %></td>
+<td class="nowrap"><%- healthCell(r) %></td>
+<td><%- imageCell(r) %></td>
+<td class="nowrap"><%- restartsCell(r) %></td>
+<td><%- watchedCell(r) %></td>
+<td class="nowrap"><%- actionsCell(r) %></td>
+</tr>
+<% }) -%>
+<% }) -%>
+<% if (!rows.length) { -%>
+<tr class="empty-row"><td colspan="9"><%= total ? 'No container matches these filters' : 'No containers discovered yet' %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% } -%>
+<%- include('partials/bottom') %>

@@ -10,6 +10,7 @@ const { LATENCY_TYPES, slotBuckets, statusBar, summaryLine, resultWindow, incide
 const { latencyChart } = require('../latency');
 const { howCheckWorks } = require('../howcheck');
 const javaRuntime = require('../javaruntime');
+const checkKinds = require('../checkkinds');
 
 const KIND = KINDS.checks;
 const PER_PAGE = 50;
@@ -22,7 +23,8 @@ const OWNERS = ['git', 'ui', 'agent', 'internal', 'central'];
 const STATUSES = ['up', 'warning', 'down', 'unknown'];
 // central owns the vulnerability alert checks (vuln:<env>:<CVE>).
 const OWNER_LABEL = { git: 'git', ui: 'UI', agent: 'agent', internal: 'internal', central: 'security' };
-// Agent check types central can ask the agent to run now. The heartbeat
+// Agent check types central can ask the agent to run now, with those of the
+// check type modules marked runNow (src/checkkinds.js). The heartbeat
 // (type 'agent') is updated by every push and has nothing to run.
 const RUN_NOW_TYPES = ['pm2', 'java', 'node', 'systemd', 'disk', 'cpu', 'memory', 'io', 'agent-tcp', 'agent-http'];
 // The agent's host resource check types; their detail carries host and
@@ -113,7 +115,7 @@ function listTable(req, rows, total, nowMs) {
       view.statusBadge(view.statusLabel(r.status_label, r.type, r.status)) + view.stateBadges(r),
       `<a href="${view.esc(view.checkHref(r.name))}">${view.esc(r.name)}</a>`,
       `<span class="badge designation">${view.esc(OWNER_LABEL[r.owner] || r.owner)}</span>`,
-      r.type,
+      checkKinds.typeLabel(r.type),
       r.env,
       r.severity,
       r.interval_ms > 0 ? view.duration(r.interval_ms) : '–',
@@ -256,7 +258,7 @@ async function detail(req, res, api, name) {
     // A vulnerability alert links to its CVE: the part of the name after
     // the last ':', when it is a valid CVE id.
     vulnCVE: c.type === 'vulnerability' ? vulnCVE(c.name) : '',
-    runNow: !!c.agent_id && RUN_NOW_TYPES.includes(c.type),
+    runNow: !!c.agent_id && (RUN_NOW_TYPES.includes(c.type) || checkKinds.runNow(c.type)),
     interval: (ms => (Number.isFinite(ms) && ms > 0 ? view.duration(ms) : ''))(d.settings ? d.settings.interval_ms : c.interval_ms),
     // degradedAfter is the effective max_ms as text ('16 s'), or '' when
     // none or not an integer 1..3600000.

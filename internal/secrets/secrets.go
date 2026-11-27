@@ -47,10 +47,38 @@ func (r *resolver) Lookup(name string) (string, bool) {
 	return v, ok
 }
 
+// Values returns every secret value r knows: those of the secrets file and
+// of the UPTIGHT_SECRET_* environment variables, for scrubbing text no
+// reference names (such as what a container printed).
+func (r *resolver) Values() []string {
+	var out []string
+	for _, v := range r.file {
+		out = append(out, v)
+	}
+	for _, kv := range os.Environ() {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, envPrefix) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// AllValues returns every secret value r knows when it can list them (a
+// Resolver from NewResolver, or any with a Values() []string method), else
+// none.
+func AllValues(r Resolver) []string {
+	if l, ok := r.(interface{ Values() []string }); ok {
+		return l.Values()
+	}
+	return nil
+}
+
+const envPrefix = "UPTIGHT_SECRET_"
+
 // EnvName is the environment variable that supplies the named secret.
 func EnvName(name string) string {
 	var b strings.Builder
-	b.WriteString("UPTIGHT_SECRET_")
+	b.WriteString(envPrefix)
 	for _, c := range strings.ToUpper(name) {
 		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
 			b.WriteRune(c)

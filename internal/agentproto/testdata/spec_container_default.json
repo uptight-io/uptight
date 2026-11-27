@@ -1,0 +1,8 @@
+{
+  "name": "app-01:container:cron",
+  "kind": "container",
+  "target": "cron",
+  "interval_ms": 60000,
+  "timeout_ms": 10000,
+  "container": {}
+}

@@ -3,7 +3,6 @@ package agents
 import (
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"uptight.io/uptight/internal/agentproto"
@@ -11,62 +10,6 @@ import (
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/store"
 )
-
-// hostSince is the first uptight-agent release that runs cpu, memory and
-// io checks. It must equal the release VERSION (0.6.0).
-const hostSince = "0.6.0"
-
-// HostSince is hostSince, for messages and docs tests.
-const HostSince = hostSince
-
-// supportsHostChecks reports whether an agent of version runs cpu, memory
-// and io checks. A version that does not start with a number (a "dev"
-// build, or none) counts as current.
-func supportsHostChecks(version string) bool {
-	v, ok := parseVersion(version)
-	if !ok {
-		return true
-	}
-	since, _ := parseVersion(hostSince)
-	return slices.Compare(v[:], since[:]) >= 0
-}
-
-// hostKey reports whether a "kind|identity" key is of a host kind.
-func hostKey(key string) bool {
-	kind, _, _ := strings.Cut(key, "|")
-	return agentproto.IsHostKind(kind)
-}
-
-// withoutHostChecks removes the host-kind checks from out.Checks and
-// out.Assignment.Checks, the host-kind keys from out.Why, and host-kind
-// entries from out.Ignored and out.Waiting, recomputing the assignment
-// version only when a check was removed. out itself is not changed.
-func withoutHostChecks(out Output) Output {
-	isHost := func(c CheckDef) bool { return agentproto.IsHostKind(c.Kind) }
-	isHostItem := func(w WaitingItem) bool { return agentproto.IsHostKind(w.Kind) }
-	removed := slices.ContainsFunc(out.Checks, isHost)
-	out.Checks = slices.DeleteFunc(slices.Clone(out.Checks), isHost)
-	out.Ignored = slices.DeleteFunc(slices.Clone(out.Ignored), isHostItem)
-	out.Waiting = slices.DeleteFunc(slices.Clone(out.Waiting), isHostItem)
-	why := make(map[string]Why, len(out.Why))
-	for k, w := range out.Why {
-		if !hostKey(k) {
-			why[k] = w
-		}
-	}
-	out.Why = why
-	specs := slices.DeleteFunc(slices.Clone(out.Assignment.Checks), func(s agentproto.CheckSpec) bool {
-		return agentproto.IsHostKind(s.Kind)
-	})
-	if specs == nil {
-		specs = []agentproto.CheckSpec{}
-	}
-	out.Assignment.Checks = specs
-	if removed {
-		out.Assignment.Version = out.Assignment.ComputeVersion()
-	}
-	return out
-}
 
 // hasHostKindItem reports whether items holds an item of a host kind.
 func hasHostKindItem(items []agentproto.InventoryItem) bool {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"uptight.io/uptight/internal/agentproto"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -88,6 +89,11 @@ type ClusterView struct {
 	Config  ClusterConfigView  `json:"config"`
 	Nodes   []ClusterNodeView  `json:"nodes"`
 	Deadman DeadmanView        `json:"deadman"`
+	// Capabilities lists what this node's central supports
+	// (agentproto.CentralCapabilities); never null. uptight-web shows a
+	// feature's pages only when it is listed. During a rolling upgrade each
+	// node answers for its own build.
+	Capabilities []string `json:"capabilities"`
 }
 
 // ClusterLeaderView is the lease as this node knows it.
@@ -148,7 +154,8 @@ func (s *Server) clusterRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
-	v := ClusterView{Node: s.nodeID(), Role: "follower", Version: s.version()}
+	v := ClusterView{Node: s.nodeID(), Role: "follower", Version: s.version(),
+		Capabilities: agentproto.CentralCapabilities()}
 	if f, ok := s.leaderFence(); ok && f != nil {
 		v.Role, v.Epoch = "leader", f.Epoch
 	}

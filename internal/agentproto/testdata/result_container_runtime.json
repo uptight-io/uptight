@@ -1,0 +1,17 @@
+{
+  "check": "app-01:docker-daemon",
+  "status": "up",
+  "message": "Docker 29.5.2 (API 1.54)",
+  "latency_ms": 2,
+  "at": "2026-11-26T09:30:00Z",
+  "container": {
+    "kind": "container-runtime",
+    "runtime": "docker",
+    "running": 0,
+    "total": 0,
+    "runs": 0,
+    "version": "29.5.2",
+    "api_version": "1.54",
+    "socket": "/var/run/docker.sock"
+  }
+}

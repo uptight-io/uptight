@@ -1,0 +1,48 @@
+{
+  "check": "app-01:container:shop-web",
+  "status": "warning",
+  "message": "running 1/2 · healthy · registry.example.com/shop/web:1.4.2 · up 2d",
+  "latency_ms": 3,
+  "at": "2026-11-26T09:30:00Z",
+  "container": {
+    "kind": "container",
+    "runtime": "docker",
+    "image": "registry.example.com/shop/web:1.4.2",
+    "image_version": "1.4.2",
+    "image_revision": "0f3c9a1",
+    "project": "shop",
+    "service": "web",
+    "running": 1,
+    "total": 2,
+    "health": "healthy",
+    "runs": 1,
+    "runs_window_s": 600,
+    "oom_killed": true,
+    "recreated": "registry.example.com/shop/web:1.4.1 -\u003e 1.4.2",
+    "replicas": [
+      {
+        "name": "shop-web-1",
+        "id": "4f1d2c3b4a59",
+        "image": "registry.example.com/shop/web:1.4.2",
+        "state": "running",
+        "health": "healthy",
+        "restart_count": 0,
+        "started_at": "2026-11-24T08:30:00Z"
+      },
+      {
+        "name": "shop-web-2",
+        "id": "9e8d7c6b5a43",
+        "image": "registry.example.com/shop/web:1.4.2",
+        "state": "exited",
+        "exit_code": 137,
+        "oom_killed": true,
+        "restart_count": 4,
+        "started_at": "2026-11-24T08:30:00Z",
+        "finished_at": "2026-11-26T09:29:00Z"
+      }
+    ],
+    "cpu_pct": 12,
+    "mem_pct": 64,
+    "mem_of_host": true
+  }
+}
