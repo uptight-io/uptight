@@ -237,3 +237,8 @@ h3 { font-size: 18px; font-weight: 600; }
 .more-feats[open] > summary::before { content: "−"; }
 .more-feats > .grid { margin: 6px 20px 24px; }
 .more-feats > .matrix-wrap { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 14px 14px; }
+
+/* Private preview banner: remove (in every page) when the repo goes public. */
+.preview-banner { background: var(--accent-soft); border-bottom: 1px solid var(--accent); color: inherit; font-size: .9rem; line-height: 1.45; padding: .6rem 0; text-align: center; }
+.preview-banner .wrap { padding-left: 16px; padding-right: 16px; }
+.preview-banner a { color: var(--accent); font-weight: 600; text-decoration: underline; }
