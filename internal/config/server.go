@@ -30,6 +30,9 @@ type ServerConfig struct {
 	// Vulnerabilities configures vulnerability detection (README
 	// "Vulnerabilities").
 	Vulnerabilities VulnConfig `yaml:"vulnerabilities"`
+	// Auth is sign-in and roles (README "Users and roles"). Without the
+	// block, central runs in header mode as before.
+	Auth AuthConfig `yaml:"auth"`
 }
 
 // The official vulnerability feeds (verified 2026-11-13), the defaults of
@@ -150,9 +153,13 @@ type MaintenanceToken struct {
 // CI systems many people can read, so it must not be guessable.
 const MinMaintenanceTokenLen = 32
 
-// MCPConfig turns on the read-only MCP server at /mcp. With no tokens it is
-// off and /mcp answers 404.
+// MCPConfig turns on the read-only MCP server at /mcp. It is on when
+// enabled is true or, with enabled unset, when at least one token is set;
+// when off, /mcp answers 404.
 type MCPConfig struct {
+	// Enable is server.yaml's mcp.enabled. True serves the DB MCP tokens
+	// even with no mcp.tokens; false turns /mcp off even with tokens.
+	Enable *bool      `yaml:"enabled"`
 	Tokens []MCPToken `yaml:"tokens"`
 }
 
@@ -163,8 +170,14 @@ type MCPToken struct {
 	Token string `yaml:"token"`
 }
 
-// Enabled reports whether the MCP server is on: at least one token is set.
-func (m MCPConfig) Enabled() bool { return len(m.Tokens) > 0 }
+// Enabled reports whether the MCP server is on: mcp.enabled when set, else
+// whether at least one token is set.
+func (m MCPConfig) Enabled() bool {
+	if m.Enable != nil {
+		return *m.Enable
+	}
+	return len(m.Tokens) > 0
+}
 
 // HAConfig identifies this node in a cluster and tunes its leader lease.
 type HAConfig struct {
@@ -226,8 +239,10 @@ type RetentionConfig struct {
 // LoadServerConfig reads server.yaml strictly, applies the UPTIGHT_DATABASE_URL,
 // UPTIGHT_API_TOKEN, UPTIGHT_NODE_ID, UPTIGHT_ADVERTISE_URL and
 // UPTIGHT_DEADMAN_URL overrides and defaults, adds the UPTIGHT_ENROLLMENT_TOKEN,
-// UPTIGHT_MCP_TOKEN and UPTIGHT_MAINTENANCE_TOKEN tokens (each named "env"),
-// and validates it.
+// UPTIGHT_MCP_TOKEN, UPTIGHT_MAINTENANCE_TOKEN and UPTIGHT_WEB_TOKEN tokens
+// (each named "env"), applies UPTIGHT_AUTH_SECRET_KEY and
+// UPTIGHT_OIDC_<NAME>_CLIENT_SECRET, resolves the auth block's
+// ${secret:name} references, and validates it.
 func LoadServerConfig(path string) (*ServerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -310,6 +325,7 @@ func LoadServerConfig(path string) (*ServerConfig, error) {
 		envMaintenanceToken = len(c.Maintenance.Tokens)
 		c.Maintenance.Tokens = append(c.Maintenance.Tokens, MaintenanceToken{Name: "env", Token: v})
 	}
+	envWebToken := applyAuthEnv(&c.Auth) // index of the token from UPTIGHT_WEB_TOKEN, or -1
 	if c.Agents.PushInterval.Duration == 0 {
 		c.Agents.PushInterval.Duration = 15 * time.Second
 	}
@@ -374,6 +390,9 @@ func LoadServerConfig(path string) (*ServerConfig, error) {
 		return nil, err
 	}
 	if err := validateMaintenanceTokens(&c, envMaintenanceToken); err != nil {
+		return nil, err
+	}
+	if err := loadAuth(&c, envWebToken); err != nil {
 		return nil, err
 	}
 	if !nodeIDRe.MatchString(c.HA.NodeID) {
