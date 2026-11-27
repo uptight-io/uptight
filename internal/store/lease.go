@@ -130,11 +130,15 @@ func (s *Store) LeaseInfo(ctx context.Context) (Lease, bool, error) {
 	return l, true, nil
 }
 
-// ClusterNode is one node's self-reported row in cluster_nodes.
+// ClusterNode is one node's self-reported row in cluster_nodes. AuthHash is
+// the node's hash of its auth block (empty from a node older than 0.11, or
+// one with no auth block), so a node list can show nodes whose auth
+// configuration differs.
 type ClusterNode struct {
 	Node, Holder, Addr, Version, Role string
 	ConfigOK                          bool
 	ConfigError                       string
+	AuthHash                          string
 	LastSeenAt                        time.Time
 }
 
@@ -142,12 +146,12 @@ type ClusterNode struct {
 // ignored.
 func (s *Store) TouchClusterNode(ctx context.Context, n ClusterNode) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO cluster_nodes (node, holder, addr, version, role, config_ok, config_error, last_seen_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+		INSERT INTO cluster_nodes (node, holder, addr, version, role, config_ok, config_error, auth_hash, last_seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (node) DO UPDATE SET holder = EXCLUDED.holder, addr = EXCLUDED.addr, version = EXCLUDED.version,
 			role = EXCLUDED.role, config_ok = EXCLUDED.config_ok, config_error = EXCLUDED.config_error,
-			last_seen_at = EXCLUDED.last_seen_at`,
-		n.Node, n.Holder, n.Addr, n.Version, n.Role, n.ConfigOK, n.ConfigError)
+			auth_hash = EXCLUDED.auth_hash, last_seen_at = EXCLUDED.last_seen_at`,
+		n.Node, n.Holder, n.Addr, n.Version, n.Role, n.ConfigOK, n.ConfigError, n.AuthHash)
 	if err != nil {
 		return fmt.Errorf("touch cluster node: %w", err)
 	}
@@ -157,7 +161,7 @@ func (s *Store) TouchClusterNode(ctx context.Context, n ClusterNode) error {
 // ClusterNodes returns the nodes seen within the given duration, by name.
 func (s *Store) ClusterNodes(ctx context.Context, within time.Duration) ([]ClusterNode, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT node, holder, addr, version, role, config_ok, config_error, last_seen_at
+		SELECT node, holder, addr, version, role, config_ok, config_error, auth_hash, last_seen_at
 		FROM cluster_nodes WHERE last_seen_at > now() - $1 * interval '1 millisecond'
 		ORDER BY node`, within.Milliseconds())
 	if err != nil {
@@ -165,7 +169,7 @@ func (s *Store) ClusterNodes(ctx context.Context, within time.Duration) ([]Clust
 	}
 	nodes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ClusterNode, error) {
 		var n ClusterNode
-		err := r.Scan(&n.Node, &n.Holder, &n.Addr, &n.Version, &n.Role, &n.ConfigOK, &n.ConfigError, &n.LastSeenAt)
+		err := r.Scan(&n.Node, &n.Holder, &n.Addr, &n.Version, &n.Role, &n.ConfigOK, &n.ConfigError, &n.AuthHash, &n.LastSeenAt)
 		return n, err
 	})
 	if err != nil {
