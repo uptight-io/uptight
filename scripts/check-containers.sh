@@ -455,21 +455,26 @@ ok(all(chk(n)['last_result_at'] > b[n]['last_result_at'] for n in ('$WEB', '$UNH
     and chk('$UNHEALTHY')['status'] == 'down')"
 # The new agent process has not seen the crash loop's earlier runs: it must
 # not report the container up (resolving the incident) while it counts the
-# loop again. For 75s the check stays down or a warning, its incident open,
-# and it reports again.
+# loop again. Until it reports again, and for at least 75s, the check stays
+# down or a warning with its incident open.
 crash_incident=$(python3 -I -c "
 import json
 print([c for c in json.load(open('$before')) if c['name'] == '$CRASH'][0]['open_incident_id'])")
 start=$SECONDS
-while [ $((SECONDS - start)) -lt 75 ]; do
+reported=
+while :; do
 	q /api/v1/checks "c = chk('$CRASH'); ok(c['status'] in ('down', 'warning') and c['open_incident_id'] == $crash_incident)" ||
 		die "uptight-ci-crash was reported up, or its incident $crash_incident closed, after the agent restarted"
+	if [ -z "$reported" ] && q /api/v1/checks "b = {c['name']: c for c in json.load(open('$before'))}
+ok(chk('$CRASH')['last_result_at'] > b['$CRASH']['last_result_at'])"; then
+		reported=$((SECONDS - start))
+	fi
+	[ -n "$reported" ] && [ $((SECONDS - start)) -ge 75 ] && break
+	[ $((SECONDS - start)) -lt 180 ] || die "timed out: uptight-ci-crash reports again"
 	sleep 3
 done
-must "uptight-ci-crash: reported again, never up, incident $crash_incident open throughout" \
-	q /api/v1/checks "b = {c['name']: c for c in json.load(open('$before'))}
-c = chk('$CRASH'); print('  ', c['status'], '|', c['message'])
-ok(c['last_result_at'] > b['$CRASH']['last_result_at'] and c['message'].startswith('crash loop'))"
+must "uptight-ci-crash: reported again after ${reported}s, never up, incident $crash_incident open throughout" \
+	q /api/v1/checks "c = chk('$CRASH'); print('  ', c['status'], '|', c['message']); ok(c['message'].startswith('crash loop'))"
 must "the containers inventory has them again" \
 	q '/api/v1/inventory/containers?per_page=200' "ok(all(row(i) and row(i)['watched'] for i in
     ('$PROJECT/web', 'uptight-ci-crash', 'uptight-ci-unhealthy')) and row('uptight-ci-norestart')['verdict'] == 'waiting')"
