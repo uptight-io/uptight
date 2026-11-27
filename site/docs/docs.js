@@ -9,21 +9,22 @@
       ['install-central.html', 'Install central', 'server postgres docker deb nix nixos flake build apt public_url licence license web ui token port 8090 8091 8092'],
     ]],
     ['Using Uptight', [
-      ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet'],
+      ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java containers discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet'],
     ]],
     ['Agent', [
       ['agent-linux.html', 'Linux', 'ubuntu debian systemd deb raspberry pi arm apt nixos remediation self-update'],
       ['agent-macos.html', 'macOS', 'launchd plist apple silicon intel'],
       ['agent-windows.html', 'Windows', 'service powershell programdata server'],
       ['agent-freebsd.html', 'FreeBSD', 'rc.d daemon zfs ufs'],
-      ['agent-config.html', 'Agent configuration', 'agent.yaml enrollment token central_url ca_file proxy tags state secrets upgrade_url report_packages packages_interval observe_interval remediation'],
+      ['agent-config.html', 'Agent configuration', 'agent.yaml enrollment token central_url ca_file proxy tags state secrets upgrade_url report_packages packages_interval observe_interval remediation containers'],
+      ['containers.html', 'Docker containers', 'docker container compose daemon docker.sock socket crash loop restart unhealthy health check oom out of memory image uptight.name uptight.watch restart policy containers.enabled'],
     ]],
     ['Without the agent', [
       ['data-sources.html', 'Data sources', 'push telegraf prometheus influxdb snmp ssh netdata glances'],
     ]],
     ['Help', [
-      ['troubleshooting.html', 'Troubleshooting', 'error silent enroll 409 401 78 logs disk not found stale no data host key timeout upgrade rolled back self-update remediation fix now refused java node demo'],
-      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp'],
+      ['troubleshooting.html', 'Troubleshooting', 'error silent enroll 409 401 78 logs disk not found stale no data host key timeout upgrade rolled back self-update remediation fix now refused java node demo docker container socket'],
+      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers'],
     ]],
   ];
 

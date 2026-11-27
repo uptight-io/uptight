@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker containers · Uptight docs</title>
+<meta name="description" content="How the Uptight agent watches Docker containers on Linux: what it reads, which containers are watched, when a check goes down or warns, and how to configure it.">
+<link rel="canonical" href="https://uptight.io/docs/containers">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Docker containers · Uptight docs">
+<meta property="og:description" content="How the Uptight agent watches Docker containers on Linux: what it reads, which containers are watched, when a check goes down or warns, and how to configure it.">
+<meta property="og:url" content="https://uptight.io/docs/containers">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Agent</p>
+<h1>Docker containers</h1>
+<p class="lead">On Linux the agent finds the host's Docker containers. Each compose service or long-running container becomes a check that alerts when it exits, turns unhealthy, crash-loops or runs out of memory, and the Docker daemon gets a check of its own. Free in every edition.</p>
+
+<h2 id="requirements">What it needs</h2>
+<ul>
+<li>uptight-agent 0.10.0 or later on Linux, and central 0.10.0 or later. Upgrade central first (<a href="#upgrading">below</a>).</li>
+<li>Docker's socket at <code>/var/run/docker.sock</code>: the socket itself, not a symlink, owned by root, with group root or docker, and not world-writable. The agent refuses any other socket: it could be a fake engine a local user planted.</li>
+<li>The agent running on the host as root. The packaged systemd unit does this.</li>
+</ul>
+<div class="note"><p>Not supported yet: a TCP socket or a socket proxy (the agent never reads <code>DOCKER_HOST</code>), and Podman. An agent in a container with the host's socket mounted refuses it, because the container's <code>/etc/group</code> has no <code>docker</code> group with the socket's group id; it works once you add one (<code>groupadd -g &lt;gid&gt; docker</code>). Recipes for these come in a later release.</p></div>
+
+<h2 id="reads">What the agent reads</h2>
+<p>Only GET requests on the socket: <code>/_ping</code>, <code>/version</code>, the container list, each container's inspect, and Docker's <code>oom</code> events between two past times. An inspect answer includes the container's environment, command and mounts, but the agent drops them while decoding: they are never kept, logged or sent. It never starts, stops or changes a container. Of the labels it keeps only the compose project, service and container number, <code>org.opencontainers.image.version</code> and <code>.revision</code>, <code>uptight.name</code> and <code>uptight.watch</code>.</p>
+<p>It lists the running containers every 10 seconds and all of them every minute, on its own, so a hung socket never delays the agent's other checks.</p>
+
+<h2 id="items">What becomes an item</h2>
+<ul>
+<li><b>Containers.</b> Each compose service (its replicas grouped) or standalone container becomes an item of kind <code>container</code> once it has existed for <code>long_running</code> (5 minutes). Its name (identity) is its <code>uptight.name</code> label, else <code>&lt;project&gt;/&lt;service&gt;</code>, else the container name.</li>
+<li><b>The Docker daemon</b> is an item of kind <code>container-runtime</code>, checked as <code>&lt;host&gt;:docker-daemon</code>.</li>
+<li><b>Only counted, never listed:</b> Kubernetes pods, swarm tasks, <code>docker compose run</code> one-offs, CI and build containers (GitLab runner, Testcontainers, BuildKit), dev containers and the agent's own container. So are <code>docker run --rm</code> containers and containers with a name Docker made up (such as <code>focused_turing</code>, without a compose label), unless they have an <code>uptight.name</code> or <code>uptight.watch</code> label. The server page counts them under "Not inventoried".</li>
+</ul>
+<p>Two labels let a container speak for itself:</p>
+<table>
+<thead><tr><th>Label</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>uptight.name=billing-api</code></td><td>Names the item. Containers of one project, or standalone containers, that share it are grouped as replicas. A name shared by different compose projects is ignored (logged once).</td></tr>
+<tr><td><code>uptight.watch=true</code></td><td>Watch it, whatever its restart policy. If all its containers go, the check is down.</td></tr>
+<tr><td><code>uptight.watch=false</code></td><td>Ignore it.</td></tr>
+</tbody>
+</table>
+
+<h2 id="watched">Which containers are watched</h2>
+<p>For each container item, the first of these that applies decides:</p>
+<ol>
+<li>a decision (Watch or Ignore on Inventory → Containers or Discovered, or the API);</li>
+<li>the first matching discovery rule;</li>
+<li>the <code>uptight.watch</code> label;</li>
+<li>the default: watched when any of its replicas has restart policy <code>always</code> or <code>unless-stopped</code>. Every other container (compose only, <code>on-failure</code>, <code>no</code>) waits for approval, so review apps and CI stacks never page by default.</li>
+</ol>
+<p>By default <code>&lt;host&gt;:docker-daemon</code> is watched whenever the agent reports Docker (not with <code>containers.enabled: false</code>). A decision or a rule of kind <code>container-runtime</code> can ignore it. While it is watched, the systemd units <code>docker.service</code> and <code>containerd.service</code> default to ignored ("covered by <code>&lt;host&gt;:docker-daemon</code>"); a decision or rule can still watch them.</p>
+<p>A container's check is <code>&lt;host&gt;:container:&lt;identity&gt;</code>, in lower case, with <code>/</code> and every other character outside <code>a-z0-9._-</code> turned into <code>-</code> (<code>shop/web</code> becomes <code>app-01:container:shop-web</code>, <code>uptight.name=Billing API</code> becomes <code>app-01:container:billing-api</code>). It runs every 60 seconds, goes down after 2 failures, recovers after 2, and has severity <code>critical</code>.</p>
+
+<h2 id="statuses">When a check goes down or warns</h2>
+<table>
+<thead><tr><th>Status</th><th>When</th></tr></thead>
+<tbody>
+<tr><td>down</td><td>No container is running, paused or restarting (they exited, are dead, or were created and never started); every replica is unhealthy; 6 crash-loop runs in 10 minutes; or all its containers are gone and the watch was chosen (a decision, a rule, <code>uptight.watch=true</code> or an <code>agent_checks</code> entry).</td></tr>
+<tr><td>warning</td><td>Some replicas are stopped or paused; some are unhealthy; 3 crash-loop runs in 10 minutes; it restarted after an out-of-memory kill in the last 10 minutes (read from Docker's <code>oom</code> events); a health check has been starting for more than 15 minutes; or all its containers are gone and it was watched by default. That check is retired an hour later.</td></tr>
+<tr><td>up</td><td>Otherwise, for example <code>running 2/2 · healthy · nginx:1.27 · up 3h</code>.</td></tr>
+</tbody>
+</table>
+<ul>
+<li>A crash-loop run is a check run that saw a container restart or a new container appear. A restarting container counts toward the crash loop, not as stopped.</li>
+<li>A deploy is quiet: new containers with a different image reference replacing healthy ones are not a run, and the message says <code>recreated: nginx:1.27.3 -&gt; nginx:1.27.4</code>. The comparison is by reference (name and tag), not image content: redeploying the same tag, such as <code>:latest</code>, counts as a run, and so does a replacement for a container that had failed. Three of those in 10 minutes can warn.</li>
+<li>Restarts caused by restarting dockerd are not counted.</li>
+<li>A compose recreate never flashes "removed": an item is held 30 seconds after its last container goes.</li>
+<li>When the agent starts and a container restarted in the last 10 minutes, its check holds its last status until those restarts leave the window, so an agent restart does not resolve a crash loop only to open it again.</li>
+</ul>
+
+<h2 id="daemon">When the Docker daemon is down</h2>
+<p>When the socket is gone or refused, or Docker does not answer in time, only <code>&lt;host&gt;:docker-daemon</code> goes down, with the reason. The container checks send nothing: they keep their last status, and their page says "No result since …" with a link to the daemon's check. You get one incident that says why, not one per container.</p>
+<p>That holds while the agent keeps running. An agent that starts while the daemon is unreachable (a reboot with Docker not up yet, say) has no container list: chosen container checks keep their last status, and default-watched ones are retired an hour later, as for removed containers. They come back once Docker answers.</p>
+
+<h2 id="secrets">Health output and secrets</h2>
+<p>A container check's page shows the last health-check output of an unhealthy or starting container, at most 200 bytes. On the host, before it is sent, credential shapes are replaced with <code>[redacted]</code> (URL passwords, <code>password=</code>, <code>token=</code>, <code>api_key=</code>, Bearer and Basic values and similar), and then so is every value in the agent's secrets file and its <code>UPTIGHT_SECRET_*</code> variables.</p>
+
+<h2 id="config">Configuration</h2>
+<h3 id="agent-yaml">On the host: agent.yaml</h3>
+<pre><code>containers:
+  enabled: auto   # auto (the default), true or false</code></pre>
+<table>
+<thead><tr><th>Value</th><th>Means</th></tr></thead>
+<tbody>
+<tr><td><code>auto</code></td><td>Watch Docker when <code>/var/run/docker.sock</code> exists and qualifies. Report nothing otherwise.</td></tr>
+<tr><td><code>true</code></td><td>The same, but a missing or refused socket shows <code>&lt;host&gt;:docker-daemon</code> down with the reason.</td></tr>
+<tr><td><code>false</code></td><td>Never connect to the socket. On a host with a qualifying socket the agent reports Docker as disabled: central retires the host's discovered container checks with the reason <code>containers turned off on the agent (containers.enabled: false)</code>, and removes <code>&lt;host&gt;:docker-daemon</code> as an ignored item. <code>agent_checks</code> entries of kind <code>container</code> stay and report unknown (<code>containers are off on this host</code>) until you change them.</td></tr>
+</tbody>
+</table>
+<p>Agents older than 0.10.0 reject the <code>containers</code> key. See <a href="agent-config.html#keys">agent configuration</a>.</p>
+
+<h3 id="rules">In the config repository</h3>
+<p>Discovery rules take <code>kind: container</code> and <code>kind: container-runtime</code>. A container rule may also select by <code>image</code>:</p>
+<pre><code>discovery:
+  severity: { container: critical, container-runtime: critical }
+  rules:
+    - { name: ignore-sidecars, action: ignore, kind: container, image: ["oauth2-proxy/*", "datadog/agent"] }
+    - { name: shop, action: watch, kind: container, identity: ["shop/*"] }
+
+agent_checks:
+  - { name: billing-api, kind: container, target: billing/api, severity: critical, on: { host: ["app-*"] } }
+
+defaults:
+  by_type:
+    container: { interval: 30s }</code></pre>
+<ul>
+<li>An image pattern is the image name without registry host, Docker Hub's <code>library/</code>, tag or digest, in lower case: <code>oauth2-proxy/*</code> matches <code>quay.io/oauth2-proxy/oauth2-proxy:v7.6.0</code>, and <code>nginx</code> matches <code>docker.io/library/nginx:1.25</code>. <code>*</code> matches any text, <code>/</code> included, and <code>?</code> one character. A pattern with a registry host, tag or digest is a config error that says what to write instead, and so is <code>image</code> on any kind but <code>container</code>.</li>
+<li>Once all its containers are gone, a container is still decided by the image it last ran, so an image rule keeps its <code>severity</code>.</li>
+<li>In <code>identity</code>, <code>*</code> does not cross <code>/</code>: <code>shop/*</code> matches <code>shop/web</code>.</li>
+<li><code>health_url</code> and <code>expect</code> are not supported for container kinds.</li>
+<li><code>agent_checks</code> take <code>kind: container</code> with <code>target</code> set to an identity (no <code>|</code>, no variables). The daemon is watched on its own and is not an agent check kind.</li>
+<li>In tag rules, <code>runs:</code> accepts the bare <code>container</code> and <code>container-runtime</code>, never <code>container:&lt;pattern&gt;</code>.</li>
+<li>Older centrals and <code>uptight validate</code> binaries reject these kinds and <code>image</code>: commit them once everything runs 0.10.0.</li>
+</ul>
+
+<h2 id="pages">Where to see them</h2>
+<ul>
+<li><b>Inventory → Containers</b> lists every container, one row per compose service or standalone container, with Watch and Ignore. See <a href="using-uptight.html#containers">Using the web UI</a>.</li>
+<li><b>A container check's page</b> shows the image, replicas, health, crash-loop runs, out-of-memory kills, the last recreate, the last health-check output and each container's state.</li>
+<li><b>A server's page</b> has a Containers section: Docker's version and check, how many containers there are and how many are watched, and the ones not inventoried.</li>
+<li>The API: <code>GET /api/v1/inventory/containers</code>, and <code>containers</code> in <code>GET /api/v1/servers/{id}</code>. The MCP tool <code>list_containers</code>.</li>
+<li>On the host, <code>sudo uptight-agent test</code> lists the container items and a line such as <code>Runtimes: docker 29.5.2 (API 1.54) at /var/run/docker.sock · 7 containers, 5 running · 4 items · not inventoried: auto-remove 1, kubernetes 2</code>.</li>
+</ul>
+<p>Central keeps each check's latest detail (replicas, health, restarts) in memory. After a central restart or failover it is blank until the next result, normally within a minute. Status, history and incidents are not affected. The hour before a removed default-watched container is retired starts again after a central restart or failover, so it goes a little later, never earlier.</p>
+
+<h2 id="upgrading">Upgrading</h2>
+<ol>
+<li><b>Central first.</b> An older central drops the containers a 0.10.0 agent sends, and the agent logs <code>central does not accept containers yet</code>.</li>
+<li><b>Then uptight-web.</b> It shows the Containers tab only once central says it supports containers.</li>
+<li><b>Then the agents.</b> Central gives container checks only to agents 0.10.0 and later.</li>
+</ol>
+<p>An upgraded agent on a host with Docker starts watching the containers whose restart policy is <code>always</code> or <code>unless-stopped</code>, and <code>&lt;host&gt;:docker-daemon</code>, at once. To hold that back, commit ignore rules first, one per kind (<code>{ name: no-containers, action: ignore, kind: container }</code> and <code>{ name: no-docker-daemon, action: ignore, kind: container-runtime }</code>), or set <code>containers: { enabled: false }</code> on the host.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

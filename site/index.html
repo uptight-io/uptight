@@ -97,12 +97,12 @@
       <article class="card">
         <span class="num">01</span>
         <h3>Inventory</h3>
-        <p>Every server in one list, with its OS, kernel, addresses and the services running on it: reported by the agent, or by a data source for hosts that can't run one. Disks and Java processes have pages of their own. You see what you have without filling in a spreadsheet.</p>
+        <p>Every server in one list, with its OS, kernel, addresses and the services running on it: reported by the agent, or by a data source for hosts that can't run one. Disks, Java processes, packages and Docker containers have pages of their own. You see what you have without filling in a spreadsheet.</p>
       </article>
       <article class="card">
         <span class="num">02</span>
         <h3>Monitoring</h3>
-        <p>Outside checks cover HTTP, multi-step HTTP flows, TCP, ping, DNS and certificates. The agent or a data source covers disk, CPU, memory and IO, and the agent watches the services it finds (systemd units wait for your approval).</p>
+        <p>Outside checks cover HTTP, multi-step HTTP flows, TCP, ping, DNS and certificates. The agent or a data source covers disk, CPU, memory and IO, and the agent watches the services and Docker containers it finds (systemd units wait for your approval).</p>
       </article>
       <article class="card">
         <span class="num">03</span>
@@ -131,7 +131,7 @@
     <p class="kicker">What's in the box</p>
     <h2>The parts you would otherwise bolt together</h2>
     <div class="grid">
-      <div class="feat"><h3>Service discovery</h3><p>Finds long-running services, disks, and Java and Node processes on a host and watches them. systemd units wait for your approval, and discovery rules decide what is watched and what is ignored.</p></div>
+      <div class="feat"><h3>Service discovery</h3><p>Finds long-running services, disks, Java and Node processes and Docker containers on a host and watches them. systemd units wait for your approval, and discovery rules decide what is watched and what is ignored.</p></div>
       <div class="feat"><h3>Checks as code</h3><p>Checks, channels and rules are YAML in a git repository, so every change has a review and a history. The UI can own the rest.</p></div>
       <div class="feat"><h3>Servers inventory</h3><p>Every server with its facts, its checks and its open incidents on one page, whether an agent or a data source reports it.</p></div>
       <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page, fullest first, with its warning and critical thresholds and where they come from: a default, a discovery rule, an agent check or a data source.</p></div>
@@ -144,6 +144,7 @@
       <summary>Everything else</summary>
       <div class="grid">
         <div class="feat"><h3>How this check works</h3><p>Each check's page says where its results come from, how often, and after how many results in a row it opens or resolves an incident, with the settings that apply.</p></div>
+        <div class="feat"><h3>Docker containers</h3><p>Each compose service or long-running container on a Linux host becomes a check that alerts when it exits, turns unhealthy, crash-loops or runs out of memory, and the Docker daemon gets one too. A deploy to a new image tag stays quiet.</p></div>
         <div class="feat"><h3>Java inventory</h3><p>Every Java process with its vendor and version, such as Eclipse Temurin or Azul Zulu, read from the JDK's release file or guessed from its install path.</p></div>
         <div class="feat"><h3>Issues by type</h3><p>Problems-by-type chips and a By issue type tab show how many disk, CPU or HTTP problems you have, on how many hosts. Filter incidents by type and host, and sort them by newest, oldest, level, duration or live value.</p></div>
         <div class="feat"><h3>Works with AI assistants</h3><p>A read-only MCP server lets an assistant answer what is down, who is on call, and which servers or disks need attention, from live data.</p></div>
@@ -162,7 +163,7 @@
       <article class="platform">
         <div class="os-head"><span class="os-icon" aria-hidden="true">🐧</span><h3>Linux</h3></div>
         <p class="arch">x86-64 · ARM64 · ARMv7 · x86</p>
-        <p>Ubuntu, Debian and other distributions. Deb packages with a systemd unit, or the plain binary. Runs on a Raspberry Pi.</p>
+        <p>Ubuntu, Debian and other distributions. Deb packages with a systemd unit, or the plain binary. Watches systemd units and Docker containers. Runs on a Raspberry Pi.</p>
         <a class="os-link" href="docs/agent-linux.html">Install on Linux →</a>
       </article>
       <article class="platform">
@@ -199,6 +200,7 @@
           <tr><th scope="row">Buffered results while central is away</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
           <tr><th scope="row">Host facts (OS, kernel, IPs, cloud)</th><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
           <tr><th scope="row">systemd units</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+          <tr><th scope="row">Docker containers and the Docker daemon</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
           <tr><th scope="row">Container-aware limits (cgroups) and pressure</th><td class="y">✓</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
           <tr><th scope="row">Installed package reports</th><td class="y">✓ <small>Ubuntu, Debian, NixOS</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
           <tr><th scope="row">Vulnerability matching <em class="tag">Team</em></th><td class="y">✓ <small>Ubuntu, NixOS</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
@@ -279,7 +281,7 @@ make up</code></pre>
         <ul>
           <li>Unlimited hosts and checks</li>
           <li>Agent for Linux, macOS, Windows and more</li>
-          <li>Inventory: servers, disks, Java and packages</li>
+          <li>Inventory: servers, disks, Java, packages and containers</li>
           <li>Discovery and the push data source</li>
           <li>Incidents, alert rules and every alert channel</li>
           <li>One public status page</li>

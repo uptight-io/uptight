@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Using the web UI · Uptight docs</title>
-<meta name="description" content="How to use the Uptight web UI: the dashboard, servers, disks and Java inventory, incidents, discovered services, security, settings and the MCP server.">
+<meta name="description" content="How to use the Uptight web UI: the dashboard, servers, disks, Java and containers inventory, incidents, discovered services, security, settings and the MCP server.">
 <link rel="canonical" href="https://uptight.io/docs/using-uptight">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Uptight">
 <meta property="og:title" content="Using the web UI · Uptight docs">
-<meta property="og:description" content="How to use the Uptight web UI: the dashboard, servers, disks and Java inventory, incidents, discovered services, security, settings and the MCP server.">
+<meta property="og:description" content="How to use the Uptight web UI: the dashboard, servers, disks, Java and containers inventory, incidents, discovered services, security, settings and the MCP server.">
 <meta property="og:url" content="https://uptight.io/docs/using-uptight">
 <meta property="og:image" content="https://uptight.io/og.png">
 <meta property="og:image:width" content="1200">
@@ -58,7 +58,7 @@
 <thead><tr><th>Page</th><th>Path</th><th>What it is for</th></tr></thead>
 <tbody>
 <tr><td><a href="#dashboard">Dashboard</a></td><td><code>/</code></td><td>Every check, grouped, problems first.</td></tr>
-<tr><td><a href="#servers">Inventory</a></td><td><code>/servers</code></td><td>Servers, with Disks, Java and Packages tabs.</td></tr>
+<tr><td><a href="#servers">Inventory</a></td><td><code>/servers</code></td><td>Servers, with Disks, Java, Packages and Containers tabs.</td></tr>
 <tr><td><a href="#checks">Checks</a></td><td><code>/checks</code></td><td>Every check and its page.</td></tr>
 <tr><td><a href="#discovered">Discovered</a></td><td><code>/discovered</code></td><td>Items waiting for approval, watched and ignored. A badge counts the waiting items.</td></tr>
 <tr><td><a href="#security">Security</a> <span class="pro">Team</span></td><td><code>/security</code></td><td>Vulnerabilities in your servers' packages. A red badge counts the actionable CVEs.</td></tr>
@@ -134,8 +134,8 @@
 </ul>
 <p>An incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups), its escalation chains, and an <b>Acknowledge</b> button.</p>
 
-<h2 id="servers">Inventory: servers, disks, Java and packages</h2>
-<p><b>Inventory</b> in the menu opens a tab row: <b>Servers | Disks | Java | Packages</b>. The MCP tools <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code> and <code>find_package</code> return the same data.</p>
+<h2 id="servers">Inventory: servers, disks, Java, packages and containers</h2>
+<p><b>Inventory</b> in the menu opens a tab row: <b>Servers | Disks | Java | Packages | Containers</b>. The MCP tools <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>find_package</code> and <code>list_containers</code> return the same data.</p>
 <h3 id="servers-list">Servers</h3>
 <ul>
 <li>One row per server: its worst status (with <b>silent</b> and <b>revoked</b> badges), host, OS and platform, kernel, IP, its checks counted by status (<code>1 of 12 down</code>), actionable CVEs <span class="pro">Team</span>, last seen and agent version.</li>
@@ -170,8 +170,20 @@
 </ul>
 <p>Ubuntu, Debian and their derivatives (from the dpkg status file) and NixOS report packages, with agent 0.9.0 or later. macOS, Windows and FreeBSD don't yet. Turn it off on a host with <code>report_packages: false</code> in agent.yaml. A list is capped at 20,000 packages. <span class="pro">Team</span> matches these packages against CVEs on the <a href="#security">Security</a> page.</p>
 
+<h3 id="containers">Containers</h3>
+<p>Inventory → Containers (<code>/inventory/containers</code>, <code>GET /api/v1/inventory/containers</code>) lists every <a href="containers.html">Docker container</a> the agents found on Linux hosts, one row per compose service (its replicas grouped) or standalone container. The tab shows once central supports containers (0.10.0).</p>
+<ul>
+<li>Each row shows the check's status (or <b>Waiting</b> or <b>Ignored</b>), the name with its compose project and a link to the check, its state (running, stopped, or removed when a watched container's containers are all gone), replicas running, health, the image, restarts, and whether a check watches it and why, such as <code>restart policy always or unless-stopped</code> or <code>label uptight.watch=true</code>.</li>
+<li>Health reads <b>None</b> for a container without a health check. Replicas, health and restarts come from the check's latest result, so they read <code>–</code> for a container no check watches.</li>
+<li>Chips filter by state and by health. The form narrows by host prefix, text, compose project, image and Watched (Watched, Waiting for approval, Ignored). <b>Group by</b> shows the rows by Server or by compose Project.</li>
+<li><b>Watch</b> and <b>Ignore</b> decide a container on that one server. Ignoring a watched one removes its check and resolves its incident. For every server, use Discovered or a discovery rule. A row watched by an <code>agent_checks</code> entry says "Set in the config" instead.</li>
+<li>A server's page has a <b>Containers</b> section: Docker's version and its <code>&lt;host&gt;:docker-daemon</code> check, how many containers there are and how many are watched (with a link to this page for that server, <code>?server=&lt;id&gt;</code>), and the containers it does not list, by reason.</li>
+<li>A note names the servers whose agent is older than 0.10.0 and that the config would give a container check (an <code>agent_checks</code> entry of kind <code>container</code>): that check waits until the agent is upgraded. An older agent sends no containers, so a plain pre-0.10 agent on a Docker host is not named; it simply has no rows.</li>
+</ul>
+<p>A container check's page (Latest tab) shows the image with its OCI version and revision, the compose project and service, replicas running, health, crash-loop runs in the last 10 minutes (3 is a warning, 6 is down), an out-of-memory kill, the last recreate, the last health-check output, and each container's state, health, restarts, last exit and start time. While the Docker daemon is unreachable it says "No result since …" and links <code>&lt;host&gt;:docker-daemon</code>. Central keeps this detail in memory: after a central restart or failover it shows again with the check's next result.</p>
+
 <h2 id="discovered">Discovered</h2>
-<p>pm2, java and node items, disks, and cpu, memory and io are watched automatically. Only systemd units wait for approval. For each waiting item:</p>
+<p>pm2, java and node items, disks, and cpu, memory and io are watched automatically. systemd units wait for approval, and so do Docker containers whose restart policy is not <code>always</code> or <code>unless-stopped</code>. For each waiting item:</p>
 <ul>
 <li><b>Watch on all N</b> and <b>Ignore</b> are global: they cover every server that reports the item now or later.</li>
 <li><b>Watch here</b> approves it on one chosen server.</li>
@@ -264,7 +276,7 @@
       token: &lt;hex&gt;</code></pre>
 <p>Then run <code>sudo systemctl restart uptight</code>. Or set <code>UPTIGHT_MCP_TOKEN</code> in <code>/etc/uptight/env</code>. A token is at least 16 characters and must differ from <code>api_token</code> and every enrollment token.</p>
 <h3 id="mcp-tools">Tools</h3>
-<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>find_package</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Without <span class="pro">Team</span>, <code>audit_log</code> answers that it needs a Team licence, and <code>who_is_on_call</code> and <code>incident_escalation</code> say the rotations and escalations are not running. Pro adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Team</span>.</p>
+<p><code>summary</code>, <code>dashboard</code>, <code>list_checks</code>, <code>get_check</code>, <code>check_results</code>, <code>check_history</code>, <code>list_incidents</code>, <code>get_incident</code>, <code>list_agents</code>, <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>find_package</code>, <code>list_containers</code>, <code>get_agent_upgrades</code>, <code>list_discovered</code>, <code>list_decisions</code>, <code>list_mutes</code>, <code>list_services</code>, <code>config_status</code>, <code>list_config</code>, <code>export_config</code>, <code>audit_log</code>, <code>cluster_status</code>, <code>list_maintenance</code>, <code>list_status_pages</code>, <code>who_is_on_call</code> and <code>incident_escalation</code>. Without <span class="pro">Team</span>, <code>audit_log</code> answers that it needs a Team licence, and <code>who_is_on_call</code> and <code>incident_escalation</code> say the rotations and escalations are not running. Team adds <code>list_vulnerabilities</code> and <code>get_vulnerability</code> <span class="pro">Team</span>.</p>
 <p><code>list_incidents</code> takes the same <code>type</code>, <code>host</code> (prefix) and <code>sort</code> (newest, oldest, level, duration, value) as the Incidents page.</p>
 <h3 id="mcp-security">Security</h3>
 <ul>

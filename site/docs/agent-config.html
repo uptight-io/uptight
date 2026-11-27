@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent configuration · Uptight docs</title>
-<meta name="description" content="Every agent.yaml setting of the Uptight agent: central URL, enrollment, tags, proxies, CA certificates and probe limits.">
+<meta name="description" content="Every agent.yaml setting of the Uptight agent: central URL, enrollment, tags, proxies, CA certificates, probe limits and Docker containers.">
 <link rel="canonical" href="https://uptight.io/docs/agent-config">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Uptight">
 <meta property="og:title" content="Agent configuration · Uptight docs">
-<meta property="og:description" content="Every agent.yaml setting of the Uptight agent: central URL, enrollment, tags, proxies, CA certificates and probe limits.">
+<meta property="og:description" content="Every agent.yaml setting of the Uptight agent: central URL, enrollment, tags, proxies, CA certificates, probe limits and Docker containers.">
 <meta property="og:url" content="https://uptight.io/docs/agent-config">
 <meta property="og:image" content="https://uptight.io/og.png">
 <meta property="og:image:width" content="1200">
@@ -77,12 +77,13 @@
 <tr><td><code>allow_insecure_http</code></td><td><code>false</code></td><td>Allow an <code>http://</code> central. Labs only.</td></tr>
 <tr><td><code>discovery_interval</code></td><td><code>60s</code></td><td>How often processes, disks and units are inventoried.</td></tr>
 <tr><td><code>observe_interval</code></td><td><code>10s</code></td><td>How often the process and pm2 view used by the checks is refreshed.</td></tr>
-<tr><td><code>long_running</code></td><td><code>5m</code></td><td>A Java or Node process enters the inventory only after running this long. So does a disk mounted while the agent runs.</td></tr>
+<tr><td><code>long_running</code></td><td><code>5m</code></td><td>A Java or Node process enters the inventory only after running this long. So does a disk mounted while the agent runs, and a Docker container.</td></tr>
 <tr><td><code>aws_metadata</code></td><td><code>true</code></td><td>Read EC2 instance metadata for region, instance id and tags.</td></tr>
 <tr><td><code>auto_upgrade</code></td><td><code>true</code></td><td>Let central upgrade the agent: a deb install through apt, any other install by <a href="agent-linux.html#upgrades">signed self-update</a>.</td></tr>
 <tr><td><code>upgrade_url</code></td><td>the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>), if any</td><td>Where a self-updating agent downloads signed releases from: <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-&lt;os&gt;-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. Must be <code>https://</code> unless <code>allow_insecure_http: true</code>. The signature decides what is installed, so any mirror will do. With neither this nor a built-in URL, the agent cannot update itself. Not used by deb installs. (0.10.0 or later.)</td></tr>
 <tr><td><code>report_packages</code></td><td><code>true</code></td><td>Report installed OS packages (dpkg on Ubuntu and Debian, the system closure on NixOS) so central can match them against vulnerability feeds (matching is <span class="pro">Team</span>).</td></tr>
 <tr><td><code>packages_interval</code></td><td><code>1h</code></td><td>How often packages are read. At least <code>10m</code>.</td></tr>
+<tr><td><code>containers</code></td><td><code>enabled: auto</code></td><td>Watch Docker containers (Linux, 0.10.0 or later). See <a href="#containers">below</a>.</td></tr>
 <tr><td><code>remediation</code></td><td>off</td><td><span class="pro">Team</span> Let central upgrade vulnerable packages on this host (Ubuntu and Debian deb installs, 0.10.0 or later). See <a href="#remediation">below</a>.</td></tr>
 <tr><td><code>probes</code></td><td>any host except link-local</td><td>Limits on the HTTP and TCP checks central asks this host to run: <code>allow_hosts</code> (empty: any host), <code>allow_link_local</code>, <code>secret_hosts</code>, <code>allow_loopback</code>. <code>run_from</code> probes may not reach loopback or the host's own addresses unless <code>allow_loopback: true</code>.</td></tr>
 </tbody>
@@ -99,6 +100,16 @@
 <tr><td>FreeBSD</td><td><code>/usr/local/etc/uptight/secrets.yaml</code></td></tr>
 </tbody>
 </table>
+
+<h2 id="containers">Docker containers</h2>
+<pre><code>containers:
+  enabled: auto   # auto (the default), true or false</code></pre>
+<ul>
+<li><code>auto</code>: watch Docker on Linux when <code>/var/run/docker.sock</code> exists, is a socket (not a symlink), is owned by root with group root or docker, and is not world-writable. Report nothing otherwise.</li>
+<li><code>true</code>: the same, but a missing or refused socket shows <code>&lt;host&gt;:docker-daemon</code> down with the reason.</li>
+<li><code>false</code>: never connect to the socket. On a host with a qualifying socket, central retires the host's discovered container checks with the reason <code>containers turned off on the agent (containers.enabled: false)</code>, and removes <code>&lt;host&gt;:docker-daemon</code>. <code>agent_checks</code> entries of kind <code>container</code> stay and report unknown until you change them.</li>
+</ul>
+<p>The agent only reads from the socket (<code>/_ping</code>, <code>/version</code>, the container list and inspect, and past <code>oom</code> events). An inspect answer carries a container's environment, command and mounts; the agent drops them while decoding and never keeps, logs or sends them. It never reads <code>DOCKER_HOST</code>. Upgrade central first. Older agents reject the <code>containers</code> key. See <a href="containers.html">Docker containers</a>.</p>
 
 <h2 id="remediation">Vulnerability remediation <span class="pro">Team</span></h2>
 <p>Off unless you turn it on here <em>and</em> central's <code>vulnerability_remediation.enabled</code> is true (in the config repository, git only; <a href="agent-linux.html#remediation">how to set it</a>). Then <b>Fix now</b> on the Security page (or the automatic policy) can upgrade a vulnerable package on this host:</p>
