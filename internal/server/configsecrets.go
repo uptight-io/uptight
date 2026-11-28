@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,46 +21,62 @@ import (
 // The config.secrets rule (section 4.3 of the auth plan): an editor must
 // not be able to send a ${secret:name} value somewhere it was not already
 // going. A config write or a draft test whose object adds a (secret,
-// destination) pair that the saved object did not have needs the
+// place, destination) pair that the saved object did not have needs the
 // admin-only config.secrets permission. That covers a new reference, an
-// existing reference on a changed URL or host, and a new object with any
-// reference.
+// existing reference moved to another field or flow step, an existing
+// reference on a changed method, URL (path and query included) or host,
+// and a new object with any reference.
 
 // pushoverURL is where a pushover channel without api_url sends
 // (alert.defaultPushoverURL).
 const pushoverURL = "https://api.pushover.net/1/messages.json"
 
-// secretPair is one secret and one place its value can be sent to. dest is
-// "" for an object with no known destination.
-type secretPair struct{ secret, dest string }
+// secretPair is one secret, the place in the object that holds it, and
+// one place its value can be sent to. at is the field path (Go field
+// names, map keys lower-cased, slice indexes left out); dest is "" for an
+// object with no known destination.
+//
+// A destination is a whole request: method, scheme, host, port, path and
+// query. On a shared host (a code-hosting or chat API, a request bin) the
+// path, the query and the body decide who can read what is sent, so
+// moving a secret to another field, another path or another step of a
+// flow is a new pair.
+type secretPair struct{ secret, at, dest string }
 
-// secretPairs returns every (secret, destination) pair of a config object
-// value. Every secret referenced anywhere in the object can reach every
-// destination of the object. In an email channel, the secrets of from and
-// to also reach the recipients.
+// secretPairs returns every (secret, place, destination) pair of a config
+// object value. A secret in a field of one request (an http check's
+// request, or one step of a flow) reaches that request only. A secret in
+// any other field can reach every destination of the object. In an email
+// channel, the secrets of from and to also reach the recipients.
 func secretPairs(v any) map[secretPair]bool {
 	out := map[secretPair]bool{}
-	add := func(refs, dests []string) {
+	add := func(refs []stringRef, dests []string) {
 		if len(dests) == 0 {
 			dests = []string{""}
 		}
-		for _, s := range refs {
+		for _, r := range refs {
 			for _, d := range dests {
-				out[secretPair{s, d}] = true
+				out[secretPair{r.secret, r.at, d}] = true
 			}
 		}
 	}
 	switch o := v.(type) {
 	case config.Check:
-		add(secretRefs(o), checkDests(o))
+		all := checkDests(o)
+		for _, r := range secretRefs(o) {
+			add([]stringRef{r}, checkFieldDests(o, r, all))
+		}
 	case config.Channel:
 		add(secretRefs(o), channelDests(o))
-		var refs, rcpts []string
+		var refs []stringRef
+		var rcpts []string
 		for _, a := range append([]string{o.From}, o.To...) {
 			if a == "" {
 				continue
 			}
-			refs = append(refs, secrets.Refs(a)...)
+			for _, n := range secrets.Refs(a) {
+				refs = append(refs, stringRef{secret: n, at: "Recipient"})
+			}
 			rcpts = append(rcpts, "mailto:"+strings.ToLower(strings.TrimSpace(a)))
 		}
 		add(refs, rcpts)
@@ -67,6 +84,107 @@ func secretPairs(v any) map[secretPair]bool {
 	default:
 		add(secretRefs(v), nil)
 	}
+	return out
+}
+
+// requestFields are the Check and Step fields that belong to the HTTP
+// request they are part of.
+var requestFields = []string{"URL", "Method", "Headers", "Body", "Form", "JSON", "BasicAuth"}
+
+// checkFieldDests are the destinations the secret reference r of c can
+// reach. A reference in steps[i] reaches step i (and, in a field that is
+// not part of the request, such as extract, the whole check). A reference
+// in the request fields of an http check reaches its request; a
+// check-level basic_auth of a flow reaches every step. Any other field
+// reaches all of all.
+func checkFieldDests(c config.Check, r stringRef, all []string) []string {
+	field, _, _ := strings.Cut(r.at, ".")
+	if r.step >= 0 && r.step < len(c.Steps) {
+		sub := strings.TrimPrefix(r.at, "Steps.")
+		sf, _, _ := strings.Cut(sub, ".")
+		if slices.Contains(requestFields, sf) {
+			st := c.Steps[r.step]
+			return []string{requestDest(st.Method, st.URL)}
+		}
+		return all
+	}
+	if !slices.Contains(requestFields, field) {
+		return all
+	}
+	switch c.Type {
+	case "http":
+		st := c.HTTPSteps()[0]
+		return []string{requestDest(st.Method, st.URL)}
+	case "http-flow":
+		if field == "BasicAuth" {
+			var out []string
+			for _, st := range c.Steps {
+				out = append(out, requestDest(st.Method, st.URL))
+			}
+			return out
+		}
+	}
+	return all
+}
+
+// stringRef is one secret referenced at a place of an object. step is the
+// index of the flow step the place is in, -1 outside the steps.
+type stringRef struct {
+	secret, at string
+	step       int
+}
+
+// secretRefs returns the secret references of every string of v, as
+// config.Interpolate expands them: every exported string field, slice
+// element and map value, whatever its YAML tag (a step's URL has none).
+func secretRefs(v any) []stringRef {
+	var out []stringRef
+	var walk func(v reflect.Value, at string, step int)
+	walk = func(v reflect.Value, at string, step int) {
+		switch v.Kind() {
+		case reflect.String:
+			for _, n := range secrets.Refs(v.String()) {
+				r := stringRef{secret: n, at: at, step: step}
+				if !slices.Contains(out, r) {
+					out = append(out, r)
+				}
+			}
+		case reflect.Interface, reflect.Pointer:
+			if !v.IsNil() {
+				walk(v.Elem(), at, step)
+			}
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				f := v.Type().Field(i)
+				if !f.IsExported() {
+					continue
+				}
+				name := f.Name
+				if at != "" && !f.Anonymous {
+					name = at + "." + f.Name
+				} else if f.Anonymous {
+					name = at
+				}
+				walk(v.Field(i), name, step)
+			}
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < v.Len(); i++ {
+				s := step
+				if at == "Steps" && step < 0 {
+					s = i
+				}
+				walk(v.Index(i), at, s)
+			}
+		case reflect.Map:
+			for it := v.MapRange(); it.Next(); {
+				walk(it.Value(), at+"."+strings.ToLower(fmt.Sprint(it.Key().Interface())), step)
+			}
+		}
+	}
+	walk(reflect.ValueOf(v), "", -1)
+	slices.SortFunc(out, func(a, b stringRef) int {
+		return strings.Compare(a.secret+"\x00"+a.at, b.secret+"\x00"+b.at)
+	})
 	return out
 }
 
@@ -85,54 +203,17 @@ func addedSecrets(next, prev any) []string {
 	return out
 }
 
-// secretRefs returns the secret names referenced by any string of v, as
-// config.Interpolate expands them: every exported string field, slice
-// element and map value, whatever its YAML tag (a step's URL has none).
-func secretRefs(v any) []string {
-	var out []string
-	var walk func(reflect.Value)
-	walk = func(v reflect.Value) {
-		switch v.Kind() {
-		case reflect.String:
-			for _, n := range secrets.Refs(v.String()) {
-				if !slices.Contains(out, n) {
-					out = append(out, n)
-				}
-			}
-		case reflect.Interface, reflect.Pointer:
-			if !v.IsNil() {
-				walk(v.Elem())
-			}
-		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
-			}
-		case reflect.Slice, reflect.Array:
-			for i := 0; i < v.Len(); i++ {
-				walk(v.Index(i))
-			}
-		case reflect.Map:
-			for it := v.MapRange(); it.Next(); {
-				walk(it.Value())
-			}
-		}
-	}
-	walk(reflect.ValueOf(v))
-	slices.Sort(out)
-	return out
-}
-
-// checkDests are the places a check sends to: its URL, each step URL, its
-// host and port, and its DNS resolver.
+// checkDests are the places a check sends to: its request (an http
+// check), each step's request, its host and port, and its DNS resolver.
 func checkDests(c config.Check) []string {
 	var out []string
-	if c.URL != "" {
-		out = append(out, urlDest(c.URL))
+	switch {
+	case c.Type == "http" || (c.Type != "http-flow" && c.URL != ""):
+		st := c.HTTPSteps()[0]
+		out = append(out, requestDest(st.Method, st.URL))
 	}
 	for _, st := range c.Steps {
-		out = append(out, urlDest(st.URL))
+		out = append(out, requestDest(st.Method, st.URL))
 	}
 	if c.Host != "" {
 		out = append(out, hostDest("host", c.Host, c.Port))
@@ -173,9 +254,22 @@ func channelDests(ch config.Channel) []string {
 	return out
 }
 
-// urlDest is the scheme, host and port of raw. A URL that does not parse
-// or has no host (a whole ${secret:name}, a flow variable as host) is its
-// own destination, as written: any change to it is a new destination.
+// requestDest is an HTTP request as a destination: the method (GET when
+// empty) and urlDest of raw.
+func requestDest(method, raw string) string {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	return method + " " + urlDest(raw)
+}
+
+// urlDest is the scheme, host, port, path and query of raw, with the
+// scheme and host lower-cased and the default port of http and https made
+// explicit. The fragment, which is never sent, is left out. A URL that
+// does not parse or has no host (a whole ${secret:name}, a flow variable
+// as host) is its own destination, as written: any change to it is a new
+// destination.
 func urlDest(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.Scheme == "" {
@@ -192,10 +286,14 @@ func urlDest(raw string) string {
 		}
 	}
 	host := strings.ToLower(u.Hostname())
-	if port == "" {
-		return scheme + "://" + host
+	if port != "" {
+		host = net.JoinHostPort(host, port)
 	}
-	return scheme + "://" + net.JoinHostPort(host, port)
+	out := scheme + "://" + host + u.EscapedPath()
+	if u.RawQuery != "" || u.ForceQuery {
+		out += "?" + u.RawQuery
+	}
+	return out
 }
 
 // hostDest is a host field (with its port when set) as a destination.

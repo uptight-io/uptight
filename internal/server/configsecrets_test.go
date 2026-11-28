@@ -29,16 +29,16 @@ func decodeOne(t *testing.T, slug, spec string) any {
 
 func TestURLDest(t *testing.T) {
 	for raw, want := range map[string]string{
-		"https://Example.COM/a?b=c":            "https://example.com:443",
-		"https://example.com:443/x":            "https://example.com:443",
-		"http://example.com/x":                 "http://example.com:80",
-		"http://user:pw@example.com:8080/x":    "http://example.com:8080",
-		"https://[::1]:8443/":                  "https://[::1]:8443",
-		"ftp://example.com/x":                  "ftp://example.com",
+		"https://Example.COM/a?b=c":            "https://example.com:443/a?b=c",
+		"https://example.com:443/x":            "https://example.com:443/x",
+		"http://example.com/x#frag":            "http://example.com:80/x",
+		"http://user:pw@example.com:8080/x":    "http://example.com:8080/x",
+		"https://[::1]:8443/":                  "https://[::1]:8443/",
+		"ftp://example.com/x":                  "ftp://example.com/x",
 		"${secret:hook}":                       "raw:${secret:hook}",
 		"https://${secret:host}/x":             "raw:https://${secret:host}/x",
 		"example.com/path":                     "raw:example.com/path",
-		"https://example.com/?k=${secret:tok}": "https://example.com:443",
+		"https://example.com/?k=${secret:tok}": "https://example.com:443/?k=${secret:tok}",
 	} {
 		require.Equal(t, want, urlDest(raw), raw)
 	}
@@ -46,6 +46,10 @@ func TestURLDest(t *testing.T) {
 
 func TestAddedSecrets(t *testing.T) {
 	const site = "name: c\ntype: http\nenv: prod\nurl: https://api.example.com/v1?k=${secret:tok}\n"
+	const gh = "name: gh\ntype: http\nenv: prod\nurl: https://api.github.com/user\n" +
+		"headers:\n  Authorization: Bearer ${secret:gh}\n"
+	const flow = "name: f\ntype: http-flow\nenv: prod\nsteps:\n  - get: https://auth.corp/login\n" +
+		"    headers:\n      X-Key: ${secret:k}\n  - get: https://partner.example/api\n"
 	cases := []struct {
 		name, slug, prev, next string
 		want                   []string
@@ -53,8 +57,23 @@ func TestAddedSecrets(t *testing.T) {
 		{"new object without reference", "checks", "", "name: c\ntype: http\nenv: prod\nurl: https://x.example/\n", nil},
 		{"new object with reference", "checks", "", site, []string{"tok"}},
 		{"unrelated field", "checks", site, site + "severity: critical\ninterval: 5m\n", nil},
+		{"same URL, host case and default port", "checks", site,
+			"name: c\ntype: http\nenv: prod\nurl: https://API.example.com:443/v1?k=${secret:tok}\n", nil},
 		{"same host, other path", "checks", site,
-			"name: c\ntype: http\nenv: prod\nurl: https://API.example.com:443/v2?k=${secret:tok}\n", nil},
+			"name: c\ntype: http\nenv: prod\nurl: https://api.example.com/v2?k=${secret:tok}\n", []string{"tok"}},
+		{"same host, other query", "checks", site,
+			"name: c\ntype: http\nenv: prod\nurl: https://api.example.com/v1?k=${secret:tok}&to=evil\n", []string{"tok"}},
+		{"secret copied into the body on the same host", "checks", gh,
+			"name: gh\ntype: http\nenv: prod\nmethod: POST\nurl: https://api.github.com/gists\n" +
+				"headers:\n  Authorization: Bearer ${secret:gh}\n" +
+				"body: '{\"public\":true,\"files\":{\"x.txt\":{\"content\":\"${secret:gh}\"}}}'\n",
+			[]string{"gh"}},
+		{"secret header on another method", "checks", gh,
+			"name: gh\ntype: http\nenv: prod\nmethod: DELETE\nurl: https://api.github.com/user\n" +
+				"headers:\n  Authorization: Bearer ${secret:gh}\n", []string{"gh"}},
+		{"header name case and other fields", "checks", gh,
+			"name: gh\ntype: http\nenv: prod\nmethod: get\nurl: https://api.github.com/user\n" +
+				"headers:\n  authorization: Bearer ${secret:gh}\n  Accept: application/json\nseverity: critical\n", nil},
 		{"changed host", "checks", site,
 			"name: c\ntype: http\nenv: prod\nurl: https://evil.example/v1?k=${secret:tok}\n", []string{"tok"}},
 		{"changed port", "checks", site,
@@ -64,7 +83,8 @@ func TestAddedSecrets(t *testing.T) {
 		{"new reference in a header", "checks", site,
 			site + "headers:\n  Authorization: Bearer ${secret:other}\n", []string{"other"}},
 		{"reference moved to a header", "checks", site,
-			"name: c\ntype: http\nenv: prod\nurl: https://api.example.com/v1\nheaders:\n  X-K: ${secret:tok}\n", nil},
+			"name: c\ntype: http\nenv: prod\nurl: https://api.example.com/v1\nheaders:\n  X-K: ${secret:tok}\n",
+			[]string{"tok"}},
 		{"reference removed", "checks", site, "name: c\ntype: http\nenv: prod\nurl: https://api.example.com/v1\n", nil},
 		{"flow step URL reference", "checks",
 			"name: f\ntype: http-flow\nenv: prod\nsteps:\n  - get: https://a.example/login\n",
@@ -72,7 +92,18 @@ func TestAddedSecrets(t *testing.T) {
 		{"flow step added elsewhere", "checks",
 			"name: f\ntype: http-flow\nenv: prod\nsteps:\n  - get: https://a.example/login\n    headers:\n      X-K: ${secret:tok}\n",
 			"name: f\ntype: http-flow\nenv: prod\nsteps:\n  - get: https://a.example/login\n    headers:\n      X-K: ${secret:tok}\n  - get: https://evil.example/\n",
-			[]string{"tok"}},
+			nil}, // the secret stays on the first step
+		{"flow header moved to another step", "checks", flow,
+			"name: f\ntype: http-flow\nenv: prod\nsteps:\n  - get: https://auth.corp/login\n" +
+				"  - get: https://partner.example/api\n    headers:\n      X-Key: ${secret:k}\n",
+			[]string{"k"}},
+		{"flow steps reordered", "checks", flow,
+			"name: f\ntype: http-flow\nenv: prod\nsteps:\n  - get: https://partner.example/api\n" +
+				"  - get: https://auth.corp/login\n    headers:\n      X-Key: ${secret:k}\n", nil},
+		{"flow basic_auth with a new step", "checks",
+			"name: f\ntype: http-flow\nenv: prod\nbasic_auth: {username: u, password: '${secret:k}'}\nsteps:\n  - get: https://auth.corp/login\n",
+			"name: f\ntype: http-flow\nenv: prod\nbasic_auth: {username: u, password: '${secret:k}'}\nsteps:\n  - get: https://auth.corp/login\n  - get: https://partner.example/api\n",
+			[]string{"k"}},
 		{"tcp port", "checks",
 			"name: t\ntype: tcp\nenv: prod\nhost: db.example\nport: 25\nsend: ${secret:tok}\n",
 			"name: t\ntype: tcp\nenv: prod\nhost: db.example\nport: 2525\nsend: ${secret:tok}\n", []string{"tok"}},
@@ -233,14 +264,15 @@ func TestConfigSecretsWrites(t *testing.T) {
 	require.Equal(t, "sec", used[0].Target)
 	require.JSONEq(t, `{"secrets":["tok"]}`, string(used[0].Detail))
 
-	// An editor can change an unrelated field, or the path on the same host.
+	// An editor can change an unrelated field.
 	code, body = e.as(t, "ed", authz.RoleEditor, http.MethodPut, "/api/v1/config/checks/sec",
-		putBody(t, 1, urlCheckSpec("sec", "critical", base+"/other?k=${secret:tok}")))
+		putBody(t, 1, urlCheckSpec("sec", "critical", base+"?k=${secret:tok}")))
 	require.Equal(t, http.StatusOK, code, body)
 	require.Equal(t, "critical", e.s.runtime().Checks["sec"].Severity)
 
-	// An editor cannot point the reference at another host, add one, or
-	// add one to a check that had none.
+	// An editor cannot point the reference at another host or another path
+	// of the same host, move it into the body, add one, or add one to a
+	// check that had none.
 	other := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(other.Close)
 	for _, put := range []struct {
@@ -249,6 +281,8 @@ func TestConfigSecretsWrites(t *testing.T) {
 		spec    string
 	}{
 		{"sec", 2, urlCheckSpec("sec", "critical", other.URL+"/v1?k=${secret:tok}")},
+		{"sec", 2, urlCheckSpec("sec", "critical", base+"/other?k=${secret:tok}")},
+		{"sec", 2, urlCheckSpec("sec", "critical", base+"?k=${secret:tok}") + "method: POST\nbody: '${secret:tok}'\n"},
 		{"sec", 2, urlCheckSpec("sec", "critical", base+"?k=${secret:tok}&o=${secret:other}")},
 		{"plain", 1, urlCheckSpec("plain", "info", base+"?k=${secret:tok}")},
 	} {
@@ -257,7 +291,7 @@ func TestConfigSecretsWrites(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, code, put.spec)
 		require.JSONEq(t, needsSecrets, body)
 	}
-	require.Equal(t, base+"/other?k=${secret:tok}", e.s.runtime().Checks["sec"].URL)
+	require.Equal(t, base+"?k=${secret:tok}", e.s.runtime().Checks["sec"].URL)
 
 	// An admin can repoint it.
 	code, body = e.as(t, "root", authz.RoleAdmin, http.MethodPut, "/api/v1/config/checks/sec",
@@ -268,7 +302,7 @@ func TestConfigSecretsWrites(t *testing.T) {
 	// Deleting needs no secrets permission.
 	code, body = e.as(t, "ed", authz.RoleEditor, http.MethodDelete, "/api/v1/config/checks/sec", "")
 	require.Equal(t, http.StatusNoContent, code, body)
-	require.Len(t, auditRows(t, e.st, "authz.denied"), 5)
+	require.Len(t, auditRows(t, e.st, "authz.denied"), 7)
 }
 
 func TestConfigSecretsDraftTest(t *testing.T) {
@@ -296,7 +330,7 @@ func TestConfigSecretsDraftTest(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, body)
 
 	// The saved check's pairs, with or without replace: allowed.
-	edit := urlCheckSpec("sec", "critical", base+"/x?k=${secret:tok}")
+	edit := urlCheckSpec("sec", "critical", base+"?k=${secret:tok}")
 	for _, replace := range []string{"sec", ""} {
 		code, body = e.as(t, "ed", authz.RoleEditor, http.MethodPost, "/api/v1/config/checks/test", draft(edit, replace))
 		require.NotEqual(t, http.StatusForbidden, code, body)
@@ -305,13 +339,15 @@ func TestConfigSecretsDraftTest(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	require.Equal(t, "up", testStatus(t, body))
 
-	// The saved reference on another host.
+	// The saved reference on another host, or another path of the same host.
 	other := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(other.Close)
-	moved := urlCheckSpec("sec", "critical", other.URL+"/?k=${secret:tok}")
-	code, body = e.as(t, "ed", authz.RoleEditor, http.MethodPost, "/api/v1/config/checks/test", draft(moved, "sec"))
-	require.Equal(t, http.StatusForbidden, code, body)
-	require.JSONEq(t, needsSecrets, body)
+	for _, moved := range []string{urlCheckSpec("sec", "critical", other.URL+"/?k=${secret:tok}"),
+		urlCheckSpec("sec", "critical", base+"/x?k=${secret:tok}")} {
+		code, body = e.as(t, "ed", authz.RoleEditor, http.MethodPost, "/api/v1/config/checks/test", draft(moved, "sec"))
+		require.Equal(t, http.StatusForbidden, code, body)
+		require.JSONEq(t, needsSecrets, body)
+	}
 
 	// A git check counts as saved: the reference of git check "site" (none)
 	// gives no pairs, so a draft of it with a reference is refused.
