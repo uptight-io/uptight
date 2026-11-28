@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/edition"
@@ -289,12 +290,31 @@ func (s *Server) scrubText(v string) string {
 	return check.CleanText(v)
 }
 
+// hideLiterals reports whether r's principal may not change the config
+// (no config.write): it is then shown check specs without the literal
+// values that may be credentials (config.RedactCheckLiterals). No
+// principal means no permissions.
+func hideLiterals(r *http.Request) bool {
+	p, ok := authz.From(r.Context())
+	return !ok || !p.Can(authz.ConfigWrite)
+}
+
+// redactCheckFor is c as a principal sees it: config.RedactCheck, and
+// config.RedactCheckLiterals when hide.
+func redactCheckFor(c config.Check, hide bool) config.Check {
+	if hide {
+		return config.RedactCheckLiterals(c)
+	}
+	return config.RedactCheck(c)
+}
+
 // describe fills the spec, type, summary, target and health of v from obj.
-// Channels and check basic_auth passwords are redacted.
-func describe(v *ConfigObjectView, k config.Kind, obj any, health map[string]store.ChannelHealth) error {
+// Channels and check basic_auth passwords are redacted, and with hide every
+// literal value of a check that may be a credential.
+func describe(v *ConfigObjectView, k config.Kind, obj any, health map[string]store.ChannelHealth, hide bool) error {
 	spec := obj
 	if c, ok := obj.(config.Check); ok {
-		spec = config.RedactCheck(c)
+		spec = redactCheckFor(c, hide)
 	}
 	if ch, ok := obj.(config.Channel); ok {
 		spec = redactChannel(ch)
@@ -318,19 +338,25 @@ func describe(v *ConfigObjectView, k config.Kind, obj any, health map[string]sto
 }
 
 // gitView is the view of a git item.
-func gitView(rt *Runtime, k config.Kind, o config.Object, health map[string]store.ChannelHealth) (ConfigObjectView, error) {
+func gitView(rt *Runtime, k config.Kind, o config.Object, health map[string]store.ChannelHealth,
+	hide bool) (ConfigObjectView, error) {
 	v := ConfigObjectView{Kind: k.Slug, Name: o.Name, Owner: "git", File: o.File, Revision: rt.Revision}
-	err := describe(&v, k, o.Value, health)
+	err := describe(&v, k, o.Value, health, hide)
 	return v, err
 }
 
 // uiView is the view of a live UI row. A row that does not decode shows its
-// stored spec only, with check passwords redacted (config.RedactSpecText).
-func uiView(k config.Kind, row store.UIObject, health map[string]store.ChannelHealth) (ConfigObjectView, error) {
+// stored spec only, with check passwords redacted (config.RedactSpecText),
+// and with hide not at all.
+func uiView(k config.Kind, row store.UIObject, health map[string]store.ChannelHealth,
+	hide bool) (ConfigObjectView, error) {
 	at := row.UpdatedAt
 	spec := row.Spec
 	if k.DB == "check" {
 		spec = config.RedactSpecText(spec)
+		if hide {
+			spec = redacted
+		}
 	}
 	v := ConfigObjectView{Kind: k.Slug, Name: row.Name, Owner: "ui", File: config.UIFile, Version: row.Version,
 		Spec: spec, CreatedBy: row.CreatedBy, UpdatedBy: row.UpdatedBy, UpdatedAt: &at}
@@ -342,7 +368,7 @@ func uiView(k config.Kind, row store.UIObject, health map[string]store.ChannelHe
 	if len(objs) != 1 {
 		return v, nil
 	}
-	err = describe(&v, k, objs[0].Value, health)
+	err = describe(&v, k, objs[0].Value, health, hide)
 	return v, err
 }
 
@@ -360,7 +386,7 @@ func (s *Server) handleConfigList(w http.ResponseWriter, r *http.Request) {
 	git := map[string]bool{}
 	if rt := s.runtime(); rt != nil && rt.GitConfig != nil {
 		for _, o := range config.Objects(rt.GitConfig, k.DB) {
-			v, err := gitView(rt, k, o, health)
+			v, err := gitView(rt, k, o, health, hideLiterals(r))
 			if err != nil {
 				writeAdminError(w, r, err)
 				return
@@ -378,7 +404,7 @@ func (s *Server) handleConfigList(w http.ResponseWriter, r *http.Request) {
 		if git[row.Name] { // git wins; the row is retired on the next apply
 			continue
 		}
-		v, err := uiView(k, row, health)
+		v, err := uiView(k, row, health, hideLiterals(r))
 		if err != nil {
 			writeAdminError(w, r, err)
 			return
@@ -402,7 +428,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 	if rt := s.runtime(); rt != nil && rt.GitConfig != nil {
 		for _, o := range config.Objects(rt.GitConfig, k.DB) {
 			if o.Name == name {
-				v, err := gitView(rt, k, o, health)
+				v, err := gitView(rt, k, o, health, hideLiterals(r))
 				if err != nil {
 					writeAdminError(w, r, err)
 					return
@@ -433,7 +459,7 @@ func (s *Server) writeWrittenView(w http.ResponseWriter, r *http.Request, k conf
 	health, err := s.channelHealth(r.Context(), k)
 	if err == nil {
 		var v ConfigObjectView
-		if v, err = uiView(k, row, health); err == nil {
+		if v, err = uiView(k, row, health, hideLiterals(r)); err == nil {
 			v.Warnings = warnings
 			if upsert != nil && gatedByEdition(k, upsert) {
 				v.NotRunning = notRunning(edition.Escalations)
@@ -698,7 +724,7 @@ func (s *Server) handleConfigExport(w http.ResponseWriter, r *http.Request) {
 	case config.Channel:
 		v = redactChannel(o)
 	case config.Check:
-		v = config.RedactCheck(o)
+		v = redactCheckFor(o, hideLiterals(r))
 	}
 	b, err := config.ExportYAML(k.DB, v)
 	if err != nil {

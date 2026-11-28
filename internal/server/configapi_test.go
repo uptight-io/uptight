@@ -820,7 +820,7 @@ func TestChannelViewAlwaysHasTarget(t *testing.T) {
 		{Name: "odd", Type: "unknown"},
 	} {
 		var v ConfigObjectView
-		require.NoError(t, describe(&v, k, ch, nil))
+		require.NoError(t, describe(&v, k, ch, nil, false))
 		b, err := json.Marshal(v)
 		require.NoError(t, err)
 		require.Contains(t, string(b), `"target":""`, ch.Name)
