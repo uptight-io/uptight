@@ -543,16 +543,13 @@ type mePrincipalView struct {
 	AuthAt *time.Time `json:"auth_at"`
 }
 
-// meRoutes registers GET /api/v1/me.
-func (s *Server) meRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/me", s.handleMe)
-}
-
-// authRoutes registers the sign-in and account routes. Each chunk that
-// adds routes calls its own route method here, so the authz completeness
-// test can follow the mux.
+// authRoutes registers the sign-in, account, users and tokens routes.
+// Each chunk that adds routes calls its own route method here, so the
+// authz completeness test can follow the mux.
 func (s *Server) authRoutes(mux *http.ServeMux) {
 	s.meRoutes(mux)
+	s.userRoutes(mux)
+	s.tokenRoutes(mux)
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
