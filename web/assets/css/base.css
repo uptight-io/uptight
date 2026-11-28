@@ -164,6 +164,7 @@ hr {
 }
 
 .button.menu-button { display: none; }
+.app-nav .app-nav-account { display: none; }
 
 @media (max-width: 900px) {
   .app-header { padding: 10px 16px; }
@@ -176,6 +177,7 @@ hr {
   }
   .app-nav.open { display: flex; }
   .app-user { display: none; }
+  .app-nav .app-nav-account { display: block; }
 }
 
 .canvas {

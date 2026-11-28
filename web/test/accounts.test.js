@@ -6,6 +6,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { startFakeApi, startApp, tokenFor } = require('./helpers');
 const perm = require('../src/perm');
@@ -490,6 +492,23 @@ test('account page per role: profile and tokens for everyone, the form from view
       assert.deepEqual([...options.matchAll(/value="([^"]*)"/g)].map(m => m[1]), ['', 'viewer']);
     }
   }
+});
+
+test('the account page is in the menu, so phones reach it too', async t => {
+  const { app } = await withApp(t, 'viewer');
+  const home = await get(app, '/settings?tab=alerting');
+  const nav = /<nav class="app-nav" aria-label="Main">([\s\S]*?)<\/nav>/.exec(home.body)[1];
+  assert.match(nav, /<a href="\/account" class="app-nav-account">Your account<\/a>/);
+  const account = await get(app, '/account');
+  const accountNav = /<nav class="app-nav" aria-label="Main">([\s\S]*?)<\/nav>/.exec(account.body)[1];
+  assert.match(accountNav, /<a href="\/account" class="app-nav-account active" aria-current="page">Your account<\/a>/);
+  assert.match(account.body, /<a class="help-text" href="\/account" title="Your account" aria-current="page">/);
+  // The menu entry shows only where the header's user name is hidden.
+  const css = fs.readFileSync(path.join(__dirname, '..', 'assets', 'css', 'base.css'), 'utf8');
+  assert.match(css, /\.app-nav \.app-nav-account \{ display: none; \}/);
+  const mobile = /@media \(max-width: 900px\) \{\n  \.app-header[\s\S]*?\n\}/.exec(css)[0];
+  assert.match(mobile, /\.app-user \{ display: none; \}/);
+  assert.match(mobile, /\.app-nav \.app-nav-account \{ display: block; \}/);
 });
 
 test('account page lists sessions and signs out of the others', async t => {
