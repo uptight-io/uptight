@@ -464,6 +464,7 @@ test('account page per role: profile and tokens for everyone, the form from view
     const res = await get(app, '/account');
     assert.equal(res.status, 200, `${role}: ${res.body}`);
     assert.match(res.body, /<h1[^>]*>Your account<\/h1>/);
+    assert.match(res.body, /<span class="app-user"><a class="help-text" href="\/account"/, `${role}: the header links to the account page`);
     assert.match(res.body, new RegExp(`data-account-role>${role}<`));
     assert.match(res.body, /data-account-tokens/);
     assert.match(res.body, /<tr data-token="laptop">/);
