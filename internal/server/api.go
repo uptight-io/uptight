@@ -123,6 +123,7 @@ func (s *Server) apiMux() *http.ServeMux {
 	s.alertingRoutes(api)
 	s.vulnRoutes(api)
 	s.sourceRoutes(api)
+	s.userRoutes(api)
 	return api
 }
 
