@@ -83,6 +83,18 @@ func scanServer(t *testing.T) muxScan {
 // mux, by their source text.
 var allowedOuterPatterns = []string{"mcpserver.Path"}
 
+// allowedOuterRoutes are the only literal patterns allowed outside the API
+// mux. Each is the API mux itself or authenticates on its own (the agent
+// and ingest tokens); a route outside the API mux skips authn, so a new one
+// must be reviewed and added here.
+var allowedOuterRoutes = []string{
+	"/api/",
+	"GET /healthz",
+	"POST /agent/v1/enroll",
+	"POST /agent/v1/push",
+	"POST /ingest/v1/sources/{name}",
+}
+
 // checkRegistrations compares a scan with a route table and returns the
 // problems.
 func checkRegistrations(scan muxScan, table []Route) []string {
@@ -118,8 +130,13 @@ func checkRegistrations(scan muxScan, table []Route) []string {
 			}
 			continue
 		}
-		if p := patternPath(r.pattern); p != "/api/" && strings.HasPrefix(p, "/api/") {
+		if slices.Contains(allowedOuterRoutes, r.pattern) {
+			continue
+		}
+		if p := patternPath(r.pattern); strings.HasPrefix(p, "/api/") {
 			errs = append(errs, fmt.Sprintf("%s: %q is registered outside the API mux, so it would skip authorization; register it in a route method that apiMux calls", r.pos, r.pattern))
+		} else {
+			errs = append(errs, fmt.Sprintf("%s: %q is registered outside the API mux, so central would serve it without authentication; register it in a route method that apiMux calls, or, if it checks its own credential, add it to allowedOuterRoutes", r.pos, r.pattern))
 		}
 	}
 	return errs
@@ -484,6 +501,9 @@ func (s *Server) Handler() {
 	mux.HandleFunc("GET /api/v1/bypass", nil)
 	mux.HandleFunc("example.com/api/v1/hosted", nil)
 	mux.HandleFunc("POST /agent/v1/push", nil)
+	mux.HandleFunc("POST /api", nil)
+	mux.HandleFunc("POST /v1/users", nil)
+	mux.HandleFunc("GET /agent/v1/secrets", nil)
 }`)
 	require.Empty(t, scan.errs)
 	errs := strings.Join(checkRegistrations(scan, table), "\n")
@@ -496,13 +516,16 @@ func (s *Server) Handler() {
 		`pattern otherPath is not a string literal`,
 		`"GET /api/v1/bypass" is registered outside the API mux`,
 		`"example.com/api/v1/hosted" is registered outside the API mux`,
+		`"POST /api" is registered outside the API mux`,
+		`"POST /v1/users" is registered outside the API mux`,
+		`"GET /agent/v1/secrets" is registered outside the API mux`,
 	} {
 		assert.Contains(t, errs, want)
 	}
-	for _, notWant := range []string{"GET /api/v1/later", "mcpserver.Path", `"/api/"`, "agent/v1"} {
+	for _, notWant := range []string{"GET /api/v1/later", "mcpserver.Path", `"/api/"`, "POST /agent/v1/push"} {
 		assert.NotContains(t, errs, notWant)
 	}
-	assert.Len(t, strings.Split(errs, "\n"), 8)
+	assert.Len(t, strings.Split(errs, "\n"), 11)
 }
 
 func TestUnknownPatternsAreDenied(t *testing.T) {
