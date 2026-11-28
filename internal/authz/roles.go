@@ -101,8 +101,9 @@ func MinRole(a, b Role) Role {
 func RelayPerms() PermSet { return NewPermSet(AuthFlow, Public) }
 
 // ConfigMCPPerms is what an MCP token from server.yaml (mcp.tokens) grants:
-// every read, plus the audit log its audit_log tool reads today.
-func ConfigMCPPerms() PermSet { return NewPermSet(Read, AuditRead) }
+// every read, plus the audit log its audit_log tool reads and the
+// maintenance windows its list_maintenance tool reads today.
+func ConfigMCPPerms() PermSet { return NewPermSet(Read, AuditRead, MaintenanceRead) }
 
 // MaintenanceTokenPerms is what a maintenance token from server.yaml
 // (maintenance.tokens) grants: listing, opening, changing and ending

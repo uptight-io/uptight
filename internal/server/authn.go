@@ -462,7 +462,7 @@ func jsonDetail(m map[string]any) json.RawMessage {
 func (a *authn) mcpAuthenticate(r *http.Request) (authz.Principal, bool) {
 	authorization := r.Header.Get("Authorization")
 	if name, ok := a.mcp.match(authorization); ok {
-		return authz.Principal{Kind: authz.KindMCP, Name: name, Perms: configMCPPerms(), ClientIP: remoteIP(r)}, true
+		return authz.Principal{Kind: authz.KindMCP, Name: name, Perms: authz.ConfigMCPPerms(), ClientIP: remoteIP(r)}, true
 	}
 	tok, ok := bearerToken(authorization)
 	if !ok {
@@ -476,14 +476,6 @@ func (a *authn) mcpAuthenticate(r *http.Request) (authz.Principal, bool) {
 		return authz.Principal{}, false
 	}
 	return got.p, true
-}
-
-// configMCPPerms is what an MCP token from server.yaml holds: every MCP
-// tool it could call before roles existed. That is authz.ConfigMCPPerms
-// (read, audit.read) plus maintenance.read, which its list_maintenance tool
-// needs.
-func configMCPPerms() authz.PermSet {
-	return authz.ConfigMCPPerms().Union(authz.NewPermSet(authz.MaintenanceRead))
 }
 
 // mcpAuthorize is the route table check of an in-process MCP tool call on

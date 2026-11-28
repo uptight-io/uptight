@@ -152,30 +152,30 @@ var coreRoutes = []Route{
 	// milestone that adds it. docs/drafts/auth-api.md has their bodies.
 
 	// Your own account (M1a: B1 and B4).
-	{Pattern: "GET /api/v1/me", Perm: Self, Planned: "M1a"},
-	{Pattern: "GET /api/v1/me/sessions", Perm: Self, Planned: "M1a"},
-	{Pattern: "DELETE /api/v1/me/sessions", Perm: Self, Planned: "M1a"},
-	{Pattern: "DELETE /api/v1/me/sessions/{id}", Perm: Self, Planned: "M1a"},
-	{Pattern: "GET /api/v1/me/tokens", Perm: Self, Planned: "M1a"},
-	{Pattern: "POST /api/v1/me/tokens", Perm: Self, Planned: "M1a"},
-	{Pattern: "DELETE /api/v1/me/tokens/{id}", Perm: Self, Planned: "M1a"},
+	{Pattern: "GET /api/v1/me", Perm: Self},
+	{Pattern: "GET /api/v1/me/sessions", Perm: Self},
+	{Pattern: "DELETE /api/v1/me/sessions", Perm: Self},
+	{Pattern: "DELETE /api/v1/me/sessions/{id}", Perm: Self},
+	{Pattern: "GET /api/v1/me/tokens", Perm: Self},
+	{Pattern: "POST /api/v1/me/tokens", Perm: Self},
+	{Pattern: "DELETE /api/v1/me/tokens/{id}", Perm: Self},
 
 	// Users and service accounts (M1a: B4).
-	{Pattern: "GET /api/v1/users", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "POST /api/v1/users", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "GET /api/v1/users/{id}", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "POST /api/v1/users/{id}/disable", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "POST /api/v1/users/{id}/enable", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "POST /api/v1/users/{id}/invite", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "PUT /api/v1/users/{id}/role", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "POST /api/v1/users/{id}/unpin", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "GET /api/v1/users/{id}/sessions", Perm: UserManage, Planned: "M1a"},
-	{Pattern: "DELETE /api/v1/users/{id}/sessions", Perm: UserManage, Planned: "M1a"},
+	{Pattern: "GET /api/v1/users", Perm: UserManage},
+	{Pattern: "POST /api/v1/users", Perm: UserManage},
+	{Pattern: "GET /api/v1/users/{id}", Perm: UserManage},
+	{Pattern: "POST /api/v1/users/{id}/disable", Perm: UserManage},
+	{Pattern: "POST /api/v1/users/{id}/enable", Perm: UserManage},
+	{Pattern: "POST /api/v1/users/{id}/invite", Perm: UserManage},
+	{Pattern: "PUT /api/v1/users/{id}/role", Perm: UserManage},
+	{Pattern: "POST /api/v1/users/{id}/unpin", Perm: UserManage},
+	{Pattern: "GET /api/v1/users/{id}/sessions", Perm: UserManage},
+	{Pattern: "DELETE /api/v1/users/{id}/sessions", Perm: UserManage},
 
 	// API and MCP tokens of every user (M1a: B4).
-	{Pattern: "GET /api/v1/tokens", Perm: TokenManage, Planned: "M1a"},
-	{Pattern: "POST /api/v1/tokens", Perm: TokenManage, Planned: "M1a"},
-	{Pattern: "DELETE /api/v1/tokens/{id}", Perm: TokenManage, Planned: "M1a"},
+	{Pattern: "GET /api/v1/tokens", Perm: TokenManage},
+	{Pattern: "POST /api/v1/tokens", Perm: TokenManage},
+	{Pattern: "DELETE /api/v1/tokens/{id}", Perm: TokenManage},
 
 	// Local sign-in (M1b: B2 and C1). The relay token alone reaches the
 	// AuthFlow routes; logout, reauth and own credentials need a session.
