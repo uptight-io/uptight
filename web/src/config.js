@@ -96,7 +96,7 @@ function loadConfig(env = process.env) {
     warnings.push('UPTIGHT_WEB_IDENTITY_HEADER and UPTIGHT_WEB_DEFAULT_USER are ignored when UPTIGHT_WEB_AUTH is native without UPTIGHT_WEB_PROXY_ADDRS');
   }
   if (auth === 'header' && !publicOrigin && !proxyAddrs) {
-    warnings.push('anyone who can reach uptight-web acts as the default user, an admin unless central lowers its role; put uptight-web behind an SSO proxy and set UPTIGHT_WEB_PROXY_ADDRS, or lower the role (Settings → Users)');
+    warnings.push('anyone who can reach uptight-web acts as the default user (an admin unless central lowers its role) and can name any user in X-Forwarded-User; put uptight-web behind a sign-in proxy and set UPTIGHT_WEB_PROXY_ADDRS to its address');
   }
 
   const relay = !!relayToken;

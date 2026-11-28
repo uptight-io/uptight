@@ -82,6 +82,11 @@ function bannerPage(req) {
   return req.method === 'GET' && req.query.partial !== '1' && (req.path === '/' || req.path === '/settings' || req.path.startsWith('/settings/'));
 }
 
+// usersPage reports whether req is Settings → Users (not a poll of it).
+function usersPage(req) {
+  return req.method === 'GET' && req.query.partial !== '1' && req.path === '/settings' && req.query.tab === 'users';
+}
+
 // Views use inline style= only, never inline script, and main.js never
 // evaluates code.
 const SECURITY_HEADERS = {
@@ -236,6 +241,11 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     // that user is an admin, anyone who can reach uptight-web is one.
     if (!native && !config.demo && me && me.role === 'admin' && !res.locals.identityPresent && bannerPage(req)) {
       res.locals.authBanner = { user: res.locals.actorDisplay, role: me.role };
+    } else if (!native && !config.demo && !config.proxyAddrs && me && me.role === 'admin' && usersPage(req)) {
+      // Without UPTIGHT_WEB_PROXY_ADDRS anyone who reaches uptight-web
+      // directly can name any user, admins included: lowering roles does
+      // not close that. Admins see it where they manage roles.
+      res.locals.authOpenNote = true;
     }
     return me;
   }
