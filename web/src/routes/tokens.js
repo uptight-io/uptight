@@ -59,6 +59,9 @@ async function tokensTab(req, res, api, { created = null } = {}) {
     roleText: acc.ROLE_TEXT,
     showAll,
     created,
+    // The page of a new token answers POST /settings/tokens; its revoke
+    // and dismiss forms go back to the tab, which has a GET.
+    ...(created ? { returnTo: TOKENS } : {}),
   };
 }
 

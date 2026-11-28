@@ -407,6 +407,11 @@ test('a new token is shown once, never in a URL, and not cached', async t => {
   assert.match(res.body, /data-copy-from="new-token"/);
   assert.match(res.body, /<a href="\/settings\?tab=tokens" class="active"/);
   assert.deepEqual(calls(api, 'POST', '/api/v1/tokens')[0].body, { owner_id: 20, name: 'deploy', kind: 'api', role: 'responder', expires_in_days: 30 });
+  // Revoke and Dismiss on this page go back to the Tokens tab, not to the
+  // address of the POST (there is no GET /settings/tokens).
+  const backs = [...res.body.matchAll(/name="return_to" value="([^"]*)"/g)].map(m => m[1]);
+  assert.ok(backs.length > 0);
+  for (const back of backs) assert.equal(back, '/settings?tab=tokens');
 
   const again = await get(app, '/settings?tab=tokens');
   assert.ok(!again.body.includes(TOKEN), 'gone on the next visit');
