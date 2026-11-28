@@ -33,9 +33,9 @@ Uptight is open source under the AGPL v3. The **Community edition** (this reposi
 
 | Plan | Hosts | Adds |
 |---|---|---|
-| Community | unlimited | everything in this repository: inventory (servers, disks, Java, packages, containers), discovery, every check type, incidents, alert rules and all channels, one status page, agent upgrades, the MCP server |
-| Team | up to 50 | escalation and on-call rotations, the audit log viewer, high availability, staged agent upgrade rings, vulnerabilities (with opt-in Fix now), the Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources, unlimited status pages |
-| Business | up to 250 | Team's features, plus a commercial licence (no AGPL obligations) and priority support |
+| Community | unlimited | everything in this repository: inventory (servers, disks, Java, packages, containers), discovery, every check type, incidents, alert rules and all channels, one status page, agent upgrades, the MCP server; planned: sign-in with local accounts (2FA) or your OIDC provider, and five roles |
+| Team | up to 50 | escalation and on-call rotations, the audit log viewer, high availability, staged agent upgrade rings, vulnerabilities (with opt-in Fix now), the Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources, unlimited status pages; planned: roles from your identity provider's groups |
+| Business | up to 250 | Team's features, plus a commercial licence (no AGPL obligations) and priority support; SAML on request; planned: SCIM provisioning, team-scoped roles, audit export and access reviews |
 | Enterprise | as agreed | Business, for any number of hosts |
 
 - **Hosts** are counted every 10 minutes by the leader: each enrolled agent that is not revoked (silent agents count; retired ones are gone) and each host a data source reports, by host name, each once.
@@ -2612,6 +2612,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 
 | Item | What |
 |---|---|
+| Sign-in and roles | Free in Community: five roles (pending, viewer, responder, editor, admin) enforced by central, first for users who sign in through your proxy (0.11.0), then local accounts with 2FA and OIDC sign-in. Team adds roles from your identity provider's groups; Business adds SCIM provisioning, team-scoped roles, SAML on request, and audit export and access reviews |
 | Kubernetes | A read-only reader per cluster: nodes and workloads (Deployments, StatefulSets, DaemonSets, CronJobs) in the inventory, with alerts for missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs, one check per workload; a Helm chart |
 | Log checks | Alert on patterns in log files and journald, container logs later (for example more than 5 errors in 5 minutes), keeping only the matching lines, redacted, as incident evidence; not log storage or search |
 
@@ -2626,7 +2627,6 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 | OS update checks for macOS and Windows (Pro) | Flag hosts missing OS security updates: the macOS version against Apple's security releases, the Windows build and updates against Microsoft's security update API |
 | Dependency vulnerabilities on every OS (Pro) | Match the npm, Python, Java, Go and Rust packages inside deployed apps against OSV, on Linux, macOS and Windows alike |
 | SNMPv3 | Authenticated and encrypted SNMP for the snmp data source |
-| Business edition | Single sign-on and role-based access |
 
 ## Contributing
 
