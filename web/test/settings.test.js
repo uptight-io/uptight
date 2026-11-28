@@ -116,12 +116,14 @@ test('settings tabs in order, default alerting, notices on every tab', async t =
   });
   const res = await get(app, '/settings');
   assert.equal(res.status, 200);
-  const labels = ['Alerting', 'Channels', 'Alert rules', 'Escalations', 'On-call rotations', 'Services', 'Discovery rules', 'Maintenance', 'Tag rules', 'Fleet', 'Data sources', 'Config', 'Audit'];
+  // No GET /api/v1/me here (an older central): every tab shows, Users and
+  // Tokens included; accounts.test.js covers the tabs per role.
+  const labels = ['Alerting', 'Channels', 'Alert rules', 'Escalations', 'On-call rotations', 'Services', 'Discovery rules', 'Maintenance', 'Tag rules', 'Fleet', 'Data sources', 'Config', 'Users', 'Tokens', 'Audit'];
   const tabs = /<div class="tabs vertical[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(res.body);
   assert.ok(tabs, 'vertical tabs');
   const links = [...tabs[1].matchAll(/<a href="([^"]*)"([^>]*)>([^<]*)<\/a>/g)];
   assert.deepEqual(links.map(m => m[3]), labels);
-  assert.deepEqual(links.map(m => m[1]), ['alerting', 'channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules', 'fleet', 'sources', 'config', 'audit']
+  assert.deepEqual(links.map(m => m[1]), ['alerting', 'channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules', 'fleet', 'sources', 'config', 'users', 'tokens', 'audit']
     .map(k => `/settings?tab=${k}`));
   assert.match(links[0][2], /active/);
   assert.match(res.body, /action="\/settings\/notices\/7\/dismiss"/);

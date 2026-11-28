@@ -1,0 +1,43 @@
+<%#
+  A list of API and MCP tokens, for the Account page and Settings. Locals:
+  tokens, tableId, revokeBase (the revoke forms post to
+  <revokeBase>/<id>/revoke), showOwner, returnTo, csrfToken, now. Only a
+  token's first characters are ever shown.
+-%>
+<% const showOwner = !!locals.showOwner; -%>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table id="<%= tableId %>" class="table">
+<thead>
+<tr><th>Name</th><% if (showOwner) { %><th>Owner</th><% } %><th>Kind</th><th>Role</th><th>Expires</th><th>Last used</th><th>Actions</th></tr>
+</thead>
+<tbody>
+<% tokens.forEach(t => { const live = !t.revokedAt && !t.expired; -%>
+<tr data-token="<%= t.name %>">
+<td><strong><%= t.name %></strong><% if (t.display) { %><div class="help-text"><code><%= `upt_${t.kind}_${t.display}…` %></code></div><% } %></td>
+<% if (showOwner) { -%>
+<td><%= t.owner %><% if (t.ownerKind === 'service') { %> <span class="badge designation">service</span><% } %><% if (t.ownerStatus && t.ownerStatus !== 'active') { %> <span class="badge negative"><%= t.ownerStatus %></span><% } %></td>
+<% } -%>
+<td><%= t.kind === 'mcp' ? 'MCP' : 'API' %></td>
+<td><span class="badge designation"><%= t.role %></span><% if (live && t.effectiveRole && t.effectiveRole !== t.role) { %><div class="help-text">acts as <%= t.effectiveRole %>: the owner's role is lower</div><% } else if (live && !t.effectiveRole) { %><div class="help-text">does not work: the owner is not active</div><% } %></td>
+<td><% if (t.revokedAt) { %><span class="badge designation">revoked</span><% } else if (t.expired) { %><span class="badge negative">expired</span><% } else { %><span title="<%= view.fmtTime(t.expiresAt) %>"><%= t.expiresAt ? t.expiresAt.slice(0, 10) : '' %></span><% } %></td>
+<td><%= view.ago(t.lastUsedAt, now) %><% if (t.lastUsedIP) { %><div class="help-text"><%= t.lastUsedIP %></div><% } %></td>
+<td class="nowrap">
+<% if (live) { -%>
+<form method="post" action="<%= `${revokeBase}/${t.id}/revoke` %>" class="inline-block" data-confirm="<%= `Revoke the token ${t.name}? Anything using it stops working now.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<input type="hidden" name="name" value="<%= t.name %>">
+<button type="submit" class="button small">Revoke</button>
+</form>
+<% } -%>
+</td>
+</tr>
+<% }) -%>
+<% if (!tokens.length) { -%>
+<tr><td colspan="<%= showOwner ? 7 : 6 %>" class="help-text">No tokens</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>

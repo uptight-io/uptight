@@ -8,8 +8,11 @@ const view = require('../view');
 const { alertingTab } = require('./alerting');
 const { DURATIONS, windowState } = require('../windows');
 const upgrades = require('../upgrades');
+const users = require('./users');
+const tokens = require('./tokens');
 
-// TABS are the Settings tabs, in display order.
+// TABS are the Settings tabs, in display order. ADMIN_TABS are shown only
+// to a user with their permission (central refuses the rest anyway).
 const TABS = [
   ['alerting', 'Alerting'],
   ['channels', 'Channels'],
@@ -23,9 +26,16 @@ const TABS = [
   ['fleet', 'Fleet'],
   ['sources', 'Data sources'],
   ['config', 'Config'],
+  ['users', 'Users'],
+  ['tokens', 'Tokens'],
   ['audit', 'Audit'],
 ];
-const TAB_KEYS = TABS.map(([key]) => key);
+const ADMIN_TABS = { users: 'user.manage', tokens: 'token.manage' };
+
+// visibleTabs are the tabs res's user may open.
+function visibleTabs(res) {
+  return TABS.filter(([key]) => !ADMIN_TABS[key] || res.locals.can(ADMIN_TABS[key]));
+}
 
 // SUMMARY_TITLE is the header of each kind's summary column.
 const SUMMARY_TITLE = {
@@ -341,25 +351,43 @@ async function auditTab(req, res, api) {
   };
 }
 
-async function page(req, res, api) {
-  const tab = TAB_KEYS.includes(first(req.query.tab)) ? first(req.query.tab) : 'alerting';
-  let load;
-  if (tab === 'alerting') load = alertingTab(req, res, api, { deliveryCell });
-  else if (tab === 'fleet') load = fleetTab(req, res, api);
-  else if (tab === 'sources') load = sourcesTab(req, res, api);
-  else if (tab === 'config') load = configTab(req, res, api);
-  else if (tab === 'audit') load = auditTab(req, res, api);
-  else load = kindTab(req, res, api, tab);
-  const [notices, locals] = await Promise.all([
+// page renders Settings with tab (?tab=, or the one given) open. load, when
+// given, replaces the tab's own loader (a user's page, a token just
+// created).
+async function page(req, res, api, tabOverride, load) {
+  // The tabs depend on the user's permissions: ask /me before choosing.
+  await res.loadMe();
+  const tabs = visibleTabs(res);
+  const asked = tabOverride || first(req.query.tab);
+  const tab = tabs.some(([key]) => key === asked) ? asked : 'alerting';
+  let loading;
+  if (load) loading = load();
+  else if (tab === 'alerting') loading = alertingTab(req, res, api, { deliveryCell });
+  else if (tab === 'fleet') loading = fleetTab(req, res, api);
+  else if (tab === 'sources') loading = sourcesTab(req, res, api);
+  else if (tab === 'config') loading = configTab(req, res, api);
+  else if (tab === 'audit') loading = auditTab(req, res, api);
+  else if (tab === 'users') loading = users.usersTab(req, res, api);
+  else if (tab === 'tokens') loading = tokens.tokensTab(req, res, api);
+  else loading = kindTab(req, res, api, tab);
+  // The Users tab's pending badge, for admins of a central that has users.
+  const badge = res.locals.me && res.locals.can('user.manage') && !(tab === 'users' && !load);
+  const [notices, locals, counted] = await Promise.all([
     api.request('GET', '/api/v1/config/notices', { actor: res.locals.actor }),
-    load,
+    loading,
+    badge ? users.pendingCount(res, api) : null,
   ]);
+  const pending = counted === null ? (locals.pending || 0) : counted;
   res.render('settings', {
     view,
     active: 'settings',
     title: 'Settings',
     tab,
-    tabs: TABS.map(([key, text]) => ({ key, text, href: `/settings?tab=${key}` })),
+    tabs: tabs.map(([key, text]) => ({
+      key,
+      text: key === 'users' && pending > 0 ? `${text} (${pending} pending)` : text,
+      href: `/settings?tab=${key}`,
+    })),
     notices: (notices.data && notices.data.items) || [],
     returnTo: view.selfURL(req),
     ...locals,
@@ -427,6 +455,10 @@ function newForm(req, res, kind) {
 
 function register(app, { api }) {
   app.get('/settings', (req, res) => page(req, res, api));
+
+  const renderPage = (req, res, tab, load) => page(req, res, api, tab, load);
+  users.register(app, { api, renderPage });
+  tokens.register(app, { api, renderPage });
 
   app.post('/settings/channels/:name/test', (req, res, next) => {
     if (!usableName(req.params.name)) return next();

@@ -1,0 +1,92 @@
+<%#
+  One user in Settings → Users: who they are, their role and where it comes
+  from, their sign-in sessions and their tokens, with the admin's actions.
+  src/routes/users.js loads it.
+-%>
+<% const SOURCE_TEXT = { manual: 'Set by hand. It is pinned: group mapping (Team) leaves it alone.', default: 'The default role for new users.', idp: 'From the IdP groups (Team).', config: 'Set in server.yaml; change it there.' }; -%>
+<% const STATUS_CLASS = { active: 'positive', invited: 'designation', disabled: 'negative' }; -%>
+<% const base = `/settings/users/${user.id}`; const canChange = !self && roles.includes(user.role); -%>
+<p class="margin-bottom"><a href="/settings?tab=users">← All users</a></p>
+<h2 class="margin-bottom" data-user-detail="<%= user.username %>"><%= user.username %><% if (self) { %> <span class="badge designation">you</span><% } %></h2>
+<div class="frame frame-section margin-bottom">
+<dl class="uptight-dl">
+<dt>Kind</dt><dd><%= user.kind === 'service' ? 'Service account (owns tokens, never signs in)' : 'Person' %></dd>
+<% if (user.displayName) { %><dt>Display name</dt><dd><%= user.displayName %></dd><% } %>
+<% if (user.email) { %><dt>Email</dt><dd><%= user.email %></dd><% } %>
+<dt>Signs in</dt><dd><%= user.kind === 'service' ? 'never' : (user.origin === 'header' ? 'through your sign-in proxy' : 'to Uptight itself') %></dd>
+<dt>Role</dt><dd><% if (isPending(user)) { %><span class="badge actionable">pending</span> waiting for access<% } else { %><span class="badge designation"><%= user.role %></span><% } %><div class="help-text"><%= SOURCE_TEXT[user.roleSource] || user.roleSource %></div></dd>
+<dt>Status</dt><dd><span class="badge <%= STATUS_CLASS[user.status] %>"><%= user.status %></span><% if (user.status === 'disabled' && user.disabledAt) { %> <span class="help-text">since <%= view.fmtTime(user.disabledAt) %><%= user.disabledBy ? ` by ${user.disabledBy}` : '' %></span><% } %><% if (user.locked) { %> <span class="badge negative">locked</span><% } %></dd>
+<% if (user.kind !== 'service') { %><dt>Last seen</dt><dd><%= view.ago(user.lastSeenAt, now) %></dd><dt>Last sign-in</dt><dd><%= view.ago(user.lastLoginAt, now) %></dd><% } %>
+<dt>Created</dt><dd><%= view.fmtTime(user.createdAt) %><%= user.createdBy ? ` by ${user.createdBy}` : '' %></dd>
+</dl>
+</div>
+<% if (self) { -%>
+<p class="help-text margin-bottom">You cannot change your own role or disable yourself: ask another admin. Your tokens and sessions are on <a href="/account">your account page</a>.</p>
+<% } else if (!roles.includes(user.role)) { -%>
+<p class="help-text margin-bottom">This user's role is above yours, so you cannot change their account.</p>
+<% } -%>
+<% if (canChange) { -%>
+<div class="margin-bottom" data-user-actions>
+<% if (user.roleSource !== 'config' && user.status !== 'disabled') { -%>
+<form method="post" action="<%= base %>/role" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<label for="user-role" class="inline-block">Role</label>
+<select id="user-role" name="role">
+<% roles.forEach(r => { -%>
+<option value="<%= r %>"<% if (r === user.role) { %> selected<% } %>><%= roleText[r] %></option>
+<% }) -%>
+</select>
+<button type="submit" class="button small"><%= user.pinned ? 'Set role' : 'Set and pin role' %></button>
+</form>
+<% } -%>
+<% if (user.pinned) { -%>
+<form method="post" action="<%= base %>/unpin" class="inline-block" data-confirm="<%= `Unpin ${user.username}'s role? It stays ${user.role} until group mapping (Team) sets it at their next sign-in.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Unpin</button>
+</form>
+<% } -%>
+<% if (user.status === 'disabled') { -%>
+<form method="post" action="<%= base %>/enable" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Enable</button>
+</form>
+<% } else { -%>
+<form method="post" action="<%= base %>/disable" class="inline-block" data-confirm="<%= `Disable ${user.username}? Their sessions end now and their tokens stop working.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Disable</button>
+</form>
+<% } -%>
+</div>
+<% } -%>
+<% if (identities.length) { -%>
+<h3 class="margin-bottom">Sign-in identities</h3>
+<ul class="margin-bottom">
+<% identities.forEach(i => { -%>
+<li><strong><%= i.provider %></strong> <code><%= i.subject %></code><%= i.email ? ` · ${i.email}` : '' %></li>
+<% }) -%>
+</ul>
+<% } -%>
+<% if (user.kind !== 'service') { -%>
+<h3 class="margin-bottom">Sessions</h3>
+<% if (!sessions.length && user.origin === 'header') { -%>
+<p class="help-text margin-bottom" data-no-sessions>This user signs in through your proxy, so Uptight keeps no sessions for them. Disable the user to lock them out.</p>
+<% } else { -%>
+<%- include('account-session-table', { sessions, tableId: 'user-sessions-table', revokeBase: '' }) %>
+<% if (canChange && sessions.length) { -%>
+<form method="post" action="<%= base %>/sessions/revoke" class="margin-bottom" data-confirm="<%= `Sign ${user.username} out everywhere? Their tokens keep working.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Sign out everywhere</button>
+</form>
+<% } -%>
+<% } -%>
+<% } -%>
+<h3 class="margin-bottom">Tokens</h3>
+<%- include('account-token-table', { tokens, tableId: 'user-tokens-table', revokeBase: '/settings/tokens', showOwner: false }) %>
+<% if (user.kind === 'service' && user.status === 'active' && can('token.manage')) { -%>
+<p class="margin-bottom"><a class="button small" href="/settings?tab=tokens&amp;owner=<%= user.id %>#token-create">Create a token for <%= user.username %></a></p>
+<% } -%>
