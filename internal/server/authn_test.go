@@ -643,3 +643,40 @@ func TestClusterAuthHash(t *testing.T) {
 		return len(v.Nodes) == 1 && v.Nodes[0].AuthHash == want
 	}, waitFor, tick)
 }
+
+// TestAuthConfigLoaded: start records auth.config_loaded with the auth
+// block's secret-free hash when it differs from the last recorded one, so
+// a change to the auth block shows in the audit log.
+func TestAuthConfigLoaded(t *testing.T) {
+	e := newAuthEnv(t, nil)
+	ctx := context.Background()
+	e.s.logAuthWarnings(ctx)
+	rows := auditRows(t, e.st, "auth.config_loaded")
+	require.Len(t, rows, 1)
+	require.Equal(t, "system", rows[0].Actor)
+	require.Equal(t, "system", rows[0].Auth)
+	var d map[string]any
+	require.NoError(t, json.Unmarshal(rows[0].Detail, &d))
+	require.Equal(t, e.s.sc.Auth.CanonicalHash(), d["hash"])
+	require.Equal(t, "admin", d["header_default_role"])
+	require.NotContains(t, string(rows[0].Detail), testRelayToken)
+
+	// The same block again (a restart, another HA node): no new row.
+	e.s.logAuthWarnings(ctx)
+	require.Len(t, auditRows(t, e.st, "auth.config_loaded"), 1)
+
+	// A changed block: a new row naming the previous hash.
+	prevHash := e.s.sc.Auth.CanonicalHash()
+	e.s.sc.Auth.Header.DefaultRole = authz.RoleViewer
+	e.s.logAuthWarnings(ctx)
+	rows = auditRows(t, e.st, "auth.config_loaded")
+	require.Len(t, rows, 2)
+	require.NoError(t, json.Unmarshal(rows[1].Detail, &d))
+	require.Equal(t, prevHash, d["previous_hash"])
+	require.Equal(t, "viewer", d["header_default_role"])
+
+	// A rotated relay token changes only the keyed hash: also recorded.
+	e.s.sc.Auth.WebTokens[0].Token = testRelayToken + "-rotated"
+	e.s.logAuthWarnings(ctx)
+	require.Len(t, auditRows(t, e.st, "auth.config_loaded"), 3)
+}

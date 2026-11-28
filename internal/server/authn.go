@@ -579,11 +579,13 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 // logAuthWarnings logs the auth block's warnings at start and, in native
 // mode, a WARN for every cluster node reached over plain http on an
 // address that is not loopback or private: forwarded requests carry
-// session tokens between nodes.
+// session tokens between nodes. It also records auth.config_loaded when
+// the auth block differs from the one last recorded.
 func (s *Server) logAuthWarnings(ctx context.Context) {
 	for _, w := range s.sc.Auth.Warnings() {
 		slog.Warn(w)
 	}
+	s.recordAuthConfig(ctx)
 	if !s.sc.Auth.Native() {
 		return
 	}
@@ -626,4 +628,62 @@ func privatePeer(advertise string) bool {
 	}
 	ip = ip.Unmap()
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
+// auditActionAuthConfig records the auth block a node started with.
+const auditActionAuthConfig = "auth.config_loaded"
+
+// recordAuthConfig writes an auth.config_loaded row (section 4.8) when the
+// auth block differs from the one in the last such row: its secret-free
+// hash, its hash keyed by the api_token (which also changes when a secret
+// such as a relay token changes, and reveals nothing without the
+// api_token), the previous hash, and the settings that decide who gets
+// which role. Restarts and HA nodes with the same block add no row.
+func (s *Server) recordAuthConfig(ctx context.Context) {
+	a := s.sc.Auth
+	hash, keyed := a.CanonicalHash(), s.authHash()
+	prev := ""
+	last, err := s.st.ListAudit(ctx, store.AuditFilter{Action: auditActionAuthConfig, Limit: 1})
+	if err != nil {
+		slog.Error("read the last auth.config_loaded", "error", err)
+		return
+	}
+	if len(last) == 1 {
+		var d struct {
+			Hash     string `json:"hash"`
+			AuthHash string `json:"auth_hash"`
+		}
+		_ = json.Unmarshal(last[0].Detail, &d)
+		if d.Hash == hash && d.AuthHash == keyed {
+			return
+		}
+		prev = d.Hash
+	}
+	mode := a.Mode
+	if mode == "" {
+		mode = "header"
+	}
+	providers := []string{}
+	for _, p := range a.OIDC {
+		providers = append(providers, p.Name)
+	}
+	relays := []string{}
+	for _, t := range a.WebTokens {
+		relays = append(relays, t.Name)
+	}
+	access := a.APITokenAccess
+	if !a.Native() {
+		access = "admin"
+	}
+	detail := map[string]any{"hash": hash, "auth_hash": keyed, "mode": mode, "providers": providers,
+		"web_tokens": relays, "header_default_role": s.newAuthn().headerDefaultRole(),
+		"header_enabled": a.HeaderAllowed(), "api_token_access": access}
+	if prev != "" {
+		detail["previous_hash"] = prev
+	}
+	slog.Info("auth configuration loaded", "hash", hash, "previous", prev)
+	if err := s.st.RecordAudit(ctx, store.AuditEntry{At: time.Now(), Actor: "system", Action: auditActionAuthConfig,
+		TargetKind: "auth", Detail: jsonDetail(detail), Auth: "system"}); err != nil {
+		slog.Error("record auth.config_loaded", "error", err)
+	}
 }
