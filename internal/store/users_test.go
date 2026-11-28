@@ -551,10 +551,25 @@ func TestAuditActorsWithoutUser(t *testing.T) {
 		require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0.Add(time.Duration(i) * time.Minute), Actor: actor,
 			Action: "x"}))
 	}
-	got, err := s.AuditActorsWithoutUser(ctx)
+	got, err := s.AuditActorsWithoutUser(ctx, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, "carol", got[0].Name)
 	require.Equal(t, "bob", got[1].Name)
 	require.Equal(t, 2, got[1].Rows)
+
+	// Actors central writes for no person, and the names passed (the
+	// maintenance tokens of server.yaml, whose bare names were the actor
+	// before 0.11), are left out too.
+	for _, actor := range []string{"agent:web01", store.RemediationAuditActor, "status-page", "uptight-web", "poll",
+		"Jenkins", "dave"} {
+		require.NoError(t, s.RecordAudit(ctx, store.AuditEntry{At: t0.Add(time.Hour), Actor: actor, Action: "x"}))
+	}
+	got, err = s.AuditActorsWithoutUser(ctx, []string{"jenkins"})
+	require.NoError(t, err)
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Name)
+	}
+	require.ElementsMatch(t, []string{"dave", "carol", "bob"}, names)
 }

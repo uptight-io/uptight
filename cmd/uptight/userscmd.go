@@ -871,7 +871,11 @@ func usersImportActors(ctx context.Context, c *cli, args []string) error {
 		fs.Usage()
 		return usageErr("")
 	}
-	actors, err := c.st.AuditActorsWithoutUser(ctx)
+	var tokens []string
+	for _, t := range c.sc.Maintenance.Tokens {
+		tokens = append(tokens, t.Name)
+	}
+	actors, err := c.st.AuditActorsWithoutUser(ctx, tokens)
 	if err != nil {
 		return err
 	}

@@ -342,9 +342,11 @@ func TestUsersCredentialsAndPurge(t *testing.T) {
 }
 
 func TestUsersImportActors(t *testing.T) {
-	path, st := cliDB(t, "auth:\n  header:\n    default_role: viewer\n")
+	path, st := cliDB(t, "auth:\n  header:\n    default_role: viewer\n"+
+		"maintenance:\n  tokens:\n    - name: jenkins\n      token: "+strings.Repeat("m", 40)+"\n")
 	ctx := context.Background()
-	for _, a := range []string{"alice@example.com", "web", "api", "cli:root", "alice@example.com", "bob"} {
+	for _, a := range []string{"alice@example.com", "web", "api", "cli:root", "alice@example.com", "bob",
+		"jenkins", "agent:web01", "uptight", "status-page"} {
 		require.NoError(t, st.RecordAudit(ctx, store.AuditEntry{Actor: a, Action: "incident.ack"}))
 	}
 	_, _, err := st.EnsureHeaderUser(ctx, "bob", authz.RoleAdmin, nil)
@@ -356,6 +358,10 @@ func TestUsersImportActors(t *testing.T) {
 	require.Contains(t, r.stdout, "web")
 	require.NotContains(t, r.stdout, "api")
 	require.NotContains(t, r.stdout, "cli:root")
+	for _, line := range strings.Split(r.stdout, "\n") {
+		name, _, _ := strings.Cut(line, " ")
+		require.NotContains(t, []string{"jenkins", "agent:web01", "uptight", "status-page"}, name)
+	}
 	require.NotContains(t, r.stdout, "bob", "bob is a user already")
 
 	r = runCLI(runUsers, path, "import-actors", "web", "--role", "none")

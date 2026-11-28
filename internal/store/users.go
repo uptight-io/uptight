@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -782,15 +783,24 @@ type AuditActor struct {
 // AuditActorsWithoutUser lists the distinct audit_log actors that no user
 // has as username (ignoring case), most recent first, so header-era actors
 // can be imported as header users before they next act. It leaves out the
-// built-in actors that are never people (api, git, system, unknown and
-// the cli:, mcp:, maintenance:, idp: and token: prefixes).
-func (s *Store) AuditActorsWithoutUser(ctx context.Context) ([]AuditActor, error) {
+// actors that are never people: the built-in ones (api, git, poll, system,
+// unknown, the status listener's status-page, an older uptight-web's
+// uptight-web, the remediation actor uptight), the cli:, mcp:,
+// maintenance:, idp:, token: and agent: prefixes, and the names in
+// exclude (ignoring case): the caller passes the maintenance tokens of
+// server.yaml, whose bare names were the actor before 0.11.
+func (s *Store) AuditActorsWithoutUser(ctx context.Context, exclude []string) ([]AuditActor, error) {
+	lower := []string{"api", "git", "poll", "system", "unknown", "status-page", "uptight-web",
+		strings.ToLower(RemediationAuditActor)}
+	for _, n := range exclude {
+		lower = append(lower, strings.ToLower(n))
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.actor, count(*), max(a.at) FROM audit_log a
-		WHERE a.actor NOT IN ('api', 'git', 'system', 'unknown')
-			AND a.actor !~ '^(cli|mcp|maintenance|idp|token):'
+		WHERE lower(a.actor) <> ALL($1::text[])
+			AND a.actor !~ '^(cli|mcp|maintenance|idp|token|agent):'
 			AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(a.actor))
-		GROUP BY a.actor ORDER BY max(a.at) DESC, a.actor`)
+		GROUP BY a.actor ORDER BY max(a.at) DESC, a.actor`, lower)
 	if err != nil {
 		return nil, fmt.Errorf("audit actors: %w", err)
 	}
