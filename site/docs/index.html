@@ -50,6 +50,7 @@
   <a href="install-central.html"><b>Install central</b><span>The server, its database and the web UI.</span></a>
   <a href="agent-linux.html"><b>Install the agent</b><span>Linux, macOS, Windows or FreeBSD.</span></a>
   <a href="using-uptight.html"><b>Use the web UI</b><span>Dashboard, servers, incidents, security, settings and MCP.</span></a>
+  <a href="users-and-roles.html"><b>Users and roles</b><span>Who can do what, tokens and service accounts.</span></a>
   <a href="data-sources.html"><b>Use a data source</b><span>Push, Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances.</span></a>
   <a href="troubleshooting.html"><b>Troubleshooting</b><span>Symptoms, causes and fixes.</span></a>
   <a href="faq.html"><b>FAQ</b><span>Editions, security, upgrades and the demo.</span></a>
@@ -75,13 +76,13 @@
 </ol>
 
 <h2 id="editions">Community and paid plans</h2>
-<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform and the push data source. The paid plans run the Pro build, a drop-in build of the same program, with a licence key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial licence and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
+<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform, the push data source, and <a href="users-and-roles.html">users and roles</a>. The paid plans run the Pro build, a drop-in build of the same program, with a licence key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial licence and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
 
 <h2 id="ports">Ports at a glance</h2>
 <table>
 <thead><tr><th>Port</th><th>Who connects</th><th>For</th></tr></thead>
 <tbody>
-<tr><td><code>8090</code> (central)</td><td>Agents, push data sources, uptight-web, AI assistants</td><td><code>/agent/v1/</code> agent pushes, <code>/ingest/v1/</code> data source pushes, <code>/api/</code> the API, <code>/mcp</code> the read-only <a href="using-uptight.html#mcp">MCP server</a> (404 until an MCP token is set)</td></tr>
+<tr><td><code>8090</code> (central)</td><td>Agents, push data sources, uptight-web, AI assistants</td><td><code>/agent/v1/</code> agent pushes, <code>/ingest/v1/</code> data source pushes, <code>/api/</code> the API, <code>/mcp</code> the read-only <a href="using-uptight.html#mcp">MCP server</a> (404 until MCP is turned on)</td></tr>
 <tr><td><code>8091</code> (uptight-web)</td><td>People, through your SSO proxy</td><td>The web UI</td></tr>
 <tr><td><code>8092</code> (uptight-web)</td><td>The public</td><td>Status pages only. Off until you set <code>UPTIGHT_WEB_STATUS_LISTEN</code>; <code>make up</code> uses 8092.</td></tr>
 </tbody>

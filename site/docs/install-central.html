@@ -68,7 +68,7 @@ apt install uptight</code></pre>
 <pre><code>uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 systemctl restart uptight
 timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # ok (migrations run before it listens)</code></pre>
-<p>The package writes a generated <code>api_token</code>, one agent enrollment token named <code>default</code> and one MCP token named <code>default</code> into server.yaml. Keep them secret. Until server.yaml is valid, the service exits with status 78 and stays stopped; <code>journalctl -u uptight</code> names the key.</p>
+<p>The package writes a generated <code>api_token</code>, one agent enrollment token named <code>default</code>, one MCP token named <code>default</code> and a relay token for the web UI named <code>web</code> (<code>auth.web_tokens</code>) into server.yaml. Keep them secret. Until server.yaml is valid, the service exits with status 78 and stays stopped; <code>journalctl -u uptight</code> names the key.</p>
 <p>Set <code>public_url</code> in server.yaml to uptight-web's browser-facing URL. The packaged file has the placeholder <code>https://uptight.example.com</code>, and alert links point at <code>&lt;public_url&gt;/checks/&lt;name&gt;</code>.</p>
 
 <h3 id="web">The web UI</h3>
@@ -76,9 +76,10 @@ timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # o
 <pre><code>apt install uptight-web
 systemctl restart uptight-web
 timeout 30 sh -c 'until curl -sf localhost:8091/healthz; do sleep 1; done'    # ok
-curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-User: install-check' localhost:8091/   # 200</code></pre>
-<p>The second check renders the dashboard through central's API: 502 means a wrong <code>UPTIGHT_API_URL</code> or token. On the same host as central, the API token is filled in for you. On another host, set <code>UPTIGHT_API_URL</code> and <code>UPTIGHT_API_TOKEN</code> in <code>/etc/uptight/web.env</code>.</p>
-<p>Put uptight-web behind your single sign-on proxy: it has no login of its own and trusts the <code>X-Forwarded-User</code> header for who is acting. Keep it on <code>127.0.0.1:8091</code> (<code>UPTIGHT_WEB_LISTEN</code>) so nothing bypasses the proxy, and set <code>UPTIGHT_WEB_PUBLIC_URL</code> in web.env to its browser-facing URL: that turns on the Origin check for forms behind the proxy.</p>
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8091/   # 200</code></pre>
+<p>The second check renders the dashboard through central's API: 502 means a wrong <code>UPTIGHT_API_URL</code> or token. On the same host as central, uptight-web's token (<code>UPTIGHT_WEB_TOKEN</code>, the relay token) is filled in for you. On another host, set <code>UPTIGHT_API_URL</code>, and <code>UPTIGHT_WEB_TOKEN</code> to the relay token in central's server.yaml, in <code>/etc/uptight/web.env</code>. The relay token reads only the public status pages on its own, so the web host holds no admin credential.</p>
+<p>Put uptight-web behind your single sign-on proxy: it has no login of its own and trusts the <code>X-Forwarded-User</code> header for who is acting. Central records each person the proxy names as a user with a role; see <a href="users-and-roles.html">Users and roles</a>. Keep uptight-web on <code>127.0.0.1:8091</code> (<code>UPTIGHT_WEB_LISTEN</code>), set <code>UPTIGHT_WEB_PROXY_ADDRS</code> in web.env to the proxy's address so nothing bypasses it, and set <code>UPTIGHT_WEB_PUBLIC_URL</code> to its browser-facing URL: that turns on the Origin check for forms behind the proxy.</p>
+<div class="warn-box"><p>Without a proxy, everyone who reaches uptight-web is the admin user <code>web</code>. See <a href="users-and-roles.html#everyone-admin">Without a sign-in proxy, everyone is admin</a>.</p></div>
 <p>Public status pages are off until you set <code>UPTIGHT_WEB_STATUS_LISTEN</code> in web.env, for example <code>127.0.0.1:8092</code>. It must differ from <code>UPTIGHT_WEB_LISTEN</code>. It is the only listener meant for the internet: put a TLS reverse proxy on its own hostname in front of it.</p>
 
 <h2 id="config">Your first config</h2>
@@ -115,6 +116,7 @@ alert_rules:
     enable = true;
     database.createLocally = true;       # PostgreSQL 16+
     apiTokenFile = config.sops.secrets.uptight-api-token.path;
+    webTokenFile = config.sops.secrets.uptight-web-token.path;   # the web UI's relay token, 32+ characters
     enrollmentTokenFile = config.sops.secrets.uptight-enrollment-token.path;
     configDir = ./uptight-config;        # or settings.config.git = { url = ...; }
   };
@@ -125,6 +127,7 @@ alert_rules:
 }</code></pre>
 <ul>
 <li><code>*File</code> options take a runtime path, for example from sops-nix or agenix. Never use a Nix path literal for a secret: it would land in the world-readable store.</li>
+<li>On the same host, uptight-web sends central's <code>webTokenFile</code>, so it never holds the API token. Without one it uses <code>apiTokenFile</code>, as before.</li>
 <li>Central listens on <code>127.0.0.1:8090</code> and uptight-web on <code>127.0.0.1:8091</code>. Status pages are off unless you set <code>statusListen</code>.</li>
 <li>A <code>configDir</code> given as a Nix path is checked with <code>uptight validate</code> at build time, so a config error fails <code>nixos-rebuild</code> instead of central.</li>
 <li>To build the packages alone: <code>nix build github:uptight-io/uptight#uptight</code> (also <code>#uptight-web</code> and <code>#uptight-agent</code>).</li>
