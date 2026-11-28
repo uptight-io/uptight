@@ -166,6 +166,10 @@ test('a permission refusal renders the needs-role page', async t => {
   const err = new ApiError(403, { error: 'forbidden', needs_permission: 'incident.ack' });
   assert.equal(err.message, 'You need the responder role to do this. Ask an admin to change your role (Settings → Users).');
   assert.equal(err.needsPermission, 'incident.ack');
+  assert.equal(err.needsLicence, '');
+  const edition = new ApiError(403, { error: 'the audit log needs an Uptight Team licence', needs: 'audit_log' });
+  assert.equal(edition.needsLicence, 'audit_log');
+  assert.equal(edition.needsPermission, '');
   assert.equal(new ApiError(403, { error: 'reauthenticate', reauth: true }).reauth, true);
   assert.equal(new ApiError(401, { error: 'unauthorized', reason: 'login_required' }).reason, 'login_required');
 });

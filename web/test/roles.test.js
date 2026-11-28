@@ -451,7 +451,7 @@ test('an editor refused config.secrets keeps the draft and reads why', async t =
 
 test('the edition 403 and the permission 403 are told apart', async t => {
   // On-call override: the edition's refusal (needs) stays a licence flash.
-  const { app } = await withApp(t, {
+  const { api, app } = await withApp(t, {
     'POST /api/v1/oncall/sre-primary/overrides': () => [403, { error: 'escalations need an Uptight Team licence', needs: 'escalations' }],
     'GET /api/v1/audit': req => (req.headers['x-forwarded-user'] === 'admin'
       ? [403, { error: 'the audit log needs an Uptight Team licence', needs: 'audit_log' }]
@@ -462,15 +462,28 @@ test('the edition 403 and the permission 403 are told apart', async t => {
   assert.equal(licence.status, 303);
   assert.match(licence.location, /flash=needs_licence/);
 
-  // Settings → Audit: the edition's refusal shows in the tab; a role
-  // without audit.read gets the needs-permission page.
+  // Settings → Audit: the edition's refusal shows in the tab. A role
+  // without audit.read has no Audit tab: asking for it opens Alerting and
+  // asks central nothing.
   const admin = await get(app, '/settings?tab=audit', 'admin');
   assert.equal(admin.status, 200);
   assert.ok(admin.body.includes('data-audit-needs'));
   const viewer = await get(app, '/settings?tab=audit', 'viewer');
-  assert.equal(viewer.status, 403);
-  assert.ok(viewer.body.includes(perm.needsText('audit.read')));
+  assert.equal(viewer.status, 200);
+  assert.match(viewer.body, /<a href="\/settings\?tab=alerting" class="active"/);
   assert.doesNotMatch(viewer.body, /data-audit-needs/);
+  assert.ok(!api.calls.some(c => c.path === '/api/v1/audit' && c.headers['x-forwarded-user'] === 'viewer'));
+
+  // An older central (no /me) shows every tab; its permission refusal
+  // gets the needs-permission page, not the licence text.
+  const { app: old } = await withApp(t, {
+    'GET /api/v1/me': () => [404, { error: 'not found' }],
+    'GET /api/v1/audit': () => [403, { error: 'forbidden', needs_permission: 'audit.read' }],
+  });
+  const refused = await get(old, '/settings?tab=audit', 'viewer');
+  assert.equal(refused.status, 403);
+  assert.ok(refused.body.includes(perm.needsText('audit.read')));
+  assert.doesNotMatch(refused.body, /data-audit-needs/);
 });
 
 test('licence strips show to admins only', async t => {

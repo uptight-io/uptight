@@ -2,9 +2,8 @@
 <h1 class="margin-bottom">Settings</h1>
 <div class="parent with-sidebar uptight-settings">
 <div class="tabs vertical margin-bottom">
-<%# A tab only admins may open is left out for everyone else (central refuses it anyway). -%>
-<% const TAB_PERMS = { audit: 'audit.read', users: 'user.manage', tokens: 'token.manage' }; -%>
-<% tabs.filter(t => !TAB_PERMS[t.key] || can(TAB_PERMS[t.key])).forEach(t => { -%>
+<%# tabs holds only the tabs the user may open (settings.js TAB_PERMS). -%>
+<% tabs.forEach(t => { -%>
 <a href="<%= t.href %>"<% if (t.key === tab) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
 <% }) -%>
 </div>

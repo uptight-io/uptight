@@ -11,8 +11,9 @@ const upgrades = require('../upgrades');
 const users = require('./users');
 const tokens = require('./tokens');
 
-// TABS are the Settings tabs, in display order. ADMIN_TABS are shown only
-// to a user with their permission (central refuses the rest anyway).
+// TABS are the Settings tabs, in display order. TAB_PERMS are the tabs
+// shown only to a user with that permission (central refuses the rest
+// anyway); asking for a hidden tab opens Alerting.
 const TABS = [
   ['alerting', 'Alerting'],
   ['channels', 'Channels'],
@@ -30,11 +31,11 @@ const TABS = [
   ['tokens', 'Tokens'],
   ['audit', 'Audit'],
 ];
-const ADMIN_TABS = { users: 'user.manage', tokens: 'token.manage' };
+const TAB_PERMS = { users: 'user.manage', tokens: 'token.manage', audit: 'audit.read' };
 
 // visibleTabs are the tabs res's user may open.
 function visibleTabs(res) {
-  return TABS.filter(([key]) => !ADMIN_TABS[key] || res.locals.can(ADMIN_TABS[key]));
+  return TABS.filter(([key]) => !TAB_PERMS[key] || res.locals.can(TAB_PERMS[key]));
 }
 
 // SUMMARY_TITLE is the header of each kind's summary column.
@@ -336,7 +337,7 @@ async function auditTab(req, res, api) {
     // Central's edition does not show the audit log (403 with needs); the
     // entries are still recorded. A refused permission (needs_permission)
     // goes on to the needs-permission page.
-    if (err instanceof ApiError && err.status === 403 && err.data && typeof err.data.needs === 'string') {
+    if (err instanceof ApiError && err.needsLicence) {
       const needs = err.message.charAt(0).toUpperCase() + err.message.slice(1);
       return { partial: 'settings-audit', needs, filters, targetKinds: TARGET_KINDS, older: '', tableOptions: null };
     }

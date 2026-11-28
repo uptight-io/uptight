@@ -290,7 +290,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       [status, title, message] = [403, 'Account disabled', 'Your Uptight account is disabled. Ask an admin to enable it (Settings → Users).'];
     } else if (err instanceof ApiError && err.needsPermission) {
       [status, title, message] = [403, 'Not allowed', err.message];
-    } else if (err instanceof ApiError && err.status === 403 && err.data && typeof err.data.needs === 'string') {
+    } else if (err instanceof ApiError && err.needsLicence) {
       [status, title, message] = [403, 'Not available in this edition', err.message];
     } else if (err instanceof ApiError && err.status === 403 && err.data && err.data.error === 'forbidden') {
       [status, title, message] = [403, 'Access refused', 'Central refused this request for your user. Ask an admin (Settings → Users).'];
