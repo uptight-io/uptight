@@ -18,8 +18,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/config"
 )
 
@@ -28,27 +30,50 @@ const instructions = `Uptight monitors HTTP endpoints, servers and services and 
 
 // Options configure New.
 type Options struct {
-	API     *http.ServeMux // the unauthenticated /api/ mux, served in-process
-	Tokens  []config.MCPToken
-	Version string       // serverInfo.version
-	Logger  *slog.Logger // nil: slog.Default()
+	API *http.ServeMux // the unauthenticated /api/ mux, served in-process
+	// Tokens are the MCP tokens of server.yaml. They are used only when
+	// Authenticate is nil; each holds authz.ConfigMCPPerms.
+	Tokens []config.MCPToken
+	// Authenticate returns the Principal of a request to /mcp; false
+	// answers 401. Central's covers the tokens of server.yaml and DB MCP
+	// tokens.
+	Authenticate func(*http.Request) (authz.Principal, bool)
+	// Authorize checks the Principal in ctx against the API route
+	// pattern a tool call is about to serve; an error refuses the call
+	// with its text. nil allows every tool route (the read-only tool
+	// allowlist still applies).
+	Authorize func(ctx context.Context, pattern string) error
+	Version   string       // serverInfo.version
+	Logger    *slog.Logger // nil: slog.Default()
 }
+
+// principalExtra is the key of the caller's Principal in the SDK's
+// TokenInfo.Extra, which carries it from the HTTP request to a tool call.
+const principalExtra = "uptight.principal"
 
 var (
 	errNoRoute       = errors.New("no API route matches these arguments")
 	errRouteMismatch = errors.New("the route is not the tool's GET API route")
 )
 
-// New returns the /mcp handler, or nil when o.Tokens is empty (MCP off).
+// New returns the /mcp handler, or nil when there is no way to
+// authenticate: o.Tokens empty and no o.Authenticate (MCP off).
 func New(o Options) http.Handler {
-	if len(o.Tokens) == 0 {
+	if len(o.Tokens) == 0 && o.Authenticate == nil {
 		return nil
 	}
 	logger := o.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	tokens := newTokenSet(o.Tokens)
+	authenticate := o.Authenticate
+	if authenticate == nil {
+		tokens := newTokenSet(o.Tokens)
+		authenticate = func(r *http.Request) (authz.Principal, bool) {
+			name, ok := tokens.match(r.Header.Get("Authorization"))
+			return authz.Principal{Kind: authz.KindMCP, Name: name, Perms: authz.ConfigMCPPerms()}, ok
+		}
+	}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "uptight", Title: "Uptight", Version: o.Version},
 		&sdk.ServerOptions{Instructions: instructions,
 			Capabilities: &sdk.ServerCapabilities{Tools: &sdk.ToolCapabilities{}}})
@@ -58,14 +83,24 @@ func New(o Options) http.Handler {
 			Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema(),
 			Annotations: &sdk.ToolAnnotations{Title: t.Title, ReadOnlyHint: true, IdempotentHint: true,
 				DestructiveHint: new(false), OpenWorldHint: new(false)},
-		}, toolHandler(o.API, t, tokens, sem, logger))
+		}, toolHandler(o.API, t, o.Authorize, sem, logger))
 	}
 	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true,
 			MaxRequestBodyBytes: 1 << 20})
+	// The SDK hands a request's TokenInfo to its tool calls; this carries
+	// the Principal the outer handler put in the request context.
+	withCaller := sdkauth.RequireBearerToken(func(_ context.Context, _ string, r *http.Request) (*sdkauth.TokenInfo, error) {
+		p, ok := authz.From(r.Context())
+		if !ok {
+			return nil, sdkauth.ErrInvalidToken
+		}
+		return &sdkauth.TokenInfo{Extra: map[string]any{principalExtra: p}}, nil
+	}, &sdkauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
 	warn := newWarnLimiter(time.Minute)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := tokens.match(r.Header.Get("Authorization")); !ok {
+		p, ok := authenticate(r)
+		if !ok {
 			if warn.allow(r.RemoteAddr, time.Now()) {
 				logger.Warn("mcp unauthorized", "remote", r.RemoteAddr)
 			}
@@ -75,24 +110,49 @@ func New(o Options) http.Handler {
 			_, _ = w.Write([]byte(`{"error":"unauthorized"}` + "\n"))
 			return
 		}
-		h.ServeHTTP(w, r)
+		withCaller.ServeHTTP(w, r.WithContext(authz.With(r.Context(), p)))
 	})
 }
 
+// callerOf is the Principal of a tool call; false when the request carried
+// none (it never reaches a tool without one).
+func callerOf(req *sdk.CallToolRequest) (authz.Principal, bool) {
+	if req.Extra == nil || req.Extra.TokenInfo == nil {
+		return authz.Principal{}, false
+	}
+	p, ok := req.Extra.TokenInfo.Extra[principalExtra].(authz.Principal)
+	return p, ok
+}
+
 // toolHandler serves calls of t. It never returns a Go error: every failure
-// is an isError result the assistant can read.
-func toolHandler(api *http.ServeMux, t Tool, tokens tokenSet, sem chan struct{}, logger *slog.Logger) sdk.ToolHandler {
+// is an isError result the assistant can read. Each call runs as the
+// caller's Principal, checked first by authorize (when set) against the
+// tool's API route.
+func toolHandler(api *http.ServeMux, t Tool, authorize func(context.Context, string) error, sem chan struct{},
+	logger *slog.Logger) sdk.ToolHandler {
 	return func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		start := time.Now()
-		var name string
-		if req.Extra != nil {
-			name, _ = tokens.match(req.Extra.Header.Get("Authorization"))
-		}
+		p, known := callerOf(req)
 		code, total := 0, 0
 		log := func(status string) {
-			logger.Info("mcp tool call", "token_name", name, "tool", t.Name, "status", status,
-				"http_status", code, "duration_ms", time.Since(start).Milliseconds(), "bytes", total)
+			attrs := []any{"tool", t.Name, "status", status, "http_status", code,
+				"duration_ms", time.Since(start).Milliseconds(), "bytes", total}
+			if p.TokenID != 0 {
+				attrs = append([]any{"token_id", p.TokenID, "user", p.Name}, attrs...)
+			} else {
+				attrs = append([]any{"token_name", p.Name}, attrs...)
+			}
+			logger.Info("mcp tool call", attrs...)
 		}
+		if !known {
+			log("unauthorized")
+			return errorResult("Not authenticated."), nil
+		}
+		actor := ActorPrefix + p.Name
+		if p.TokenID != 0 {
+			actor = p.Name
+		}
+		ctx = authz.With(ctx, p)
 
 		select {
 		case sem <- struct{}{}:
@@ -108,7 +168,7 @@ func toolHandler(api *http.ServeMux, t Tool, tokens tokenSet, sem chan struct{},
 		if req.Params != nil {
 			args = req.Params.Arguments
 		}
-		r, notes, err := BuildRequest(ctx, t, args, ActorPrefix+name)
+		r, notes, err := BuildRequest(ctx, t, args, actor)
 		if err == nil {
 			err = checkRoute(api, t, r)
 		}
@@ -121,6 +181,12 @@ func toolHandler(api *http.ServeMux, t Tool, tokens tokenSet, sem chan struct{},
 		if err != nil {
 			log("invalid")
 			return errorResult(fmt.Sprintf("Invalid arguments for %s: %v", t.Name, err)), nil
+		}
+		if authorize != nil {
+			if err := authorize(ctx, "GET "+t.Route); err != nil {
+				log("denied")
+				return errorResult(fmt.Sprintf("Permission denied for %s: %v.", t.Name, err)), nil
+			}
 		}
 
 		rec := newRecorder(MaxResultBytes)
