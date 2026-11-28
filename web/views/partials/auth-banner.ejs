@@ -1,0 +1,10 @@
+<%#
+  Shown to admins on the dashboard and Settings when the request carried no
+  identity header (src/app.js): the default user is an admin, so anyone who
+  can reach uptight-web is one.
+-%>
+<% if (locals.authBanner) { -%>
+<div class="uptight-plan-banner warning" role="status">
+<span>Anyone who can reach uptight-web acts as <strong><%= locals.authBanner.user %></strong> (<%= locals.authBanner.role %>). Put it behind a sign-in proxy, or lower that user's role in <a href="/settings?tab=users">Settings → Users</a>.</span>
+</div>
+<% } -%>

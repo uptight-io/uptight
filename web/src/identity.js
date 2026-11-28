@@ -4,12 +4,13 @@ const MAX_BYTES = 256;
 const DEFAULT_USER = 'web';
 
 // clean removes control characters and anything above one byte from a latin1
-// string (one character per byte), trims it and caps it at 256 bytes.
-function clean(v) {
+// string (one character per byte), trims it and caps it at max bytes
+// (default 256).
+function clean(v, max = MAX_BYTES) {
   return String(v || '')
     .replace(/[\u0000-\u001f\u007f]|[^\u0000-ÿ]/g, '')
     .trim()
-    .slice(0, MAX_BYTES)
+    .slice(0, max)
     .trim();
 }
 
@@ -32,4 +33,21 @@ function identity(req, headerName, fallback = DEFAULT_USER) {
   return clean(v) || fallback;
 }
 
-module.exports = { identity, defaultUser, DEFAULT_USER };
+// hasIdentity reports whether req carries a non-empty identity header, that
+// is whether a proxy (or someone posing as one) named the user. Without it
+// the request acts as the default user.
+function hasIdentity(req, headerName) {
+  let v = req.get(headerName);
+  if (Array.isArray(v)) v = v[0];
+  return clean(v) !== '';
+}
+
+// headerValue is one request header made safe to forward to central: the
+// identity cleaning with a cap of max bytes, '' when absent.
+function headerValue(req, headerName, max) {
+  let v = req.get(headerName);
+  if (Array.isArray(v)) v = v.join(',');
+  return clean(v, max);
+}
+
+module.exports = { identity, hasIdentity, headerValue, clean, defaultUser, DEFAULT_USER };
