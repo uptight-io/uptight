@@ -482,6 +482,10 @@ func (s *Server) handleConfigCreate(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
+	added, ok := s.allowSecrets(w, r, k, obj.Name, obj.Value, nil)
+	if !ok {
+		return
+	}
 	warnings, ok := s.dryRunOK(ctx, w, r, k, upsert, "")
 	if !ok {
 		return
@@ -504,6 +508,7 @@ func (s *Server) handleConfigCreate(w http.ResponseWriter, r *http.Request) {
 	if !s.applyOrRevert(ctx, w, r, k, store.UIRevert{Action: "config.create", Cur: row, By: who}) {
 		return
 	}
+	s.auditSecretsUsed(r, k, obj.Name, added)
 	s.writeWrittenView(w, r, k, row, http.StatusCreated, upsert, warnings)
 }
 
@@ -549,6 +554,10 @@ func (s *Server) handleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
+	added, ok := s.allowSecrets(w, r, k, name, obj.Value, savedValue(k, prev.Spec))
+	if !ok {
+		return
+	}
 	keepStored(k, upsert, &obj, prev)
 	warnings, ok := s.dryRunOK(ctx, w, r, k, upsert, name)
 	if !ok {
@@ -576,6 +585,7 @@ func (s *Server) handleConfigUpdate(w http.ResponseWriter, r *http.Request) {
 	if !s.applyOrRevert(ctx, w, r, k, store.UIRevert{Action: "config.update", Cur: row, Prev: prev, By: who}) {
 		return
 	}
+	s.auditSecretsUsed(r, k, name, added)
 	s.writeWrittenView(w, r, k, row, http.StatusOK, upsert, warnings)
 }
 
