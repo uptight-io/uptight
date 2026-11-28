@@ -1,0 +1,22 @@
+<%#
+  Your sign-in sessions (GET /api/v1/me/sessions). Behind a sign-in proxy
+  (header mode) Uptight keeps none: the proxy signs you in and out.
+-%>
+<section class="margin-bottom" data-account-sessions>
+<h2 class="margin-bottom">Sessions</h2>
+<% if (!sessionsSupported) { -%>
+<p class="help-text">This central does not list sessions.</p>
+<% } else if (!sessions.length && mode === 'header') { -%>
+<p class="help-text" data-no-sessions>You sign in through the proxy in front of Uptight, so Uptight keeps no sessions for you. Sign out there.</p>
+<% } else { -%>
+<p class="help-text margin-bottom">Where you are signed in. Sign out of any session you do not recognise.</p>
+<%- include('account-session-table', { sessions, tableId: 'my-sessions-table', revokeBase: '/account/sessions' }) %>
+<% if (sessions.some(s => !s.current)) { -%>
+<form method="post" action="/account/sessions/revoke-others" data-confirm="Sign out of every other session? This one stays signed in.">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Sign out everywhere else</button>
+</form>
+<% } -%>
+<% } -%>
+</section>

@@ -1,0 +1,15 @@
+<%- include('partials/top') %>
+<h1 class="margin-bottom">Your account</h1>
+<% if (unsupported) { -%>
+<%- ui.alert({ level: 'info', text: 'This central has no user accounts yet: upgrade it to 0.11 or later.' }) %>
+<% } else if (!user) { -%>
+<%- ui.alert({ level: 'info', text: 'uptight-web reaches central with a credential that has no user account, so there is nothing to show here.' }) %>
+<% } else { -%>
+<% if (locals.created) { -%>
+<%- include('partials/account-token-created', { created }) %>
+<% } -%>
+<%- include('partials/account-profile') %>
+<%- include('partials/account-tokens') %>
+<%- include('partials/account-sessions') %>
+<% } -%>
+<%- include('partials/bottom') %>

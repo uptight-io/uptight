@@ -1,0 +1,26 @@
+<%#
+  Who you are and what your role lets you do (locals.user and me from
+  GET /api/v1/me).
+-%>
+<% const SOURCE_TEXT = { manual: 'set by an admin', default: 'the default role for new users', idp: 'from your IdP groups', config: "set in central's server.yaml" }; -%>
+<% const ROLE_SAYS = {
+  none: 'You are waiting for access. An admin gives you a role on Settings → Users.',
+  viewer: 'You can see everything, and change nothing.',
+  responder: 'You can see everything, acknowledge incidents, mute, start maintenance windows, override on-call and run checks.',
+  editor: 'You can do what a responder does and change the config: checks, channels, rules and status pages.',
+  admin: 'You can do everything, including users, tokens, the fleet and secrets.',
+}; -%>
+<section class="margin-bottom" data-account-profile>
+<h2 class="margin-bottom">Profile</h2>
+<div class="frame frame-section">
+<dl class="uptight-dl">
+<dt>Username</dt><dd><strong><%= user.username %></strong></dd>
+<% if (user.displayName) { %><dt>Display name</dt><dd><%= user.displayName %></dd><% } %>
+<dt>Role</dt><dd><span class="badge designation" data-account-role><%= me.role || 'unknown' %></span><% if (user.roleSource) { %> <span class="help-text"><%= SOURCE_TEXT[user.roleSource] || user.roleSource %></span><% } %><% if (ROLE_SAYS[me.role]) { %><div class="help-text"><%= ROLE_SAYS[me.role] %></div><% } %></dd>
+<dt>Signs in</dt><dd><%= user.origin === 'header' ? 'through the sign-in proxy in front of Uptight' : 'to Uptight itself' %></dd>
+</dl>
+</div>
+<% if (me.role !== 'admin') { -%>
+<p class="help-text margin-top">To change your role, ask an admin.</p>
+<% } -%>
+</section>

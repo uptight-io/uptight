@@ -1,0 +1,58 @@
+<%#
+  The form that creates an API or MCP token. Locals: action, roles (the
+  roles you may give), roleText, owners ([{ id, text }] or undefined for
+  your own token), owner (the preselected owner id), mcpEnabled, csrfToken.
+  The answer shows the token once (account-token-created).
+-%>
+<% const owners = locals.owners; -%>
+<form id="token-create" method="post" action="<%= action %>" class="frame margin-top" data-token-create>
+<header><h4 class="no-margin"><%= owners ? 'Create a token' : 'Create a personal token' %></h4></header>
+<div class="frame-section">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<p class="help-text no-margin-top">
+<% if (owners) { -%>
+A token acts as its owner, with at most the owner's role. Give CI and integrations a service account's token, so it keeps working when a person leaves.
+<% } else { -%>
+The token acts as you, with at most your role. It stops working when your account is disabled.
+<% } -%>
+An API token opens central's API; an MCP token opens central's <code>/mcp</code> for AI assistants.
+<% if (!mcpEnabled) { %>MCP is off on this central: an admin turns it on with <code>mcp.enabled: true</code> in server.yaml.<% } %>
+</p>
+<% if (owners) { -%>
+<div class="margin-bottom">
+<label for="token-owner">Owner</label>
+<select id="token-owner" name="owner_id">
+<% owners.forEach(o => { -%>
+<option value="<%= o.id %>"<% if (o.id === locals.owner) { %> selected<% } %>><%= o.text %></option>
+<% }) -%>
+</select>
+</div>
+<% } -%>
+<div class="margin-bottom">
+<label for="token-name">Name</label>
+<input id="token-name" type="text" name="name" maxlength="64" autocomplete="off" required placeholder="<%= owners ? 'ci-deploy' : 'laptop-claude' %>">
+</div>
+<div class="margin-bottom">
+<label for="token-kind">Kind</label>
+<select id="token-kind" name="kind">
+<option value="api" selected>API</option>
+<option value="mcp">MCP</option>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="token-role">Role</label>
+<select id="token-role" name="role">
+<option value="" selected><%= owners ? "The owner's role (at most yours)" : 'Your role' %></option>
+<% roles.forEach(r => { -%>
+<option value="<%= r %>"><%= roleText[r] %></option>
+<% }) -%>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="token-expires">Expires after (days)</label>
+<input id="token-expires" type="number" name="expires_in_days" min="1" max="3650" step="1" placeholder="default">
+<div class="help-text">Leave empty for central's default (90 days unless <code>auth.tokens.default_lifetime</code> says otherwise). No token lives forever.</div>
+</div>
+<button type="submit" class="button primary">Create token</button>
+</div>
+</form>

@@ -1,0 +1,148 @@
+<%#
+  Settings → Users (user.manage): every person and service account, people
+  waiting for access first, with the forms that set a role (which pins it)
+  and disable or enable a user. Your own row has no actions: another admin
+  changes your account. src/routes/users.js loads it.
+-%>
+<% const SOURCE_TEXT = { manual: 'set by hand', default: 'default role', idp: 'from IdP groups', config: 'set in server.yaml' }; -%>
+<% const STATUS_CLASS = { active: 'positive', invited: 'designation', disabled: 'negative' }; -%>
+<h2 class="margin-bottom">Users</h2>
+<% if (unsupported) { -%>
+<%- ui.alert({ level: 'info', text: 'This central has no users yet: upgrade it to 0.11 or later.' }) %>
+<% } else { -%>
+<p class="help-text margin-bottom">
+<% if (mode === 'native') { -%>
+People sign in to Uptight itself. Their role decides what they may see and change. Service accounts never sign in; they own tokens for CI and integrations.
+<% } else { -%>
+People come from your sign-in proxy: Uptight adds each one here the first time they arrive, with the role in <code>auth.header.default_role</code>. Their role decides what they may see and change. Service accounts never sign in; they own tokens for CI and integrations.
+<% } -%>
+Your own sign-in details and tokens are on <a href="/account">your account page</a>.
+</p>
+<% if (pending > 0 && !filters.pending) { -%>
+<div class="alert warning" role="status" data-users-pending><span class="alert-content"><strong><%= pending %> <%= pending === 1 ? 'person waits' : 'people wait' %> for access.</strong> Give them a role, or disable them. <a href="/settings?tab=users&amp;view=pending">Show only them</a></span></div>
+<% } -%>
+<form method="get" action="/settings" class="frame frame-section margin-bottom uptight-filters">
+<input type="hidden" name="tab" value="users">
+<label for="f-users-status">Status</label>
+<select id="f-users-status" name="status">
+<option value=""<% if (!filters.status) { %> selected<% } %>>Any</option>
+<% ['active', 'invited', 'disabled'].forEach(s => { -%>
+<option value="<%= s %>"<% if (filters.status === s) { %> selected<% } %>><%= s %></option>
+<% }) -%>
+</select>
+<label for="f-users-role">Role</label>
+<select id="f-users-role" name="role">
+<option value=""<% if (!filters.role) { %> selected<% } %>>Any</option>
+<% Object.keys(roleText).forEach(r => { -%>
+<option value="<%= r %>"<% if (filters.role === r) { %> selected<% } %>><%= r %></option>
+<% }) -%>
+</select>
+<label for="f-users-q">Search</label>
+<input id="f-users-q" type="search" name="q" value="<%= filters.q %>" placeholder="Name or email">
+<button type="submit" class="button primary">Filter</button>
+<a class="button link" href="/settings?tab=users">Clear</a>
+</form>
+<% if (filters.pending) { -%>
+<p class="margin-bottom"><span class="badge actionable">Waiting for access</span> <a href="/settings?tab=users">Show everyone</a></p>
+<% } -%>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table id="users-table" class="table">
+<thead>
+<tr><th>User</th><th>Role</th><th>Status</th><th>Last seen</th><th>Sign-in</th><th>Tokens</th><th>Actions</th></tr>
+</thead>
+<tbody>
+<% users.forEach(u => { const self = u.id === meId; const href = `/settings/users/${u.id}`; -%>
+<tr data-user="<%= u.username %>"<% if (isPending(u)) { %> data-pending<% } %>>
+<td><a href="<%= href %>"><strong><%= u.username %></strong></a><% if (self) { %> <span class="badge designation">you</span><% } %><% if (u.kind === 'service') { %> <span class="badge designation">service account</span><% } %>
+<% if (u.displayName || u.email) { %><div class="help-text"><%= [u.displayName, u.email].filter(Boolean).join(' · ') %></div><% } %></td>
+<td><% if (isPending(u)) { %><span class="badge actionable">pending</span><% } else { %><span class="badge designation"><%= u.role %></span><% } %>
+<div class="help-text"><%= SOURCE_TEXT[u.roleSource] || u.roleSource %><% if (u.pinned) { %> · <span title="Set by hand: group mapping (Team) leaves it alone">pinned</span><% } %></div></td>
+<td><span class="badge <%= STATUS_CLASS[u.status] %>"><%= u.status %></span><% if (u.locked) { %> <span class="badge negative">locked</span><% } %></td>
+<td><%= u.kind === 'service' ? '' : view.ago(u.lastSeenAt, now) %></td>
+<td><% if (u.kind === 'service') { %><span class="help-text">never signs in</span><% } else { %><%= u.origin === 'header' ? 'proxy' : [u.hasPassword ? 'password' : '', u.totp ? '2FA' : '', u.identities ? 'SSO' : ''].filter(Boolean).join(', ') || 'not set up' %><% } %></td>
+<td><%= u.liveTokens %><% if (u.lastTokenUse) { %><div class="help-text">used <%= view.ago(u.lastTokenUse, now) %></div><% } %></td>
+<td class="nowrap">
+<% if (self) { -%>
+<span class="help-text">another admin changes your account</span>
+<% } else if (!roles.includes(u.role)) { -%>
+<span class="help-text">role above yours</span>
+<% } else { -%>
+<% if (u.roleSource !== 'config' && u.status !== 'disabled') { -%>
+<form method="post" action="<%= href %>/role" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<select name="role" aria-label="<%= `Role of ${u.username}` %>">
+<% roles.forEach(r => { -%>
+<option value="<%= r %>"<% if (r === u.role) { %> selected<% } %>><%= r %></option>
+<% }) -%>
+</select>
+<button type="submit" class="button small"><%= isPending(u) ? 'Give role' : 'Set role' %></button>
+</form>
+<% } -%>
+<% if (u.status === 'disabled') { -%>
+<form method="post" action="<%= href %>/enable" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Enable</button>
+</form>
+<% } else { -%>
+<form method="post" action="<%= href %>/disable" class="inline-block" data-confirm="<%= `Disable ${u.username}? Their sessions end now and their tokens stop working.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Disable</button>
+</form>
+<% } -%>
+<% } -%>
+</td>
+</tr>
+<% }) -%>
+<% if (!users.length) { -%>
+<tr><td colspan="7" class="help-text">No users<%= filters.pending || filters.status || filters.role || filters.q ? ' match' : '' %></td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<form method="post" action="/settings/users" class="frame margin-top" data-user-create>
+<header><h4 class="no-margin">Add a user or service account</h4></header>
+<div class="frame-section">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<p class="help-text no-margin-top">
+<% if (mode === 'native') { -%>
+A person added here has no password yet: run <code>sudo uptight users setup-link &lt;username&gt;</code> on central and send them the link.
+<% } else { -%>
+Add a person ahead of their first visit to give them a role now. The username must be exactly what your proxy sends.
+<% } -%>
+</p>
+<div class="margin-bottom">
+<label for="new-user-kind">Kind</label>
+<select id="new-user-kind" name="kind">
+<option value="person" selected>Person</option>
+<option value="service">Service account (owns tokens, never signs in)</option>
+</select>
+</div>
+<div class="margin-bottom">
+<label for="new-user-username">Username</label>
+<input id="new-user-username" type="text" name="username" maxlength="256" autocomplete="off" required>
+</div>
+<div class="margin-bottom">
+<label for="new-user-display">Display name (optional)</label>
+<input id="new-user-display" type="text" name="display_name" maxlength="256" autocomplete="off">
+</div>
+<div class="margin-bottom">
+<label for="new-user-email">Email (optional)</label>
+<input id="new-user-email" type="email" name="email" maxlength="256" autocomplete="off">
+</div>
+<div class="margin-bottom">
+<label for="new-user-role">Role</label>
+<select id="new-user-role" name="role">
+<% roles.forEach(r => { -%>
+<option value="<%= r %>"<% if (r === 'viewer') { %> selected<% } %>><%= roleText[r] %></option>
+<% }) -%>
+</select>
+</div>
+<button type="submit" class="button primary">Add</button>
+</div>
+</form>
+<% } -%>
