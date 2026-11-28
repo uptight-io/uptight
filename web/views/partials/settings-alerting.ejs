@@ -35,7 +35,7 @@
 <div id="alerting-channels" class="margin-bottom">
 <h3>Channels</h3>
 <%- ui.table(channelsTable()) %>
-<p class="help-text">Reach is how many of the <%= a.checks %> live checks notify the channel when they go down. Send test delivers a test notification now.</p>
+<p class="help-text">Reach is how many of the <%= a.checks %> live checks notify the channel when they go down.<% if (can('config.test')) { %> Send test delivers a test notification now.<% } %></p>
 </div>
 
 <div id="alerting-rules" class="margin-bottom">

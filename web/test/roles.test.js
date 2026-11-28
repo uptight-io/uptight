@@ -327,7 +327,7 @@ const PAGES = {
     read: ['href="/settings/channels/c1/export"', 'href="/settings?tab=fleet"'],
   },
   '/settings?tab=alerting': {
-    'config.test': ['data-target="alerting-test-0"'],
+    'config.test': ['data-target="alerting-test-0"', 'Send test delivers a test notification now.'],
   },
   '/settings?tab=maintenance': {
     'maintenance.write': ['action="/maintenance-windows/7/end"', 'action="/maintenance-windows"', 'Start maintenance window'],
