@@ -39,7 +39,7 @@ function user(o = {}) {
 
 function token(o = {}) {
   return {
-    id: 4, name: 'ci', kind: 'api', display: 'Ab3dE6gH', owner_id: 20, owner: 'ci-bot', owner_kind: 'service',
+    id: 4, name: 'ci', kind: 'api', display: 'upt_api_Ab3dE6gH…', owner_id: 20, owner: 'ci-bot', owner_kind: 'service',
     owner_status: 'active', role: 'responder', effective_role: 'responder', created_at: MIN_AGO, created_by: 'alice',
     expires_at: LATER, expired: false, last_used_at: null, last_used_ip: '', revoked_at: null, revoked_by: '',
     ...o,
@@ -378,7 +378,7 @@ test('tokens tab lists every token, the server.yaml credentials and the owners',
   assert.equal(res.status, 200, res.body);
   assert.match(res.body, /id="tokens-table"/);
   assert.match(res.body, /<tr data-token="ci">/);
-  assert.match(res.body, /upt_api_Ab3dE6gH…/);
+  assert.match(res.body, /<code>upt_api_Ab3dE6gH…<\/code>/, 'central\'s display as given');
   assert.match(res.body, /does not work: the owner is not active/);
   assert.match(res.body, /id="config-tokens-table"/);
   assert.match(res.body, /read, audit\.read and maintenance\.read/);

@@ -14,7 +14,7 @@
 <tbody>
 <% tokens.forEach(t => { const live = !t.revokedAt && !t.expired; -%>
 <tr data-token="<%= t.name %>">
-<td><strong><%= t.name %></strong><% if (t.display) { %><div class="help-text"><code><%= `upt_${t.kind}_${t.display}…` %></code></div><% } %></td>
+<td><strong><%= t.name %></strong><% if (t.display) { %><div class="help-text"><code><%= t.display %></code></div><% } %></td>
 <% if (showOwner) { -%>
 <td><%= t.owner %><% if (t.ownerKind === 'service') { %> <span class="badge designation">service</span><% } %><% if (t.ownerStatus && t.ownerStatus !== 'active') { %> <span class="badge negative"><%= t.ownerStatus %></span><% } %></td>
 <% } -%>
