@@ -481,7 +481,7 @@ func (s *Server) handleCheckDetail(w http.ResponseWriter, r *http.Request) {
 	rt := s.runtime()
 	if rt != nil {
 		if raw, ok := rt.Checks[name]; ok && lc.AgentID == "" {
-			def, err := config.ObjectYAML(config.RedactCheck(raw))
+			def, err := config.ObjectYAML(redactCheckFor(raw, hideLiterals(r)))
 			if err != nil {
 				writeAdminError(w, r, err)
 				return

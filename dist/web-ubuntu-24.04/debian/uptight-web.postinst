@@ -2,29 +2,81 @@
 set -e
 
 # BEGIN fill_web_token (same in uptight.postinst; packaging_test.go runs both)
-# fill_web_token WEB_ENV ENV_FILE SERVER_YAML: when WEB_ENV's UPTIGHT_API_TOKEN
-# is empty, sets it to central's token: UPTIGHT_API_TOKEN= in ENV_FILE, else
+# fill_web_token WEB_ENV ENV_FILE SERVER_YAML fills uptight-web's token in
+# WEB_ENV when both UPTIGHT_WEB_TOKEN and UPTIGHT_API_TOKEN are empty there.
+# It prefers the relay token: an empty UPTIGHT_WEB_TOKEN= line gets
+# UPTIGHT_WEB_TOKEN= in ENV_FILE, else the relay token named "web" (or the
+# first) in SERVER_YAML's auth.web_tokens. Without a relay token, or in an
+# older web.env with no UPTIGHT_WEB_TOKEN line, an empty UPTIGHT_API_TOKEN=
+# line gets central's api_token: UPTIGHT_API_TOKEN= in ENV_FILE, else
 # api_token: in SERVER_YAML. Keeps WEB_ENV's owner and mode and prints
-# nothing. Returns 0 only when it filled the token. A WEB_ENV that is a
+# nothing. Returns 0 only when it filled a token. A WEB_ENV that is a
 # symlink is left alone.
 fill_web_token() {
 	[ -f "$1" ] || return 1
 	[ ! -L "$1" ] || return 1
-	grep -q '^UPTIGHT_API_TOKEN=[[:space:]]*$' "$1" || return 1
+	if grep -q '^UPTIGHT_WEB_TOKEN=.*[^[:space:]]' "$1"; then return 1; fi
 	if grep -q '^UPTIGHT_API_TOKEN=.*[^[:space:]]' "$1"; then return 1; fi
+	key=
 	tok=
-	if [ -f "$2" ]; then
-		tok=$(sed -n 's/^[[:space:]]*UPTIGHT_API_TOKEN=//p' "$2" | tail -n 1)
+	if grep -q '^UPTIGHT_WEB_TOKEN=[[:space:]]*$' "$1"; then
+		if [ -f "$2" ]; then
+			tok=$(sed -n 's/^[[:space:]]*UPTIGHT_WEB_TOKEN=//p' "$2" | tail -n 1)
+		fi
+		if [ -z "$tok" ] && [ -f "$3" ]; then
+			# The auth block's web_tokens in block style, as the package and
+			# `uptight auth init` write it (mawk 1.3.3 has no classes).
+			tok=$(awk '
+				{ sub(/\r$/, "") }
+				/^[^ \t#]/ { a = ($0 ~ /^auth:[ \t]*(#.*)?$/); w = 0; next }
+				!a { next }
+				/^[ \t]+web_tokens:/ { w = 1; next }
+				/^[ \t]+[a-z_]+:/ && !/^[ \t]+(name|token):/ { w = 0 }
+				!w { next }
+				/^[ \t]+-/ { nm = ""; tv = "" }
+				/^[ \t]+(-[ \t]+)?(name|token):/ {
+					v = $0
+					sub(/^[ \t]+(-[ \t]+)?/, "", v)
+					k = v
+					sub(/:.*$/, "", k)
+					sub(/^[a-z]+:[ \t]*/, "", v)
+					sub(/[ \t]+#.*$/, "", v)
+					if (k == "name") nm = v; else tv = v
+					if (nm != "" && tv != "") {
+						if (nm == "web") { print tv; found = 1; exit }
+						if (first == "") first = tv
+					}
+				}
+				END { if (!found && first != "") print first }' "$3")
+		fi
+		tok=$(printf '%s\n' "$tok" | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
+		case "$tok" in
+		'' | *'${'*) tok= ;;
+		*) key=UPTIGHT_WEB_TOKEN ;;
+		esac
 	fi
-	if [ -z "$tok" ] && [ -f "$3" ]; then
-		tok=$(sed -n 's/^api_token:[[:space:]]*//p' "$3" | head -n 1 | sed 's/[[:space:]]#.*$//')
+	if [ -z "$key" ]; then
+		grep -q '^UPTIGHT_API_TOKEN=[[:space:]]*$' "$1" || return 1
+		key=UPTIGHT_API_TOKEN
+		if [ -f "$2" ]; then
+			tok=$(sed -n 's/^[[:space:]]*UPTIGHT_API_TOKEN=//p' "$2" | tail -n 1)
+		fi
+		if [ -z "$tok" ] && [ -f "$3" ]; then
+			tok=$(sed -n 's/^api_token:[[:space:]]*//p' "$3" | head -n 1 | sed 's/[[:space:]]#.*$//')
+		fi
+		tok=$(printf '%s\n' "$tok" | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
+		[ -n "$tok" ] || return 1
 	fi
-	tok=$(printf '%s\n' "$tok" | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
-	[ -n "$tok" ] || return 1
 	cp -p "$1" "$1.dpkg-tmp" || return 1
 	# Same blanks as [[:space:]] above (mawk 1.3.3 has no classes), so a CRLF
 	# line is filled too; exits 1 if no line was replaced.
-	TOK="$tok" awk '!d && /^UPTIGHT_API_TOKEN=[ \t\r\v\f]*$/ { print "UPTIGHT_API_TOKEN=" ENVIRON["TOK"]; d = 1; next } { print } END { exit !d }' \
+	KEY="$key" TOK="$tok" awk '
+		!d && ((ENVIRON["KEY"] == "UPTIGHT_WEB_TOKEN" && /^UPTIGHT_WEB_TOKEN=[ \t\r\v\f]*$/) ||
+			(ENVIRON["KEY"] == "UPTIGHT_API_TOKEN" && /^UPTIGHT_API_TOKEN=[ \t\r\v\f]*$/)) {
+			print ENVIRON["KEY"] "=" ENVIRON["TOK"]; d = 1; next
+		}
+		{ print }
+		END { exit !d }' \
 		"$1" > "$1.dpkg-tmp" || { rm -f "$1.dpkg-tmp"; return 1; }
 	mv "$1.dpkg-tmp" "$1"
 }
@@ -40,10 +92,10 @@ configure)
 	fi
 
 	# Create web.env when missing; an existing one (or a symlink, even
-	# dangling) is never touched, except
-	# that an empty UPTIGHT_API_TOKEN gets central's token when this host has
-	# it (/etc/uptight/env or server.yaml). Without a token uptight-web exits
-	# 78 and systemd leaves it stopped.
+	# dangling) is never touched, except that when it has no token yet it
+	# gets central's relay token (or, without one, central's api_token) when
+	# this host has it (/etc/uptight/env or server.yaml). Without a token
+	# uptight-web exits 78 and systemd leaves it stopped.
 	created=
 	if [ ! -e /etc/uptight/web.env ] && [ ! -L /etc/uptight/web.env ]; then
 		install -m 0640 -o root -g uptight-web /usr/share/uptight-web/web.env.example /etc/uptight/web.env
@@ -54,7 +106,7 @@ configure)
 	elif [ -e /usr/share/uptight/server.example.yaml ] && [ ! -e /etc/uptight/server.yaml ]; then
 		: # uptight is unpacked but not configured yet: its postinst fills the token
 	elif [ -n "$created" ]; then
-		echo "uptight-web: set UPTIGHT_API_TOKEN in /etc/uptight/web.env to central's api_token, then: systemctl restart uptight-web"
+		echo "uptight-web: set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to a relay token from central's server.yaml (auth.web_tokens; sudo uptight auth init adds one), then: systemctl restart uptight-web"
 	fi
 	;;
 esac

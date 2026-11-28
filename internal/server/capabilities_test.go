@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uptight.io/uptight/internal/agentproto"
+	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/configsrc"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -24,5 +25,13 @@ func TestClusterCapabilities(t *testing.T) {
 		Capabilities []string `json:"capabilities"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &v))
-	require.Equal(t, []string{agentproto.CapContainers}, v.Capabilities)
+	require.Equal(t, []string{agentproto.CapContainers, capMCP}, v.Capabilities, "MCP tokens are configured")
+
+	s.sc.MCP = config.MCPConfig{}
+	hs2 := httptest.NewServer(s.Handler())
+	t.Cleanup(hs2.Close)
+	code, body = get(t, hs2.URL+"/api/v1/cluster", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &v))
+	require.Equal(t, []string{agentproto.CapContainers}, v.Capabilities, "MCP is off")
 }

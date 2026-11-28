@@ -2,8 +2,10 @@
   The shared mute side panel. Pages include it once, outside #live. A
   trigger [data-open-panel="mute-panel"] fills kind, target and the label
   (fillFromTrigger), which also shows the tag selector for kind tag only. Durations are Go durations: the API uses
-  time.ParseDuration, which has no "d" unit.
+  time.ParseDuration, which has no "d" unit. Only users who may mute
+  (mute.write) get the panel; the pages hide its triggers too.
 -%>
+<% if (can('mute.write')) { -%>
 <%
   const durations = [['15m', '15 min'], ['1h', '1 hour'], ['4h', '4 hours'], ['24h', '1 day'], ['168h', '7 days']];
 -%>
@@ -42,3 +44,4 @@
 </footer>
 </form>
 </div>
+<% } -%>

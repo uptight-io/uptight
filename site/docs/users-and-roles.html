@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Users and roles · Uptight docs</title>
+<meta name="description" content="How Uptight's five roles work behind your sign-in proxy: who can do what, managing users and tokens, service accounts, and uptight-web's own token.">
+<link rel="canonical" href="https://uptight.io/docs/users-and-roles">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Users and roles · Uptight docs">
+<meta property="og:description" content="How Uptight's five roles work behind your sign-in proxy: who can do what, managing users and tokens, service accounts, and uptight-web's own token.">
+<meta property="og:url" content="https://uptight.io/docs/users-and-roles">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
+<h1>Users and roles</h1>
+<p class="lead">Central records who acts, gives every user one of five roles, and checks every API call against that role. Scripts and AI assistants get tokens with a role and an expiry. Free in every edition, from 0.11.0.</p>
+<div class="note"><p>In 0.11 people still sign in through the proxy in front of uptight-web, such as oauth2-proxy or Pomerium. Built-in sign-in (local accounts with two-factor, and OIDC) comes in a later release.</p></div>
+
+<h2 id="roles">Roles</h2>
+<p>Every user has one role. Each role can do everything the role before it can.</p>
+<table>
+<thead><tr><th>Role</th><th>Can</th></tr></thead>
+<tbody>
+<tr><td><code>none</code></td><td>Open their own account page, nothing else. For people waiting for access.</td></tr>
+<tr><td><code>viewer</code></td><td>See every page and table: dashboard, inventory, checks, incidents, discovered items, on-call, status pages, maintenance windows, Settings, and Security <span class="pro">Team</span>. Exports work too.</td></tr>
+<tr><td><code>responder</code></td><td>Also acknowledge incidents, mute and end mutes, start and end maintenance windows, override on-call, Run now and Test now of a saved check, and post and clear status page notes.</td></tr>
+<tr><td><code>editor</code></td><td>Also change config in the UI, Test now of a draft, Send test, reload config, dismiss config notices, decide discovered items, and accept a vulnerability or refresh the feeds <span class="pro">Team</span>.</td></tr>
+<tr><td><code>admin</code></td><td>Also add or move <code>${secret:…}</code> references in config (<a href="#secrets">below</a>), manage agents (Revoke, Retire, Reset key, Upgrade now), Fix now <span class="pro">Team</span>, read the audit log <span class="pro">Team</span>, and manage users and tokens.</td></tr>
+</tbody>
+</table>
+<p>Central looks up the permission each API route needs in a fixed table, and refuses a route that is not in it. uptight-web only hides the buttons your role cannot use. If a form is sent anyway, the page names the role you need: "You need the editor role to do this. Ask an admin to change your role (Settings → Users)."</p>
+<p>Other credentials:</p>
+<ul>
+<li><b>The api_token</b> acts as an admin, as before. With <code>X-Forwarded-User</code> it acts as that user instead.</li>
+<li><b>A maintenance token</b> can list, open, change and end maintenance windows. Nothing else.</li>
+<li><b>An MCP token from server.yaml</b> reads everything a viewer reads, plus the audit log.</li>
+<li><b>uptight-web's relay token</b> reads only the public status pages on its own. Everything else needs the user it names.</li>
+</ul>
+
+<h2 id="header-users">People behind your sign-in proxy</h2>
+<p>Central records each name your proxy sends as a user on its first request, with the role in <code>auth.header.default_role</code>. That is <code>admin</code> when you leave it unset, so an upgraded install works as before. Lower a role in Settings → Users and central enforces it on the next request.</p>
+<ul>
+<li>To make new people wait for an admin, set the default to <code>none</code> in server.yaml. They see a "Waiting for access" page, and Settings → Users lists them first.</li>
+<li>A request without the identity header acts as the default user <code>web</code> (<code>UPTIGHT_WEB_DEFAULT_USER</code>). It is a user like any other.</li>
+<li><code>sudo uptight users import-actors</code> lists the names already in the audit log; <code>--all</code> creates them, so you can set their roles before they next act.</li>
+</ul>
+<pre><code>auth:
+  header:
+    default_role: viewer   # none | viewer | responder | editor | admin (default)</code></pre>
+
+<h2 id="everyone-admin">Without a sign-in proxy, everyone is admin</h2>
+<p>Without a proxy, everyone who reaches uptight-web acts as <code>web</code>, an admin until you lower it, and can send any <code>X-Forwarded-User</code> to act as anyone. uptight-web logs a warning at start when neither <code>UPTIGHT_WEB_PUBLIC_URL</code> nor <code>UPTIGHT_WEB_PROXY_ADDRS</code> is set, and admins see a banner on the dashboard and on Settings. To close it:</p>
+<ol>
+<li>Put uptight-web behind a sign-in proxy.</li>
+<li>Set <code>UPTIGHT_WEB_PROXY_ADDRS</code> in <code>/etc/uptight/web.env</code> to the proxy's address, so nothing reaches uptight-web around it.</li>
+<li>Make another user admin, then lower <code>web</code>: Settings → Users, or <code>sudo uptight users set-role web viewer</code>.</li>
+</ol>
+
+<h2 id="web-ui">In the web UI</h2>
+<p>Admins manage people on <b>Settings → Users</b>:</p>
+<ul>
+<li><b>Set role</b> gives someone a role. People waiting for access come first, and the tab counts them.</li>
+<li><b>Disable</b> locks the person out at once, even through the proxy, and stops their tokens. <b>Enable</b> brings them back with the role they had.</li>
+<li>You cannot change your own role or disable yourself, and Uptight refuses to leave no active admin.</li>
+<li><b>Add a user or service account</b> creates a person before their first visit, with the exact name your proxy sends, or a service account for CI and integrations.</li>
+</ul>
+<p>Admins manage tokens on <b>Settings → Tokens</b>: every API and MCP token with its owner, role, expiry and last use, and <b>Revoke</b>. The tokens in server.yaml are listed by name only.</p>
+<p>Everyone has <b>Your account</b> (<code>/account</code>): their role and what it allows, their own tokens, and their sessions.</p>
+
+<h2 id="tokens">Service accounts and tokens</h2>
+<p>Scripts and CI use a service account's token, not a person's:</p>
+<pre><code>sudo uptight tokens create --service ci --role responder --expires 90d   # prints the token once
+curl -sS -H "Authorization: Bearer upt_api_…" https://uptight-central.internal/api/v1/summary</code></pre>
+<ul>
+<li>A token acts as its owner, with the lower of its role and the owner's role.</li>
+<li>Tokens always expire: after 90 days by default, and after at most 365 days.</li>
+<li>Uptight shows a token once and keeps only its hash. Tokens start with <code>upt_api_</code> (the API) or <code>upt_mcp_</code> (the <a href="using-uptight.html#mcp">MCP server</a>), so secret scanners can spot a leaked one.</li>
+<li>Disabling the owner stops the token at once. A token cannot create tokens.</li>
+<li>People behind a proxy cannot own tokens unless you set <code>auth.header.tokens: true</code>, because a token keeps working after the proxy drops them. Service accounts always can.</li>
+</ul>
+
+<h2 id="relay-token">uptight-web's own token</h2>
+<p>uptight-web can call central with a relay token instead of the api_token. The relay token reads only the public status pages on its own, so the web host no longer holds a credential with admin rights. New package installs get one. On an existing install, run on central:</p>
+<pre><code>sudo uptight auth init
+systemctl restart uptight
+systemctl restart uptight-web</code></pre>
+<p>It adds a relay token and a secret key to <code>/etc/uptight/server.yaml</code>, sets <code>UPTIGHT_WEB_TOKEN</code> in <code>/etc/uptight/web.env</code> on the same host and removes <code>UPTIGHT_API_TOKEN</code> from it. Running it again changes nothing. Back up the secret key with your database: built-in sign-in will use it. With high availability, give every node the same <code>auth:</code> block.</p>
+
+<h2 id="secrets">Secrets and editors</h2>
+<p>An editor cannot send a <code>${secret:…}</code> value anywhere it was not already going. Central refuses an editor's save or draft test that adds a secret reference, creates a check or channel with one, or moves one to another place: a URL's scheme, host or port, a check's host and port, the DNS resolver or the SMTP server. An editor can change everything else, and the web UI keeps their draft and says why. Ask an admin to save it.</p>
+
+<h2 id="cli">From the command line</h2>
+<table>
+<thead><tr><th>Command</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>uptight users list</code></td><td>Users with their role, status and last sign-in</td></tr>
+<tr><td><code>uptight users create alice --role editor</code></td><td>A person before their first visit; <code>--service</code> makes a service account</td></tr>
+<tr><td><code>uptight users set-role alice viewer</code></td><td>Sets a role</td></tr>
+<tr><td><code>uptight users disable alice</code> / <code>enable alice</code></td><td>Locks out, or lets back in</td></tr>
+<tr><td><code>uptight tokens create</code> / <code>list</code> / <code>revoke &lt;id&gt;</code></td><td>Tokens</td></tr>
+<tr><td><code>uptight auth init</code></td><td>The relay token and secret key</td></tr>
+</tbody>
+</table>
+<p>Run them on central as root. They open the database directly, so they work while uptight is stopped, and each change is in the audit log as <code>cli:&lt;your login&gt;</code>. Every command and the API are in the README's "Users and roles" section.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

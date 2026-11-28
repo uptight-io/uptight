@@ -1,6 +1,7 @@
 <%- include('partials/top') %>
 <h1 class="margin-bottom">Discovered</h1>
 <%- include('partials/discovered-live') %>
+<% if (can('config.write')) { -%>
 <div id="watch-tag-modal" class="frame hide" tabindex="-1" role="dialog" aria-labelledby="watch-tag-title">
 <form method="post" action="/discovered/rule">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
@@ -22,4 +23,5 @@
 </div>
 </form>
 </div>
+<% } -%>
 <%- include('partials/bottom') %>

@@ -287,6 +287,19 @@ func (s *Server) handleTestDraft(w http.ResponseWriter, r *http.Request) {
 	if refuseTest(w, c.Type) || !uiRules(w, k, obj) {
 		return
 	}
+	// config.secrets: the draft against the saved check it edits (or of
+	// its name).
+	saved := req.Replace
+	if saved == "" {
+		saved = obj.Name
+	}
+	prev, ok := s.savedObject(w, r, k, saved)
+	if !ok {
+		return
+	}
+	if _, ok := s.allowSecrets(w, r, k, obj.Name, obj.Value, prev); !ok {
+		return
+	}
 	rt, ok := s.validateDraft(w, r, k, upsert, &obj, req.Replace)
 	if !ok {
 		return

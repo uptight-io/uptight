@@ -534,7 +534,11 @@ func TestAdminAPIRequiresToken(t *testing.T) {
 		require.NoError(t, err)
 		resp.Body.Close()
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, r.path)
-		require.JSONEq(t, `{"error":"unauthorized"}`, string(b), r.path)
+		want := `{"error":"unauthorized","reason":"no_credentials"}`
+		if r.path == "/mcp" {
+			want = `{"error":"unauthorized"}`
+		}
+		require.JSONEq(t, want, string(b), r.path)
 	}
 }
 

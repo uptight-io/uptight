@@ -2,13 +2,15 @@
 set -e
 
 # BEGIN gen_server_yaml (cmd/uptight/packaging_test.go runs this block)
-# gen_server_yaml TEMPLATE API_TOKEN ENROLLMENT_TOKEN MCP_TOKEN prints
-# server.yaml: the template with api_token, one enrollment token and one MCP
-# token, both named "default", and secrets_file filled in. It fails unless
-# each of those four template lines matched exactly once.
+# gen_server_yaml TEMPLATE API_TOKEN ENROLLMENT_TOKEN MCP_TOKEN RELAY_TOKEN
+# prints server.yaml: the template with api_token, one enrollment token and
+# one MCP token, both named "default", mcp.enabled and secrets_file filled
+# in, and an auth block with uptight-web's relay token, named "web",
+# appended. It fails unless each of those five template lines matched
+# exactly once.
 gen_server_yaml() {
-	[ -n "$4" ] || return 1
-	API="$2" ENR="$3" MCP="$4" awk '
+	[ -n "$5" ] || return 1
+	API="$2" ENR="$3" MCP="$4" RELAY="$5" awk '
 		$0 == "api_token: \"\"" { print "api_token: \"" ENVIRON["API"] "\""; n++; next }
 		$0 == "  enrollment_tokens: []" {
 			print "  enrollment_tokens:"
@@ -22,36 +24,98 @@ gen_server_yaml() {
 			print "      token: \"" ENVIRON["MCP"] "\""
 			n++; next
 		}
+		$0 == "  # enabled: true" { print "  enabled: true"; n++; next }
 		$0 == "# secrets_file: /etc/uptight/secrets.yaml" { print "secrets_file: /etc/uptight/secrets.yaml"; n++; next }
 		{ print }
-		END { if (n != 4) exit 1 }' "$1"
+		END {
+			if (n != 5) exit 1
+			print ""
+			print "# Added by the package: the relay token of uptight-web. uptight-web sends it"
+			print "# as UPTIGHT_WEB_TOKEN (/etc/uptight/web.env), so it never needs api_token."
+			print "auth:"
+			print "  web_tokens:"
+			print "    - name: web"
+			print "      token: \"" ENVIRON["RELAY"] "\""
+		}' "$1"
 }
 # END gen_server_yaml
 
 # BEGIN fill_web_token (same in uptight-web.postinst; packaging_test.go runs both)
-# fill_web_token WEB_ENV ENV_FILE SERVER_YAML: when WEB_ENV's UPTIGHT_API_TOKEN
-# is empty, sets it to central's token: UPTIGHT_API_TOKEN= in ENV_FILE, else
+# fill_web_token WEB_ENV ENV_FILE SERVER_YAML fills uptight-web's token in
+# WEB_ENV when both UPTIGHT_WEB_TOKEN and UPTIGHT_API_TOKEN are empty there.
+# It prefers the relay token: an empty UPTIGHT_WEB_TOKEN= line gets
+# UPTIGHT_WEB_TOKEN= in ENV_FILE, else the relay token named "web" (or the
+# first) in SERVER_YAML's auth.web_tokens. Without a relay token, or in an
+# older web.env with no UPTIGHT_WEB_TOKEN line, an empty UPTIGHT_API_TOKEN=
+# line gets central's api_token: UPTIGHT_API_TOKEN= in ENV_FILE, else
 # api_token: in SERVER_YAML. Keeps WEB_ENV's owner and mode and prints
-# nothing. Returns 0 only when it filled the token. A WEB_ENV that is a
+# nothing. Returns 0 only when it filled a token. A WEB_ENV that is a
 # symlink is left alone.
 fill_web_token() {
 	[ -f "$1" ] || return 1
 	[ ! -L "$1" ] || return 1
-	grep -q '^UPTIGHT_API_TOKEN=[[:space:]]*$' "$1" || return 1
+	if grep -q '^UPTIGHT_WEB_TOKEN=.*[^[:space:]]' "$1"; then return 1; fi
 	if grep -q '^UPTIGHT_API_TOKEN=.*[^[:space:]]' "$1"; then return 1; fi
+	key=
 	tok=
-	if [ -f "$2" ]; then
-		tok=$(sed -n 's/^[[:space:]]*UPTIGHT_API_TOKEN=//p' "$2" | tail -n 1)
+	if grep -q '^UPTIGHT_WEB_TOKEN=[[:space:]]*$' "$1"; then
+		if [ -f "$2" ]; then
+			tok=$(sed -n 's/^[[:space:]]*UPTIGHT_WEB_TOKEN=//p' "$2" | tail -n 1)
+		fi
+		if [ -z "$tok" ] && [ -f "$3" ]; then
+			# The auth block's web_tokens in block style, as the package and
+			# `uptight auth init` write it (mawk 1.3.3 has no classes).
+			tok=$(awk '
+				{ sub(/\r$/, "") }
+				/^[^ \t#]/ { a = ($0 ~ /^auth:[ \t]*(#.*)?$/); w = 0; next }
+				!a { next }
+				/^[ \t]+web_tokens:/ { w = 1; next }
+				/^[ \t]+[a-z_]+:/ && !/^[ \t]+(name|token):/ { w = 0 }
+				!w { next }
+				/^[ \t]+-/ { nm = ""; tv = "" }
+				/^[ \t]+(-[ \t]+)?(name|token):/ {
+					v = $0
+					sub(/^[ \t]+(-[ \t]+)?/, "", v)
+					k = v
+					sub(/:.*$/, "", k)
+					sub(/^[a-z]+:[ \t]*/, "", v)
+					sub(/[ \t]+#.*$/, "", v)
+					if (k == "name") nm = v; else tv = v
+					if (nm != "" && tv != "") {
+						if (nm == "web") { print tv; found = 1; exit }
+						if (first == "") first = tv
+					}
+				}
+				END { if (!found && first != "") print first }' "$3")
+		fi
+		tok=$(printf '%s\n' "$tok" | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
+		case "$tok" in
+		'' | *'${'*) tok= ;;
+		*) key=UPTIGHT_WEB_TOKEN ;;
+		esac
 	fi
-	if [ -z "$tok" ] && [ -f "$3" ]; then
-		tok=$(sed -n 's/^api_token:[[:space:]]*//p' "$3" | head -n 1 | sed 's/[[:space:]]#.*$//')
+	if [ -z "$key" ]; then
+		grep -q '^UPTIGHT_API_TOKEN=[[:space:]]*$' "$1" || return 1
+		key=UPTIGHT_API_TOKEN
+		if [ -f "$2" ]; then
+			tok=$(sed -n 's/^[[:space:]]*UPTIGHT_API_TOKEN=//p' "$2" | tail -n 1)
+		fi
+		if [ -z "$tok" ] && [ -f "$3" ]; then
+			tok=$(sed -n 's/^api_token:[[:space:]]*//p' "$3" | head -n 1 | sed 's/[[:space:]]#.*$//')
+		fi
+		tok=$(printf '%s\n' "$tok" | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
+		[ -n "$tok" ] || return 1
 	fi
-	tok=$(printf '%s\n' "$tok" | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/")
-	[ -n "$tok" ] || return 1
 	cp -p "$1" "$1.dpkg-tmp" || return 1
 	# Same blanks as [[:space:]] above (mawk 1.3.3 has no classes), so a CRLF
 	# line is filled too; exits 1 if no line was replaced.
-	TOK="$tok" awk '!d && /^UPTIGHT_API_TOKEN=[ \t\r\v\f]*$/ { print "UPTIGHT_API_TOKEN=" ENVIRON["TOK"]; d = 1; next } { print } END { exit !d }' \
+	KEY="$key" TOK="$tok" awk '
+		!d && ((ENVIRON["KEY"] == "UPTIGHT_WEB_TOKEN" && /^UPTIGHT_WEB_TOKEN=[ \t\r\v\f]*$/) ||
+			(ENVIRON["KEY"] == "UPTIGHT_API_TOKEN" && /^UPTIGHT_API_TOKEN=[ \t\r\v\f]*$/)) {
+			print ENVIRON["KEY"] "=" ENVIRON["TOK"]; d = 1; next
+		}
+		{ print }
+		END { exit !d }' \
 		"$1" > "$1.dpkg-tmp" || { rm -f "$1.dpkg-tmp"; return 1; }
 	mv "$1.dpkg-tmp" "$1"
 }
@@ -84,7 +148,7 @@ configure)
 	if [ ! -e /etc/uptight/server.yaml ] && [ ! -L /etc/uptight/server.yaml ]; then
 		tmp=/etc/uptight/server.yaml.dpkg-tmp
 		install -m 0640 -o root -g uptight /dev/null "$tmp"
-		if gen_server_yaml /usr/share/uptight/server.example.yaml "$(rand_hex 32)" "$(rand_hex 16)" "$(rand_hex 16)" > "$tmp"; then
+		if gen_server_yaml /usr/share/uptight/server.example.yaml "$(rand_hex 32)" "$(rand_hex 16)" "$(rand_hex 16)" "$(rand_hex 32)" > "$tmp"; then
 			mv "$tmp" /etc/uptight/server.yaml
 			created=1
 		else
@@ -106,7 +170,8 @@ configure)
 	fi
 
 	# apt may configure uptight-web before uptight: give its web.env this
-	# server's token and restart it (it exits 78 without one).
+	# server's relay token (or, without one, its api_token) and restart it
+	# (it exits 78 without a token).
 	if fill_web_token /etc/uptight/web.env /etc/uptight/env /etc/uptight/server.yaml; then
 		if [ -d /run/systemd/system ]; then
 			deb-systemd-invoke restart uptight-web.service >/dev/null 2>&1 || true

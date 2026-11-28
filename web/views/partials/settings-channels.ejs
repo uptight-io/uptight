@@ -2,4 +2,4 @@
   The channels: the kind table plus delivery health and a send test.
 -%>
 <%- include('settings-kind') %>
-<p class="help-text">Last delivery is the newest notification of each channel. Send test delivers a test notification now.</p>
+<p class="help-text">Last delivery is the newest notification of each channel.<% if (can('config.test')) { %> Send test delivers a test notification now.<% } %></p>

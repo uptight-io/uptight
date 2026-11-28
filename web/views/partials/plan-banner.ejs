@@ -1,8 +1,11 @@
 <%#
-  The licence strips (src/planbanner.js) from locals.summary. A dismissable
-  one is hidden in this browser for a few days (assets/js/ui.mjs).
+  The licence strips (src/planbanner.js) from locals.summary, for admins
+  only (locals.can). An error page asks no /me (locals.me is undefined), so
+  it shows none. A dismissable one is hidden in this browser for a few days
+  (assets/js/ui.mjs).
 -%>
-<% for (const b of (typeof locals.planBanners === 'function' ? locals.planBanners(locals.summary) : [])) { -%>
+<% const stripCan = locals.me === undefined ? () => false : locals.can; -%>
+<% for (const b of (typeof locals.planBanners === 'function' ? locals.planBanners(locals.summary, stripCan) : [])) { -%>
 <div class="uptight-plan-banner <%= b.level %>" role="<%= b.level === 'danger' ? 'alert' : 'status' %>"<% if (b.dismissKey) { %> data-dismiss-key="<%= b.dismissKey %>"<% } %>>
 <span><%= b.text %><% if (b.servers) { %> <%= b.servers[0] %><a href="/servers">Servers</a><%= b.servers[1] %><% } %></span>
 <% if (b.dismissKey) { -%>

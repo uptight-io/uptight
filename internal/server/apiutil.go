@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/mcpserver"
 	"uptight.io/uptight/internal/secrets"
 )
 
@@ -19,25 +21,48 @@ const identityHeader = "X-Forwarded-User"
 // maxActorLen caps an actor name, in bytes.
 const maxActorLen = 256
 
-// actor is the user identity of r: identityHeader with every ASCII control
-// character removed, trimmed, capped at maxActorLen bytes and cleaned, or
-// "api" when empty (a direct API call without the header).
+// actor is the actor of r recorded in audit rows and on the objects r
+// changes. With a Principal (every request through the authn middleware,
+// and in-process MCP calls) it is principalActor. Without one it is
+// identityHeader cleaned by cleanActor, or "api" when that is empty.
 func actor(r *http.Request) string {
+	if p, ok := authz.From(r.Context()); ok {
+		return principalActor(p)
+	}
+	if a := cleanActor(r.Header.Get(identityHeader)); a != "" {
+		return a
+	}
+	return "api"
+}
+
+// principalActor is p's actor: "mcp:<name>" for an MCP token from
+// server.yaml, else p.Name (a username, a header name, a token name, "api"
+// or "web"), or "api" when that is empty.
+func principalActor(p authz.Principal) string {
+	if p.Kind == authz.KindMCP && p.TokenID == 0 {
+		return mcpserver.ActorPrefix + p.Name
+	}
+	if p.Name == "" {
+		return "api"
+	}
+	return p.Name
+}
+
+// cleanActor is a header user name as central records it: every ASCII
+// control character removed, trimmed, capped at maxActorLen bytes and
+// cleaned. It is "" when nothing is left.
+func cleanActor(s string) string {
 	a := strings.Map(func(c rune) rune {
 		if c < 0x20 || c == 0x7f {
 			return -1
 		}
 		return c
-	}, r.Header.Get(identityHeader))
+	}, s)
 	a = strings.TrimSpace(a)
 	if len(a) > maxActorLen {
 		a = a[:maxActorLen]
 	}
-	a = check.CleanText(a)
-	if a == "" {
-		return "api"
-	}
-	return a
+	return check.CleanText(a)
 }
 
 type ctxKey int
@@ -45,7 +70,7 @@ type ctxKey int
 const (
 	actorKey ctxKey = iota
 	triggerKey
-	authKey
+	authUserKey // the store.User the authn middleware resolved
 )
 
 // withActor returns ctx carrying the actor recorded in audit rows.

@@ -1,0 +1,40 @@
+<%#
+  A list of sign-in sessions, for the Account page and a user's page in
+  Settings. Locals: sessions, tableId, revokeBase (each row posts to
+  <revokeBase>/<id>/revoke; '' for no per-row action), returnTo,
+  csrfToken, now.
+-%>
+<% const revokeBase = locals.revokeBase || ''; -%>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table id="<%= tableId %>" class="table">
+<thead>
+<tr><th>Device</th><th>Signed in</th><th>Last active</th><th>Expires</th><% if (revokeBase) { %><th>Actions</th><% } %></tr>
+</thead>
+<tbody>
+<% sessions.forEach(s => { -%>
+<tr data-session="<%= s.id %>">
+<td><%= s.userAgent || 'unknown browser' %><% if (s.current) { %> <span class="badge positive">this session</span><% } %><% if (s.device) { %> <span class="badge designation">kept signed in</span><% } %><% if (s.ip) { %><div class="help-text"><%= s.ip %></div><% } %></td>
+<td><%= view.fmtTime(s.createdAt) %><div class="help-text"><%= [s.method, s.provider].filter(Boolean).join(' · ') %></div></td>
+<td><%= view.ago(s.lastSeenAt, now) %></td>
+<td><%= view.fmtTime(s.expiresAt) %></td>
+<% if (revokeBase) { -%>
+<td class="nowrap">
+<% if (!s.current) { -%>
+<form method="post" action="<%= `${revokeBase}/${s.id}/revoke` %>" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Sign out</button>
+</form>
+<% } -%>
+</td>
+<% } -%>
+</tr>
+<% }) -%>
+<% if (!sessions.length) { -%>
+<tr><td colspan="<%= revokeBase ? 5 : 4 %>" class="help-text">No sessions</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>

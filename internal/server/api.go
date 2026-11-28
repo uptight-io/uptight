@@ -63,13 +63,14 @@ type RunFromHint struct {
 // healthzTimeout bounds the database ping behind GET /healthz.
 const healthzTimeout = 2 * time.Second
 
-// Handler returns the HTTP API: /healthz is open, /api/ needs the bearer
-// token (or a maintenance token on its few routes, see requireToken), and
-// /mcp (the read-only MCP server, registered only when MCP tokens are
-// configured) needs an MCP token. A node that is not serving forwards
-// /api/, /agent/v1/ and /mcp to the leader (see forward).
+// Handler returns the HTTP API: /healthz is open; /api/ authenticates
+// every request and checks the route table (authn.go); /mcp, the read-only
+// MCP server, is registered when MCP is on (mcp.enabled, or MCP tokens
+// configured) and takes MCP tokens only. A node that is not serving
+// forwards /api/, /agent/v1/ and /mcp to the leader (see forward).
 func (s *Server) Handler() http.Handler {
 	api := s.apiMux()
+	a := s.newAuthn()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +85,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.Handle("/api/", s.requireToken(api))
-	if h := mcpserver.New(mcpserver.Options{API: api, Tokens: s.sc.MCP.Tokens, Version: s.version()}); h != nil {
+	mux.Handle("/api/", a.middleware(api))
+	if s.sc.MCP.Enabled() {
+		h := mcpserver.New(mcpserver.Options{API: api, Tokens: s.sc.MCP.Tokens, Version: s.version(),
+			Authenticate: a.mcpAuthenticate, Authorize: a.mcpAuthorize})
 		mux.Handle(mcpserver.Path, h)
 	}
 	// Agent endpoints have their own auth: the enrollment token or the agent key.
@@ -97,8 +100,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 // apiMux is the /api/ mux with every API route, unauthenticated: Handler
-// serves it behind requireToken, and the MCP server runs its GET routes
-// in-process.
+// serves it behind the authn middleware, and the MCP server runs its GET
+// routes in-process after its own Authorize check.
 func (s *Server) apiMux() *http.ServeMux {
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/v1/config/reload", s.handleReload)
@@ -123,6 +126,7 @@ func (s *Server) apiMux() *http.ServeMux {
 	s.alertingRoutes(api)
 	s.vulnRoutes(api)
 	s.sourceRoutes(api)
+	s.authRoutes(api)
 	return api
 }
 

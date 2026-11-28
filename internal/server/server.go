@@ -20,6 +20,7 @@ import (
 
 	"uptight.io/uptight/internal/agents"
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/check/factory"
 	"uptight.io/uptight/internal/config"
@@ -163,9 +164,6 @@ type Server struct {
 	loadUIHook func() error
 	// enrollWarn rate-limits the rejected-enrollment warning per remote host.
 	enrollWarn *logLimiter
-	// scopeWarn rate-limits the out-of-scope maintenance token warning per
-	// token name.
-	scopeWarn *logLimiter
 
 	// elector is set by Run; nil means a server that never runs (tests),
 	// whose writes are unfenced.
@@ -219,7 +217,7 @@ type ReloadResult struct {
 // New returns a Server. Nothing runs until Run (or Apply).
 func New(sc *config.ServerConfig, st *store.Store, src configsrc.Source) *Server {
 	s := &Server{sc: sc, st: st, src: src, client: &http.Client{Timeout: 30 * time.Second},
-		enrollWarn: newLogLimiter(time.Minute), scopeWarn: newLogLimiter(time.Minute)}
+		enrollWarn: newLogLimiter(time.Minute)}
 	// A closure, so an in-package test can replace s.manager before Run.
 	reg := func() *agents.Registry { return s.manager.Registry() }
 	s.engine = NewEngine(st, s.runtime, reg, strings.TrimRight(sc.PublicURL, "/"))
@@ -624,8 +622,12 @@ func (s *Server) recordReload(ctx context.Context, rev string, applied bool, pro
 	}
 	detail, err := json.Marshal(map[string]any{"applied": applied, "problems": problems})
 	if err == nil {
-		err = s.st.RecordAudit(ctx, store.AuditEntry{At: at, Actor: actorFrom(ctx), Action: "config.reload",
-			TargetKind: "config", Target: rev, Detail: detail})
+		e := store.AuditEntry{At: at, Actor: actorFrom(ctx), Action: "config.reload", TargetKind: "config",
+			Target: rev, Detail: detail, Auth: authz.KindSystem}
+		if p, ok := authz.From(ctx); ok {
+			e.ActorUserID, e.Auth = p.UserID, p.Auth()
+		}
+		err = s.st.RecordAudit(ctx, e)
 	}
 	if err != nil {
 		slog.Error("record config reload audit", "revision", rev, "error", err)
@@ -742,6 +744,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := s.st.Migrate(ctx); err != nil {
 		return err
 	}
+	s.logAuthWarnings(ctx)
 	if err := s.st.Maintain(ctx, time.Now(), s.retention()); err != nil {
 		return fmt.Errorf("maintain: %w", err)
 	}

@@ -56,6 +56,9 @@ function stateCell(states) {
     .join(' · ');
 }
 
+// ALL is can() when the caller passes none: every control shows.
+const ALL = () => true;
+
 function hidden(name, value) {
   return `<input type="hidden" name="${name}" value="${view.esc(value)}">`;
 }
@@ -79,15 +82,19 @@ function watchHere(csrf, g) {
     + `<select name="agent_id">${options}</select> <button type="submit" class="button small">Watch here</button>${more}</form>`;
 }
 
-function waitingActions(csrf, g) {
+// waitingActions are a waiting group's Watch and Ignore forms (they need
+// discovery.decide) and its Watch by tag trigger (a discovery rule, so
+// config.write). can is res.locals.can.
+function waitingActions(csrf, g, can) {
   const n = view.esc(g.count);
-  return watchHere(csrf, g)
+  const decide = can('discovery.decide');
+  return (decide ? watchHere(csrf, g)
     + decideForm(csrf, g, '', 'watch', `Watch on all ${g.count}`,
-      `<div class="help-text">Covers every server that reports this item now and any server that reports it later, not just the current ${n}.</div>`)
-    + `<p class="margin-bottom"><button type="button" class="button small" data-open="watch-tag-modal"`
-    + ` data-fill-kind="${view.esc(g.kind)}" data-fill-identity="${view.esc(g.identity)}" data-fill-label="${view.esc(g.identity)}">Watch by tag…</button></p>`
-    + decideForm(csrf, g, '', 'ignore', 'Ignore',
-      '<div class="help-text">Ignores it on every server, now and later.</div>');
+      `<div class="help-text">Covers every server that reports this item now and any server that reports it later, not just the current ${n}.</div>`) : '')
+    + (can('config.write') ? `<p class="margin-bottom"><button type="button" class="button small" data-open="watch-tag-modal"`
+    + ` data-fill-kind="${view.esc(g.kind)}" data-fill-identity="${view.esc(g.identity)}" data-fill-label="${view.esc(g.identity)}">Watch by tag…</button></p>` : '')
+    + (decide ? decideForm(csrf, g, '', 'ignore', 'Ignore',
+      '<div class="help-text">Ignores it on every server, now and later.</div>') : '');
 }
 
 // scopeText names a decision's scope: all servers, or its host (or agent id
@@ -145,16 +152,19 @@ function stopForm(csrf, d) {
       + ' (a resolve notification is sent). It moves to Ignored, where you can watch it again.');
 }
 
-function watchedTable(req, list, csrf, nowMs) {
+// watchedTable lists the watch decisions; the Actions column (Stop) shows
+// only to users who may decide (discovery.decide).
+function watchedTable(req, list, csrf, nowMs, can = ALL) {
   const page = Math.max(1, Number.parseInt([].concat(req.query.page || '1')[0], 10) || 1);
   const rows = list.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const decide = can('discovery.decide');
   return {
     headers: [
       { title: 'Item', modifiers: { cellValueSafe: true } },
       { title: 'Kind' },
       { title: 'Scope', modifiers: { cellValueSafe: true } },
       { title: 'Approved', modifiers: { cellValueSafe: true } },
-      { title: 'Actions', modifiers: { cellValueSafe: true } },
+      ...(decide ? [{ title: 'Actions', modifiers: { cellValueSafe: true } }] : []),
     ],
     data: rows.map(d => [
       `${d.kind}:${d.identity}:${d.agent_id}`,
@@ -162,7 +172,7 @@ function watchedTable(req, list, csrf, nowMs) {
       d.kind,
       d.agent_id === '' ? 'All servers' : view.esc(scopeText(d)),
       `by ${view.esc(d.created_by)} ${view.esc(view.ago(d.created_at, nowMs))}`,
-      stopForm(csrf, d),
+      ...(decide ? [stopForm(csrf, d)] : []),
     ]),
     settings: {
       currentUrl: pageURL(req, 'watched'),
@@ -172,7 +182,9 @@ function watchedTable(req, list, csrf, nowMs) {
   };
 }
 
-function decisionBlock(csrf, g, d, nowMs) {
+// decisionBlock is one ignore decision: who made it and, for users who may
+// decide (decide), its Watch again and Un-ignore forms.
+function decisionBlock(csrf, g, d, nowMs, decide) {
   const global = d.agent_id === '';
   const scope = scopeText(d);
   const watchConfirm = global
@@ -184,10 +196,10 @@ function decisionBlock(csrf, g, d, nowMs) {
     : `Remove the ignore of ${g.identity} on ${scope}? It is watched again by default, unless a rule or another decision ignores it.`;
   return '<div class="margin-bottom">'
     + `<div class="help-text">Ignored on ${view.esc(scope)} by ${view.esc(d.created_by)} ${view.esc(view.ago(d.created_at, nowMs))}</div>`
-    + actionForm('decide', csrf, [['agent_id', d.agent_id], ['kind', g.kind], ['identity', g.identity],
+    + (decide ? actionForm('decide', csrf, [['agent_id', d.agent_id], ['kind', g.kind], ['identity', g.identity],
       ['action', 'watch'], ['tab', 'watched']], global ? 'Watch again' : `Watch again on ${scope}`, watchConfirm)
     + actionForm('undecide', csrf, [['id', d.id], ['expect_action', 'ignore'], ['tab', 'ignored'], ['identity', g.identity]],
-      global ? 'Un-ignore' : `Un-ignore on ${scope}`, unConfirm)
+      global ? 'Un-ignore' : `Un-ignore on ${scope}`, unConfirm) : '')
     + '</div>';
 }
 
@@ -198,8 +210,9 @@ function oneItemHref(g) {
 // ignoredActions explains why an ignored group is ignored: its ignore
 // decisions (each with Watch again and Un-ignore), the rules that ignore it
 // and the builtin ignores. more lists every decision instead of the first
-// SHOWN_DECISIONS per-server ones.
-function ignoredActions(csrf, g, nowMs, more) {
+// SHOWN_DECISIONS per-server ones. decide is false for a user who may not
+// decide: the explanation stays, the forms go.
+function ignoredActions(csrf, g, nowMs, more, decide) {
   const ds = (Array.isArray(g.decisions) ? g.decisions : []).filter(d => d.action === 'ignore').sort(scopeOrder);
   const rules = Array.isArray(g.rules) ? g.rules : [];
   const builtin = Number(g.builtin) || 0;
@@ -208,7 +221,7 @@ function ignoredActions(csrf, g, nowMs, more) {
   const shown = more ? servers : servers.slice(0, SHOWN_DECISIONS);
   const rest = servers.length - shown.length;
   const serverCount = n => `${view.esc(n)} ${Number(n) === 1 ? 'server' : 'servers'}`;
-  let out = [...globals, ...shown].map(d => decisionBlock(csrf, g, d, nowMs)).join('');
+  let out = [...globals, ...shown].map(d => decisionBlock(csrf, g, d, nowMs, decide)).join('');
   if (rest > 0) {
     out += `<div class="help-text">and ${view.esc(rest)} more servers: <a href="${view.esc(oneItemHref(g))}">show all</a></div>`;
   }
@@ -240,16 +253,21 @@ function javaVendors(g) {
   return `<div class="help-text" data-java-vendors>Java: <a href="/inventory/java?${view.esc(view.qs({ q: g.identity }))}">${view.esc(text)}</a></div>`;
 }
 
-function table(req, groups, tab, csrf, nowMs, more) {
+// table is the Waiting or Ignored tab. can is res.locals.can: a Waiting tab
+// with nothing the user may do has no Actions column; the Ignored tab keeps
+// it for the explanation.
+function table(req, groups, tab, csrf, nowMs, more, can = ALL) {
   const page = Math.max(1, Number.parseInt([].concat(req.query.page || '1')[0], 10) || 1);
   const rows = groups.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const decide = can('discovery.decide');
+  const actions = tab === 'ignored' || decide || can('config.write');
   return {
     headers: [
       { title: 'Item', modifiers: { cellValueSafe: true } },
       { title: 'Kind' },
       { title: 'Found on', modifiers: { cellValueSafe: true } },
       { title: 'State', modifiers: { cellValueSafe: true } },
-      { title: 'Actions', modifiers: { cellValueSafe: true } },
+      ...(actions ? [{ title: 'Actions', modifiers: { cellValueSafe: true } }] : []),
     ],
     data: rows.map(g => {
       const hs = (g.hosts || []).slice(0, SHOWN_HOSTS).map(h => view.esc(h.display_host)).join(', ');
@@ -263,7 +281,7 @@ function table(req, groups, tab, csrf, nowMs, more) {
         `${view.esc(g.count)} ${g.count === 1 ? 'server' : 'servers'}<div class="help-text">`
           + `${g.count === 0 ? 'No server ignores it now' : `${hs}${extra}`}</div>`,
         stateCell(g.states),
-        tab === 'ignored' ? ignoredActions(csrf, g, nowMs, more) : waitingActions(csrf, g),
+        ...(actions ? [tab === 'ignored' ? ignoredActions(csrf, g, nowMs, more, decide) : waitingActions(csrf, g, can)] : []),
       ];
     }),
     settings: {
@@ -309,9 +327,10 @@ function register(app, { api }) {
       tab,
       only: only ? only.identity : '',
       tableOptions: () => {
-        if (tab === 'watched') return watchedTable(req, watched, csrf, now);
-        if (tab === 'ignored') return table(req, shownIgnored, tab, csrf, now, Boolean(only));
-        return table(req, lists.waiting, tab, csrf, now, false);
+        const can = res.locals.can;
+        if (tab === 'watched') return watchedTable(req, watched, csrf, now, can);
+        if (tab === 'ignored') return table(req, shownIgnored, tab, csrf, now, Boolean(only), can);
+        return table(req, lists.waiting, tab, csrf, now, false, can);
       },
     });
   });

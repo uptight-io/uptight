@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/store"
@@ -570,8 +571,12 @@ func (s *Server) audit(ctx context.Context, r *http.Request, action, kind, targe
 		}
 		raw = b
 	}
-	err := s.st.RecordAudit(ctx, store.AuditEntry{At: time.Now(), Actor: actor(r), Action: action,
-		TargetKind: kind, Target: target, Detail: raw})
+	e := store.AuditEntry{At: time.Now(), Actor: actor(r), Action: action, TargetKind: kind, Target: target,
+		Detail: raw}
+	if p, ok := authz.From(r.Context()); ok {
+		e.ActorUserID, e.Auth = p.UserID, p.Auth()
+	}
+	err := s.st.RecordAudit(ctx, e)
 	if err != nil {
 		slog.Error("record audit", "action", action, "target", target, "error", err)
 	}

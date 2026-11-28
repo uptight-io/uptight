@@ -3,15 +3,16 @@
 <% if (unsupported) { -%>
 <div class="alert info"><span class="alert-content"><%= oldCentral %></span></div>
 <% } else if (!rotations.length) { -%>
-<p class="help-text">No on-call rotations. <a href="/settings?tab=oncall">Define a rotation in Settings</a>.</p>
+<p class="help-text">No on-call rotations.<% if (can('config.write')) { %> <a href="/settings?tab=oncall">Define a rotation in Settings</a>.<% } %></p>
 <% } -%>
 <% if (notRunning) { -%>
 <div class="alert warning margin-bottom" data-oncall-not-running><span class="alert-content"><%= notRunning %></span></div>
 <% } -%>
+<% const override = can('oncall.override'); -%>
 <% rotations.forEach((r, ri) => { -%>
 <section class="frame frame-section margin-bottom">
 <div class="clearfix">
-<% if (r.editable) { %><a class="button small float-right" href="<%= r.editHref %>">Edit rotation</a><% } %>
+<% if (r.editable && can('config.write')) { %><a class="button small float-right" href="<%= r.editHref %>">Edit rotation</a><% } %>
 <h2 class="no-margin word-break"><%= r.name %></h2>
 </div>
 <p class="no-margin help-text"><%= r.handoff %></p>
@@ -33,7 +34,7 @@
 <h4>Overrides</h4>
 <div class="scroll-x margin-bottom">
 <table class="table">
-<thead><tr><th>From</th><th>To</th><th>Channel</th><th>Reason</th><th>By</th><th>Delete</th></tr></thead>
+<thead><tr><th>From</th><th>To</th><th>Channel</th><th>Reason</th><th>By</th><% if (override) { %><th>Delete</th><% } %></tr></thead>
 <tbody>
 <% r.overrides.forEach(o => { -%>
 <tr>
@@ -42,19 +43,21 @@
 <td class="word-break"><%= o.channel %><% if (o.active) { %> <span class="badge actionable">active</span><% } %><% if (o.stale) { %> <span class="badge designation">stale</span><% } %></td>
 <td class="word-break"><%= o.reason %></td>
 <td><%= o.created_by %></td>
+<% if (override) { -%>
 <td><form method="post" action="<%= r.action %>/<%= o.id %>/delete" data-confirm="Delete override <%= o.id %>?" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <button type="submit" class="button small">Delete</button>
 </form></td>
+<% } -%>
 </tr>
 <% }) -%>
 <% if (!r.overrides.length) { -%>
-<tr><td colspan="6" class="help-text">No overrides</td></tr>
+<tr><td colspan="<%= override ? 6 : 5 %>" class="help-text">No overrides</td></tr>
 <% } -%>
 </tbody>
 </table>
 </div>
-<% if (!r.notRunning) { -%>
+<% if (!r.notRunning && override) { -%>
 <h4>Add override</h4>
 <form method="post" action="<%= r.action %>" class="uptight-filters">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">

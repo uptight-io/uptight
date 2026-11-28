@@ -135,7 +135,7 @@ test('a request without the identity header acts as web, or UPTIGHT_WEB_DEFAULT_
       assert.equal(res.status, 404);
       const call = api.calls.find(c => c.path === '/api/v1/summary');
       assert.equal(call.headers['x-forwarded-user'], want, JSON.stringify(env));
-      assert.ok(body.includes(`<span class="help-text">${want}</span>`), 'shown as the user');
+      assert.ok(body.includes(`<a class="help-text" href="/account" title="Your account">${want}</a>`), 'shown as the user');
       assert.ok(!body.includes('unknown</span>'));
     }
     // the CSRF token is issued and checked for the default user
@@ -268,7 +268,7 @@ test('header shows a UTF-8 SSO name decoded; the API gets the bytes', async t =>
   const { api, app } = await withApp(t);
   const res = await fetch(`${app.url}/nowhere`, { headers: { 'X-Forwarded-User': Buffer.from('josé@example.com', 'utf8').toString('latin1') } });
   const body = await res.text();
-  assert.ok(body.includes('<span class="help-text">josé@example.com</span>'), 'decoded for display');
+  assert.ok(body.includes('<a class="help-text" href="/account" title="Your account">josé@example.com</a>'), 'decoded for display');
   assert.ok(!body.includes('josÃ©'));
   const sent = api.calls.find(c => c.path === '/api/v1/summary');
   assert.equal(Buffer.from(sent.headers['x-forwarded-user'], 'latin1').toString('utf8'), 'josé@example.com');

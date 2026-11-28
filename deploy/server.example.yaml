@@ -31,3 +31,42 @@ ping_privileged: false
 #   nixos:
 #     aliases: { mypkg: ["vendor:product"] }
 #     ignore: [man-db]
+
+# Users and roles (README "Users and roles"). Without this block central
+# runs in header mode: uptight-web forwards the user your sign-in proxy
+# names, each new name becomes a user with default_role (admin, as before),
+# and admins can lower roles in Settings > Users. native mode is for
+# Uptight's own sign-in, which comes in a later release: keep header until
+# then. Read at start only; give every HA node the same block, secret key
+# and relay tokens. sudo uptight auth init adds a secret key and a relay token.
+# auth:
+#   mode: header                       # header (default) | native
+#   secret_key: ${secret:auth_key}     # base64 of 32 bytes: head -c 32 /dev/urandom | base64 (UPTIGHT_AUTH_SECRET_KEY)
+#   web_tokens:                        # relay tokens; uptight-web sends one as UPTIGHT_WEB_TOKEN (UPTIGHT_WEB_TOKEN here adds one named "env")
+#     - name: web
+#       token: ${secret:web_token}     # at least 32 characters, unlike every other token
+#   header:
+#     default_role: admin              # role of new header users; native mode with enabled: true allows none or viewer only
+#     tokens: false                    # true lets header users own API and MCP tokens; a token keeps working after the proxy drops them
+#   api_token_access: admin            # native mode: off (default) | admin
+#   session:
+#     idle_timeout: 8h
+#     absolute_timeout: 24h            # at most 720h
+#     device_idle_timeout: 336h        # "keep me signed in"; 0 turns it off
+#     device_absolute_timeout: 720h
+#     reauth_window: 15m
+#   local:
+#     enabled: true
+#     require_totp: admin              # none | admin | all
+#     password_min_length: 12          # at least 8
+#   tokens:                            # API and MCP tokens made in Settings > Tokens
+#     default_lifetime: 2160h
+#     max_lifetime: 8760h              # at most 8760h; tokens always expire
+#   oidc:
+#     - name: okta                     # a-z, 0-9, '-'; redirect URI <public_url>/auth/oidc/okta/callback
+#       preset: okta                   # okta | entra | google | keycloak | authentik | generic
+#       issuer: https://example.okta.com/oauth2/default
+#       client_id: 0oa1example
+#       client_secret: ${secret:okta_client_secret}   # required (UPTIGHT_OIDC_OKTA_CLIENT_SECRET)
+#       allowed_groups: [uptight]
+#       jit: {enabled: true, default_role: none}       # new users wait for an admin

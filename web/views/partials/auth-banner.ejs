@@ -1,0 +1,19 @@
+<%#
+  authBanner: shown to admins on the dashboard and Settings when the request
+  carried no identity header (src/app.js). The default user is an admin, so
+  anyone who can reach uptight-web is one. The person reading it is that
+  default user: central refuses to let them lower their own role, and they
+  are often the last admin, so the text names the order that works.
+  authOpenNote: shown to admins on Settings → Users in header mode without
+  UPTIGHT_WEB_PROXY_ADDRS: whoever reaches uptight-web directly can send any
+  name, so lowering roles alone does not lock anyone out.
+-%>
+<% if (locals.authBanner) { -%>
+<div class="uptight-plan-banner warning" role="status">
+<span>Anyone who can reach uptight-web acts as <strong><%= locals.authBanner.user %></strong> (<%= locals.authBanner.role %>), and can name any user in X-Forwarded-User. Put uptight-web behind a sign-in proxy and set <code>UPTIGHT_WEB_PROXY_ADDRS</code> to its address, so only the proxy reaches it. Then make another user admin, and lower <%= locals.authBanner.user %>'s role in <a href="/settings?tab=users">Settings → Users</a> as that user, or with <code>sudo uptight users set-role <%= locals.authBanner.user %> viewer</code> on central.</span>
+</div>
+<% } else if (locals.authOpenNote) { -%>
+<div class="uptight-plan-banner warning" role="status">
+<span>uptight-web accepts X-Forwarded-User from any address. Unless your sign-in proxy is the only way to reach uptight-web, anyone who reaches it directly can name any user, admins included, whatever their roles here. Set <code>UPTIGHT_WEB_PROXY_ADDRS</code> to the proxy's address to close this.</span>
+</div>
+<% } -%>

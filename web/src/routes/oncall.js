@@ -106,7 +106,9 @@ async function addOverride(req, res, api, name) {
   try {
     await api.request('POST', apiPath('oncall', name, 'overrides'), { actor: res.locals.actor, json: body, expect: [201] });
   } catch (err) {
-    if (err instanceof ApiError && err.status === 403) return res.redirect(303, flashURL(BACK, 'needs_licence', err.message));
+    // The edition's 403 carries needs; a refused permission
+    // (needs_permission) goes on to the needs-permission page.
+    if (err instanceof ApiError && err.needsLicence) return res.redirect(303, flashURL(BACK, 'needs_licence', err.message));
     if (err instanceof ApiError && [400, 404].includes(err.status)) return res.redirect(303, flashURL(BACK, 'error', err.message));
     throw err;
   }

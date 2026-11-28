@@ -116,12 +116,14 @@ test('settings tabs in order, default alerting, notices on every tab', async t =
   });
   const res = await get(app, '/settings');
   assert.equal(res.status, 200);
-  const labels = ['Alerting', 'Channels', 'Alert rules', 'Escalations', 'On-call rotations', 'Services', 'Discovery rules', 'Maintenance', 'Tag rules', 'Fleet', 'Data sources', 'Config', 'Audit'];
+  // No GET /api/v1/me here (an older central): every tab shows, Users and
+  // Tokens included; accounts.test.js covers the tabs per role.
+  const labels = ['Alerting', 'Channels', 'Alert rules', 'Escalations', 'On-call rotations', 'Services', 'Discovery rules', 'Maintenance', 'Tag rules', 'Fleet', 'Data sources', 'Config', 'Users', 'Tokens', 'Audit'];
   const tabs = /<div class="tabs vertical[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(res.body);
   assert.ok(tabs, 'vertical tabs');
   const links = [...tabs[1].matchAll(/<a href="([^"]*)"([^>]*)>([^<]*)<\/a>/g)];
   assert.deepEqual(links.map(m => m[3]), labels);
-  assert.deepEqual(links.map(m => m[1]), ['alerting', 'channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules', 'fleet', 'sources', 'config', 'audit']
+  assert.deepEqual(links.map(m => m[1]), ['alerting', 'channels', 'alert-rules', 'escalations', 'oncall', 'services', 'discovery-rules', 'maintenance', 'tag-rules', 'fleet', 'sources', 'config', 'users', 'tokens', 'audit']
     .map(k => `/settings?tab=${k}`));
   assert.match(links[0][2], /active/);
   assert.match(res.body, /action="\/settings\/notices\/7\/dismiss"/);
@@ -776,6 +778,30 @@ test('status-pages is not a settings kind', async t => {
   assert.equal(res.status, 404);
   const edit = await get(app, '/settings/status-pages/acme/edit');
   assert.equal(edit.status, 404);
+});
+
+test('config tab flags nodes whose auth configuration differs from the leader', async t => {
+  const node = (n, role, hash) => ({ node: n, addr: `http://${n}:8090`, version: '0.11.0', role, config_ok: true, config_error: '', last_seen_at: MIN_AGO, auth_hash: hash });
+  const { app } = await withApp(t, {
+    status: status({
+      cluster: {
+        leader_node: 'node-a', leader_since: HOUR_AGO, epoch: 3,
+        nodes: [node('node-a', 'leader', 'aaa'), node('node-b', 'follower', 'bbb'), node('node-c', 'follower', 'aaa'), node('node-old', 'follower', '')],
+      },
+    }),
+  });
+  const res = await get(app, '/settings?tab=config');
+  assert.equal(res.status, 200, res.body);
+  const item = n => new RegExp(`<li>${n} [\\s\\S]*?</li>`).exec(res.body)[0];
+  assert.match(item('node-b'), /badge negative">auth differs/);
+  for (const n of ['node-a', 'node-c', 'node-old']) assert.doesNotMatch(item(n), /auth differs/, n);
+  assert.match(res.body, /auth block, secret key or relay tokens differ/);
+
+  const same = await withApp(t, {
+    status: status({ cluster: { leader_node: 'node-a', leader_since: HOUR_AGO, epoch: 3, nodes: [node('node-a', 'leader', 'aaa'), node('node-b', 'follower', 'aaa')] } }),
+  });
+  const ok = await get(same.app, '/settings?tab=config');
+  assert.doesNotMatch(ok.body, /auth differs/);
 });
 
 test('config tab shows leader, nodes and dead-man', async t => {

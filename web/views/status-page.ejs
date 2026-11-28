@@ -6,12 +6,16 @@
 </div>
 <% if (editable) { -%>
 <div class="margin-bottom uptight-actions">
+<% if (can('config.write')) { -%>
 <a class="button" href="<%= href %>/edit">Edit</a>
+<% } -%>
 <a class="button" href="<%= href %>/export">Export</a>
+<% if (can('config.write')) { -%>
 <form method="post" action="<%= href %>/delete" data-confirm="Delete status page <%= name %>?" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <button type="submit" class="button">Delete</button>
 </form>
+<% } -%>
 </div>
 <% } -%>
 <h3>Preview</h3>
@@ -35,16 +39,22 @@
 </ul>
 <% } -%>
 </div>
+<% const noting = can('statuspage.note'); -%>
+<% if (activeNote || noting) { -%>
 <h3>Incident note</h3>
+<% } -%>
 <% if (activeNote) { -%>
 <div class="frame frame-section margin-bottom">
 <p class="word-break"><%- noteBadge(activeNote.level) %> <%= activeNote.message %> <span class="help-text">posted by <%= activeNote.created_by %> <%= view.ago(activeNote.created_at, now) %></span></p>
+<% if (noting) { -%>
 <form method="post" action="<%= href %>/notes/<%= activeNote.id %>/clear" data-confirm="Clear the incident note?" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <button type="submit" class="button">Clear</button>
 </form>
+<% } -%>
 </div>
 <% } -%>
+<% if (noting) { -%>
 <form method="post" action="<%= href %>/notes" class="frame frame-section margin-bottom">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <label for="note-message">Message</label>
@@ -60,6 +70,7 @@
 <% if (activeNote) { %><span class="help-text">Posting replaces the current note.</span><% } %>
 </div>
 </form>
+<% } -%>
 <h3>Notes</h3>
 <div class="frame">
 <div class="frame-section no-padding scroll-x">

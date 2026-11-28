@@ -155,3 +155,35 @@ func TestRedactSpecText(t *testing.T) {
 	require.Contains(t, out, "password: '[redacted]'")
 	require.Equal(t, "bogus: [\npassword: ${secret:p}\n", RedactSpecText("bogus: [\npassword: ${secret:p}\n"))
 }
+
+func TestRedactCheckLiterals(t *testing.T) {
+	pw := "pw"
+	c := Check{Type: "http-flow", URL: "https://u:p-lit@x.example/a?k=lit&r=${secret:r}&v=${tok}",
+		Headers: map[string]string{"Authorization": "Bearer lit", "X-Ref": "Bearer ${secret:r}",
+			"Accept": "application/json", "X-Two": "${secret:a}${secret:b}", "X-Mixed": "a ${secret:r} b"},
+		Body: "lit", Form: map[string]string{"a": "lit", "b": "${secret:r}"},
+		JSON: map[string]any{"k": "lit", "n": 3, "l": []any{"lit", "${secret:r}"}}, Send: "AUTH lit",
+		BasicAuth: &BasicAuth{Username: "u", Password: &pw},
+		Steps: []Step{{URL: "https://x.example/?t=lit", Headers: map[string]string{"Cookie": "s=lit"},
+			Body: "${secret:r}", Form: map[string]string{"p": "lit"}, JSON: []any{"lit"}}}}
+	got := RedactCheckLiterals(c)
+	require.Equal(t, "https://u:[redacted]@x.example/a?k=[redacted]&r=${secret:r}&v=${tok}", got.URL)
+	require.Equal(t, map[string]string{"Authorization": Redacted, "X-Ref": "Bearer ${secret:r}",
+		"Accept": "application/json", "X-Two": "${secret:a}${secret:b}", "X-Mixed": Redacted}, got.Headers)
+	require.Equal(t, Redacted, got.Body)
+	require.Equal(t, map[string]string{"a": Redacted, "b": "${secret:r}"}, got.Form)
+	require.Equal(t, map[string]any{"k": Redacted, "n": 3, "l": []any{Redacted, "${secret:r}"}}, got.JSON)
+	require.Equal(t, Redacted, got.Send)
+	require.Equal(t, Redacted, *got.BasicAuth.Password)
+	require.Equal(t, "https://x.example/?t=[redacted]", got.Steps[0].URL)
+	require.Equal(t, map[string]string{"Cookie": Redacted}, got.Steps[0].Headers)
+	require.Equal(t, "${secret:r}", got.Steps[0].Body)
+	require.Equal(t, map[string]string{"p": Redacted}, got.Steps[0].Form)
+	require.Equal(t, []any{Redacted}, got.Steps[0].JSON)
+	// c is not modified.
+	require.Equal(t, "Bearer lit", c.Headers["Authorization"])
+	require.Equal(t, "lit", c.Steps[0].Form["p"])
+	require.Equal(t, "pw", pw)
+	// A plain URL is kept as written.
+	require.Equal(t, "https://x.example/${v}/a", RedactCheckLiterals(Check{URL: "https://x.example/${v}/a"}).URL)
+}

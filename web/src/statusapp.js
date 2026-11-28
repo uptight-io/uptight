@@ -3,7 +3,8 @@
 // The public status app: the only part of Uptight meant for the internet. It
 // is a separate Express app on its own listener (UPTIGHT_WEB_STATUS_LISTEN)
 // with GET/HEAD only, no identity, CSRF, summary or internal routes, its own
-// minimal pages, the fixed API actor 'status-page' and one API path,
+// minimal pages, no user (the relay token) or the fixed API actor
+// 'status-page' (the legacy API token), and one API path,
 // GET /api/v1/status-pages/<name>/public, behind a 30s single-flight cache.
 
 const crypto = require('node:crypto');
@@ -91,7 +92,14 @@ function fileVersion(file) {
 // createStatusApp builds the public status Express app. now and fetchImpl
 // are for tests.
 function createStatusApp({ config, logger, now = Date.now, fetchImpl }) {
-  const api = createApi({ baseURL: config.apiURL, token: config.apiToken, timeoutMs: 5000, fetchImpl });
+  // With the relay token (UPTIGHT_WEB_TOKEN) the listener sends no user at
+  // all: the relay token alone may read public status pages and nothing
+  // else. The legacy API token still names the fixed actor. No browser
+  // header, cookie or address is ever forwarded.
+  const api = createApi({
+    baseURL: config.apiURL, token: config.token, relay: !!config.relay, forwardActor: !config.relay, useContext: false,
+    timeoutMs: 5000, fetchImpl,
+  });
   const app = express();
   app.disable('x-powered-by');
   app.set('view engine', 'ejs');

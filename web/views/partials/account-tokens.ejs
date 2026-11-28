@@ -1,0 +1,18 @@
+<%#
+  Your own API and MCP tokens (GET /api/v1/me/tokens), and the form that
+  creates one. A token acts as you with at most your role.
+-%>
+<section class="margin-bottom" data-account-tokens>
+<h2 class="margin-bottom">Your tokens</h2>
+<% if (!tokensSupported) { -%>
+<p class="help-text">This central does not offer personal tokens.</p>
+<% } else { -%>
+<p class="help-text margin-bottom">Use a personal token for your own scripts, or for an AI assistant through MCP. For CI, ask an admin for a service account's token instead: a personal token stops working when your account is disabled.</p>
+<%- include('account-token-table', { tokens, tableId: 'my-tokens-table', revokeBase: '/account/tokens', showOwner: false }) %>
+<% if (roles.length) { -%>
+<%- include('account-token-form', { action: '/account/tokens', owners: undefined, roles, roleText, mcpEnabled }) %>
+<% } else { -%>
+<p class="help-text">You can create tokens once an admin gives you a role.</p>
+<% } -%>
+<% } -%>
+</section>

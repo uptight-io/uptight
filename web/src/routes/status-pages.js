@@ -35,7 +35,9 @@ function pageHref(name) {
   return KIND.detailPath(name);
 }
 
-function listTable(items, csrf) {
+// listTable lists the status pages; Edit and Delete need config.write (can
+// is res.locals.can).
+function listTable(items, csrf, can = () => true) {
   return {
     headers: [
       { title: 'Name', modifiers: { cellValueSafe: true } },
@@ -55,7 +57,7 @@ function listTable(items, csrf) {
       // A page past the edition's limit is listed but not served.
       p.inactive ? `<span class="badge designation" title="${view.esc(p.inactive)}">not served</span>` : view.publicBadge(p.overall),
       p.note && typeof p.note === 'object' ? noteBadge(p.note.level) : '',
-      settings.objectActions(KIND, p, csrf),
+      settings.objectActions(KIND, p, csrf, can),
     ]),
     settings: { currentUrl: KIND.listPath, emptyMessage: 'No status pages' },
   };
@@ -68,7 +70,7 @@ async function list(req, res, api) {
     view,
     active: 'status-pages',
     title: 'Status Pages',
-    tableOptions: () => listTable(items, res.locals.csrfToken),
+    tableOptions: () => listTable(items, res.locals.csrfToken, res.locals.can),
   });
 }
 

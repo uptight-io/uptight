@@ -10,6 +10,7 @@
     ]],
     ['Using Uptight', [
       ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java containers discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet'],
+      ['users-and-roles.html', 'Users and roles', 'users roles rbac permissions viewer responder editor admin none pending sso proxy header x-forwarded-user tokens api token mcp token service account ci relay token uptight_web_token auth init secrets account disable'],
     ]],
     ['Agent', [
       ['agent-linux.html', 'Linux', 'ubuntu debian systemd deb raspberry pi arm apt nixos remediation self-update'],
@@ -24,7 +25,7 @@
     ]],
     ['Help', [
       ['troubleshooting.html', 'Troubleshooting', 'error silent enroll 409 401 78 logs disk not found stale no data host key timeout upgrade rolled back self-update remediation fix now refused java node demo docker container socket'],
-      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers'],
+      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers sso roles'],
     ]],
   ];
 

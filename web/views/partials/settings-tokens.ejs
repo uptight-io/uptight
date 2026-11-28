@@ -1,0 +1,41 @@
+<%#
+  Settings → Tokens (token.manage): every user's API and MCP tokens, the
+  credentials server.yaml defines (names only, read-only), and the form
+  that creates a token. locals.created is a token just created, shown this
+  once. src/routes/tokens.js loads it.
+-%>
+<h2 class="margin-bottom">Tokens</h2>
+<% if (unsupported) { -%>
+<%- ui.alert({ level: 'info', text: 'This central has no API or MCP tokens of its own yet: upgrade it to 0.11 or later.' }) %>
+<% } else { -%>
+<% if (locals.created) { -%>
+<%- include('account-token-created', { created }) %>
+<% } -%>
+<p class="help-text margin-bottom">Tokens let scripts, CI and AI assistants call central. Each acts as its owner, with at most the owner's role, until it expires or is revoked. People create their own on their account page.</p>
+<p class="margin-bottom"><% if (showAll) { %><a href="/settings?tab=tokens">Show live tokens only</a><% } else { %><a href="/settings?tab=tokens&amp;all=1">Show revoked and expired tokens too</a><% } %></p>
+<%- include('account-token-table', { tokens, tableId: 'tokens-table', revokeBase: '/settings/tokens', showOwner: true }) %>
+<h3 class="margin-bottom">From server.yaml</h3>
+<p class="help-text margin-bottom">These credentials are set in central's server.yaml or environment. Change or remove them there.</p>
+<div class="frame margin-bottom">
+<div class="frame-section no-padding scroll-x">
+<table id="config-tokens-table" class="table">
+<thead>
+<tr><th>Name</th><th>Kind</th><th>Opens</th></tr>
+</thead>
+<tbody>
+<% configTokens.forEach(c => { -%>
+<tr><td><strong><%= c.name %></strong></td><td><%= c.kind %></td><td><%= c.access %></td></tr>
+<% }) -%>
+<% if (!configTokens.length) { -%>
+<tr><td colspan="3" class="help-text">None</td></tr>
+<% } -%>
+</tbody>
+</table>
+</div>
+</div>
+<% if (owners.length) { -%>
+<%- include('account-token-form', { action: '/settings/tokens', owners, owner, roles, roleText, mcpEnabled }) %>
+<% } else { -%>
+<p class="help-text">To create a token for CI or an integration, first add a service account on <a href="/settings?tab=users">Settings → Users</a>.</p>
+<% } -%>
+<% } -%>

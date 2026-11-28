@@ -12,12 +12,16 @@
 </div>
 <div class="margin-bottom uptight-actions">
 <% if (agent) { -%>
+<% if (can('mute.write')) { -%>
 <button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="server" data-fill-target="<%= s.id %>" data-fill-label="<%= name %>">Mute server</button>
+<% } -%>
 <a class="button" href="/settings?tab=fleet">Open Fleet</a>
+<% if (can('agent.manage')) { -%>
 <form method="post" action="/settings/fleet/<%= view.enc(s.id) %>/retire" class="inline-block" data-confirm="<%= `Retire ${name}? It and its checks are retired and their incidents resolve.` %>">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <button type="submit" class="button">Retire</button>
 </form>
+<% } -%>
 <% } else { -%>
 <p class="help-text no-margin" data-no-agent>Reported by <%= s.source || 'another source' %>, not by an uptight-agent: there is no enrollment to revoke or retire here.</p>
 <% } -%>

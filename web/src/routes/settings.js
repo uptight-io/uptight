@@ -8,8 +8,12 @@ const view = require('../view');
 const { alertingTab } = require('./alerting');
 const { DURATIONS, windowState } = require('../windows');
 const upgrades = require('../upgrades');
+const users = require('./users');
+const tokens = require('./tokens');
 
-// TABS are the Settings tabs, in display order.
+// TABS are the Settings tabs, in display order. TAB_PERMS are the tabs
+// shown only to a user with that permission (central refuses the rest
+// anyway); asking for a hidden tab opens Alerting.
 const TABS = [
   ['alerting', 'Alerting'],
   ['channels', 'Channels'],
@@ -23,9 +27,16 @@ const TABS = [
   ['fleet', 'Fleet'],
   ['sources', 'Data sources'],
   ['config', 'Config'],
+  ['users', 'Users'],
+  ['tokens', 'Tokens'],
   ['audit', 'Audit'],
 ];
-const TAB_KEYS = TABS.map(([key]) => key);
+const TAB_PERMS = { users: 'user.manage', tokens: 'token.manage', audit: 'audit.read' };
+
+// visibleTabs are the tabs res's user may open.
+function visibleTabs(res) {
+  return TABS.filter(([key]) => !TAB_PERMS[key] || res.locals.can(TAB_PERMS[key]));
+}
 
 // SUMMARY_TITLE is the header of each kind's summary column.
 const SUMMARY_TITLE = {
@@ -78,12 +89,15 @@ function ownerBadge(item) {
 }
 
 // objectActions: Edit, Export and Delete for UI objects; git objects are
-// read-only here.
-function objectActions(kind, item, csrf) {
+// read-only here. Edit and Delete show only to users who may change config
+// (config.write; can is res.locals.can).
+function objectActions(kind, item, csrf, can = () => true) {
   if (item.owner !== 'ui') return '<span class="help-text">managed in git</span>';
   const base = kind.editPath(item.name).replace(/\/edit$/, '');
+  const exportLink = `<a class="button small" href="${view.esc(`${base}/export`)}">Export</a>`;
+  if (!can('config.write')) return exportLink;
   return `<a class="button small" href="${view.esc(`${base}/edit`)}">Edit</a>`
-    + ` <a class="button small" href="${view.esc(`${base}/export`)}">Export</a>`
+    + ` ${exportLink}`
     + ` <form method="post" action="${view.esc(`${base}/delete`)}" class="inline-block"`
     + ` data-confirm="${view.esc(`Delete ${kind.singular} ${item.name}?`)}">${hidden('_csrf', csrf)}`
     + '<button type="submit" class="button small">Delete</button></form>';
@@ -114,7 +128,7 @@ function nameCell(item) {
   return `<strong>${view.esc(item.name)}</strong>`;
 }
 
-function channelTable(kind, items, csrf, nowMs) {
+function channelTable(kind, items, csrf, nowMs, can = () => true) {
   return {
     headers: [
       { title: 'Name', modifiers: { cellValueSafe: true } },
@@ -131,8 +145,9 @@ function channelTable(kind, items, csrf, nowMs) {
       item.type || '',
       item.target || '',
       deliveryCell(item.health, nowMs),
-      `<button type="button" class="button small" data-fetch-partial="${view.esc(`/settings/channels/${encodeURIComponent(item.name)}/test`)}"`
-        + ` data-target="channel-test-${i}">Send test</button> ${objectActions(kind, item, csrf)}`
+      // Send test needs config.test.
+      (can('config.test') ? `<button type="button" class="button small" data-fetch-partial="${view.esc(`/settings/channels/${encodeURIComponent(item.name)}/test`)}"`
+        + ` data-target="channel-test-${i}">Send test</button> ` : '') + objectActions(kind, item, csrf, can)
         + `<div id="channel-test-${i}"></div>`,
     ]),
     settings: { currentUrl: kind.listPath, emptyMessage: 'No channels' },
@@ -148,7 +163,7 @@ function windowCell(w) {
   return '';
 }
 
-function kindTable(kind, items, services, csrf, windows = new Map()) {
+function kindTable(kind, items, services, csrf, windows = new Map(), can = () => true) {
   const numbered = kind.slug === 'discovery-rules';
   const headers = [
     { title: 'Name', modifiers: { cellValueSafe: true } },
@@ -165,7 +180,7 @@ function kindTable(kind, items, services, csrf, windows = new Map()) {
         summary = `${view.statusBadge(services.get(item.name))} ${summary}`;
       }
       if (kind.slug === 'maintenance') summary = windowCell(windows.get(item.name)) + summary;
-      const row = [String(i), nameCell(item), ownerBadge(item), summary, objectActions(kind, item, csrf)];
+      const row = [String(i), nameCell(item), ownerBadge(item), summary, objectActions(kind, item, csrf, can)];
       if (numbered) row.splice(1, 0, String(i + 1));
       return row;
     }),
@@ -202,7 +217,9 @@ async function kindTab(req, res, api, slug) {
     deployWindows,
     channelNames,
     durations: DURATIONS,
-    tableOptions: () => (slug === 'channels' ? channelTable(kind, items, csrf, now) : kindTable(kind, items, services, csrf, windows)),
+    tableOptions: () => (slug === 'channels'
+      ? channelTable(kind, items, csrf, now, res.locals.can)
+      : kindTable(kind, items, services, csrf, windows, res.locals.can)),
   };
 }
 
@@ -317,9 +334,10 @@ async function auditTab(req, res, api) {
       query: { ...filters, before_id: before && ID.test(before) ? before : undefined },
     }));
   } catch (err) {
-    // Central's edition does not show the audit log (403 with the reason);
-    // the entries are still recorded.
-    if (err instanceof ApiError && err.status === 403) {
+    // Central's edition does not show the audit log (403 with needs); the
+    // entries are still recorded. A refused permission (needs_permission)
+    // goes on to the needs-permission page.
+    if (err instanceof ApiError && err.needsLicence) {
       const needs = err.message.charAt(0).toUpperCase() + err.message.slice(1);
       return { partial: 'settings-audit', needs, filters, targetKinds: TARGET_KINDS, older: '', tableOptions: null };
     }
@@ -341,25 +359,43 @@ async function auditTab(req, res, api) {
   };
 }
 
-async function page(req, res, api) {
-  const tab = TAB_KEYS.includes(first(req.query.tab)) ? first(req.query.tab) : 'alerting';
-  let load;
-  if (tab === 'alerting') load = alertingTab(req, res, api, { deliveryCell });
-  else if (tab === 'fleet') load = fleetTab(req, res, api);
-  else if (tab === 'sources') load = sourcesTab(req, res, api);
-  else if (tab === 'config') load = configTab(req, res, api);
-  else if (tab === 'audit') load = auditTab(req, res, api);
-  else load = kindTab(req, res, api, tab);
-  const [notices, locals] = await Promise.all([
+// page renders Settings with tab (?tab=, or the one given) open. load, when
+// given, replaces the tab's own loader (a user's page, a token just
+// created).
+async function page(req, res, api, tabOverride, load) {
+  // The tabs depend on the user's permissions: ask /me before choosing.
+  await res.loadMe();
+  const tabs = visibleTabs(res);
+  const asked = tabOverride || first(req.query.tab);
+  const tab = tabs.some(([key]) => key === asked) ? asked : 'alerting';
+  let loading;
+  if (load) loading = load();
+  else if (tab === 'alerting') loading = alertingTab(req, res, api, { deliveryCell });
+  else if (tab === 'fleet') loading = fleetTab(req, res, api);
+  else if (tab === 'sources') loading = sourcesTab(req, res, api);
+  else if (tab === 'config') loading = configTab(req, res, api);
+  else if (tab === 'audit') loading = auditTab(req, res, api);
+  else if (tab === 'users') loading = users.usersTab(req, res, api);
+  else if (tab === 'tokens') loading = tokens.tokensTab(req, res, api);
+  else loading = kindTab(req, res, api, tab);
+  // The Users tab's pending badge, for admins of a central that has users.
+  const badge = res.locals.me && res.locals.can('user.manage') && !(tab === 'users' && !load);
+  const [notices, locals, counted] = await Promise.all([
     api.request('GET', '/api/v1/config/notices', { actor: res.locals.actor }),
-    load,
+    loading,
+    badge ? users.pendingCount(res, api) : null,
   ]);
+  const pending = counted === null ? (locals.pending || 0) : counted;
   res.render('settings', {
     view,
     active: 'settings',
     title: 'Settings',
     tab,
-    tabs: TABS.map(([key, text]) => ({ key, text, href: `/settings?tab=${key}` })),
+    tabs: tabs.map(([key, text]) => ({
+      key,
+      text: key === 'users' && pending > 0 ? `${text} (${pending} pending)` : text,
+      href: `/settings?tab=${key}`,
+    })),
     notices: (notices.data && notices.data.items) || [],
     returnTo: view.selfURL(req),
     ...locals,
@@ -427,6 +463,10 @@ function newForm(req, res, kind) {
 
 function register(app, { api }) {
   app.get('/settings', (req, res) => page(req, res, api));
+
+  const renderPage = (req, res, tab, load) => page(req, res, api, tab, load);
+  users.register(app, { api, renderPage });
+  tokens.register(app, { api, renderPage });
 
   app.post('/settings/channels/:name/test', (req, res, next) => {
     if (!usableName(req.params.name)) return next();

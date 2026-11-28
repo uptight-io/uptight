@@ -9,8 +9,10 @@ let
   # works when this module is imported alone (no services.uptight option)
   hubEnabled = config.services.uptight.enable or false;
 
-  # exported by the start script (web/src/config.js reads UPTIGHT_API_TOKEN)
+  # exported by the start script (web/src/config.js reads UPTIGHT_WEB_TOKEN,
+  # and UPTIGHT_API_TOKEN when there is no relay token)
   envCredentials = [
+    { env = "UPTIGHT_WEB_TOKEN"; id = "web-token"; file = cfg.webTokenFile; }
     { env = "UPTIGHT_API_TOKEN"; id = "api-token"; file = cfg.apiTokenFile; }
   ];
 
@@ -48,7 +50,7 @@ in
       default = "127.0.0.1:8091";
       description = ''
         Address of the UI (UPTIGHT_WEB_LISTEN, host:port). uptight-web has no
-        authentication of its own: keep it on loopback behind the SSO proxy
+        sign-in of its own: keep it on loopback behind the sign-in proxy
         that sets identityHeader.
       '';
     };
@@ -71,18 +73,35 @@ in
       '';
     };
 
+    webTokenFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = if hubEnabled then config.services.uptight.webTokenFile else null;
+      defaultText = lib.literalExpression
+        "if config.services.uptight.enable then config.services.uptight.webTokenFile else null";
+      example = "/run/secrets/uptight-web-token";
+      description = ''
+        Absolute path of a file holding uptight-web's relay token
+        (UPTIGHT_WEB_TOKEN): one of the hub's auth.web_tokens, at least 32
+        characters. With it uptight-web never holds the hub's API token.
+        Passed with systemd LoadCredential=; it never enters the Nix store,
+        so this is a string, not a path. Defaults to the hub's webTokenFile
+        when the hub runs on this host.
+      '';
+    };
+
     apiTokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = if hubEnabled then config.services.uptight.apiTokenFile else null;
+      default = if hubEnabled && cfg.webTokenFile == null then config.services.uptight.apiTokenFile else null;
       defaultText = lib.literalExpression
-        "if config.services.uptight.enable then config.services.uptight.apiTokenFile else null";
+        "if config.services.uptight.enable && webTokenFile == null then config.services.uptight.apiTokenFile else null";
       example = "/run/secrets/uptight-api-token";
       description = ''
         Absolute path of a file holding the hub's API token (UPTIGHT_API_TOKEN),
-        for example a sops-nix or agenix secret. Passed with systemd
+        for example a sops-nix or agenix secret: for a hub older than 0.11, or
+        one without a relay token. Prefer webTokenFile. Passed with systemd
         LoadCredential=; it never enters the Nix store, so this is a string,
         not a path. Defaults to the hub's token file when the hub runs on this
-        host (the .deb's postinst does the same).
+        host and no webTokenFile is set (the .deb's postinst does the same).
       '';
     };
 
@@ -152,12 +171,12 @@ in
   config = lib.mkIf cfg.enable {
     assertions =
       uptightLib.absolutePathAssertions "services.uptight-web" {
-        inherit (cfg) apiTokenFile environmentFile;
+        inherit (cfg) webTokenFile apiTokenFile environmentFile;
       }
       ++ [
         {
-          assertion = cfg.apiTokenFile != null || cfg.environmentFile != null;
-          message = "services.uptight-web.apiTokenFile must be set (or UPTIGHT_API_TOKEN in services.uptight-web.environmentFile): uptight-web refuses to start without the hub's API token";
+          assertion = cfg.webTokenFile != null || cfg.apiTokenFile != null || cfg.environmentFile != null;
+          message = "services.uptight-web.webTokenFile must be set (or apiTokenFile, or UPTIGHT_WEB_TOKEN in services.uptight-web.environmentFile): uptight-web refuses to start without a token for the hub";
         }
         {
           assertion = cfg.statusListen == null || cfg.statusListen != cfg.listen;
@@ -167,10 +186,14 @@ in
           assertion = !(cfg.extraEnvironment ? UPTIGHT_API_TOKEN);
           message = "services.uptight-web.extraEnvironment.UPTIGHT_API_TOKEN must not be set: use services.uptight-web.apiTokenFile (extraEnvironment is world-readable in the Nix store)";
         }
+        {
+          assertion = !(cfg.extraEnvironment ? UPTIGHT_WEB_TOKEN);
+          message = "services.uptight-web.extraEnvironment.UPTIGHT_WEB_TOKEN must not be set: use services.uptight-web.webTokenFile (extraEnvironment is world-readable in the Nix store)";
+        }
       ];
 
     warnings = lib.optional (!uptightLib.isLoopback cfg.listen)
-      "services.uptight-web.listen (${cfg.listen}) is not loopback: uptight-web has no authentication of its own and trusts ${cfg.identityHeader}; anyone who can reach it acts as any user with the hub's API token. Keep it on 127.0.0.1 behind the SSO console; only statusListen is meant to be public.";
+      "services.uptight-web.listen (${cfg.listen}) is not loopback: uptight-web has no sign-in of its own and trusts ${cfg.identityHeader}; anyone who can reach it can act as any user. Keep it on 127.0.0.1 behind the sign-in proxy, or set UPTIGHT_WEB_PROXY_ADDRS (extraEnvironment) to the proxy's address; only statusListen is meant to be public.";
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall (
       [ (uptightLib.listenPort cfg.listen) ]

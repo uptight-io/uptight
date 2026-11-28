@@ -5,10 +5,12 @@
 <% const src = st.source || {}; const live = st.live || {}; const cc = st.uptight_config || {}; -%>
 <% const OUTCOME = { applied: 'positive', rejected: 'negative', unchanged: 'designation' }; -%>
 <div class="clearfix margin-bottom">
+<% if (can('config.reload')) { -%>
 <form method="post" action="/settings/config/reload" class="float-right">
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 <button type="submit" class="button primary">Reload now</button>
 </form>
+<% } -%>
 <h2 class="no-margin">Config</h2>
 </div>
 <div class="frame frame-section margin-bottom">
@@ -54,15 +56,37 @@
 <% const cl = st.cluster || {}; const dm = st.deadman || {}; const nodes = Array.isArray(cl.nodes) ? cl.nodes : []; -%>
 <dt>Leader</dt>
 <dd><% if (cl.leader_node) { %><%= cl.leader_node %> <span class="help-text">since <%= view.ago(cl.leader_since, now) %> · epoch <%= cl.epoch %></span><% } else { %><span class="help-text">none</span><% } %></dd>
+<%
+  // Each node publishes a keyed hash of its auth block (auth_hash; "" from
+  // a central older than 0.11). A node whose hash differs from the
+  // leader's, or from the most common one without a leader, has another
+  // auth block, secret key or relay token: uptight-web's relay token may
+  // then work only while one of them leads.
+  const hashOf = n => (n && typeof n.auth_hash === 'string') ? n.auth_hash : '';
+  const hashed = nodes.filter(n => n && typeof n === 'object' && hashOf(n));
+  const leaderNode = hashed.find(n => n.node === cl.leader_node);
+  let refHash = leaderNode ? hashOf(leaderNode) : '';
+  if (!refHash && hashed.length) {
+    const counts = {};
+    hashed.forEach(n => { counts[hashOf(n)] = (counts[hashOf(n)] || 0) + 1; });
+    refHash = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+  }
+  const authDiffers = n => !!refHash && !!hashOf(n) && hashOf(n) !== refHash;
+  const anyAuthDiffers = hashed.some(authDiffers);
+-%>
 <dt>Nodes</dt>
 <dd><% if (!nodes.length) { %><span class="help-text">none seen</span><% } else { -%>
 <ul class="no-margin">
 <% nodes.filter(n => n && typeof n === 'object').forEach(n => { -%>
 <li><%= n.node %> <span class="badge designation"><%= n.role %></span> <span class="help-text"><%= n.version %></span>
 <% if (n.config_ok === true) { %><span class="badge positive">config ok</span><% } else { %><span class="badge negative">config error</span><% if (n.config_error) { %> <%= n.config_error %><% } %><% } %>
+<% if (authDiffers(n)) { %><span class="badge negative">auth differs</span><% } %>
 <span class="help-text">seen <%= view.ago(n.last_seen_at, now) %></span></li>
 <% }) -%>
 </ul>
+<% if (anyAuthDiffers) { -%>
+<div class="help-text">On the nodes marked auth differs, the auth block, secret key or relay tokens differ from the leader's. Make the <code>auth:</code> block of server.yaml (and <code>UPTIGHT_AUTH_SECRET_KEY</code> and <code>UPTIGHT_WEB_TOKEN</code>, if set) the same on every node, then restart them.</div>
+<% } -%>
 <% } %></dd>
 <dt>Dead-man switch</dt>
 <dd><% if (dm.configured !== true) { %><span class="help-text">off</span><% } else { -%>

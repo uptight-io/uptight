@@ -73,10 +73,31 @@ func (s *Server) onTick(ctx context.Context, leader bool) {
 	}
 	ok, msg := s.configHealth()
 	err := s.st.TouchClusterNode(ctx, store.ClusterNode{Node: s.nodeID(), Holder: e.Holder(), Addr: s.sc.HA.AdvertiseURL,
-		Version: s.version(), Role: role, ConfigOK: ok, ConfigError: msg})
+		Version: s.version(), Role: role, ConfigOK: ok, ConfigError: msg, AuthHash: s.authHash()})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		slog.Warn("touch cluster node", "error", err)
 	}
+}
+
+// capMCP is the capability GET /api/v1/cluster lists while /mcp is served
+// (mcp.enabled, or MCP tokens configured), so the Tokens page can say when
+// MCP is off.
+const capMCP = "mcp"
+
+// authHash is this node's cluster_nodes.auth_hash: the auth block's HMAC
+// keyed by the api_token. Equal values on two nodes mean identical auth
+// blocks, secret keys and relay tokens; the value reveals nothing without
+// the api_token.
+func (s *Server) authHash() string { return s.sc.Auth.AuthHMAC(s.sc.APIToken) }
+
+// capabilities is what this node's central supports: the build's
+// capabilities, plus capMCP while MCP is on.
+func (s *Server) capabilities() []string {
+	caps := agentproto.CentralCapabilities()
+	if s.sc.MCP.Enabled() {
+		caps = append(caps, capMCP)
+	}
+	return caps
 }
 
 // ClusterView is the answer of GET /api/v1/cluster.
@@ -92,7 +113,8 @@ type ClusterView struct {
 	// Capabilities lists what this node's central supports
 	// (agentproto.CentralCapabilities); never null. uptight-web shows a
 	// feature's pages only when it is listed. During a rolling upgrade each
-	// node answers for its own build.
+	// node answers for its own build. "mcp" is listed while /mcp is
+	// served.
 	Capabilities []string `json:"capabilities"`
 }
 
@@ -113,13 +135,17 @@ type ClusterConfigView struct {
 
 // ClusterNodeView is one row of cluster_nodes.
 type ClusterNodeView struct {
-	Node        string    `json:"node"`
-	Addr        string    `json:"addr"`
-	Version     string    `json:"version"`
-	Role        string    `json:"role"`
-	ConfigOK    bool      `json:"config_ok"`
-	ConfigError string    `json:"config_error"`
-	LastSeenAt  time.Time `json:"last_seen_at"`
+	Node        string `json:"node"`
+	Addr        string `json:"addr"`
+	Version     string `json:"version"`
+	Role        string `json:"role"`
+	ConfigOK    bool   `json:"config_ok"`
+	ConfigError string `json:"config_error"`
+	// AuthHash is the node's hash of its auth block (see authHash); ""
+	// from a node older than 0.11. Nodes whose values differ have
+	// different auth blocks.
+	AuthHash   string    `json:"auth_hash"`
+	LastSeenAt time.Time `json:"last_seen_at"`
 }
 
 // clusterNodes lists the nodes seen in the last 24 hours, never nil.
@@ -131,7 +157,7 @@ func (s *Server) clusterNodes(ctx context.Context) ([]ClusterNodeView, error) {
 	out := make([]ClusterNodeView, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, ClusterNodeView{Node: n.Node, Addr: n.Addr, Version: n.Version, Role: n.Role,
-			ConfigOK: n.ConfigOK, ConfigError: n.ConfigError, LastSeenAt: n.LastSeenAt.UTC()})
+			ConfigOK: n.ConfigOK, ConfigError: n.ConfigError, AuthHash: n.AuthHash, LastSeenAt: n.LastSeenAt.UTC()})
 	}
 	return out, nil
 }
@@ -155,7 +181,7 @@ func (s *Server) clusterRoutes(mux *http.ServeMux) {
 
 func (s *Server) handleCluster(w http.ResponseWriter, r *http.Request) {
 	v := ClusterView{Node: s.nodeID(), Role: "follower", Version: s.version(),
-		Capabilities: agentproto.CentralCapabilities()}
+		Capabilities: s.capabilities()}
 	if f, ok := s.leaderFence(); ok && f != nil {
 		v.Role, v.Epoch = "leader", f.Epoch
 	}

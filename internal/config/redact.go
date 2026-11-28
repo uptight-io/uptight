@@ -188,3 +188,145 @@ func RedactSpecText(spec string) string {
 	}
 	return string(b)
 }
+
+// refRe matches a ${secret:name} reference or a flow variable ${name}.
+var refRe = regexp.MustCompile(`\$\{[^}]*\}`)
+
+// authSchemeRe is what may be left of a header value once its references
+// are removed and still be shown: nothing, or an auth scheme word such as
+// "Bearer " or "Basic ".
+var authSchemeRe = regexp.MustCompile(`^\s*([A-Za-z][A-Za-z0-9_-]*\s+)?$`)
+
+// plainHeaders are request headers whose values are shown as written.
+var plainHeaders = []string{"accept", "accept-encoding", "accept-language", "cache-control", "content-type",
+	"pragma", "user-agent"}
+
+// hideLiteral returns v, or Redacted when v holds literal text beyond its
+// references (and, with scheme, an auth scheme word before them).
+func hideLiteral(v string, scheme bool) string {
+	rest := refRe.ReplaceAllString(v, "")
+	if strings.TrimSpace(rest) == "" || (scheme && refRe.MatchString(v) && authSchemeRe.MatchString(rest)) {
+		return v
+	}
+	return Redacted
+}
+
+// hideHeaders returns a copy of h with literal values Redacted, except the
+// headers in plainHeaders.
+func hideHeaders(h map[string]string) map[string]string {
+	if h == nil {
+		return nil
+	}
+	out := make(map[string]string, len(h))
+	for k, v := range h {
+		if slices.Contains(plainHeaders, strings.ToLower(k)) {
+			out[k] = v
+		} else {
+			out[k] = hideLiteral(v, true)
+		}
+	}
+	return out
+}
+
+// hideMap returns a copy of m with literal values Redacted.
+func hideMap(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = hideLiteral(v, false)
+	}
+	return out
+}
+
+// hideJSON returns a copy of v with every literal string Redacted; keys,
+// numbers and booleans are kept.
+func hideJSON(v any) any {
+	switch o := v.(type) {
+	case string:
+		return hideLiteral(o, false)
+	case map[string]any:
+		out := make(map[string]any, len(o))
+		for k, x := range o {
+			out[k] = hideJSON(x)
+		}
+		return out
+	case []any:
+		out := make([]any, len(o))
+		for i, x := range o {
+			out[i] = hideJSON(x)
+		}
+		return out
+	}
+	return v
+}
+
+// hideURL returns raw with the userinfo password and every literal query
+// value Redacted. A URL that does not parse is Redacted unless it holds
+// no literal text.
+func hideURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return hideLiteral(raw, false)
+	}
+	if u.User == nil && u.RawQuery == "" {
+		return raw
+	}
+	if u.User != nil {
+		if _, ok := u.User.Password(); ok {
+			u.User = url.UserPassword(u.User.Username(), Redacted)
+		}
+	}
+	if u.RawQuery != "" {
+		parts := strings.Split(u.RawQuery, "&")
+		for i, p := range parts {
+			if k, v, ok := strings.Cut(p, "="); ok {
+				parts[i] = k + "=" + hideLiteral(v, false)
+			}
+		}
+		u.RawQuery = strings.Join(parts, "&")
+	}
+	out := u.String()
+	// String escapes the braces of a reference in the userinfo and
+	// path; keep them as written.
+	return strings.NewReplacer("%7B", "{", "%7D", "}", "%5B", "[", "%5D", "]").Replace(out)
+}
+
+// RedactCheckLiterals returns RedactCheck(c) with every literal value that
+// may be a credential Redacted as well: header values (except plain ones
+// such as Accept), the body, form values, json strings, URL query values
+// and passwords, of the check and of every step, and a tcp send. Values
+// that are only references (${secret:name}, flow variables), with an
+// optional auth scheme word in a header ("Bearer ${secret:tok}"), are
+// kept. It is the view for readers who may not change the config.
+func RedactCheckLiterals(c Check) Check {
+	c = RedactCheck(c)
+	if c.URL != "" {
+		c.URL = hideURL(c.URL)
+	}
+	c.Headers = hideHeaders(c.Headers)
+	if c.Body != "" {
+		c.Body = hideLiteral(c.Body, false)
+	}
+	c.Form = hideMap(c.Form)
+	c.JSON = hideJSON(c.JSON)
+	if c.Send != "" {
+		c.Send = hideLiteral(c.Send, false)
+	}
+	if c.Steps != nil {
+		steps := slices.Clone(c.Steps)
+		for i := range steps {
+			st := &steps[i]
+			st.URL = hideURL(st.URL)
+			st.Headers = hideHeaders(st.Headers)
+			if st.Body != "" {
+				st.Body = hideLiteral(st.Body, false)
+			}
+			st.Form = hideMap(st.Form)
+			st.JSON = hideJSON(st.JSON)
+		}
+		c.Steps = steps
+	}
+	return c
+}

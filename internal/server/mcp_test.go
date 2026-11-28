@@ -161,7 +161,7 @@ func TestMCPAuth(t *testing.T) {
 	}
 	code, body := get(t, e.url+"/api/v1/summary", testMCPToken)
 	require.Equal(t, http.StatusUnauthorized, code, "an MCP token is not an API token")
-	require.JSONEq(t, `{"error":"unauthorized"}`, body)
+	require.JSONEq(t, `{"error":"unauthorized","reason":"no_credentials"}`, body)
 
 	code, _, body = mcpPost(t, mcpURL(e.url), "bearer "+testMCPToken, initBody)
 	require.Equal(t, http.StatusOK, code, body)

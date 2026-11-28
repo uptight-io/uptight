@@ -5,10 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 
-const { createApi, ApiError } = require('./api');
-const { identity } = require('./identity');
-const { csrfKey, issueToken, csrfProtect } = require('./csrf');
-const { readFlash } = require('./flash');
+const { createApi, ApiError, requestContext } = require('./api');
+const { identity, hasIdentity, headerValue } = require('./identity');
+const { csrfKey, issueToken, csrfProtect, sessionCsrf, sessionCsrfProtect } = require('./csrf');
+const { sessionToken } = require('./cookies');
+const { allowedPeer } = require('./config');
+const { parseMe, canFor } = require('./perm');
+const { readFlash, safeReturn } = require('./flash');
 const ui = require('./ui');
 const { createCapabilities, inventoryTabsMiddleware, visibleTabs } = require('./inventorytabs');
 const { createViewHooks } = require('./viewhooks');
@@ -57,6 +60,33 @@ function displayName(actor) {
   return Buffer.from(actor, 'latin1').toString('utf8');
 }
 
+// clientIP is the browser's address as Express sees it under `trust proxy`
+// (UPTIGHT_WEB_TRUST_PROXY), an IPv4-mapped address written as IPv4.
+function clientIP(req) {
+  const ip = typeof req.ip === 'string' ? req.ip : '';
+  const m = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  return m ? m[1] : ip;
+}
+
+// The reasons of a 401 that mean "sign in (again)" in native mode.
+const LOGIN_REASONS = new Set(['login_required', 'session_expired']);
+
+// loginURL is the sign-in page that comes back to returnTo afterwards.
+function loginURL(returnTo) {
+  return `/auth/login?return_to=${encodeURIComponent(safeReturn(returnTo))}`;
+}
+
+// bannerPage reports whether the "everyone is admin" banner belongs on the
+// page: the dashboard and Settings, not their polls.
+function bannerPage(req) {
+  return req.method === 'GET' && req.query.partial !== '1' && (req.path === '/' || req.path === '/settings' || req.path.startsWith('/settings/'));
+}
+
+// usersPage reports whether req is Settings → Users (not a poll of it).
+function usersPage(req) {
+  return req.method === 'GET' && req.query.partial !== '1' && req.path === '/settings' && req.query.tab === 'users';
+}
+
 // Views use inline style= only, never inline script, and main.js never
 // evaluates code.
 const SECURITY_HEADERS = {
@@ -69,15 +99,31 @@ const SECURITY_HEADERS = {
 // createApp builds the uptight-web Express application. views are the
 // views directories (default web/views); tests add one with extra partials.
 function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
-  const api = createApi({ baseURL: config.apiURL, token: config.apiToken });
-  const key = csrfKey(config.apiToken);
+  const apiOptions = { baseURL: config.apiURL, token: config.token, relay: !!config.relay };
+  const api = createApi(apiOptions);
+  const key = csrfKey(config.token);
+  const native = config.auth === 'native';
   const app = express();
   app.disable('x-powered-by');
+  // req.ip, forwarded to central as the client address, trusts
+  // X-Forwarded-For only from these proxies (UPTIGHT_WEB_TRUST_PROXY).
+  app.set('trust proxy', config.trustProxy === undefined ? 'loopback' : config.trustProxy);
 
   app.use((req, res, next) => {
     res.set(SECURITY_HEADERS);
     next();
   });
+
+  // UPTIGHT_WEB_PROXY_ADDRS: only the SSO proxy may reach the main listener,
+  // so nobody can bypass it and name themselves in the identity header. The
+  // check uses the socket's address, never a forwarded one. /healthz stays
+  // open for local health checks; it answers "ok" and nothing else.
+  if (config.proxyAddrs) {
+    app.use((req, res, next) => {
+      if (req.path === '/healthz' || allowedPeer(config.proxyAddrs, req.socket.remoteAddress)) return next();
+      return res.status(403).type('text/plain').send('uptight-web accepts requests only from its sign-in proxy (UPTIGHT_WEB_PROXY_ADDRS).\n');
+    });
+  }
 
   app.set('view engine', 'ejs');
   app.set('views', views);
@@ -102,16 +148,43 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
 
   app.use(logger.requestLogger());
   app.use((req, res, next) => {
-    const actor = identity(req, config.identityHeader, config.defaultUser);
+    const named = hasIdentity(req, config.identityHeader);
+    // In native mode a proxy may name the user only from an address in
+    // UPTIGHT_WEB_PROXY_ADDRS (combined mode, during a cutover); otherwise
+    // the user comes from the session alone.
+    const forwardIdentity = !native || (!!config.proxyAddrs && named);
+    const actor = forwardIdentity ? identity(req, config.identityHeader, config.defaultUser) : '';
+    const session = native ? sessionToken(req, config.sessionCookie) : '';
     res.locals.actor = actor;
     res.locals.actorDisplay = displayName(actor);
+    res.locals.identityPresent = named;
     res.locals.assetVersion = version;
-    res.locals.csrfToken = issueToken(key, actor, Math.floor(Date.now() / 1000));
+    if (native) {
+      res.locals.csrfToken = session ? sessionCsrf(session) : '';
+    } else {
+      res.locals.csrfToken = issueToken(key, actor, Math.floor(Date.now() / 1000));
+    }
     res.locals.flash = readFlash(req.query);
     res.locals.now = Date.now();
     res.locals.demo = !!config.demo;
     res.locals.summary = null;
-    next();
+    // Until GET /api/v1/me answers (on the first render), every control
+    // shows: central decides anyway.
+    res.locals.can = canFor(null);
+    res.locals.role = '';
+    res.locals.authBanner = null;
+    // What every API call of this request forwards besides the actor
+    // (api.js). The relay-only headers go out only with the relay token.
+    const ctx = {
+      clientIP: clientIP(req),
+      userAgent: headerValue(req, 'User-Agent', 512),
+      groups: config.groupsHeader && named && forwardIdentity ? headerValue(req, config.groupsHeader, 4096) : '',
+      session,
+      csrf: session ? sessionCsrf(session) : '',
+      background: req.query.partial === '1',
+      omitActor: !forwardIdentity,
+    };
+    requestContext.run(ctx, next);
   });
 
   // The header's Discovered badge needs the summary on every page. An API
@@ -129,13 +202,68 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
 
   // The Inventory tabs of features central advertises (src/inventorytabs.js).
   const capabilities = createCapabilities({
-    api: createApi({ baseURL: config.apiURL, token: config.apiToken, timeoutMs: 5000 }), logger,
+    api: createApi({ ...apiOptions, timeoutMs: 5000 }), logger,
   });
   app.use(inventoryTabsMiddleware(capabilities));
 
   // A public demo changes nothing: refuse writes before CSRF and routes.
   if (config.demo) app.use(require('./demo').readOnly);
-  app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
+  if (native) {
+    app.use(sessionCsrfProtect(config.publicOrigin, config.sessionCookie));
+  } else {
+    app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
+  }
+
+  // GET /api/v1/me, once per rendered page: who the user is and what they
+  // may do. res.locals.can(perm) hides the controls they may not use; the
+  // dashboard and Settings show admins the "everyone is admin" banner.
+  async function loadMe(req, res) {
+    if (res.locals.me !== undefined) return res.locals.me;
+    let me = null;
+    try {
+      const { status, data } = await api.request('GET', '/api/v1/me', { actor: res.locals.actor, expect: [200, 404] });
+      // 404: a central older than roles. Every control shows, as before.
+      if (status === 200) me = parseMe(data);
+    } catch (err) {
+      // 400, 401 and 403 are about the user or uptight-web's token: the
+      // error page says which. Anything else leaves the controls on.
+      if (err instanceof ApiError && (err.status === 400 || err.status === 401 || err.status === 403)) throw err;
+      logger.error('me unavailable', { path: req.path, status: err.status || 0, error: err.message });
+    }
+    res.locals.me = me;
+    res.locals.can = canFor(me);
+    res.locals.role = me ? me.role : '';
+    if (native && me && me.user) {
+      res.locals.actor = me.user.username;
+      res.locals.actorDisplay = me.user.displayName || me.user.username;
+    }
+    // A request without the identity header acts as the default user. When
+    // that user is an admin, anyone who can reach uptight-web is one.
+    if (!native && !config.demo && me && me.role === 'admin' && !res.locals.identityPresent && bannerPage(req)) {
+      res.locals.authBanner = { user: res.locals.actorDisplay, role: me.role };
+    } else if (!native && !config.demo && !config.proxyAddrs && me && me.role === 'admin' && usersPage(req)) {
+      // Without UPTIGHT_WEB_PROXY_ADDRS anyone who reaches uptight-web
+      // directly can name any user, admins included: lowering roles does
+      // not close that. Admins see it where they manage roles.
+      res.locals.authOpenNote = true;
+    }
+    return me;
+  }
+
+  // Pages render through res.render; the /me lookup runs just before, so
+  // redirects, downloads and error pages cost central nothing extra.
+  // res.loadMe() is there for a route that builds HTML without a view.
+  app.use((req, res, next) => {
+    const render = res.render.bind(res);
+    res.loadMe = () => loadMe(req, res);
+    res.render = (view, options, callback) => {
+      if (view === 'error' || res.locals.me !== undefined) return render(view, options, callback);
+      const done = typeof options === 'function' ? options : callback;
+      loadMe(req, res).then(() => render(view, options, callback), err => (done ? done(err) : req.next(err)));
+      return undefined;
+    };
+    next();
+  });
 
   app.locals.hasSecurity = require('./routes').includes('security');
   // The licence strips of top.ejs, from the summary's edition.
@@ -158,11 +286,39 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     let status = 500;
     let title = 'Something went wrong';
     let message = 'The error has been logged. Try again in a moment.';
+    let link;
+    let pendingAccess = false;
+    const signIn = err instanceof ApiError && err.status === 401 && native && LOGIN_REASONS.has(err.reason);
+    if (signIn || (err instanceof ApiError && err.reauth)) {
+      if (res.headersSent) return next(err);
+      if (req.query.partial === '1') return res.status(401).type('text/plain').send('Sign in again.');
+      const back = req.method === 'GET' ? req.originalUrl : '/';
+      if (signIn) return res.redirect(303, loginURL(back));
+      return res.redirect(303, `/auth/reauth?return_to=${encodeURIComponent(safeReturn(back))}`);
+    }
     if (err instanceof ApiError && err.status === 404) {
       [status, title, message] = [404, 'Page not found', 'There is nothing at this address.'];
-    } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+    } else if (err instanceof ApiError && err.status === 401 && err.reason === 'user_disabled') {
+      [status, title, message] = [403, 'Account disabled', 'Your Uptight account is disabled. Ask an admin to enable it (Settings → Users).'];
+    } else if (err instanceof ApiError && err.needsPermission === 'read') {
+      // Only a user with no role yet (pending) lacks read: every page
+      // refuses them. Until the pending page (M1b), say what they wait for
+      // and link to Your account, which works for them.
+      [status, title, message] = [403, 'Waiting for access',
+        'Your account has no role yet, so Uptight\'s pages are closed to you. An admin gives you a role in Settings → Users. Until then you can open your account.'];
+      link = { href: '/account', text: 'Your account' };
+      pendingAccess = true;
+    } else if (err instanceof ApiError && err.needsPermission) {
+      [status, title, message] = [403, 'Not allowed', err.message];
+    } else if (err instanceof ApiError && err.needsLicence) {
+      [status, title, message] = [403, 'Not available in this edition', err.message];
+    } else if (err instanceof ApiError && err.status === 403 && err.data && err.data.error === 'forbidden') {
+      [status, title, message] = [403, 'Access refused', 'Central refused this request for your user. Ask an admin (Settings → Users).'];
+    } else if (err instanceof ApiError && err.status === 400 && err.reason === 'api_token_cannot_name_user') {
       [status, title, message] = [502, 'Uptight API refused uptight-web',
-        "The Uptight API refused uptight-web's token. Check that UPTIGHT_API_TOKEN in /etc/uptight/web.env matches central's API token (UPTIGHT_API_TOKEN in /etc/uptight/env if set, otherwise api_token in server.yaml)."];
+        'Central signs people in itself (auth.mode: native), so it refuses UPTIGHT_API_TOKEN with a user name. Set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to one of central\'s relay tokens (auth.web_tokens in server.yaml), set UPTIGHT_WEB_AUTH=native, and restart uptight-web.'];
+    } else if (err instanceof ApiError && (err.status === 401 || err.status === 403 || (err.status === 400 && err.reason === 'relay_header_without_relay'))) {
+      [status, title, message] = [502, 'Uptight API refused uptight-web', tokenRefused(config)];
     } else if (err instanceof ApiError && err.status === 409) {
       [status, title, message] = [409, 'Conflict', err.message];
     } else if (err instanceof ApiError && err.status === 503) {
@@ -176,7 +332,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     if (status === 500 && !(err instanceof ApiError) && err && err.stack) fields.stack = err.stack;
     logger.error('request failed', fields);
     if (res.headersSent) return next(err);
-    res.status(status).render('error', { title, message }, (renderErr, html) => {
+    res.status(status).render('error', { title, message, link, pendingAccess }, (renderErr, html) => {
       if (renderErr) {
         logger.error('error page failed', { path: req.path, error: renderErr.message });
         res.type('text/plain').send(title);
@@ -187,6 +343,17 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   });
 
   return app;
+}
+
+// tokenRefused is the error page text when central refuses uptight-web's
+// own credential.
+function tokenRefused(config) {
+  if (config.relay) {
+    return "The Uptight API refused uptight-web's token. Check that UPTIGHT_WEB_TOKEN in /etc/uptight/web.env is one of central's relay tokens (auth.web_tokens in server.yaml, or UPTIGHT_WEB_TOKEN in /etc/uptight/env) and that central runs 0.11 or later. "
+      + `uptight-web runs with UPTIGHT_WEB_AUTH=${config.auth}; central's auth.mode must be ${config.auth} too.`;
+  }
+  return "The Uptight API refused uptight-web's token. Check that UPTIGHT_API_TOKEN in /etc/uptight/web.env matches central's API token (UPTIGHT_API_TOKEN in /etc/uptight/env if set, otherwise api_token in server.yaml). "
+    + 'If central signs people in itself (auth.mode: native), set UPTIGHT_WEB_TOKEN to one of its relay tokens instead.';
 }
 
 module.exports = { createApp, needsSummary };

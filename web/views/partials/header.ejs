@@ -16,6 +16,9 @@
     { key: 'status-pages', href: '/status-pages', text: 'Status Pages' },
     { key: 'settings', href: '/settings', text: 'Settings' },
   ].filter(Boolean);
+  // A user with no role yet (pending) may open only their account: no menu
+  // entry would let them in.
+  if (locals.pendingAccess || locals.role === 'none') nav.length = 0;
 -%>
 <header id="header" class="app-header">
 <a class="uptight-logo" href="/"><span class="uptight-logo-mark" aria-hidden="true"></span><strong>Uptight</strong></a>
@@ -24,6 +27,10 @@
 <% nav.forEach(item => { const active = locals.active === item.key; -%>
 <a href="<%= item.href %>"<% if (active) { %> class="active" aria-current="page"<% } %>><%= item.text %><% if (item.badge) { %> <span class="badge <%= item.badgeClass || 'actionable' %>"><%= item.badge %></span><% } %></a>
 <% }) -%>
+<% const onAccount = locals.active === 'account'; -%>
+<%# The header's user name links to /account; narrow screens hide it, so the menu has the link instead. -%>
+<a href="/account" class="app-nav-account<% if (onAccount) { %> active" aria-current="page<% } %>">Your account</a>
 </nav>
-<span class="app-user"><span class="help-text"><%= locals.actorDisplay || locals.actor || '' %></span></span>
+<% const userName = locals.actorDisplay || locals.actor || ''; -%>
+<span class="app-user"><% if (userName) { %><a class="help-text" href="/account" title="Your account"<% if (onAccount) { %> aria-current="page"<% } %>><%= userName %></a><% } %></span>
 </header>

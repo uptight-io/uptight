@@ -1,7 +1,8 @@
 # Uptight server configuration: /etc/uptight/server.yaml (root:uptight 0640).
 # The uptight package creates it on first install from
 # /usr/share/uptight/server.example.yaml, with a generated api_token,
-# enrollment token and MCP token. Set database_url, then:
+# enrollment token, MCP token and relay token for uptight-web (auth.web_tokens,
+# at the end). Set database_url, then:
 #   sudo uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 #   sudo systemctl restart uptight
 # Until it is valid, uptight exits with status 78 and systemd leaves it stopped.
@@ -18,8 +19,9 @@ listen: 127.0.0.1:8090
 database_url: ""   # postgres://uptight:<password>@localhost:5432/uptight?sslmode=disable
 
 # Bearer token for the /api/v1 admin API (required). UPTIGHT_API_TOKEN in
-# /etc/uptight/env overrides it. uptight-web uses the same value. Generate one
-# with: od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+# /etc/uptight/env overrides it. HA nodes also use it to trust each other.
+# uptight-web 0.11 and later use a relay token instead (auth.web_tokens).
+# Generate one with: od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
 api_token: ""
 
 # Base URL of uptight-web, used in alert links (<public_url>/checks/<name>).
@@ -66,13 +68,17 @@ agents:
 # "Authorization: Bearer <token>". Each token is at least 16 characters,
 # unique, and differs from api_token and every enrollment token; its name
 # appears in the log. Generate one with: od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
-# The package adds one named "default" to a new server.yaml.
-# UPTIGHT_MCP_TOKEN adds one named "env". With no tokens, /mcp answers 404.
+# The package adds one named "default" to a new server.yaml, and turns on
+# enabled. UPTIGHT_MCP_TOKEN adds one named "env". With no tokens, /mcp
+# answers 404, unless enabled is true: then /mcp also serves MCP tokens made
+# in Settings > Tokens and with uptight tokens create. enabled: false turns
+# /mcp off.
 # Give every HA node the same tokens. Restart uptight after a change.
 mcp:
   tokens: []
   #  - name: alice
   #    token: <32 hex characters>
+  # enabled: true
 
 # Scoped tokens for deploy jobs (README "Deploy windows (Jenkins)"): they may
 # only open, change, end and list maintenance windows. Each is at least 32
@@ -113,3 +119,42 @@ mcp:
 #   nixos:
 #     aliases: { mypkg: ["vendor:product"] }
 #     ignore: [man-db]
+
+# Users and roles (README "Users and roles"). Without this block central
+# runs in header mode: uptight-web forwards the user your sign-in proxy
+# names, each new name becomes a user with default_role (admin, as before),
+# and admins can lower roles in Settings > Users. native mode is for
+# Uptight's own sign-in, which comes in a later release: keep header until
+# then. Read at start only; give every HA node the same block, secret key
+# and relay tokens. sudo uptight auth init adds a secret key and a relay token.
+# auth:
+#   mode: header                       # header (default) | native
+#   secret_key: ${secret:auth_key}     # base64 of 32 bytes: head -c 32 /dev/urandom | base64 (UPTIGHT_AUTH_SECRET_KEY)
+#   web_tokens:                        # relay tokens; uptight-web sends one as UPTIGHT_WEB_TOKEN (UPTIGHT_WEB_TOKEN here adds one named "env")
+#     - name: web
+#       token: ${secret:web_token}     # at least 32 characters, unlike every other token
+#   header:
+#     default_role: admin              # role of new header users; native mode with enabled: true allows none or viewer only
+#     tokens: false                    # true lets header users own API and MCP tokens; a token keeps working after the proxy drops them
+#   api_token_access: admin            # native mode: off (default) | admin
+#   session:
+#     idle_timeout: 8h
+#     absolute_timeout: 24h            # at most 720h
+#     device_idle_timeout: 336h        # "keep me signed in"; 0 turns it off
+#     device_absolute_timeout: 720h
+#     reauth_window: 15m
+#   local:
+#     enabled: true
+#     require_totp: admin              # none | admin | all
+#     password_min_length: 12          # at least 8
+#   tokens:                            # API and MCP tokens made in Settings > Tokens
+#     default_lifetime: 2160h
+#     max_lifetime: 8760h              # at most 8760h; tokens always expire
+#   oidc:
+#     - name: okta                     # a-z, 0-9, '-'; redirect URI <public_url>/auth/oidc/okta/callback
+#       preset: okta                   # okta | entra | google | keycloak | authentik | generic
+#       issuer: https://example.okta.com/oauth2/default
+#       client_id: 0oa1example
+#       client_secret: ${secret:okta_client_secret}   # required (UPTIGHT_OIDC_OKTA_CLIENT_SECRET)
+#       allowed_groups: [uptight]
+#       jit: {enabled: true, default_role: none}       # new users wait for an admin

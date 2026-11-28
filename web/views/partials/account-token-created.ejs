@@ -1,0 +1,22 @@
+<%#
+  A token just created (locals.created: { token, item }). The page that
+  shows it is the answer to the create POST, sent with
+  Cache-Control: no-store; central keeps only the token's hash, so this is
+  the only time anyone sees it.
+-%>
+<section class="frame frame-section margin-bottom" data-token-created>
+<h3 class="no-margin-top">Token created: <%= created.item.name %></h3>
+<%- ui.alert({ level: 'warning', text: 'Copy the token now. Uptight shows it only once and keeps only its hash.' }) %>
+<div class="margin-top margin-bottom">
+<label for="new-token">Token</label>
+<input id="new-token" type="text" readonly value="<%= created.token %>" autocomplete="off" spellcheck="false">
+<button type="button" class="button small margin-top" data-copy-from="new-token">Copy</button>
+</div>
+<p class="help-text">
+<% if (created.item.kind === 'mcp') { -%>
+Give it to your MCP client as a bearer token for central's <code>/mcp</code> address. It acts as <strong><%= created.item.owner %></strong> with the <%= created.item.role %> role<% if (created.item.expiresAt) { %> until <%= view.fmtTime(created.item.expiresAt) %><% } %>.
+<% } else { -%>
+Send it as <code>Authorization: Bearer &lt;token&gt;</code> to central's API (port 8090 by default), not to this web UI. It acts as <strong><%= created.item.owner %></strong> with the <%= created.item.role %> role<% if (created.item.expiresAt) { %> until <%= view.fmtTime(created.item.expiresAt) %><% } %>.
+<% } -%>
+</p>
+</section>

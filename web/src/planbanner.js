@@ -6,7 +6,9 @@
 // that has expired, or a key a paid build could not use). An older central
 // has no edition and shows nothing. The host limit is soft: the text says
 // monitoring and alerting continue, because they do. An expired licence is
-// not: its paid features are off, so its strip is red and stays.
+// not: its paid features are off, so its strip is red and stays. Only
+// admins see the strips: they are the ones who retire agents (agent.manage)
+// and install a licence.
 
 const TIERS = { team: 'Team', business: 'Business', enterprise: 'Enterprise' };
 
@@ -27,8 +29,12 @@ function count(n) {
 // planBanners returns the strips to show, each { level: warning|danger,
 // text, servers: [before, after] (text around a link to Servers, or null),
 // dismissKey (null when it cannot be dismissed; a dismissed strip stays
-// hidden in that browser for 7 days, see assets/js/ui.mjs) }.
-function planBanners(summary) {
+// hidden in that browser for 7 days, see assets/js/ui.mjs) }. can is
+// res.locals.can; a user who may not manage agents gets none. Without can
+// (and against a central without /me, whose can allows everything) every
+// strip shows.
+function planBanners(summary, can) {
+  if (typeof can === 'function' && !can('agent.manage')) return [];
   const ed = summary && typeof summary === 'object' ? summary.edition : null;
   if (!ed || typeof ed !== 'object') return [];
   const out = [];
