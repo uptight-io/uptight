@@ -680,3 +680,26 @@ func TestAuthConfigLoaded(t *testing.T) {
 	e.s.logAuthWarnings(ctx)
 	require.Len(t, auditRows(t, e.st, "auth.config_loaded"), 3)
 }
+
+// TestAuthnLegacyServiceActors: the fixed actors an uptight-web sends with
+// the api_token for no person (the status listener's "status-page", an
+// older web's startup check "uptight-web") act as the api_token and create
+// no header user.
+func TestAuthnLegacyServiceActors(t *testing.T) {
+	e := newAuthEnv(t, nil)
+	ctx := context.Background()
+	for _, name := range []string{"status-page", "uptight-web", "Status-Page"} {
+		code, body := e.call(t, http.MethodGet, "/api/v1/me", "", append(bearerH(testToken), identityHeader, name)...)
+		require.Equal(t, http.StatusOK, code, body)
+		var me meView
+		require.NoError(t, json.Unmarshal([]byte(body), &me))
+		require.Equal(t, authz.KindAPIToken, me.Principal.Kind, name)
+		require.Equal(t, name, me.Principal.Name, "the audit actor stays as before")
+		require.Nil(t, me.User)
+		_, err := e.st.UserByUsername(ctx, name)
+		require.ErrorIs(t, err, store.ErrUserNotFound, name)
+	}
+	users, err := e.st.ListUsers(ctx, store.UserFilter{})
+	require.NoError(t, err)
+	require.Empty(t, users)
+}

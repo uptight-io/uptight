@@ -36,7 +36,20 @@ var nativeUsernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._@-]{0,63}$`)
 // that are not people (the api_token, the git config, central itself, the
 // relay token alone). No user may take one, so an audit row stays
 // unambiguous.
-var reservedUsernames = []string{"api", "git", "poll", "system", "unknown", "web"}
+var reservedUsernames = []string{"api", "git", "poll", "status-page", "system", "unknown", "uptight-web", "web"}
+
+// serviceActors are the fixed actors an uptight-web sends with the
+// api_token on behalf of no person: the public status listener and the
+// startup check of a web older than 0.11. They act as the api_token (with
+// that actor in the audit log, as before) and never become header users,
+// which would add admins that no person uses.
+var serviceActors = []string{"status-page", "uptight-web"}
+
+// isServiceActor reports whether name is one of serviceActors, ignoring
+// case.
+func isServiceActor(name string) bool {
+	return slices.ContainsFunc(serviceActors, func(a string) bool { return strings.EqualFold(a, name) })
+}
 
 // userRoutes registers the users API (user.manage).
 func (s *Server) userRoutes(api *http.ServeMux) {

@@ -248,10 +248,13 @@ func (a *authn) authenticate(r *http.Request) (authenticated, *authFail) {
 		if !a.apiTokenAllowed() {
 			return authenticated{}, unauthorized(reasonNoCredentials)
 		}
-		if name != "" {
+		if name != "" && !isServiceActor(name) {
 			return a.headerUser(r, name, false)
 		}
-		return authenticated{p: authz.Principal{Kind: authz.KindAPIToken, Name: "api", Role: authz.RoleAdmin,
+		if name == "" {
+			name = "api"
+		}
+		return authenticated{p: authz.Principal{Kind: authz.KindAPIToken, Name: name, Role: authz.RoleAdmin,
 			Perms: authz.RoleAdmin.Perms(), ClientIP: remoteIP(r)}}, nil
 	}
 	if tname, ok := a.maintenance.match(authorization); ok {
