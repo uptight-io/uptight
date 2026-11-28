@@ -32,6 +32,9 @@ function oneOf(v, allowed) {
   return allowed.includes(v) ? v : undefined;
 }
 
+// ALL is can() when the caller passes none: every control shows.
+const ALL = () => true;
+
 function hidden(name, value) {
   return `<input type="hidden" name="${name}" value="${view.esc(value)}">`;
 }
@@ -41,11 +44,12 @@ function ackForm(csrf, id, back) {
     + '<button type="submit" class="button small">Acknowledge</button></form>';
 }
 
-// ackCell: resolved shows when, else who acked, else the Acknowledge form.
-function ackCell(i, csrf, back, nowMs) {
+// ackCell: resolved shows when, else who acked, else the Acknowledge form
+// for a user who may acknowledge (incident.ack).
+function ackCell(i, csrf, back, nowMs, can) {
   if (i.resolved_at) return `<span class="badge positive">Resolved ${view.esc(view.ago(i.resolved_at, nowMs))}</span>`;
   if (i.acked_by) return view.esc(i.acked_by);
-  return ackForm(csrf, i.id, back);
+  return can('incident.ack') ? ackForm(csrf, i.id, back) : '';
 }
 
 // valueText is the plain text of an incident's live value, such as
@@ -58,8 +62,9 @@ function valueText(i) {
 }
 
 // incidentTable is the incident list's table. withValue adds a Now column
-// with each incident's live value (the Value sort).
-function incidentTable(req, items, csrf, nowMs, withValue = false) {
+// with each incident's live value (the Value sort). can is res.locals.can:
+// the Acknowledge form shows only to users who may acknowledge.
+function incidentTable(req, items, csrf, nowMs, withValue = false, can = ALL) {
   const back = view.selfURL(req);
   return {
     headers: [
@@ -82,7 +87,7 @@ function incidentTable(req, items, csrf, nowMs, withValue = false) {
       i.message,
       view.ago(i.opened_at, nowMs),
       view.duration(i.duration_ms),
-      ackCell(i, csrf, back, nowMs),
+      ackCell(i, csrf, back, nowMs, can),
     ]),
     settings: { currentUrl: back, emptyMessage: 'No incidents' },
   };
@@ -94,7 +99,10 @@ function muteTarget(m) {
   return Object.keys(m.tags || {}).sort().map(k => `<span class="badge designation">${view.esc(`${k}=${[].concat(m.tags[k]).join('|')}`)}</span>`).join(' ');
 }
 
-function muteTable(mutes, csrf) {
+// muteTable lists the active mutes. The End column shows only to users who
+// may end a mute (mute.write).
+function muteTable(mutes, csrf, can = ALL) {
+  const end = can('mute.write');
   return {
     headers: [
       { title: 'Kind' },
@@ -102,7 +110,7 @@ function muteTable(mutes, csrf) {
       { title: 'Reason', nowrap: false },
       { title: 'Ends' },
       { title: 'By' },
-      { title: 'End', modifiers: { cellValueSafe: true } },
+      ...(end ? [{ title: 'End', modifiers: { cellValueSafe: true } }] : []),
     ],
     data: mutes.filter(m => Number.isSafeInteger(m.id)).map(m => [
       String(m.id),
@@ -111,8 +119,8 @@ function muteTable(mutes, csrf) {
       m.reason,
       view.fmtTime(m.ends_at),
       m.created_by,
-      `<form method="post" action="/mutes/${view.esc(m.id)}/end">${hidden('_csrf', csrf)}${hidden('return_to', '/incidents?state=muted')}`
-        + '<button type="submit" class="button small">End</button></form>',
+      ...(end ? [`<form method="post" action="/mutes/${view.esc(m.id)}/end">${hidden('_csrf', csrf)}${hidden('return_to', '/incidents?state=muted')}`
+        + '<button type="submit" class="button small">End</button></form>'] : []),
     ]),
     settings: { currentUrl: '/incidents?state=muted', emptyMessage: 'No active mutes' },
   };
@@ -207,7 +215,7 @@ async function list(req, res, api) {
   if (state === 'muted') {
     const { data } = await api.request('GET', '/api/v1/mutes', { actor, query: { active: 1 } });
     const mutes = (data && data.items) || [];
-    locals.tableOptions = () => muteTable(mutes, res.locals.csrfToken);
+    locals.tableOptions = () => muteTable(mutes, res.locals.csrfToken, res.locals.can);
   } else {
     // Newest pages with the before_id cursor, the other sorts with offset.
     const rawBefore = first(req.query.before_id);
@@ -226,7 +234,7 @@ async function list(req, res, api) {
     if (state === 'open' && openCount === null && !data.next_cursor && !before && !offset && !filtered) openCount = items.length;
     locals.pager = pager(req, sort, data, before);
     locals.older = locals.pager.older;
-    locals.tableOptions = () => incidentTable(req, items, res.locals.csrfToken, res.locals.now, sort === 'value');
+    locals.tableOptions = () => incidentTable(req, items, res.locals.csrfToken, res.locals.now, sort === 'value', res.locals.can);
     // The problems by type chips, from the summary's by_type (every check);
     // a chip sets, or when active clears, the type filter.
     locals.typeChips = typeChips(res.locals.summary && res.locals.summary.by_type, type, t => listHref(state, f, t));

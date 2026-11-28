@@ -24,11 +24,13 @@
 <i class="icon icon-info"></i>
 <span class="alert-content">
 Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %> (<%= m.reason %>)<% } %>
+<% if (can('mute.write')) { -%>
 <form method="post" action="/mutes/<%= m.id %>/end" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <input type="hidden" name="return_to" value="<%= href %>">
 <button type="submit" class="button small">End</button>
 </form>
+<% } -%>
 </span>
 </div>
 <% }) -%>
@@ -68,9 +70,13 @@ Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %
 <span class="help-text">This check was deleted or retired; its history is kept.</span>
 <% } else { -%>
 <% if (testable) { -%>
+<% if (can('check.run')) { -%>
 <button type="button" class="button primary" data-fetch-partial="<%= href %>/test" data-target="test-result">Test now</button>
+<% } -%>
 <% } else if (runNow) { -%>
+<% if (can('check.run')) { -%>
 <button type="button" class="button primary" data-fetch-partial="<%= href %>/test?type=<%= encodeURIComponent(c.type || '') %>" data-target="test-result">Run now on <%= c.host || c.agent_id %></button>
+<% } -%>
 <% } else if (c.type === 'vulnerability') { -%>
 <span class="help-text">Central's vulnerability check; it is evaluated every 5 minutes.</span>
 <% if (locals.vulnCVE) { %><a class="button" href="/security/<%= locals.vulnCVE %>">See <%= locals.vulnCVE %></a><% } %>
@@ -81,23 +87,29 @@ Muted by <%= m.created_by %> until <%= fmtTime(m.ends_at) %><% if (m.reason) { %
 <% } else { -%>
 <span class="help-text">Runs on the agent<%= c.host ? ' on ' + c.host : '' %><%= interval ? ' every ' + interval : '' %>; each result appears below as it arrives.</span>
 <% } -%>
-<% if (canAck) { -%>
+<% if (canAck && can('incident.ack')) { -%>
 <form method="post" action="/incidents/<%= c.open_incident_id %>/ack" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <input type="hidden" name="return_to" value="<%= href %>">
 <button type="submit" class="button">Acknowledge</button>
 </form>
 <% } -%>
+<% if (can('mute.write')) { -%>
 <button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="check" data-fill-target="<%= c.name %>" data-fill-label="<%= c.name %>">Mute</button>
+<% } -%>
 <% if (own.owner === 'ui' && own.editable !== false) { -%>
+<% if (can('config.write')) { -%>
 <a class="button" href="<%= href %>/edit">Edit</a>
+<% } -%>
 <a class="button" href="<%= href %>/export">Export</a>
+<% if (can('config.write')) { -%>
 <form method="post" action="<%= href %>/delete" data-confirm="Delete the check <%= c.name %>? This cannot be undone." class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <button type="submit" class="button">Delete</button>
 </form>
 <% } -%>
-<% if (disc) { -%>
+<% } -%>
+<% if (disc && can('discovery.decide')) { -%>
 <% const stopHost = c.host || disc.agent_id;
    const serverConfirm = `Stop monitoring ${disc.identity} on ${stopHost}? Its check is removed and any open incident resolves (a resolve notification is sent). It moves to Discovered > Ignored, where you can watch it again.`; -%>
 <form method="post" action="/discovered/decide" data-confirm="<%= serverConfirm %>" class="inline-block">

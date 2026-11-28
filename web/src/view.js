@@ -368,8 +368,9 @@ function groupToggle(key, action, back, csrf, text) {
 // badge when the viewer hid it, title, agent last seen, counts, the
 // show/hide control and, for agent and service groups, a trigger that opens
 // the shared mute panel for that group. csrf is the form token for the
-// Hide checks and Show checks forms.
-function groupHeader(group, req, nowMs, csrf = '') {
+// Hide checks and Show checks forms. canMute is false for a user who may not
+// mute (mute.write): no Mute trigger.
+function groupHeader(group, req, nowMs, csrf = '', canMute = true) {
   const out = [statusBadge(groupLabel(group))];
   if (group.hidden) {
     out.push(' <span class="badge designation" title="You hid this group\'s checks in this browser">hidden</span>');
@@ -411,7 +412,7 @@ function groupHeader(group, req, nowMs, csrf = '') {
   } else if (group.kind === 'service') {
     mute = ['service', String(group.key).slice('service:'.length)];
   }
-  if (mute) {
+  if (mute && canMute) {
     out.push(` <button type="button" class="button small" data-open-panel="mute-panel" data-fill-kind="${esc(mute[0])}"`
       + ` data-fill-target="${esc(mute[1])}" data-fill-label="${esc(group.title)}">Mute</button>`);
   }

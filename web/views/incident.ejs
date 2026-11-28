@@ -21,14 +21,14 @@ Opened <%= view.fmtTime(i.opened_at) %><% if (i.resolved_at) { %> · Resolved <%
 </p>
 </div>
 <div class="margin-bottom uptight-actions">
-<% if (open && !i.acked_by) { -%>
+<% if (open && !i.acked_by && can('incident.ack')) { -%>
 <form method="post" action="/incidents/<%= i.id %>/ack" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <input type="hidden" name="return_to" value="<%= returnTo %>">
 <button type="submit" class="button primary">Acknowledge</button>
 </form>
 <% } -%>
-<% if (open) { -%>
+<% if (open && can('mute.write')) { -%>
 <button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="check" data-fill-target="<%= i.check %>" data-fill-label="<%= i.check %>">Mute check</button>
 <% } -%>
 <a class="button" href="<%= href %>">Open check</a>

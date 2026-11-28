@@ -388,6 +388,11 @@ async function testNow(req, res, api, name) {
     if (err instanceof ApiError && err.status === 409) {
       return res.status(409).render('partials/test-result', { view, result: null, error: (err.data && err.data.error) || err.message });
     }
+    // A refused permission goes into the page's result div, as the channel
+    // send test does: the button's page may predate a role change.
+    if (err instanceof ApiError && err.needsPermission) {
+      return res.status(403).render('partials/test-result', { view, result: null, error: err.message });
+    }
     throw err;
   }
 }

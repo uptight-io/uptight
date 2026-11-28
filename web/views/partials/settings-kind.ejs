@@ -2,7 +2,9 @@
   One UI-editable config kind (locals.kind): every object, git and UI.
 -%>
 <div class="clearfix margin-bottom">
+<% if (can('config.write')) { -%>
 <a class="button primary float-right" href="/settings/<%= kind.slug %>/new">New <%= kind.singular %></a>
+<% } -%>
 <h2 class="no-margin"><%= kind.label %></h2>
 </div>
 <% if (kind.slug === 'maintenance') { -%>

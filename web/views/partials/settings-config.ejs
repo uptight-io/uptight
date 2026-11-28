@@ -5,10 +5,12 @@
 <% const src = st.source || {}; const live = st.live || {}; const cc = st.uptight_config || {}; -%>
 <% const OUTCOME = { applied: 'positive', rejected: 'negative', unchanged: 'designation' }; -%>
 <div class="clearfix margin-bottom">
+<% if (can('config.reload')) { -%>
 <form method="post" action="/settings/config/reload" class="float-right">
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 <button type="submit" class="button primary">Reload now</button>
 </form>
+<% } -%>
 <h2 class="no-margin">Config</h2>
 </div>
 <div class="frame frame-section margin-bottom">

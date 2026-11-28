@@ -60,8 +60,10 @@ function isGroup(rowObject) {
   return String(rowObject.__ID__).startsWith('g:');
 }
 
-// table returns fresh table options (src/ui.js) for the dashboard view.
-function table(req, dash, nowMs, csrf) {
+// table returns fresh table options (src/ui.js) for the dashboard view. can
+// is res.locals.can: the groups' Mute triggers need mute.write.
+function table(req, dash, nowMs, csrf, can = () => true) {
+  const canMute = can('mute.write');
   // By service and By issue type mix servers in a group: say where each
   // check runs.
   const where = dash.view === 'service' || dash.view === 'type';
@@ -81,7 +83,7 @@ function table(req, dash, nowMs, csrf) {
   }
 
   const data = dash.groups.map(g => {
-    const head = [`g:${g.key}`, view.groupHeader(g, req, nowMs, csrf), ...Array(headers.length - 1).fill('')];
+    const head = [`g:${g.key}`, view.groupHeader(g, req, nowMs, csrf, canMute), ...Array(headers.length - 1).fill('')];
     const rows = g.rows.map(r => [
       String(r.id),
       view.statusBadge(view.statusLabel(r.status_label, r.type, r.status)) + view.stateBadges(r),
@@ -173,7 +175,7 @@ function register(app, { api, config }) {
       filters: f,
       dash,
       oncall,
-      tableOptions: () => table(req, dash, res.locals.now, res.locals.csrfToken),
+      tableOptions: () => table(req, dash, res.locals.now, res.locals.csrfToken, res.locals.can),
       // The By issue type tab shows the per-type summary above its groups;
       // it is in the live partial, so the poll refreshes it too.
       typeSummary: f.tab === 'type' ? typeSummary(dash.type_counts, f) : null,
