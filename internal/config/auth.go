@@ -93,6 +93,11 @@ type HeaderAuthConfig struct {
 	DefaultRole authz.Role `yaml:"default_role"`
 	// RoleMapping maps the proxy's groups to roles (Team).
 	RoleMapping []RoleMapping `yaml:"role_mapping"`
+	// Tokens lets header users own API and MCP tokens. It is off by
+	// default: a token works against central directly, so removing a
+	// person at the proxy would no longer cut them off. Service accounts
+	// own tokens either way.
+	Tokens bool `yaml:"tokens"`
 }
 
 // RoleMapping gives members of Group the role Role (Team).

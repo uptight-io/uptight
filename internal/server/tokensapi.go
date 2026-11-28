@@ -229,6 +229,10 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, p authz.Pri
 		writeUserError(w, r, store.ErrUserDisabled)
 		return
 	}
+	if s.headerTokensOff(owner) {
+		writeJSON(w, http.StatusForbidden, headerTokensRefusal(owner))
+		return
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > maxTokenNameLen || hasControl(name) {
 		writeJSON(w, http.StatusBadRequest, errorBody("name is required: at most 64 bytes, no control characters"))

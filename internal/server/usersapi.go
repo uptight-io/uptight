@@ -158,7 +158,21 @@ const (
 	reasonNoUser         = "no_user"
 	reasonTokenByToken   = "token_cannot_create_tokens"
 	reasonOthersPersonal = "personal_token_of_another_user"
+	reasonHeaderTokens   = "header_user_tokens_off"
 )
+
+// headerTokensOff reports whether owner is a header user while
+// auth.header.tokens is off: then owner may not own tokens.
+func (s *Server) headerTokensOff(owner store.User) bool {
+	return owner.Origin == store.OriginHeader && !s.sc.Auth.Header.Tokens
+}
+
+// headerTokensRefusal is the body of a token refused by headerTokensOff.
+func headerTokensRefusal(owner store.User) map[string]string {
+	return refusal(owner.Username+" signs in through the proxy, and header users cannot own tokens: "+
+		"a token would keep working after the proxy drops them. Use a service account, or set "+
+		"auth.header.tokens: true in server.yaml", reasonHeaderTokens)
+}
 
 // writeUserError maps an error of the users and tokens APIs to its
 // response.

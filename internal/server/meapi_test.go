@@ -12,12 +12,13 @@ import (
 
 	"uptight.io/uptight/internal/auth"
 	"uptight.io/uptight/internal/authz"
+	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/store"
 )
 
 func TestMeTokens(t *testing.T) {
 	ctx := context.Background()
-	e := newUsersEnv(t, nil)
+	e := newUsersEnv(t, func(sc *config.ServerConfig) { sc.Auth.Header.Tokens = true })
 	vic := e.mkUser(t, "vic", authz.RoleViewer, store.KindPerson, store.OriginHeader)
 	pv := as(vic, authz.KindHeader)
 	other := e.mkUser(t, "other", authz.RoleEditor, store.KindPerson, store.OriginHeader)
@@ -155,4 +156,50 @@ func TestMeSessions(t *testing.T) {
 	pend := e.mkUser(t, "pend", authz.RoleNone, store.KindPerson, store.OriginHeader)
 	e.callJSON(t, as(pend, authz.KindHeader), "GET", "/api/v1/me/sessions", "", http.StatusOK, &list)
 	require.Empty(t, list.Items)
+}
+
+// TestHeaderUserTokensOptIn: a header user owns API and MCP tokens only
+// with auth.header.tokens: true. Without it a token would outlive the
+// proxy: removing someone at the proxy no longer cuts them off.
+func TestHeaderUserTokensOptIn(t *testing.T) {
+	e := newUsersEnv(t, nil)
+	alice := e.mkUser(t, "alice", authz.RoleAdmin, store.KindPerson, store.OriginHeader)
+	pa := as(alice, authz.KindHeader)
+	code, body := e.call(t, pa, "POST", "/api/v1/me/tokens", `{"name":"laptop"}`)
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.Contains(t, body, `"reason":"header_user_tokens_off"`)
+	require.Contains(t, body, "auth.header.tokens")
+	code, body = e.call(t, pa, "POST", "/api/v1/tokens", `{"name":"laptop","owner_id":`+itoa(alice.ID)+`}`)
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.Contains(t, body, `"reason":"header_user_tokens_off"`)
+	// A service account's token is not a header user's.
+	svc := e.mkUser(t, "ci", authz.RoleEditor, store.KindService, store.OriginNative)
+	code, body = e.call(t, pa, "POST", "/api/v1/tokens", `{"name":"ci","owner_id":`+itoa(svc.ID)+`}`)
+	require.Equal(t, http.StatusCreated, code, body)
+
+	on := newUsersEnv(t, func(sc *config.ServerConfig) { sc.Auth.Header.Tokens = true })
+	bob := on.mkUser(t, "bob", authz.RoleAdmin, store.KindPerson, store.OriginHeader)
+	code, body = on.call(t, as(bob, authz.KindHeader), "POST", "/api/v1/me/tokens", `{"name":"laptop"}`)
+	require.Equal(t, http.StatusCreated, code, body)
+}
+
+// TestHeaderUserTokenUse: a header user's token stops working while
+// auth.header.tokens is off (one made by the CLI, or before it was turned
+// off); a native user's is unaffected.
+func TestHeaderUserTokenUse(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		e := newAuthEnv(t, func(sc *config.ServerConfig) { sc.Auth.Header.Tokens = on })
+		alice, _, err := e.st.EnsureHeaderUser(context.Background(), "alice", authz.RoleAdmin, nil)
+		require.NoError(t, err)
+		tok := e.dbToken(t, alice, auth.KindAPI, authz.RoleAdmin)
+		code, body := e.call(t, http.MethodGet, "/api/v1/me", "", bearerH(tok)...)
+		if on {
+			require.Equal(t, http.StatusOK, code, body)
+		} else {
+			requireReason(t, code, body, http.StatusUnauthorized, reasonNoCredentials)
+		}
+		native := e.user(t, "nat", authz.RoleViewer)
+		code, body = e.call(t, http.MethodGet, "/api/v1/me", "", bearerH(e.dbToken(t, native, auth.KindAPI, authz.RoleViewer))...)
+		require.Equal(t, http.StatusOK, code, body)
+	}
 }

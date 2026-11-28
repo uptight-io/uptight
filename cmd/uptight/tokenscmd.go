@@ -126,6 +126,10 @@ func tokensCreate(ctx context.Context, c *cli, args []string) error {
 	switch {
 	case owner.Status != store.StatusActive:
 		return fail("%s is %s. Tokens need an active owner.", owner.Username, owner.Status)
+	case owner.Origin == store.OriginHeader && !c.sc.Auth.Header.Tokens:
+		return fail("%s signs in through the proxy, and header users cannot own tokens: a token would keep "+
+			"working after the proxy drops them. Use --service, or set auth.header.tokens: true in server.yaml.",
+			owner.Username)
 	case owner.Role == authz.RoleNone:
 		return fail("%s has no role yet (none). Give them one first: uptight users set-role %s <role>",
 			owner.Username, owner.Username)

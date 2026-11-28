@@ -69,6 +69,13 @@ func TestTokensCreateListRevoke(t *testing.T) {
 	require.Equal(t, 1, runCLI(runTokens, path, "create", "--service", "alice").code, "alice is a person")
 	require.Equal(t, 1, runCLI(runTokens, path, "create", "--user", "ci").code, "ci is a service account")
 
+	// A header user owns no token while auth.header.tokens is off.
+	_, _, err = st.EnsureHeaderUser(ctx, "hdr", authz.RoleAdmin, nil)
+	require.NoError(t, err)
+	r = runCLI(runTokens, path, "create", "--user", "hdr")
+	require.Equal(t, 1, r.code)
+	require.Contains(t, r.stderr, "auth.header.tokens")
+
 	r = runCLI(runTokens, path, "list")
 	require.Equal(t, 0, r.code, r.stderr)
 	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")

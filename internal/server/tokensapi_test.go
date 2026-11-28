@@ -113,6 +113,7 @@ func TestTokensAPICreateForServiceAccount(t *testing.T) {
 func TestTokensAPIGuards(t *testing.T) {
 	ctx := context.Background()
 	e := newUsersEnv(t, func(sc *config.ServerConfig) {
+		sc.Auth.Header.Tokens = true // the header users here own personal tokens
 		sc.Auth.Tokens = config.TokenLifetimeConfig{DefaultLifetime: config.Duration{Duration: 10 * 24 * time.Hour},
 			MaxLifetime: config.Duration{Duration: 60 * 24 * time.Hour}}
 	})

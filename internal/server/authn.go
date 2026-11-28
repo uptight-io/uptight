@@ -350,6 +350,11 @@ func (a *authn) dbToken(r *http.Request, tok, kind string) (authenticated, *auth
 		slog.Error("authenticate token", "error", err)
 		return authenticated{}, internalFail()
 	}
+	if a.s.headerTokensOff(got.Owner) {
+		slog.Warn("token of a header user refused: auth.header.tokens is off", "owner", got.Owner.Username,
+			"token_id", got.Token.ID)
+		return authenticated{}, unauthorized(reasonNoCredentials)
+	}
 	pk := authz.KindToken
 	if kind == auth.KindMCP {
 		pk = authz.KindMCP

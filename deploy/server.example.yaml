@@ -46,6 +46,7 @@ ping_privileged: false
 #       token: ${secret:web_token}     # at least 32 characters, unlike every other token
 #   header:
 #     default_role: admin              # role of new header users; native mode with enabled: true allows none or viewer only
+#     tokens: false                    # true lets header users own API and MCP tokens; a token keeps working after the proxy drops them
 #   api_token_access: admin            # native mode: off (default) | admin
 #   session:
 #     idle_timeout: 8h
