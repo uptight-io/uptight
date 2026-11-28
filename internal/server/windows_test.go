@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/edition/editiontest"
@@ -176,18 +176,25 @@ func TestMaintenanceTokenScope(t *testing.T) {
 		require.NoError(t, err)
 		_, pat := mux.Handler(req)
 		code, body := jenkins(t, r.method, e.url+r.path, "")
-		if slices.Contains(maintenanceTokenRoutes, pat) {
+		if pat == "" {
+			// Not served by this edition: the mux's 404, after authentication.
+			require.Equal(t, http.StatusNotFound, code, "%s %s: %s", r.method, r.path, body)
+			continue
+		}
+		perm, ok := authz.Required(pat)
+		require.True(t, ok, pat)
+		if authz.MaintenanceTokenPerms().Has(perm) {
 			require.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, code,
 				"%s %s: %s", r.method, r.path, body)
 			continue
 		}
 		require.Equal(t, http.StatusForbidden, code, "%s %s: %s", r.method, r.path, body)
-		require.JSONEq(t, `{"error":"forbidden"}`, body, r.path)
+		require.JSONEq(t, fmt.Sprintf(`{"error":"forbidden","needs_permission":%q}`, perm), body, r.path)
 	}
 
 	code, body := bearer(t, strings.Repeat("x", 40), http.MethodGet, e.url+"/api/v1/maintenance", "")
 	require.Equal(t, http.StatusUnauthorized, code, body)
-	require.JSONEq(t, `{"error":"unauthorized"}`, body)
+	require.JSONEq(t, `{"error":"unauthorized","reason":"no_credentials"}`, body)
 	code, body = bearer(t, testMCPToken, http.MethodPost, e.url+windowsPath, fclWindow)
 	require.Equal(t, http.StatusUnauthorized, code, body)
 

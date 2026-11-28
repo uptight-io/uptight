@@ -44,7 +44,7 @@ func TestAPIAuth(t *testing.T) {
 
 	code, body = get(t, hs.URL+"/api/v1/checks", "")
 	require.Equal(t, http.StatusUnauthorized, code)
-	require.JSONEq(t, `{"error":"unauthorized"}`, body)
+	require.JSONEq(t, `{"error":"unauthorized","reason":"no_credentials"}`, body)
 	code, _ = get(t, hs.URL+"/api/v1/checks", "wrong-token")
 	require.Equal(t, http.StatusUnauthorized, code)
 

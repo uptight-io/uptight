@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -686,4 +687,71 @@ func TestCallDeadline(t *testing.T) {
 	left := time.Until(dl)
 	require.Greater(t, left, 25*time.Second)
 	require.LessOrEqual(t, left, CallTimeout)
+}
+
+// TestAuthenticateAndAuthorize: with Authenticate, New serves without
+// config tokens; every tool call runs as the caller's Principal, and
+// Authorize can refuse it before the API is called.
+func TestAuthenticateAndAuthorize(t *testing.T) {
+	api := newFakeAPI(t)
+	var patterns []string
+	var mu sync.Mutex
+	h := New(Options{API: api.mux, Version: "test",
+		Authenticate: func(r *http.Request) (authz.Principal, bool) {
+			switch r.Header.Get("Authorization") {
+			case "Bearer viewer-token":
+				return authz.Principal{Kind: authz.KindMCP, UserID: 7, Name: "vic", TokenID: 3,
+					Perms: authz.RoleViewer.Perms()}, true
+			}
+			return authz.Principal{}, false
+		},
+		Authorize: func(ctx context.Context, pattern string) error {
+			mu.Lock()
+			patterns = append(patterns, pattern)
+			mu.Unlock()
+			p, ok := authz.From(ctx)
+			if !ok {
+				return fmt.Errorf("no principal")
+			}
+			if pattern == "GET /api/v1/audit" && !p.Can(authz.AuditRead) {
+				return fmt.Errorf("this token lacks the %s permission", authz.AuditRead)
+			}
+			return nil
+		}})
+	require.NotNil(t, h)
+	hs := httptest.NewServer(h)
+	t.Cleanup(hs.Close)
+
+	resp := rawPost(t, hs.URL, "Bearer "+aliceTok, initBody, nil)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "Authenticate replaces the token list")
+
+	cs := testutil.MCPSession(t, hs.URL, "viewer-token")
+	res := testutil.MCPCall(t, cs, "audit_log", nil)
+	require.True(t, res.IsError)
+	require.Contains(t, testutil.MCPText(t, res, 0), "Permission denied for audit_log: this token lacks the audit.read permission")
+	require.Empty(t, api.requests(), "a refused call never reaches the API")
+
+	res = testutil.MCPCall(t, cs, "summary", nil)
+	require.False(t, res.IsError, testutil.MCPText(t, res, 0))
+	reqs := api.requests()
+	require.Len(t, reqs, 1)
+	p, ok := authz.From(reqs[0].Context())
+	require.True(t, ok, "the API request carries the Principal")
+	require.Equal(t, "vic", p.Name)
+	require.Equal(t, []string{"vic"}, reqs[0].Header.Values("X-Forwarded-User"), "a DB token acts as its owner")
+	mu.Lock()
+	require.Equal(t, []string{"GET /api/v1/audit", "GET /api/v1/summary"}, patterns)
+	mu.Unlock()
+}
+
+// TestTokensPrincipal: without Authenticate, a config token's calls run as
+// its Principal with authz.ConfigMCPPerms.
+func TestTokensPrincipal(t *testing.T) {
+	h := newHarness(t, nil)
+	testutil.MCPCall(t, h.session(t), "summary", nil)
+	reqs := h.api.requests()
+	require.Len(t, reqs, 1)
+	p, ok := authz.From(reqs[0].Context())
+	require.True(t, ok)
+	require.Equal(t, authz.Principal{Kind: authz.KindMCP, Name: "alice", Perms: authz.ConfigMCPPerms()}, p)
 }

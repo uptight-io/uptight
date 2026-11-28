@@ -4,62 +4,88 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
-	"time"
 
+	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/config"
 )
 
-// apiAuth is how a request under /api/ authenticated; read with authFrom.
+// apiAuth is how a request under /api/ authenticated, as the maintenance
+// window handlers need it; read with authFrom.
 type apiAuth struct {
 	Scoped bool   // a maintenance token
 	Name   string // its name
 }
 
-// authFrom is the apiAuth of ctx: the zero value (the api_token, or an
-// in-process MCP call) unless a maintenance token authenticated it.
+// authFrom is the apiAuth of ctx: the zero value unless a maintenance token
+// authenticated the request. It reads the Principal the authn middleware
+// put in ctx.
 func authFrom(ctx context.Context) apiAuth {
-	a, _ := ctx.Value(authKey).(apiAuth)
-	return a
+	p, ok := authz.From(ctx)
+	if !ok || p.Kind != authz.KindMaintenance {
+		return apiAuth{}
+	}
+	return apiAuth{Scoped: true, Name: p.Name}
 }
 
-// maintenanceTokenRoutes are the mux patterns a maintenance token may call.
-var maintenanceTokenRoutes = []string{
-	"GET /api/v1/maintenance",
-	"POST /api/v1/maintenance/windows",
-	"GET /api/v1/maintenance/windows/{id}",
-	"PATCH /api/v1/maintenance/windows/{id}",
-	"DELETE /api/v1/maintenance/windows/{id}",
-}
-
-// namedTokens holds the names and SHA-256 digests of the maintenance tokens.
+// namedTokens holds the names and SHA-256 digests of a list of tokens from
+// server.yaml (maintenance, MCP or relay tokens).
 type namedTokens struct {
 	names []string
 	sums  [][32]byte
 }
 
+// add appends the token named name.
+func (t *namedTokens) add(name, token string) {
+	t.names = append(t.names, name)
+	t.sums = append(t.sums, sha256.Sum256([]byte(token)))
+}
+
 func newNamedTokens(ts []config.MaintenanceToken) namedTokens {
 	var n namedTokens
 	for _, t := range ts {
-		n.names = append(n.names, t.Name)
-		n.sums = append(n.sums, sha256.Sum256([]byte(t.Token)))
+		n.add(t.Name, t.Token)
 	}
 	return n
+}
+
+// newMCPTokens is the MCP tokens of server.yaml (mcp.tokens).
+func newMCPTokens(ts []config.MCPToken) namedTokens {
+	var n namedTokens
+	for _, t := range ts {
+		n.add(t.Name, t.Token)
+	}
+	return n
+}
+
+// newWebTokens is the relay tokens of server.yaml (auth.web_tokens, with
+// UPTIGHT_WEB_TOKEN's entry).
+func newWebTokens(ts []config.WebToken) namedTokens {
+	var n namedTokens
+	for _, t := range ts {
+		n.add(t.Name, t.Token)
+	}
+	return n
+}
+
+// bearerToken is the token of an "Authorization: Bearer <token>" header;
+// false for another scheme or an empty token.
+func bearerToken(authorization string) (string, bool) {
+	scheme, tok, found := strings.Cut(authorization, " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	tok = strings.TrimSpace(tok)
+	return tok, tok != ""
 }
 
 // match returns the name of the token of an "Authorization: Bearer <token>"
 // header. It compares digests in constant time against every token, so
 // neither the token length nor which token matched shows in its timing.
 func (t namedTokens) match(authorization string) (name string, ok bool) {
-	scheme, tok, found := strings.Cut(authorization, " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") {
-		return "", false
-	}
-	tok = strings.TrimSpace(tok)
-	if tok == "" {
+	tok, ok := bearerToken(authorization)
+	if !ok {
 		return "", false
 	}
 	sum := sha256.Sum256([]byte(tok))
@@ -75,44 +101,17 @@ func (t namedTokens) match(authorization string) (name string, ok bool) {
 	return t.names[idx], true
 }
 
-// requireToken serves api for the api_token (unscoped) or for a maintenance
-// token on maintenanceTokenRoutes (matched via api.Handler); for the latter
-// it sets identityHeader to the token name, so the token cannot choose its
-// actor. Otherwise it answers 401 unauthorized, or 403 forbidden for a
-// maintenance token out of scope.
-func (s *Server) requireToken(api *http.ServeMux) http.Handler {
-	want := []byte("Bearer " + s.sc.APIToken)
-	tokens := newNamedTokens(s.sc.Maintenance.Tokens)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := r.Header.Get("Authorization")
-		if s.sc.APIToken != "" && subtle.ConstantTimeCompare([]byte(got), want) == 1 {
-			api.ServeHTTP(w, r)
-			return
-		}
-		name, ok := tokens.match(got)
-		if !ok {
-			writeJSON(w, http.StatusUnauthorized, errorBody("unauthorized"))
-			return
-		}
-		if _, pat := api.Handler(r); !slices.Contains(maintenanceTokenRoutes, pat) {
-			if s.scopeWarn.allow(name, time.Now()) {
-				slog.Warn("maintenance token used outside its scope", "token_name", name,
-					"method", r.Method, "path", r.URL.Path)
-			}
-			writeJSON(w, http.StatusForbidden, errorBody("forbidden"))
-			return
-		}
-		r = r.WithContext(context.WithValue(r.Context(), authKey, apiAuth{Scoped: true, Name: name}))
-		r.Header = r.Header.Clone()
-		r.Header.Set(identityHeader, name)
-		api.ServeHTTP(w, r)
-	})
-}
-
-// windowSource is "ui" for the api_token with a non-empty identityHeader,
-// else "api".
+// windowSource is "ui" for a window opened by a person through uptight-web
+// (a session or a header user), else "api". Without a Principal (an
+// in-process call) it is "ui" when identityHeader is set.
 func windowSource(r *http.Request) string {
-	if !authFrom(r.Context()).Scoped && strings.TrimSpace(r.Header.Get(identityHeader)) != "" {
+	if p, ok := authz.From(r.Context()); ok {
+		if p.Kind == authz.KindSession || p.Kind == authz.KindHeader {
+			return "ui"
+		}
+		return "api"
+	}
+	if strings.TrimSpace(r.Header.Get(identityHeader)) != "" {
 		return "ui"
 	}
 	return "api"
