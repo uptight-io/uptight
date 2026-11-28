@@ -294,6 +294,7 @@ let
         config = hub {
           enrollmentTokenFile = "/run/secrets/enroll";
           mcpTokenFile = "/run/secrets/mcp";
+          webTokenFile = "/run/secrets/web";
           databaseUrlFile = "/run/secrets/db";
           deadmanUrlFile = "/run/secrets/deadman";
           secretsFile = "/run/secrets/hub.yaml";
@@ -312,6 +313,7 @@ let
             "enrollment-token:/run/secrets/enroll"
             "mcp-token:/run/secrets/mcp"
             "secrets:/run/secrets/hub.yaml"
+            "web-token:/run/secrets/web"
           ];
           secretsFile = "/run/credentials/uptight.service/secrets";
         };
@@ -414,6 +416,11 @@ let
         (uptightWarnings "services.uptight." (hub { settings.mcp.tokens = [ { name = "a"; token = "0123456789abcdef"; } ]; }))
         && lib.any (lib.hasInfix "world-readable")
         (uptightWarnings "services.uptight." (hub { settings.agents.enrollment_tokens = [ { name = "b"; token = "0123456789abcdef"; tags.env = "prod"; } ]; }))
+        && lib.any (lib.hasInfix "settings.auth.web_tokens holds tokens")
+        (uptightWarnings "services.uptight." (hub { settings.auth.web_tokens = [ { name = "web"; token = "0123456789abcdef0123456789abcdef"; } ]; }))
+        && lib.any (lib.hasInfix "settings.auth.secret_key holds tokens")
+        (uptightWarnings "services.uptight." (hub { settings.auth.secret_key = "x"; }))
+        && uptightWarnings "services.uptight." (hub { settings.auth.mode = "header"; }) == [ ]
         && uptightWarnings "services.uptight." (hub { }) == [ ];
       expected = true;
     };
@@ -504,6 +511,37 @@ let
         };
       };
 
+    # with a relay token on the hub, uptight-web on the same host sends it and
+    # never gets the hub's API token
+    testWebRelayTokenDefaultsToHub =
+      let
+        config = evalWith [
+          { services.uptight = hubBase // { webTokenFile = "/run/secrets/web"; }; services.uptight-web.enable = true; }
+        ];
+      in
+      {
+        expr = {
+          loadCredential = (webUnit config).serviceConfig.LoadCredential;
+          apiTokenFile = config.services.uptight-web.apiTokenFile;
+          hubKeepsApiToken = lib.elem "api-token:/run/secrets/api" (hubUnit config).serviceConfig.LoadCredential;
+          failed = failedAssertions config;
+        };
+        expected = {
+          loadCredential = [ "web-token:/run/secrets/web" ];
+          apiTokenFile = null;
+          hubKeepsApiToken = true;
+          failed = [ ];
+        };
+      };
+
+    testWebRelayTokenAlone = {
+      expr = let config = evalWith [ { services.uptight-web = { enable = true; webTokenFile = "/run/secrets/web"; }; } ]; in {
+        loadCredential = (webUnit config).serviceConfig.LoadCredential;
+        failed = failedAssertions config;
+      };
+      expected = { loadCredential = [ "web-token:/run/secrets/web" ]; failed = [ ]; };
+    };
+
     testWebApiUrlFollowsHub = {
       expr = (webUnit (evalWith [
         { services.uptight = hubBase // { settings.listen = "127.0.0.1:9000"; }; services.uptight-web.enable = true; }
@@ -559,6 +597,8 @@ let
         noToken = failedAssertions (evalWith [ { services.uptight-web.enable = true; } ]);
         sameListen = failedAssertions (web { statusListen = "127.0.0.1:8091"; });
         tokenInEnv = failedAssertions (web { extraEnvironment.UPTIGHT_API_TOKEN = "x"; });
+        relayInEnv = failedAssertions (web { extraEnvironment.UPTIGHT_WEB_TOKEN = "x"; });
+        relativeRelay = failedAssertions (web { webTokenFile = "web-token"; });
       in
       {
         expr = {
@@ -566,8 +606,10 @@ let
           sameListen = builtins.length sameListen;
           mustDiffer = lib.all (lib.hasInfix "must differ") sameListen;
           tokenInEnv = builtins.length tokenInEnv;
+          relayInEnv = builtins.length relayInEnv;
+          relativeRelay = builtins.length relativeRelay;
         };
-        expected = { noToken = 1; sameListen = 1; mustDiffer = true; tokenInEnv = 1; };
+        expected = { noToken = 1; sameListen = 1; mustDiffer = true; tokenInEnv = 1; relayInEnv = 1; relativeRelay = 1; };
       };
 
     testWebAloneEvaluates = {

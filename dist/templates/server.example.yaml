@@ -1,7 +1,8 @@
 # Uptight server configuration: /etc/uptight/server.yaml (root:uptight 0640).
 # The uptight package creates it on first install from
 # /usr/share/uptight/server.example.yaml, with a generated api_token,
-# enrollment token and MCP token. Set database_url, then:
+# enrollment token, MCP token and relay token for uptight-web (auth.web_tokens,
+# at the end). Set database_url, then:
 #   sudo uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 #   sudo systemctl restart uptight
 # Until it is valid, uptight exits with status 78 and systemd leaves it stopped.
@@ -18,8 +19,9 @@ listen: 127.0.0.1:8090
 database_url: ""   # postgres://uptight:<password>@localhost:5432/uptight?sslmode=disable
 
 # Bearer token for the /api/v1 admin API (required). UPTIGHT_API_TOKEN in
-# /etc/uptight/env overrides it. uptight-web uses the same value. Generate one
-# with: od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+# /etc/uptight/env overrides it. HA nodes also use it to trust each other.
+# uptight-web 0.11 and later use a relay token instead (auth.web_tokens).
+# Generate one with: od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
 api_token: ""
 
 # Base URL of uptight-web, used in alert links (<public_url>/checks/<name>).
@@ -66,10 +68,11 @@ agents:
 # "Authorization: Bearer <token>". Each token is at least 16 characters,
 # unique, and differs from api_token and every enrollment token; its name
 # appears in the log. Generate one with: od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
-# The package adds one named "default" to a new server.yaml.
-# UPTIGHT_MCP_TOKEN adds one named "env". With no tokens, /mcp answers 404,
-# unless enabled is true: then /mcp also serves personal MCP tokens made in
-# Settings > Tokens. enabled: false turns /mcp off.
+# The package adds one named "default" to a new server.yaml, and turns on
+# enabled. UPTIGHT_MCP_TOKEN adds one named "env". With no tokens, /mcp
+# answers 404, unless enabled is true: then /mcp also serves MCP tokens made
+# in Settings > Tokens and with uptight tokens create. enabled: false turns
+# /mcp off.
 # Give every HA node the same tokens. Restart uptight after a change.
 mcp:
   tokens: []
@@ -120,9 +123,10 @@ mcp:
 # Users and roles (README "Users and roles"). Without this block central
 # runs in header mode: uptight-web forwards the user your sign-in proxy
 # names, each new name becomes a user with default_role (admin, as before),
-# and admins can lower roles in Settings > Users. native mode turns on
-# Uptight's own sign-in. Read at start only; give every HA node the same
-# block, secret key and relay tokens.
+# and admins can lower roles in Settings > Users. native mode is for
+# Uptight's own sign-in, which comes in a later release: keep header until
+# then. Read at start only; give every HA node the same block, secret key
+# and relay tokens. sudo uptight auth init adds a secret key and a relay token.
 # auth:
 #   mode: header                       # header (default) | native
 #   secret_key: ${secret:auth_key}     # base64 of 32 bytes: head -c 32 /dev/urandom | base64 (UPTIGHT_AUTH_SECRET_KEY)

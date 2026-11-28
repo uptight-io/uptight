@@ -13,6 +13,7 @@ let
     { env = "UPTIGHT_API_TOKEN"; id = "api-token"; file = cfg.apiTokenFile; }
     { env = "UPTIGHT_ENROLLMENT_TOKEN"; id = "enrollment-token"; file = cfg.enrollmentTokenFile; }
     { env = "UPTIGHT_MCP_TOKEN"; id = "mcp-token"; file = cfg.mcpTokenFile; }
+    { env = "UPTIGHT_WEB_TOKEN"; id = "web-token"; file = cfg.webTokenFile; }
     { env = "UPTIGHT_DATABASE_URL"; id = "database-url"; file = cfg.databaseUrlFile; }
     { env = "UPTIGHT_DEADMAN_URL"; id = "deadman-url"; file = cfg.deadmanUrlFile; }
   ];
@@ -59,7 +60,9 @@ let
   storeTokens =
     lib.optional ((cfg.settings.mcp.tokens or [ ]) != [ ]) "settings.mcp.tokens"
     ++ lib.optional (lib.any (t: t ? token) (cfg.settings.agents.enrollment_tokens or [ ]))
-      "settings.agents.enrollment_tokens";
+      "settings.agents.enrollment_tokens"
+    ++ lib.optional (lib.any (t: t ? token) (cfg.settings.auth.web_tokens or [ ])) "settings.auth.web_tokens"
+    ++ lib.optional ((cfg.settings.auth or { }) ? secret_key) "settings.auth.secret_key";
 in
 {
   # the module system deduplicates by key: importing nixosModules.default and
@@ -136,6 +139,11 @@ in
       "One more agent enrollment token, named \"env\" (UPTIGHT_ENROLLMENT_TOKEN).";
     mcpTokenFile = secretFileOption "/run/secrets/uptight-mcp-token"
       "One more MCP token, named \"env\" (UPTIGHT_MCP_TOKEN).";
+    webTokenFile = secretFileOption "/run/secrets/uptight-web-token" ''
+      uptight-web's relay token, added to auth.web_tokens as a token named
+      "env" (UPTIGHT_WEB_TOKEN): at least 32 characters, different from every
+      other token. services.uptight-web on the same host sends it instead of
+      the API token.'';
     databaseUrlFile = secretFileOption "/run/secrets/uptight-database-url"
       "The PostgreSQL URL, with its password (UPTIGHT_DATABASE_URL).";
     deadmanUrlFile = secretFileOption "/run/secrets/uptight-deadman-url"
@@ -197,7 +205,7 @@ in
   config = lib.mkIf cfg.enable {
     assertions =
       uptightLib.absolutePathAssertions "services.uptight" {
-        inherit (cfg) apiTokenFile enrollmentTokenFile mcpTokenFile databaseUrlFile
+        inherit (cfg) apiTokenFile enrollmentTokenFile mcpTokenFile webTokenFile databaseUrlFile
           deadmanUrlFile secretsFile environmentFile;
       }
       ++ [
@@ -235,7 +243,7 @@ in
       ];
 
     warnings = map
-      (key: "services.uptight.${key} holds tokens, which are world-readable in the Nix store: prefer services.uptight.enrollmentTokenFile / mcpTokenFile or UPTIGHT_* variables in environmentFile")
+      (key: "services.uptight.${key} holds tokens, which are world-readable in the Nix store: prefer services.uptight.enrollmentTokenFile / mcpTokenFile / webTokenFile or UPTIGHT_* variables in environmentFile")
       storeTokens;
 
     # pgx over the Unix socket, peer authentication as the uptight user; a
