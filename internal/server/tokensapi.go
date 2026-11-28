@@ -111,7 +111,7 @@ func (s *Server) configTokens() []ConfigTokenView {
 		out = append(out, ConfigTokenView{Name: t.Name, Kind: "relay", Access: "sign-in and public status pages"})
 	}
 	for _, t := range s.sc.MCP.Tokens {
-		out = append(out, ConfigTokenView{Name: t.Name, Kind: "mcp", Access: "read and audit.read"})
+		out = append(out, ConfigTokenView{Name: t.Name, Kind: "mcp", Access: "read, audit.read and maintenance.read"})
 	}
 	for _, t := range s.sc.Maintenance.Tokens {
 		out = append(out, ConfigTokenView{Name: t.Name, Kind: "maintenance", Access: "maintenance windows"})

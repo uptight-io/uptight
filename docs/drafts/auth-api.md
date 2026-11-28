@@ -102,12 +102,61 @@ Response:
 
 #### `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id}` (B4)
 
-TODO(B4): session list item; `DELETE /me/sessions` signs out everywhere.
+`GET` returns `{"items":[Session],"next_cursor":null}`, most recently seen
+first. A Session is:
+
+```json
+{"id": 12, "current": true, "method": "password+totp", "device": false,
+ "provider": "", "created_at": "…", "auth_at": "…", "last_seen_at": "…",
+ "idle_expires_at": "…", "expires_at": "…", "ip": "203.0.113.4",
+ "user_agent": "Firefox/…"}
+```
+
+`DELETE /me/sessions` signs you out everywhere, this session included.
+With `?keep_current=1` it keeps the session making the request. It answers
+`{"revoked": 3}`. `DELETE /me/sessions/{id}` answers 204; another user's
+session gives 404. Both write `auth.session_revoked`.
+
+A credential with no user (the api_token alone, a server.yaml token) gets
+400 `no_user` on every `/me/sessions` and `/me/tokens` route.
 
 #### `GET /api/v1/me/tokens`, `POST /api/v1/me/tokens`, `DELETE /api/v1/me/tokens/{id}` (B4)
 
-TODO(B4): token create body (name, kind, role, expires_in) and the one-time
-token in the response. Creating a token needs step-up.
+The create body is:
+
+```json
+{"name": "claude", "kind": "mcp", "role": "viewer", "expires_in_days": 90}
+```
+
+- `kind` is `api` (the default) or `mcp`.
+- `role` defaults to your role and may not be above it.
+- `expires_in_days` defaults to `auth.tokens.default_lifetime` and may not
+  exceed `max_lifetime`.
+
+It answers 201 with `Cache-Control: no-store`:
+
+```json
+{"token": "upt_mcp_…", "item": Token}
+```
+
+The token is shown this once. Central stores only its sha256
+(`auth.HashToken` of the whole string, prefix included).
+
+A Token is:
+
+```json
+{"id": 4, "name": "claude", "kind": "mcp", "display": "upt_mcp_Ab3dE6gH…",
+ "owner_id": 7, "owner": "alice", "owner_kind": "person", "owner_status": "active",
+ "role": "viewer", "effective_role": "viewer", "created_at": "…", "created_by": "alice",
+ "expires_at": "…", "expired": false, "last_used_at": null, "last_used_ip": "",
+ "revoked_at": null, "revoked_by": ""}
+```
+
+`effective_role` is the lower of the token's role and its owner's role; it
+is "" while the owner is not active. `GET` lists live tokens; add `?all=1`
+to include revoked and expired ones. The list also carries `mcp_enabled`.
+A token cannot create tokens (403 `token_cannot_create_tokens`). Creating
+a token needs step-up (C1).
 
 ### Users and service accounts (M1a; `user.manage`, step-up)
 
@@ -117,14 +166,131 @@ token in the response. Creating a token needs step-up.
 pins the role), `POST /api/v1/users/{id}/unpin`,
 `GET /api/v1/users/{id}/sessions`, `DELETE /api/v1/users/{id}/sessions`.
 
-TODO(B4): bodies. 409 for the last active admin; refusal to change your
-own role.
+`GET /api/v1/users?status=&role=&origin=&kind=&q=` returns
+`{"items":[UserListItem],"next_cursor":null,"pending":2}`. `pending` counts
+the active users with role none, whatever the filter.
+
+A User is:
+
+```json
+{"id": 7, "username": "alice", "display_name": "", "email": "", "email_verified": false,
+ "kind": "person", "origin": "header", "role": "editor", "role_source": "manual",
+ "pinned": true, "status": "active", "invite": null, "locked": false, "locked_until": null,
+ "created_at": "…", "created_by": "root", "created_via": "ui", "updated_at": "…",
+ "updated_by": "root", "last_login_at": null, "last_seen_at": null,
+ "disabled_at": null, "disabled_by": ""}
+```
+
+A UserListItem adds `has_password`, `totp`, `identities`, `live_tokens` and
+`last_token_use`.
+
+`POST /api/v1/users`:
+
+```json
+{"username": "alice", "display_name": "Alice", "email": "alice@example.com",
+ "kind": "person", "origin": "header", "role": "viewer",
+ "invite": {"provider": "okta", "subject": "00u1abcd"}}
+```
+
+- `kind` is `person` (the default) or `service`. A service account never
+  signs in; it only owns tokens.
+- `origin` defaults to `header` in header mode and to `native` otherwise.
+  A service account and an invited user are always native.
+- A header username must be exactly what the proxy sends.
+- A native username is lower-cased and must match
+  `^[a-z0-9][a-z0-9._@-]{0,63}$`. The names api, git, poll, system,
+  unknown and web are reserved (a header user may be called web).
+- `role` is required and may not be above yours.
+- An invite needs a provider from `auth.oidc`, plus a subject or the
+  user's email. It lasts 7 days.
+- It answers 201 `{"user": User}`.
+
+`GET /api/v1/users/{id}` returns
+`{"user": User, "identities": [...], "tokens": [Token]}`.
+
+Every other route answers `{"user": User}`:
+- `PUT /api/v1/users/{id}/role` with `{"role":"viewer"}` sets the role and
+  pins it.
+- `POST /api/v1/users/{id}/unpin` hands the role back to group mapping
+  (Team). The role stays until the next sign-in maps it.
+- `POST /api/v1/users/{id}/disable` ends the user's sessions at once and
+  stops their tokens.
+- `POST /api/v1/users/{id}/enable`.
+- `POST /api/v1/users/{id}/invite` with
+  `{"provider":"okta","subject":"…","email":"…"}`.
+
+`GET /api/v1/users/{id}/sessions` lists the user's sessions.
+`DELETE /api/v1/users/{id}/sessions` signs the user out everywhere and
+answers `{"revoked": n}`. Their tokens keep working.
+
+#### Errors of the users and tokens routes (B4)
+
+Refused changes answer `{"error":"<sentence>","reason":"<code>"}`:
+
+| Status | reason | When |
+|---|---|---|
+| 400 | `no_user` | The credential has no user (the api_token alone, a server.yaml token) |
+| 403 | `role_above_own` | The role is above your own, or the user's role is above yours |
+| 403 | `personal_token_of_another_user` | A token for a person who is not you |
+| 403 | `token_cannot_create_tokens` | A DB API or MCP token tried to create a token |
+| 409 | `own_account` | You tried to change your own role, unpin yourself or disable yourself |
+| 409 | `last_admin` | The change would leave no active admin |
+| 409 | `config_managed` | The role comes from server.yaml |
+| 409 | `user_disabled` | The user, or the token's owner, is disabled |
+| 409 | `user_exists`, `token_name_taken` | The name is taken |
 
 ### Tokens of every user (M1a; `token.manage`, step-up)
 
 `GET /api/v1/tokens`, `POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}`.
 
-TODO(B4): bodies; tokens from server.yaml listed read-only.
+`GET /api/v1/tokens?owner_id=&kind=&all=1` returns
+`{"items":[Token],"next_cursor":null,"config":[{"name":"test","kind":"mcp","access":"read, audit.read and maintenance.read"}],"mcp_enabled":true}`.
+`config` lists the server.yaml credentials by name, never by value.
+
+`POST /api/v1/tokens` takes the /me body plus `owner_id`. The owner must be
+a service account or you; an admin cannot create a token that acts as
+another person. The role may not be above yours or the owner's.
+
+`DELETE /api/v1/tokens/{id}` answers 204, or 404 when the token is already
+revoked.
+
+### Config writes and `config.secrets` (M1a; B6)
+
+`POST /api/v1/config/{kind}`, `PUT /api/v1/config/{kind}/{name}` and
+`POST /api/v1/config/checks/test` also answer 403
+`{"error":"forbidden","needs_permission":"config.secrets"}` when the object
+adds a (secret, destination) pair that the saved object lacks and the
+caller lacks `config.secrets`. The draft test compares the draft with the
+saved check named by `replace`, or else with the UI or git check of the
+draft's name. Each refusal is audited as `authz.denied` with the secret
+names (not rate-limited); each admin write that adds pairs is audited as
+`config.secrets_used`.
+
+### How uptight-web calls central (W1)
+
+uptight-web sends `Authorization: Bearer <UPTIGHT_WEB_TOKEN>` when the relay
+token is set. Otherwise, in header mode only, it sends
+`Bearer <UPTIGHT_API_TOKEN>`.
+
+With the relay token it also sends:
+- `X-Uptight-Client-IP`: the browser's address, as Express sees it under
+  `UPTIGHT_WEB_TRUST_PROXY` (default `loopback`).
+- `X-Uptight-Client-UA`: the browser's User-Agent, at most 512 bytes,
+  control characters removed.
+- `X-Uptight-Proxy-Groups`: the proxy's groups header
+  (`UPTIGHT_WEB_GROUPS_HEADER`), at most 4096 bytes. It is sent only
+  together with `X-Forwarded-User`.
+- `X-Uptight-Session`: the session cookie's token. Native mode only.
+- `X-Uptight-CSRF`: `base64url(HMAC-SHA256(key = the session token string,
+  "uptight-csrf-v1"))`, unpadded (`auth.CSRFToken`). Sent on POST, PUT,
+  PATCH and DELETE when there is a session.
+- `X-Uptight-Activity: background`: sent on polled page fragments, which
+  must not extend the idle timer.
+
+With the API token, none of these is ever sent. The status listener sends
+the relay token alone, with no user. At startup in header mode, uptight-web
+checks its relay token with `GET /api/v1/me`, naming no user; 200, 403, or
+401 `login_required` mean central knows the token.
 
 ### Local sign-in (M1b)
 
