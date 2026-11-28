@@ -4,6 +4,8 @@
 // value is the comma list of group keys, each key URL-encoded, and the list
 // URL-encoded again so the value holds only cookie-safe characters.
 
+const { cookieValue } = require('./cookies');
+
 const COOKIE = 'uptight_hidden_groups';
 const MAX_KEYS = 50;
 const MAX_BYTES = 3000;
@@ -43,18 +45,6 @@ function decode(s) {
   } catch {
     return null;
   }
-}
-
-// cookieValue is the raw value of the cookie named name in the Cookie
-// header, or '' when it is absent.
-function cookieValue(header, name) {
-  if (typeof header !== 'string') return '';
-  for (const part of header.split(';')) {
-    const i = part.indexOf('=');
-    if (i < 0 || part.slice(0, i).trim() !== name) continue;
-    return part.slice(i + 1).trim().replace(/^"(.*)"$/su, '$1');
-  }
-  return '';
 }
 
 // read lists the hidden group keys in req's cookie; [] when absent or

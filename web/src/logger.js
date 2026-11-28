@@ -29,6 +29,7 @@ function createLogger({ stdout = process.stdout, file = '' } = {}) {
 
   const logger = {
     info: (msg, fields = {}) => write('INFO', msg, fields),
+    warn: (msg, fields = {}) => write('WARN', msg, fields),
     error: (msg, fields = {}) => write('ERROR', msg, fields),
     // requestLogger writes one line per request: method, path (never the
     // query string), status, ms and user. No header value is logged.

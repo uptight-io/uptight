@@ -2,13 +2,33 @@
 
 const crypto = require('node:crypto');
 const { identity } = require('./identity');
+const { sessionToken } = require('./cookies');
 
 const MAX_AGE_SEC = 43200; // 12h
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-// csrfKey derives the stateless CSRF key from the API token.
-function csrfKey(apiToken) {
-  return crypto.createHash('sha256').update('uptight-web csrf' + apiToken).digest();
+// csrfKey derives the stateless CSRF key of header mode from uptight-web's
+// credential: the relay token (UPTIGHT_WEB_TOKEN) when set, otherwise the
+// API token. Every uptight-web instance shares that credential, so they
+// share the key too.
+function csrfKey(token) {
+  return crypto.createHash('sha256').update('uptight-web csrf' + token).digest();
+}
+
+// sessionCsrf is the CSRF token of a native session:
+// base64url(HMAC-SHA256(key = the session token as sent in
+// X-Uptight-Session, "uptight-csrf-v1")). It needs no storage, every
+// uptight-web instance computes the same value, and nobody can compute it
+// without the session cookie. Central checks it again (X-Uptight-CSRF).
+function sessionCsrf(session) {
+  return crypto.createHmac('sha256', session).update('uptight-csrf-v1').digest('base64url');
+}
+
+function sameString(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
 function mac(key, actor, issued) {
@@ -59,4 +79,33 @@ function csrfProtect(key, identityHeader, publicOrigin, defaultUser) {
   };
 }
 
-module.exports = { csrfKey, issueToken, verifyToken, csrfProtect };
+// originOf is the origin of a Referer URL, or ''.
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
+// sessionCsrfProtect checks every unsafe request in native mode. The
+// request must come from the public origin (Origin, or the Referer when a
+// browser sends no Origin) and carry the session's token. A request with no
+// session is refused: the sign-in forms (chunk W2) bring their own pre-login
+// token.
+function sessionCsrfProtect(publicOrigin, cookieName) {
+  return (req, res, next) => {
+    if (SAFE_METHODS.has(req.method)) return next();
+    const origin = req.get('Origin');
+    const from = origin !== undefined ? origin : originOf(req.get('Referer') || '');
+    if (from !== publicOrigin) return refuse(res, 'Cross-origin request refused');
+    const session = sessionToken(req, cookieName);
+    const token = (req.body && typeof req.body._csrf === 'string' && req.body._csrf) || req.get('X-CSRF-Token');
+    if (!session || !sameString(sessionCsrf(session), token)) {
+      return refuse(res, 'This form expired. Reload the page and try again.');
+    }
+    return next();
+  };
+}
+
+module.exports = { csrfKey, issueToken, verifyToken, csrfProtect, sessionCsrf, sessionCsrfProtect };

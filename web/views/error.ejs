@@ -2,6 +2,7 @@
 <div class="frame uptight-error">
 <h1><%= title %></h1>
 <p><%= message %></p>
-<p><a href="/">Back to the dashboard</a></p>
+<% const link = locals.link || { href: '/', text: 'Back to the dashboard' }; -%>
+<p><a href="<%= link.href %>"><%= link.text %></a></p>
 </div>
 <%- include('partials/bottom') %>

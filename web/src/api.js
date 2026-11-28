@@ -1,32 +1,78 @@
 'use strict';
 
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { DEFAULT_USER } = require('./identity');
+const { needsText } = require('./perm');
+
 const UNAVAILABLE = 'Uptight API unavailable';
+const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 class ApiError extends Error {
   constructor(status, data) {
-    const msg = data && typeof data.error === 'string' ? data.error : `Uptight API status ${status}`;
-    super(msg);
+    super(errorMessage(status, data));
     this.name = 'ApiError';
     this.status = status;
     this.data = data;
   }
+
+  // reason is central's machine-readable reason of a 400 or 401
+  // ("login_required", "api_token_cannot_name_user", …), or ''.
+  get reason() {
+    return this.data && typeof this.data.reason === 'string' ? this.data.reason : '';
+  }
+
+  // needsPermission is the permission a 403 says the user lacks, or ''.
+  get needsPermission() {
+    return this.status === 403 && this.data && typeof this.data.needs_permission === 'string' ? this.data.needs_permission : '';
+  }
+
+  // reauth reports a 403 that asks the user to confirm who they are again.
+  get reauth() {
+    return this.status === 403 && !!(this.data && this.data.reauth === true);
+  }
 }
 
+// errorMessage is the message of an API error. A permission refusal reads
+// as the role the user needs, so a page that shows err.message says what to
+// ask for instead of "forbidden".
+function errorMessage(status, data) {
+  if (status === 403 && data && typeof data.needs_permission === 'string') return needsText(data.needs_permission);
+  return data && typeof data.error === 'string' ? data.error : `Uptight API status ${status}`;
+}
+
+// requestContext holds, for the page request being served, what uptight-web
+// forwards to central besides the actor (see app.js):
+//   clientIP, userAgent  the browser's address and User-Agent;
+//   groups               the proxy's groups header ('' when none);
+//   session              the native session token ('' when none);
+//   csrf                 the session CSRF token, sent on unsafe calls;
+//   background           true for a polled partial (partial=1);
+//   omitActor            true to send no X-Forwarded-User (native mode).
+const requestContext = new AsyncLocalStorage();
+
 // createApi returns a client for the Uptight API. Every request carries fresh
-// headers: the API token, the actor and Accept. Client headers are never
-// forwarded.
-function createApi({ baseURL, token, timeoutMs = 45000, fetchImpl = fetch }) {
+// headers: the token, the actor and Accept. Client headers are never
+// forwarded as such.
+//
+// relay says token is the relay token (UPTIGHT_WEB_TOKEN). Only then are
+// the relay-only headers sent (X-Uptight-Client-IP, -Client-UA,
+// -Proxy-Groups, -Session, -CSRF, -Activity): central answers 400 to any of
+// them on another credential. forwardActor false sends no X-Forwarded-User
+// (the status listener and the startup check, which act as no person).
+// useContext false ignores requestContext.
+function createApi({ baseURL, token, relay = false, forwardActor = true, useContext = true, timeoutMs = 45000, fetchImpl = fetch }) {
   const base = String(baseURL).replace(/\/+$/, '');
 
-  async function request(method, path, { actor, query, json, accept, expect = [200] } = {}) {
+  async function request(method, path, { actor, query, json, accept, expect = [200], context } = {}) {
     const qs = query ? queryString(query) : '';
     const url = base + path + (qs ? `?${qs}` : '');
+    const ctx = context !== undefined ? context : (useContext ? requestContext.getStore() : undefined);
     const headers = {
       Authorization: `Bearer ${token}`,
-      'X-Forwarded-User': actor || DEFAULT_USER,
       Accept: accept || 'application/json',
     };
+    if (forwardActor && !(ctx && ctx.omitActor)) headers['X-Forwarded-User'] = actor || DEFAULT_USER;
+    if (relay && ctx) Object.assign(headers, relayHeaders(ctx, method, headers['X-Forwarded-User'] !== undefined));
     const init = { method, headers, signal: AbortSignal.timeout(timeoutMs) };
     if (json !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -64,6 +110,21 @@ function createApi({ baseURL, token, timeoutMs = 45000, fetchImpl = fetch }) {
   return { request };
 }
 
+// relayHeaders are the relay-only headers for ctx. The proxy's groups go
+// only with a named user (withUser): they describe that user.
+function relayHeaders(ctx, method, withUser) {
+  const h = {};
+  if (ctx.clientIP) h['X-Uptight-Client-IP'] = ctx.clientIP;
+  if (ctx.userAgent) h['X-Uptight-Client-UA'] = ctx.userAgent;
+  if (ctx.groups && withUser) h['X-Uptight-Proxy-Groups'] = ctx.groups;
+  if (ctx.session) {
+    h['X-Uptight-Session'] = ctx.session;
+    if (ctx.csrf && UNSAFE.has(method)) h['X-Uptight-CSRF'] = ctx.csrf;
+  }
+  if (ctx.background) h['X-Uptight-Activity'] = 'background';
+  return h;
+}
+
 function queryString(query) {
   const p = new URLSearchParams();
   for (const [k, v] of query instanceof URLSearchParams ? query.entries() : Object.entries(query)) {
@@ -85,4 +146,4 @@ function apiPath(...segments) {
   }).join('/');
 }
 
-module.exports = { ApiError, createApi, apiPath };
+module.exports = { ApiError, createApi, apiPath, requestContext };
