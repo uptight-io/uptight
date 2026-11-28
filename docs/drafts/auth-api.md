@@ -155,8 +155,12 @@ A Token is:
 `effective_role` is the lower of the token's role and its owner's role; it
 is "" while the owner is not active. `GET` lists live tokens; add `?all=1`
 to include revoked and expired ones. The list also carries `mcp_enabled`.
-A token cannot create tokens (403 `token_cannot_create_tokens`). Creating
-a token needs step-up (C1).
+A token cannot create tokens (403 `token_cannot_create_tokens`). A header
+user owns no token unless `auth.header.tokens: true` (403
+`header_user_tokens_off`; an existing token of a header user is refused
+with 401 `no_credentials` while the setting is off), since a token keeps
+working after the proxy drops the person. Service accounts are not
+affected. Creating a token needs step-up (C1).
 
 ### Users and service accounts (M1a; `user.manage`, step-up)
 
@@ -198,8 +202,9 @@ A UserListItem adds `has_password`, `totp`, `identities`, `live_tokens` and
   A service account and an invited user are always native.
 - A header username must be exactly what the proxy sends.
 - A native username is lower-cased and must match
-  `^[a-z0-9][a-z0-9._@-]{0,63}$`. The names api, git, poll, system,
-  unknown and web are reserved (a header user may be called web).
+  `^[a-z0-9][a-z0-9._@-]{0,63}$`. The names api, git, poll, status-page,
+  system, unknown, uptight-web and web are reserved (a header user may be
+  called web). The CLI refuses them too.
 - `role` is required and may not be above yours.
 - An invite needs a provider from `auth.oidc`, plus a subject or the
   user's email. It lasts 7 days.
@@ -233,6 +238,7 @@ Refused changes answer `{"error":"<sentence>","reason":"<code>"}`:
 | 403 | `role_above_own` | The role is above your own, or the user's role is above yours |
 | 403 | `personal_token_of_another_user` | A token for a person who is not you |
 | 403 | `token_cannot_create_tokens` | A DB API or MCP token tried to create a token |
+| 403 | `header_user_tokens_off` | The token's owner is a header user and `auth.header.tokens` is off |
 | 409 | `own_account` | You tried to change your own role, unpin yourself or disable yourself |
 | 409 | `last_admin` | The change would leave no active admin |
 | 409 | `config_managed` | The role comes from server.yaml |
@@ -259,8 +265,12 @@ revoked.
 `POST /api/v1/config/{kind}`, `PUT /api/v1/config/{kind}/{name}` and
 `POST /api/v1/config/checks/test` also answer 403
 `{"error":"forbidden","needs_permission":"config.secrets"}` when the object
-adds a (secret, destination) pair that the saved object lacks and the
-caller lacks `config.secrets`. The draft test compares the draft with the
+adds a (secret, field, destination) pair that the saved object lacks and
+the caller lacks `config.secrets`. The field is where the reference sits
+(a header name, the body, a step's form). The destination of a request
+field is the whole request: method, scheme, host, port, path and query;
+other fields reach every destination of the object. So moving a secret to
+another field, path, query or flow step needs `config.secrets`. The draft test compares the draft with the
 saved check named by `replace`, or else with the UI or git check of the
 draft's name. Each refusal is audited as `authz.denied` with the secret
 names (not rate-limited); each admin write that adds pairs is audited as
