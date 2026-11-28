@@ -58,11 +58,11 @@
 <div class="frame-section no-padding scroll-x">
 <table class="table" id="containers-table">
 <thead>
-<tr><%- sortHeader('status') %><%- sortHeader('name') %><th scope="col" class="nowrap">State</th><th scope="col" class="nowrap">Replicas</th><th scope="col" class="nowrap">Health</th><%- sortHeader('image') %><%- sortHeader('restarts') %><th scope="col" class="nowrap">Watched</th><th scope="col" class="nowrap">Actions</th></tr>
+<tr><%- sortHeader('status') %><%- sortHeader('name') %><th scope="col" class="nowrap">State</th><th scope="col" class="nowrap">Replicas</th><th scope="col" class="nowrap">Health</th><%- sortHeader('image') %><%- sortHeader('restarts') %><th scope="col" class="nowrap">Watched</th><% if (showActions()) { %><th scope="col" class="nowrap">Actions</th><% } %></tr>
 </thead>
 <tbody>
 <% groups.forEach(g => { -%>
-<tr class="group-header" data-group="<%= g.key %>"><td colspan="9"><%- groupTitle(g) %> <span class="help-text"><%= g.rows.length %> <%= g.rows.length === 1 ? 'container' : 'containers' %></span></td></tr>
+<tr class="group-header" data-group="<%= g.key %>"><td colspan="<%= showActions() ? 9 : 8 %>"><%- groupTitle(g) %> <span class="help-text"><%= g.rows.length %> <%= g.rows.length === 1 ? 'container' : 'containers' %></span></td></tr>
 <% g.rows.forEach(r => { -%>
 <tr data-server="<%= r.server_id %>" data-identity="<%= r.identity %>">
 <td class="nowrap"><%- statusCell(r) %></td>
@@ -73,12 +73,12 @@
 <td><%- imageCell(r) %></td>
 <td class="nowrap"><%- restartsCell(r) %></td>
 <td><%- watchedCell(r) %></td>
-<td class="nowrap"><%- actionsCell(r) %></td>
+<% if (showActions()) { %><td class="nowrap"><%- actionsCell(r) %></td><% } %>
 </tr>
 <% }) -%>
 <% }) -%>
 <% if (!rows.length) { -%>
-<tr class="empty-row"><td colspan="9"><%= total ? 'No container matches these filters' : 'No containers discovered yet' %></td></tr>
+<tr class="empty-row"><td colspan="<%= showActions() ? 9 : 8 %>"><%= total ? 'No container matches these filters' : 'No containers discovered yet' %></td></tr>
 <% } -%>
 </tbody>
 </table>

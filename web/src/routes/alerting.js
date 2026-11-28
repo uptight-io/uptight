@@ -153,7 +153,10 @@ function rulesTable(rules) {
   };
 }
 
-function channelsTable(channels, objects, deliveryCell, nowMs) {
+// channelsTable lists the channels; the Test column (Send test) shows only
+// to users who may send a test (config.test). can is res.locals.can.
+function channelsTable(channels, objects, deliveryCell, nowMs, can = () => true) {
+  const test = can('config.test');
   return {
     headers: [
       { title: 'Channel', modifiers: { cellValueSafe: true } },
@@ -162,7 +165,7 @@ function channelsTable(channels, objects, deliveryCell, nowMs) {
       { title: 'Used by', nowrap: false },
       { title: 'Reach' },
       { title: 'Last delivery', nowrap: false, modifiers: { cellValueSafe: true } },
-      { title: 'Test', modifiers: { cellValueSafe: true } },
+      ...(test ? [{ title: 'Test', modifiers: { cellValueSafe: true } }] : []),
     ],
     data: channels.map((c, i) => {
       const obj = objects.get(c.name) || {};
@@ -174,8 +177,8 @@ function channelsTable(channels, objects, deliveryCell, nowMs) {
         [].concat(c.rules || []).join(', ') || 'no rule',
         plural(Number(c.checks_down) || 0, 'check', 'checks'),
         deliveryCell(obj.health, nowMs),
-        `<button type="button" class="button small" data-fetch-partial="${view.esc(`/settings/channels/${encodeURIComponent(c.name)}/test`)}"`
-          + ` data-target="alerting-test-${i}">Send test</button><div id="alerting-test-${i}"></div>`,
+        ...(test ? [`<button type="button" class="button small" data-fetch-partial="${view.esc(`/settings/channels/${encodeURIComponent(c.name)}/test`)}"`
+          + ` data-target="alerting-test-${i}">Send test</button><div id="alerting-test-${i}"></div>`] : []),
       ];
     }),
     settings: { currentUrl: '/settings?tab=alerting', emptyMessage: 'No channels' },
@@ -246,7 +249,7 @@ async function alertingTab(req, res, api, { deliveryCell }) {
       yaml: draft && p && problems.length === 0 ? ruleYAML(draft) : '',
     },
     rulesTable: () => rulesTable(rules),
-    channelsTable: () => channelsTable(channels, objects, deliveryCell, res.locals.now),
+    channelsTable: () => channelsTable(channels, objects, deliveryCell, res.locals.now, res.locals.can),
   };
 }
 

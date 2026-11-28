@@ -362,9 +362,11 @@ function decideForm(csrf, r, action, back, confirm) {
 // actionsCell are the row's Watch and Ignore buttons: Watch unless it is
 // watched, Ignore unless it is ignored. Ignoring a watched container asks
 // first, as it removes the check. A row an agent check of the config
-// watches has none: a decision would not change it.
-function actionsCell(csrf, r, back) {
+// watches has none: a decision would not change it. Neither has any row for
+// a user who may not decide (can is res.locals.can).
+function actionsCell(csrf, r, back, can = () => true) {
   if (!AGENT_ID.test(r.server_id) || r.identity.length > MAX_IDENTITY) return '';
+  if (!can('discovery.decide')) return '';
   if (r.watched && r.check_source === 'agent_check') return '<span class="help-text">Set in the config</span>';
   const out = [];
   if (!r.watched) out.push(decideForm(csrf, r, 'watch', back, ''));
@@ -413,7 +415,8 @@ async function page(req, res, api) {
     groupTitle: g => groupTitle(g, filters.group, filters),
     sortHeader: sort => sortHeader(filters, sort),
     statusCell, nameCell: r => nameCell(r, filters.group), stateCell, replicasCell, healthCell, imageCell, restartsCell,
-    watchedCell, actionsCell: r => actionsCell(csrf, r, back),
+    watchedCell, actionsCell: r => actionsCell(csrf, r, back, res.locals.can),
+    showActions: () => res.locals.can('discovery.decide'),
   };
   let data;
   try {

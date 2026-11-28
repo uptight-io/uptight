@@ -12,7 +12,11 @@
 <% if (valid && !problems.length) { -%>
 <%- ui.alert({ level: 'success', text: 'No problems found.' }) %>
 <% } -%>
-<% const types = Object.keys(kind.templates); if (mode === 'create' && types.length > 1) { -%>
+<% const write = can('config.write'); -%>
+<% if (!write) { -%>
+<%- ui.alert({ level: 'info', text: 'You need the editor role to change the config. Ask an admin to change your role (Settings → Users).' }) %>
+<% } -%>
+<% const types = Object.keys(kind.templates); if (write && mode === 'create' && types.length > 1) { -%>
 <p class="help-text">Start from:
 <% types.forEach((type, i) => { -%>
 <%= i ? ' · ' : '' %><a href="?type=<%= encodeURIComponent(type) %>"><%= type %></a>
@@ -26,11 +30,15 @@
 <textarea id="config-spec" name="spec" class="block" rows="24" spellcheck="false">
 <%= spec %></textarea>
 <div class="margin-top">
+<% if (write) { -%>
 <button type="submit" name="op" value="validate" class="button">Validate</button>
-<% if (testable) { -%>
+<% } -%>
+<% if (testable && can('config.test')) { -%>
 <button type="submit" name="op" value="test" class="button">Test now</button>
 <% } -%>
+<% if (write) { -%>
 <button type="submit" name="op" value="save" class="button primary"><%= mode === 'edit' ? 'Save' : 'Create' %></button>
+<% } -%>
 <a class="button link" href="<%= cancelHref %>">Cancel</a>
 </div>
 </form>

@@ -4,7 +4,7 @@
 <a href="<%= t.href %>"<% if (t.key === state) { %> class="active" aria-current="page"<% } %>><%= t.text %></a>
 <% }) -%>
 </div>
-<% if (state === 'muted') { -%>
+<% if (state === 'muted' && can('mute.write')) { -%>
 <p><button type="button" class="button" data-open-panel="mute-panel" data-fill-kind="tag" data-fill-target="" data-fill-label="tag selector">Mute by tag…</button></p>
 <% } -%>
 <%- include('type-chips') %>

@@ -8,6 +8,9 @@ const { flashURL } = require('./flash');
 const view = require('./view');
 
 const UNAVAILABLE = 'Uptight API unavailable';
+// SECRETS is the editor's error when central refused config.secrets.
+const SECRETS = 'Only an admin can add a ${secret:} reference or send a secret to a new address or host. '
+  + 'Remove the change, or ask an admin to save it.';
 
 // rejection is the reason a 422 gives: its first problem, else its error,
 // else a fixed message, so a rejection is never shown without one.
@@ -72,6 +75,7 @@ function renderEditor(res, {
 // status, error text and link out.
 function errorView(err, kind, name, mode) {
   const data = err.data || {};
+  if (err.needsPermission === 'config.secrets') return { status: 403, error: SECRETS, link: null };
   const error = err.status === 502 ? UNAVAILABLE : String(data.error || err.message);
   if (err.status === 409) {
     if (data.current_version !== undefined) {
@@ -134,6 +138,9 @@ async function handleEditorPost(req, res, { api, kind, name, version }) {
     }
   } catch (err) {
     if (!(err instanceof ApiError)) throw err;
+    // A refused permission is the needs-permission page, except
+    // config.secrets: an editor keeps the draft and reads why (SECRETS).
+    if (err.needsPermission && err.needsPermission !== 'config.secrets') throw err;
     if (err.status === 422) {
       const data = err.data || {};
       const problems = Array.isArray(data.problems) ? data.problems : [];

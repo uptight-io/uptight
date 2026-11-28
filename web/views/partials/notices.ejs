@@ -8,11 +8,13 @@
 <span class="alert-content">
 <code><%= n.name %></code> is now managed in git (<code><%= n.file %></code>); the UI copy was retired.
 <a href="/settings?tab=config">Config status</a>
+<% if (can('config.write')) { -%>
 <form method="post" action="/settings/notices/<%= n.id %>/dismiss" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= locals.csrfToken || '' %>">
 <input type="hidden" name="return_to" value="<%= locals.returnTo || '/' %>">
 <button type="submit" class="button small">Dismiss</button>
 </form>
+<% } -%>
 </span>
 </div>
 <% }) -%>

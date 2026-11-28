@@ -88,12 +88,15 @@ function ownerBadge(item) {
 }
 
 // objectActions: Edit, Export and Delete for UI objects; git objects are
-// read-only here.
-function objectActions(kind, item, csrf) {
+// read-only here. Edit and Delete show only to users who may change config
+// (config.write; can is res.locals.can).
+function objectActions(kind, item, csrf, can = () => true) {
   if (item.owner !== 'ui') return '<span class="help-text">managed in git</span>';
   const base = kind.editPath(item.name).replace(/\/edit$/, '');
+  const exportLink = `<a class="button small" href="${view.esc(`${base}/export`)}">Export</a>`;
+  if (!can('config.write')) return exportLink;
   return `<a class="button small" href="${view.esc(`${base}/edit`)}">Edit</a>`
-    + ` <a class="button small" href="${view.esc(`${base}/export`)}">Export</a>`
+    + ` ${exportLink}`
     + ` <form method="post" action="${view.esc(`${base}/delete`)}" class="inline-block"`
     + ` data-confirm="${view.esc(`Delete ${kind.singular} ${item.name}?`)}">${hidden('_csrf', csrf)}`
     + '<button type="submit" class="button small">Delete</button></form>';
@@ -124,7 +127,7 @@ function nameCell(item) {
   return `<strong>${view.esc(item.name)}</strong>`;
 }
 
-function channelTable(kind, items, csrf, nowMs) {
+function channelTable(kind, items, csrf, nowMs, can = () => true) {
   return {
     headers: [
       { title: 'Name', modifiers: { cellValueSafe: true } },
@@ -141,8 +144,9 @@ function channelTable(kind, items, csrf, nowMs) {
       item.type || '',
       item.target || '',
       deliveryCell(item.health, nowMs),
-      `<button type="button" class="button small" data-fetch-partial="${view.esc(`/settings/channels/${encodeURIComponent(item.name)}/test`)}"`
-        + ` data-target="channel-test-${i}">Send test</button> ${objectActions(kind, item, csrf)}`
+      // Send test needs config.test.
+      (can('config.test') ? `<button type="button" class="button small" data-fetch-partial="${view.esc(`/settings/channels/${encodeURIComponent(item.name)}/test`)}"`
+        + ` data-target="channel-test-${i}">Send test</button> ` : '') + objectActions(kind, item, csrf, can)
         + `<div id="channel-test-${i}"></div>`,
     ]),
     settings: { currentUrl: kind.listPath, emptyMessage: 'No channels' },
@@ -158,7 +162,7 @@ function windowCell(w) {
   return '';
 }
 
-function kindTable(kind, items, services, csrf, windows = new Map()) {
+function kindTable(kind, items, services, csrf, windows = new Map(), can = () => true) {
   const numbered = kind.slug === 'discovery-rules';
   const headers = [
     { title: 'Name', modifiers: { cellValueSafe: true } },
@@ -175,7 +179,7 @@ function kindTable(kind, items, services, csrf, windows = new Map()) {
         summary = `${view.statusBadge(services.get(item.name))} ${summary}`;
       }
       if (kind.slug === 'maintenance') summary = windowCell(windows.get(item.name)) + summary;
-      const row = [String(i), nameCell(item), ownerBadge(item), summary, objectActions(kind, item, csrf)];
+      const row = [String(i), nameCell(item), ownerBadge(item), summary, objectActions(kind, item, csrf, can)];
       if (numbered) row.splice(1, 0, String(i + 1));
       return row;
     }),
@@ -212,7 +216,9 @@ async function kindTab(req, res, api, slug) {
     deployWindows,
     channelNames,
     durations: DURATIONS,
-    tableOptions: () => (slug === 'channels' ? channelTable(kind, items, csrf, now) : kindTable(kind, items, services, csrf, windows)),
+    tableOptions: () => (slug === 'channels'
+      ? channelTable(kind, items, csrf, now, res.locals.can)
+      : kindTable(kind, items, services, csrf, windows, res.locals.can)),
   };
 }
 
@@ -327,9 +333,10 @@ async function auditTab(req, res, api) {
       query: { ...filters, before_id: before && ID.test(before) ? before : undefined },
     }));
   } catch (err) {
-    // Central's edition does not show the audit log (403 with the reason);
-    // the entries are still recorded.
-    if (err instanceof ApiError && err.status === 403) {
+    // Central's edition does not show the audit log (403 with needs); the
+    // entries are still recorded. A refused permission (needs_permission)
+    // goes on to the needs-permission page.
+    if (err instanceof ApiError && err.status === 403 && err.data && typeof err.data.needs === 'string') {
       const needs = err.message.charAt(0).toUpperCase() + err.message.slice(1);
       return { partial: 'settings-audit', needs, filters, targetKinds: TARGET_KINDS, older: '', tableOptions: null };
     }

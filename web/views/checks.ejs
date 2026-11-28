@@ -1,6 +1,8 @@
 <%- include('partials/top') %>
 <div class="clearfix margin-bottom">
+<% if (can('config.write')) { -%>
 <a class="button primary float-right" href="/checks/new">New check</a>
+<% } -%>
 <h1 class="no-margin">Checks</h1>
 </div>
 <%- include('partials/notices') %>

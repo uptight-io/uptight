@@ -5,6 +5,8 @@
 <% const STATUS_CLASS = { silent: 'negative', revoked: 'designation', reporting: 'positive' }; -%>
 <%# The Vulns column is shown once central reports vulnerability counts (the Pro edition). -%>
 <% const showVulns = agents.some(a => a.vulnerabilities && typeof a.vulnerabilities === 'object'); -%>
+<%# Upgrade now, Revoke, Reset key and Retire need agent.manage (admins). -%>
+<% const manage = can('agent.manage'); -%>
 <h2 class="margin-bottom">Fleet</h2>
 <% if (locals.rollouts && rollouts.rings.length) { -%>
 <%- include('rollouts', { rollouts, upgrades, now }) %>
@@ -16,7 +18,7 @@
 <div class="frame-section no-padding scroll-x">
 <table id="fleet-table" class="table">
 <thead>
-<tr><th>Host</th><th>IP</th><th>OS</th><th>Platform</th><th>Tags</th><th>Version</th><th>Last seen</th><th>Status</th><th>Checks</th><% if (showVulns) { %><th>Vulns</th><% } %><th>Actions</th></tr>
+<tr><th>Host</th><th>IP</th><th>OS</th><th>Platform</th><th>Tags</th><th>Version</th><th>Last seen</th><th>Status</th><th>Checks</th><% if (showVulns) { %><th>Vulns</th><% } %><% if (manage) { %><th>Actions</th><% } %></tr>
 </thead>
 <tbody>
 <% agents.forEach(a => { const base = `/settings/fleet/${encodeURIComponent(a.id)}`; -%>
@@ -36,6 +38,7 @@
 <% const vc = a.vulnerabilities && typeof a.vulnerabilities === 'object' ? a.vulnerabilities : null; const vn = vc ? Number(vc.actionable) || 0 : 0; -%>
 <td><% if (!vc) { %>–<% } else { %><a href="/security?agent=<%= encodeURIComponent(a.id) %>" title="<%= `${vn} to act on now, ${Number(vc.total) || 0} open matches` %>"><% if (vn > 0) { %><span class="badge danger"><%= vn %></span><% } else { %>0<% } %></a><% } %></td>
 <% } -%>
+<% if (manage) { -%>
 <td class="nowrap">
 <% if (!a.revoked && a.upgrade && a.upgrade.upgrade_now_version) { -%>
 <form method="post" action="<%= base %>/upgrade" class="inline-block" data-confirm="<%= `Upgrade ${a.display_host} to ${a.upgrade.upgrade_now_version} now? It installs on its next push, outside any window or gate.` %>">
@@ -58,10 +61,11 @@
 <button type="submit" class="button small">Retire</button>
 </form>
 </td>
+<% } -%>
 </tr>
 <% }) -%>
 <% if (!agents.length) { -%>
-<tr><td colspan="10" class="help-text">No agents have enrolled</td></tr>
+<tr><td colspan="<%= manage ? 10 : 9 %>" class="help-text">No agents have enrolled</td></tr>
 <% } -%>
 </tbody>
 </table>
