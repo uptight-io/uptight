@@ -383,6 +383,7 @@ func (a *authn) middleware(api *http.ServeMux) http.Handler {
 // nothing downstream can read a name the principal did not prove.
 func withPrincipal(r *http.Request, got authenticated) *http.Request {
 	ctx := authz.With(r.Context(), got.p)
+	ctx = store.WithAuditIdentity(ctx, principalActor(got.p), got.p.UserID, got.p.Auth())
 	if got.user != nil {
 		ctx = context.WithValue(ctx, authUserKey, *got.user)
 	}

@@ -41,9 +41,40 @@ type AuditFilter struct {
 	Limit              int
 }
 
+// auditIdentity is who a request acts as, for the audit rows the store
+// writes during it.
+type auditIdentity struct {
+	actor  string
+	userID int64
+	auth   string
+}
+
+type auditIdentityKey struct{}
+
+// WithAuditIdentity returns ctx carrying the identity of the principal a
+// request acts as: its actor, its users.id (0 for none) and its auth
+// ("header", "token:<id>" and so on). An audit row written with ctx that
+// has this actor and no Auth or ActorUserID of its own gets them, so the
+// rows the store writes itself (config writes, mutes, windows, acks)
+// record how the actor signed in.
+func WithAuditIdentity(ctx context.Context, actor string, userID int64, auth string) context.Context {
+	return context.WithValue(ctx, auditIdentityKey{}, auditIdentity{actor, userID, auth})
+}
+
+// withIdentity returns e with the identity of ctx filled in, when e has
+// none and its actor is that identity's.
+func withIdentity(ctx context.Context, e AuditEntry) AuditEntry {
+	id, ok := ctx.Value(auditIdentityKey{}).(auditIdentity)
+	if !ok || e.Auth != "" || e.ActorUserID != 0 || e.Actor != id.actor {
+		return e
+	}
+	e.ActorUserID, e.Auth = id.userID, id.auth
+	return e
+}
+
 // RecordAudit writes one audit row.
 func (s *Store) RecordAudit(ctx context.Context, e AuditEntry) error {
-	_, err := s.pool.Exec(ctx, auditInsert, auditArgs(e)...)
+	_, err := s.pool.Exec(ctx, auditInsert, auditArgs(withIdentity(ctx, e))...)
 	return err
 }
 
@@ -52,7 +83,7 @@ const auditInsert = `INSERT INTO audit_log (at, actor, action, target_kind, targ
 
 // insertAudit writes one audit row inside tx.
 func insertAudit(ctx context.Context, tx pgx.Tx, e AuditEntry) error {
-	_, err := tx.Exec(ctx, auditInsert, auditArgs(e)...)
+	_, err := tx.Exec(ctx, auditInsert, auditArgs(withIdentity(ctx, e))...)
 	return err
 }
 
