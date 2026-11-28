@@ -16,6 +16,9 @@
     { key: 'status-pages', href: '/status-pages', text: 'Status Pages' },
     { key: 'settings', href: '/settings', text: 'Settings' },
   ].filter(Boolean);
+  // A user with no role yet (pending) may open only their account: no menu
+  // entry would let them in.
+  if (locals.pendingAccess || locals.role === 'none') nav.length = 0;
 -%>
 <header id="header" class="app-header">
 <a class="uptight-logo" href="/"><span class="uptight-logo-mark" aria-hidden="true"></span><strong>Uptight</strong></a>

@@ -158,8 +158,7 @@ test('a permission refusal renders the needs-role page', async t => {
 
   const page = await getPage(app, '/incidents', { 'X-Forwarded-User': 'alice' });
   assert.equal(page.status, 403);
-  assert.match(page.body, /Not allowed/);
-  assert.match(page.body, /You need the viewer role to do this\. Ask an admin to change your role \(Settings → Users\)\./);
+  assert.match(page.body, /Waiting for access/, 'only a user with no role lacks read');
   assert.doesNotMatch(page.body, /UPTIGHT_API_TOKEN/);
 
   const { ApiError } = require('../src/api');
@@ -203,6 +202,30 @@ test('a 401 without a reason names the token in use and central\'s mode', async 
   assert.match(page.body, /UPTIGHT_WEB_TOKEN in \/etc\/uptight\/web\.env is one of central&#39;s relay tokens/);
   assert.match(page.body, /UPTIGHT_WEB_AUTH=header; central&#39;s auth\.mode must be header too/);
   assert.ok(!page.body.includes(relay));
+});
+
+test('a pending user (no role yet) is told they wait for access, with a link that works', async t => {
+  const refused = () => [403, { error: 'forbidden', needs_permission: 'read' }];
+  const api = await startFakeApi({
+    'GET /api/v1/me': () => [200, me('none', { username: 'carol' })],
+    'GET /api/v1/summary': refused,
+    'GET /api/v1/dashboard': refused,
+    'GET /api/v1/incidents': refused,
+  });
+  const app = await startApp(api.url);
+  t.after(async () => { await app.close(); await api.close(); });
+  for (const p of ['/', '/incidents']) {
+    const page = await getPage(app, p, { 'X-Forwarded-User': 'carol' });
+    assert.equal(page.status, 403, page.body);
+    assert.match(page.body, /<h1>Waiting for access<\/h1>/);
+    assert.match(page.body, /no role yet/);
+    assert.match(page.body, /<a href="\/account">Your account<\/a>/);
+    assert.doesNotMatch(page.body, /Back to the dashboard/);
+    assert.doesNotMatch(page.body, /Not allowed/);
+    // The menu offers no page that would refuse them.
+    const nav = /<nav class="app-nav" aria-label="Main">([\s\S]*?)<\/nav>/.exec(page.body)[1];
+    assert.doesNotMatch(nav, /href="\/settings"|href="\/checks"|href="\/incidents"/);
+  }
 });
 
 test('admins see the everyone-is-admin banner on Settings when no identity header came', async t => {

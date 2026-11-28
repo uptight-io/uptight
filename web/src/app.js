@@ -286,6 +286,8 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     let status = 500;
     let title = 'Something went wrong';
     let message = 'The error has been logged. Try again in a moment.';
+    let link;
+    let pendingAccess = false;
     const signIn = err instanceof ApiError && err.status === 401 && native && LOGIN_REASONS.has(err.reason);
     if (signIn || (err instanceof ApiError && err.reauth)) {
       if (res.headersSent) return next(err);
@@ -298,6 +300,14 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       [status, title, message] = [404, 'Page not found', 'There is nothing at this address.'];
     } else if (err instanceof ApiError && err.status === 401 && err.reason === 'user_disabled') {
       [status, title, message] = [403, 'Account disabled', 'Your Uptight account is disabled. Ask an admin to enable it (Settings → Users).'];
+    } else if (err instanceof ApiError && err.needsPermission === 'read') {
+      // Only a user with no role yet (pending) lacks read: every page
+      // refuses them. Until the pending page (M1b), say what they wait for
+      // and link to Your account, which works for them.
+      [status, title, message] = [403, 'Waiting for access',
+        'Your account has no role yet, so Uptight\'s pages are closed to you. An admin gives you a role in Settings → Users. Until then you can open your account.'];
+      link = { href: '/account', text: 'Your account' };
+      pendingAccess = true;
     } else if (err instanceof ApiError && err.needsPermission) {
       [status, title, message] = [403, 'Not allowed', err.message];
     } else if (err instanceof ApiError && err.needsLicence) {
@@ -322,7 +332,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     if (status === 500 && !(err instanceof ApiError) && err && err.stack) fields.stack = err.stack;
     logger.error('request failed', fields);
     if (res.headersSent) return next(err);
-    res.status(status).render('error', { title, message }, (renderErr, html) => {
+    res.status(status).render('error', { title, message, link, pendingAccess }, (renderErr, html) => {
       if (renderErr) {
         logger.error('error page failed', { path: req.path, error: renderErr.message });
         res.type('text/plain').send(title);
