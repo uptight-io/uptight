@@ -456,7 +456,7 @@ func jsonDetail(m map[string]any) json.RawMessage {
 }
 
 // mcpAuthenticate authenticates a request to /mcp: an MCP token from
-// server.yaml (read and audit.read, as before) or a DB MCP token (its
+// server.yaml (authz.ConfigMCPPerms, as before) or a DB MCP token (its
 // effective role). The relay token, the api_token and DB API tokens are not
 // MCP credentials.
 func (a *authn) mcpAuthenticate(r *http.Request) (authz.Principal, bool) {
