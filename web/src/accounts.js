@@ -155,6 +155,11 @@ function field(body, name) {
   return typeof v === 'string' ? v : '';
 }
 
+// MAX_TOKEN_DAYS is the longest lifetime central ever allows a token
+// (auth.tokens.max_lifetime is at most 8760h). A central with a lower
+// max_lifetime still refuses less, with its own reason.
+const MAX_TOKEN_DAYS = 365;
+
 // tokenRequest turns the token form into central's create body:
 // { body } or { error } for a value central would refuse anyway.
 function tokenRequest(form) {
@@ -168,6 +173,7 @@ function tokenRequest(form) {
   const days = field(form, 'expires_in_days').trim();
   if (days) {
     if (!/^\d{1,4}$/.test(days) || Number(days) < 1) return { error: 'The expiry is a whole number of days, 1 or more' };
+    if (Number(days) > MAX_TOKEN_DAYS) return { error: `A token expires after ${MAX_TOKEN_DAYS} days at most` };
     body.expires_in_days = Number(days);
   }
   const owner = field(form, 'owner_id');
@@ -179,5 +185,5 @@ function tokenRequest(form) {
 }
 
 module.exports = {
-  ID, ROLE_TEXT, TOKEN_ROLES, refusal, cleanUser, cleanToken, cleanSession, items, rolesUpTo, ceilingOf, field, tokenRequest,
+  ID, ROLE_TEXT, TOKEN_ROLES, MAX_TOKEN_DAYS, refusal, cleanUser, cleanToken, cleanSession, items, rolesUpTo, ceilingOf, field, tokenRequest,
 };

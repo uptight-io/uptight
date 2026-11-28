@@ -477,6 +477,10 @@ test('account page per role: profile and tokens for everyone, the form from view
     assert.equal(/data-token-create/.test(res.body), role !== 'none', role);
     assert.match(res.body, /data-no-sessions/, `${role}: header mode keeps no sessions`);
     if (role === 'none') assert.match(res.body, /once an admin gives you a role/);
+    if (role !== 'none') {
+      assert.match(res.body, /<input id="token-expires" type="number" name="expires_in_days" min="1" max="365"/);
+      assert.match(res.body, /365 days at most/);
+    }
     if (role === 'viewer') {
       const options = [...res.body.matchAll(/<select id="token-role" name="role">([\s\S]*?)<\/select>/g)][0][1];
       assert.deepEqual([...options.matchAll(/value="([^"]*)"/g)].map(m => m[1]), ['', 'viewer']);
@@ -544,6 +548,9 @@ test('accounts helpers: roles up to a ceiling, refusals, token bodies', () => {
   assert.equal(acc.refusal(new Error('x')), '');
   assert.deepEqual(acc.tokenRequest({ name: 'a', kind: 'weird' }), { body: { name: 'a', kind: 'api' } });
   assert.equal(acc.tokenRequest({ name: 'a', owner_id: '1e3' }).error, 'Choose an owner');
+  // Central never lets a token live more than 365 days.
+  assert.equal(acc.tokenRequest({ name: 'a', expires_in_days: '365' }).body.expires_in_days, 365);
+  assert.equal(acc.tokenRequest({ name: 'a', expires_in_days: '400' }).error, 'A token expires after 365 days at most');
   assert.equal(acc.cleanUser({ id: 'x', username: 'a' }), null);
   assert.equal(acc.cleanToken({ id: 1 }), null);
 });

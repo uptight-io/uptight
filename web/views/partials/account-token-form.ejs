@@ -50,8 +50,8 @@ An API token opens central's API; an MCP token opens central's <code>/mcp</code>
 </div>
 <div class="margin-bottom">
 <label for="token-expires">Expires after (days)</label>
-<input id="token-expires" type="number" name="expires_in_days" min="1" max="3650" step="1" placeholder="default">
-<div class="help-text">Leave empty for central's default (90 days unless <code>auth.tokens.default_lifetime</code> says otherwise). No token lives forever.</div>
+<input id="token-expires" type="number" name="expires_in_days" min="1" max="365" step="1" placeholder="default">
+<div class="help-text">Leave empty for central's default (90 days unless <code>auth.tokens.default_lifetime</code> says otherwise). No token lives forever: 365 days at most, or less if <code>auth.tokens.max_lifetime</code> says so.</div>
 </div>
 <button type="submit" class="button primary">Create token</button>
 </div>
