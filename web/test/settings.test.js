@@ -780,6 +780,30 @@ test('status-pages is not a settings kind', async t => {
   assert.equal(edit.status, 404);
 });
 
+test('config tab flags nodes whose auth configuration differs from the leader', async t => {
+  const node = (n, role, hash) => ({ node: n, addr: `http://${n}:8090`, version: '0.11.0', role, config_ok: true, config_error: '', last_seen_at: MIN_AGO, auth_hash: hash });
+  const { app } = await withApp(t, {
+    status: status({
+      cluster: {
+        leader_node: 'node-a', leader_since: HOUR_AGO, epoch: 3,
+        nodes: [node('node-a', 'leader', 'aaa'), node('node-b', 'follower', 'bbb'), node('node-c', 'follower', 'aaa'), node('node-old', 'follower', '')],
+      },
+    }),
+  });
+  const res = await get(app, '/settings?tab=config');
+  assert.equal(res.status, 200, res.body);
+  const item = n => new RegExp(`<li>${n} [\\s\\S]*?</li>`).exec(res.body)[0];
+  assert.match(item('node-b'), /badge negative">auth differs/);
+  for (const n of ['node-a', 'node-c', 'node-old']) assert.doesNotMatch(item(n), /auth differs/, n);
+  assert.match(res.body, /auth block, secret key or relay tokens differ/);
+
+  const same = await withApp(t, {
+    status: status({ cluster: { leader_node: 'node-a', leader_since: HOUR_AGO, epoch: 3, nodes: [node('node-a', 'leader', 'aaa'), node('node-b', 'follower', 'aaa')] } }),
+  });
+  const ok = await get(same.app, '/settings?tab=config');
+  assert.doesNotMatch(ok.body, /auth differs/);
+});
+
 test('config tab shows leader, nodes and dead-man', async t => {
   const { app } = await withApp(t, {
     status: status({
