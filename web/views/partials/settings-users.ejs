@@ -72,9 +72,12 @@ Your own sign-in details and tokens are on <a href="/account">your account page<
 <form method="post" action="<%= href %>/role" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 <input type="hidden" name="return_to" value="<%= returnTo %>">
+<%# A pending user's select starts at viewer and leaves none out, so Give
+    role always grants access and never pins the pending state. -%>
+<% const pendingRow = isPending(u); const chosen = pendingRow ? 'viewer' : u.role; -%>
 <select name="role" aria-label="<%= `Role of ${u.username}` %>">
-<% roles.forEach(r => { -%>
-<option value="<%= r %>"<% if (r === u.role) { %> selected<% } %>><%= r %></option>
+<% roles.filter(r => !(pendingRow && r === 'none')).forEach(r => { -%>
+<option value="<%= r %>"<% if (r === chosen) { %> selected<% } %>><%= r %></option>
 <% }) -%>
 </select>
 <button type="submit" class="button small"><%= isPending(u) ? 'Give role' : 'Set role' %></button>
