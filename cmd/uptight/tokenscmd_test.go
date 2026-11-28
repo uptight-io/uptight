@@ -60,7 +60,7 @@ func TestTokensCreateListRevoke(t *testing.T) {
 	require.Equal(t, 1, r.code)
 	require.Contains(t, r.stderr, "live token named")
 
-	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "viewer").code)
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "viewer", "--origin", "native").code)
 	r = runCLI(runTokens, path, "create", "--user", "alice", "--role", "editor")
 	require.Equal(t, 1, r.code)
 	require.Contains(t, r.stderr, "alice is viewer")

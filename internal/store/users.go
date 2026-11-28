@@ -32,6 +32,15 @@ const (
 	StatusDisabled = "disabled"
 )
 
+// ReservedUsernames are actor names the audit log already gives to things
+// that are not people: the api_token, the git config, the config poll,
+// central itself, unknown actors, uptight-web's relay token and default
+// user, and the fixed actors uptight-web sends for the status listener and
+// its startup check. No native user or service account may take one, so
+// an audit row stays unambiguous. The header user "web" (uptight-web's
+// default user) is the one exception.
+var ReservedUsernames = []string{"api", "git", "poll", "status-page", "system", "unknown", "uptight-web", "web"}
+
 // Errors of the users API.
 var (
 	ErrUserNotFound = errors.New("user not found")

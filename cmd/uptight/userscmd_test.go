@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"os"
@@ -103,7 +104,8 @@ func TestUsersCreateListAndSetupLinks(t *testing.T) {
 	path, st := cliDB(t, "")
 	ctx := context.Background()
 
-	r := runCLI(runUsers, path, "create", "Alice", "--role", "admin", "--email", "alice@example.com")
+	r := runCLI(runUsers, path, "create", "Alice", "--role", "admin", "--email", "alice@example.com",
+		"--origin", "native")
 	require.Equal(t, 0, r.code, r.stderr)
 	l, u := peekLink(t, st, linkCode(t, r.stdout, "/auth/setup"))
 	require.Equal(t, "alice", u.Username, "usernames are lower-cased")
@@ -115,7 +117,7 @@ func TestUsersCreateListAndSetupLinks(t *testing.T) {
 	require.Contains(t, r.stderr, "within 1 hour")
 	require.Contains(t, r.stderr, "auth.mode is native", "header mode: the link waits for native mode")
 
-	r = runCLI(runUsers, path, "create", "--role", "viewer", "bob")
+	r = runCLI(runUsers, path, "create", "--role", "viewer", "bob", "--origin", "native")
 	require.Equal(t, 0, r.code, r.stderr)
 	l, _ = peekLink(t, st, linkCode(t, r.stdout, "/auth/setup"))
 	require.Equal(t, 24*time.Hour, l.ExpiresAt.Sub(l.CreatedAt))
@@ -128,7 +130,8 @@ func TestUsersCreateListAndSetupLinks(t *testing.T) {
 	require.Equal(t, store.KindService, ci.Kind)
 
 	require.Equal(t, 1, runCLI(runUsers, path, "create", "ALICE", "--role", "viewer").code, "usernames ignore case")
-	require.Equal(t, 2, runCLI(runUsers, path, "create", "bad name", "--role", "viewer").code)
+	require.Equal(t, 1, runCLI(runUsers, path, "create", "ALICE", "--role", "viewer", "--origin", "native").code)
+	require.Equal(t, 2, runCLI(runUsers, path, "create", "bad name", "--role", "viewer", "--origin", "native").code)
 	require.Equal(t, 2, runCLI(runUsers, path, "create", "carol").code, "--role is required")
 	require.Equal(t, 2, runCLI(runUsers, path, "create", "carol", "--role", "root").code)
 
@@ -150,7 +153,7 @@ func TestUsersCreateListAndSetupLinks(t *testing.T) {
 func TestUsersLastAdminRefused(t *testing.T) {
 	path, st := cliDB(t, "")
 	ctx := context.Background()
-	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "admin").code)
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "admin", "--origin", "native").code)
 	alice, err := st.UserByUsername(ctx, "alice")
 	require.NoError(t, err)
 	_, err = st.CreateSession(ctx, store.NewSession{TokenHash: auth.HashToken("s1"), UserID: alice.ID, Method: "password",
@@ -167,7 +170,7 @@ func TestUsersLastAdminRefused(t *testing.T) {
 	require.Equal(t, store.StatusActive, alice.Status)
 	require.Equal(t, authz.RoleAdmin, alice.Role)
 
-	require.Equal(t, 0, runCLI(runUsers, path, "create", "bob", "--role", "admin").code)
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "bob", "--role", "admin", "--origin", "native").code)
 	r = runCLI(runUsers, path, "disable", "alice")
 	require.Equal(t, 0, r.code, r.stderr)
 	alice, _ = st.UserByUsername(ctx, "alice")
@@ -202,7 +205,7 @@ func TestUsersLastAdminRefused(t *testing.T) {
 func TestUsersBreakGlass(t *testing.T) {
 	path, st := cliDB(t, "")
 	ctx := context.Background()
-	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "admin").code)
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "admin", "--origin", "native").code)
 
 	r := runCLI(runUsers, path, "break-glass", "alice")
 	require.Equal(t, 0, r.code, r.stderr)
@@ -257,7 +260,7 @@ func TestUsersSetupLinkBootstrapAndReset(t *testing.T) {
 
 	// Without --admin the user must exist; with it a viewer becomes admin.
 	require.Equal(t, 1, runCLI(runUsers, path, "setup-link", "nobody").code)
-	require.Equal(t, 0, runCLI(runUsers, path, "create", "bob", "--role", "viewer").code)
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "bob", "--role", "viewer", "--origin", "native").code)
 	r = runCLI(runUsers, path, "setup-link", "bob", "--admin")
 	require.Equal(t, 0, r.code, r.stderr)
 	require.Contains(t, r.stderr, "bob is now admin (was viewer)")
@@ -288,7 +291,7 @@ func TestUsersCredentialsAndPurge(t *testing.T) {
 	path, st := cliDB(t, "")
 	ctx := context.Background()
 	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "editor", "--email", "a@example.com",
-		"--display-name", "Alice A").code)
+		"--display-name", "Alice A", "--origin", "native").code)
 	alice, err := st.UserByUsername(ctx, "alice")
 	require.NoError(t, err)
 
@@ -387,7 +390,7 @@ func TestUsersInviteHeader(t *testing.T) {
 		_, _, err := st.EnsureHeaderUser(ctx, n, authz.RoleEditor, nil)
 		require.NoError(t, err)
 	}
-	require.Equal(t, 0, runCLI(runUsers, path, "create", "dave", "--role", "viewer").code)
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "dave", "--role", "viewer", "--origin", "native").code)
 
 	r := runCLI(runUsers, path, "invite-header", "--provider", "okta")
 	require.Equal(t, 0, r.code, r.stderr)
@@ -480,4 +483,69 @@ func TestLoadEnvFile(t *testing.T) {
 	require.Equal(t, "postgres://x", os.Getenv("UPTIGHT_DATABASE_URL"), "an empty variable counts as unset")
 	require.Equal(t, "n1", os.Getenv("UPTIGHT_NODE_ID"))
 	require.NoError(t, loadEnvFile(filepath.Join(t.TempDir(), "missing")))
+}
+
+// TestUsersCreateOrigin: in header mode users create makes a header user
+// (the proxy's name then finds it), as POST /api/v1/users does; --origin
+// native makes a native user with a setup link. In native mode the
+// default is native.
+func TestUsersCreateOrigin(t *testing.T) {
+	path, st := cliDB(t, "")
+	ctx := context.Background()
+	r := runCLI(runUsers, path, "create", "Alice", "--role", "viewer")
+	require.Equal(t, 0, r.code, r.stderr)
+	require.Empty(t, r.stdout, "a header user gets no link")
+	require.Contains(t, r.stderr, "header user")
+	alice, err := st.UserByUsername(ctx, "alice")
+	require.NoError(t, err)
+	require.Equal(t, store.OriginHeader, alice.Origin)
+	require.Equal(t, "Alice", alice.Username, "the name as the proxy sends it")
+	// The proxy's first request finds her, with the role set here.
+	u, created, err := st.EnsureHeaderUser(ctx, "alice", authz.RoleAdmin, nil)
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, alice.ID, u.ID)
+	require.Equal(t, authz.RoleViewer, u.Role)
+
+	r = runCLI(runUsers, path, "create", "bob", "--role", "viewer", "--origin", "native")
+	require.Equal(t, 0, r.code, r.stderr)
+	_, bob := peekLink(t, st, linkCode(t, r.stdout, "/auth/setup"))
+	require.Equal(t, store.OriginNative, bob.Origin)
+
+	require.Equal(t, 2, runCLI(runUsers, path, "create", "ci", "--role", "viewer", "--service", "--origin", "header").code)
+	require.Equal(t, 2, runCLI(runUsers, path, "create", "carol", "--role", "viewer", "--origin", "oidc").code)
+	require.Equal(t, 2, runCLI(runUsers, path, "create", "bad\tname", "--role", "viewer").code)
+
+	npath, nst := cliDB(t, "auth:\n  mode: native\n  secret_key: "+base64.StdEncoding.EncodeToString(make([]byte, 32))+
+		"\n  web_tokens:\n    - name: web\n      token: "+strings.Repeat("w", 40)+"\n")
+	r = runCLI(runUsers, npath, "create", "dave", "--role", "viewer")
+	require.Equal(t, 0, r.code, r.stderr)
+	dave, err := nst.UserByUsername(ctx, "dave")
+	require.NoError(t, err)
+	require.Equal(t, store.OriginNative, dave.Origin)
+}
+
+// TestUsersReservedNames: the CLI refuses the names the API refuses.
+func TestUsersReservedNames(t *testing.T) {
+	path, st := cliDB(t, "")
+	for _, args := range [][]string{
+		{"create", "web", "--role", "viewer", "--origin", "native"},
+		{"create", "API", "--role", "viewer", "--origin", "native"},
+		{"create", "system", "--role", "viewer", "--service"},
+		{"create", "status-page", "--role", "viewer"},
+		{"create", "git", "--role", "viewer"},
+		{"setup-link", "--admin", "unknown"},
+	} {
+		r := runCLI(runUsers, path, args...)
+		require.Equal(t, 2, r.code, "%v: %s", args, r.stderr)
+		require.Contains(t, r.stderr, "reserved", args)
+	}
+	for _, name := range []string{"web", "api", "poll"} {
+		r := runCLI(runTokens, path, "create", "--service", name, "--role", "viewer")
+		require.Equal(t, 2, r.code, r.stderr)
+		require.Contains(t, r.stderr, "reserved")
+	}
+	users, err := st.ListUsers(context.Background(), store.UserFilter{})
+	require.NoError(t, err)
+	require.Empty(t, users)
 }

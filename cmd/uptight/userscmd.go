@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -303,7 +304,30 @@ func normalizeUsername(s string) (string, error) {
 	if !usernameRe.MatchString(n) {
 		return "", usageErr("username %q: use 1-64 characters of a-z, 0-9, '.', '_', '@' or '-', starting with a letter or digit", s)
 	}
+	if slices.Contains(store.ReservedUsernames, n) {
+		return "", usageErr("username %q is reserved: the audit log uses it for something that is not a person", n)
+	}
 	return n, nil
+}
+
+// maxHeaderNameLen is the longest name central records from the identity
+// header (server.maxActorLen).
+const maxHeaderNameLen = 256
+
+// headerUsername checks the name of a header user created ahead of their
+// first request. It is kept as written, since central matches the proxy's
+// name ignoring case, and must be what central records for it: no control
+// characters, no spaces around it, at most 256 bytes.
+func headerUsername(s string) (string, error) {
+	if s == "" || s != strings.TrimSpace(s) || len(s) > maxHeaderNameLen ||
+		strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", usageErr("username %q: a header user's name is the proxy's X-Forwarded-User value: "+
+			"no control characters, no spaces around it, at most 256 bytes", s)
+	}
+	if l := strings.ToLower(s); slices.Contains(store.ReservedUsernames, l) && l != "web" {
+		return "", usageErr("username %q is reserved: the audit log uses it for something that is not a person", s)
+	}
+	return s, nil
 }
 
 // parseRole reads a role name.
@@ -329,7 +353,9 @@ const usersUsage = `usage: uptight users <command> [flags]
 
 commands:
   list                      list users
-  create <name> --role R    create a person (prints a setup link) or, with --service, a service account
+  create <name> --role R    create a person or, with --service, a service account. In header mode
+                            the person is a header user (the proxy names them); --origin native
+                            makes a native user and prints a setup link
   disable <name>            disable a user: ends their sessions and stops their tokens
   enable <name>             enable a disabled user
   set-role <name> <role>    set a user's role (none, viewer, responder, editor, admin) and pin it
@@ -541,9 +567,12 @@ func when(t *time.Time) string {
 }
 
 func usersCreate(ctx context.Context, c *cli, args []string) error {
-	fs := newFlags(c, "users create", "users create <name> --role R [--service] [--display-name D] [--email E]")
+	fs := newFlags(c, "users create",
+		"users create <name> --role R [--service] [--origin header|native] [--display-name D] [--email E]")
 	role := fs.String("role", "", "none, viewer, responder, editor or admin (required)")
 	service := fs.Bool("service", false, "a service account: it never signs in and only owns API tokens")
+	origin := fs.String("origin", "", "header (the sign-in proxy names them; the default in header mode) or "+
+		"native (they sign in to Uptight; the default in native mode)")
 	display := fs.String("display-name", "", "display name")
 	email := fs.String("email", "", "email address")
 	pos, err := parseArgs(fs, args)
@@ -554,7 +583,23 @@ func usersCreate(ctx context.Context, c *cli, args []string) error {
 		fs.Usage()
 		return usageErr("")
 	}
-	name, err := normalizeUsername(pos[0])
+	o := *origin
+	switch {
+	case o == "" && (*service || c.sc.Auth.Native()):
+		o = store.OriginNative
+	case o == "":
+		o = store.OriginHeader
+	case o != store.OriginHeader && o != store.OriginNative:
+		return usageErr("unknown --origin %q: use header or native", o)
+	case o == store.OriginHeader && *service:
+		return usageErr("a service account is always native: leave --origin out")
+	}
+	var name string
+	if o == store.OriginHeader {
+		name, err = headerUsername(pos[0])
+	} else {
+		name, err = normalizeUsername(pos[0])
+	}
 	if err != nil {
 		return err
 	}
@@ -567,7 +612,7 @@ func usersCreate(ctx context.Context, c *cli, args []string) error {
 		kind = store.KindService
 	}
 	u, err := c.st.CreateUser(ctx, store.NewUser{Username: name, DisplayName: *display, Email: strings.TrimSpace(*email),
-		Kind: kind, Origin: store.OriginNative, Role: r, CreatedBy: c.actor, CreatedVia: "cli"}, c.audit("user.create"))
+		Kind: kind, Origin: o, Role: r, CreatedBy: c.actor, CreatedVia: "cli"}, c.audit("user.create"))
 	if errors.Is(err, store.ErrUserExists) {
 		return fail("a user named %s exists already (usernames ignore case)", name)
 	}
@@ -577,6 +622,11 @@ func usersCreate(ctx context.Context, c *cli, args []string) error {
 	if *service {
 		fmt.Fprintf(c.stderr, "Created service account %s (id %d, role %s). Give it a token with: "+
 			"uptight tokens create --service %s\n", u.Username, u.ID, u.Role, u.Username)
+		return nil
+	}
+	if o == store.OriginHeader {
+		fmt.Fprintf(c.stderr, "Created header user %s (id %d, role %s). They sign in through your proxy, "+
+			"which sends %s in X-Forwarded-User (ignoring case).\n", u.Username, u.ID, u.Role, u.Username)
 		return nil
 	}
 	fmt.Fprintf(c.stderr, "Created %s (id %d, role %s). Send them this link to set a password. "+

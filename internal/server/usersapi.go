@@ -32,11 +32,8 @@ const (
 // look-alike letter.
 var nativeUsernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._@-]{0,63}$`)
 
-// reservedUsernames are actor names the audit log already gives to things
-// that are not people (the api_token, the git config, central itself, the
-// relay token alone). No user may take one, so an audit row stays
-// unambiguous.
-var reservedUsernames = []string{"api", "git", "poll", "status-page", "system", "unknown", "uptight-web", "web"}
+// reservedUsernames are the names no user may take (store.ReservedUsernames).
+var reservedUsernames = store.ReservedUsernames
 
 // serviceActors are the fixed actors an uptight-web sends with the
 // api_token on behalf of no person: the public status listener and the
