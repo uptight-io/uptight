@@ -118,6 +118,13 @@ type: pushover
 token: \${secret:pushover_token}
 user_key: \${secret:pushover_user}
 `,
+    ntfy: `name:
+type: ntfy
+server: https://ntfy.sh
+# On a public server, anyone who knows the topic reads its alerts: keep it in a secret.
+topic: \${secret:ntfy_topic}
+# A protected topic: token: \${secret:ntfy_token}, or username: and password: \${secret:ntfy_password}
+`,
     webhook: `name:
 type: webhook
 url: \${secret:webhook_url}

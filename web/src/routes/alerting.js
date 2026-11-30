@@ -22,7 +22,7 @@ const MATCH_KEYS = [
 // COVERAGE is the wording of each coverage kind: [one, many, note, items are checks].
 const COVERAGE = {
   unrouted: ['check reaches no channel', 'checks reach no channel', 'Nobody hears about them.', true],
-  critical_not_paged: ['critical check never pages', 'critical checks never page', 'They reach no pushover channel.', true],
+  critical_not_paged: ['critical check never pages', 'critical checks never page', 'They reach no pushover or ntfy channel.', true],
   single_failure: ['check alerts on a single failed result', 'checks alert on a single failed result', 'fail_threshold is 1.', true],
   rule_no_match: ['rule matches no check', 'rules match no check', '', false],
   unused_channel: ['channel is used by no rule', 'channels are used by no rule', '', false],

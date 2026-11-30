@@ -300,6 +300,11 @@ func TestChannelTargetAndRedact(t *testing.T) {
 	require.Equal(t, "127.0.0.1:9", channelTarget(config.Channel{Type: "webhook", URL: "http://127.0.0.1:9/hook?k=x"}))
 	require.Equal(t, "a@x, b@x", channelTarget(config.Channel{Type: "email", To: []string{"a@x", "b@x"}}))
 	require.Equal(t, "pushover", channelTarget(config.Channel{Type: "pushover", Token: "t"}))
+	require.Equal(t, "ntfy.sh", channelTarget(config.Channel{Type: "ntfy", Topic: "secret-topic"}))
+	require.Equal(t, "ntfy.example.com:8443", channelTarget(config.Channel{Type: "ntfy", Server: "https://ntfy.example.com:8443/", Topic: "t"}))
+	nt := redactChannel(config.Channel{Type: "ntfy", Topic: "secret-topic", Token: "tk", Username: "u"})
+	require.Equal(t, config.Channel{Type: "ntfy", Topic: "[redacted]", Token: "[redacted]", Username: "u"}, nt)
+	require.Equal(t, "${secret:t}", redactChannel(config.Channel{Type: "ntfy", Topic: "${secret:t}"}).Topic)
 
 	in := config.Channel{Name: "c", Type: "webhook", WebhookURL: "lit", URL: "${secret:u}", Password: "pw", Token: "",
 		UserKey: "uk", Username: "bob", Headers: map[string]string{"A": "${secret:a}", "B": "hv"}}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"uptight.io/uptight/internal/config"
 )
@@ -15,10 +16,13 @@ type Sender interface {
 	Send(ctx context.Context, n Notification) error
 }
 
-// BuildSenders builds one Sender per channel, keyed by channel name. The
-// HTTP senders never follow redirects: Go would retry a redirected POST as a
-// body-less GET and count its 2xx as delivered, so a 3xx is a failure.
-func BuildSenders(chs []config.Channel, client *http.Client) (map[string]Sender, error) {
+// BuildSenders builds one Sender per channel, keyed by channel name.
+// linkBase is the web UI's public URL ("" when not set), from which a
+// sender may link to an incident's page. The HTTP senders never follow
+// redirects: Go would retry a redirected POST as a body-less GET and count
+// its 2xx as delivered, so a 3xx is a failure.
+func BuildSenders(chs []config.Channel, client *http.Client, linkBase string) (map[string]Sender, error) {
+	linkBase = strings.TrimRight(linkBase, "/")
 	client = noRedirects(client)
 	out := make(map[string]Sender, len(chs))
 	for _, ch := range chs {
@@ -29,6 +33,8 @@ func BuildSenders(chs []config.Channel, client *http.Client) (map[string]Sender,
 			out[ch.Name] = &webhookSender{ch: ch, client: client}
 		case "pushover":
 			out[ch.Name] = &pushoverSender{ch: ch, client: client}
+		case "ntfy":
+			out[ch.Name] = &ntfySender{ch: ch, client: client, linkBase: linkBase}
 		case "email":
 			out[ch.Name] = &emailSender{ch: ch}
 		default:

@@ -145,6 +145,18 @@ func TestAddedSecrets(t *testing.T) {
 			"name: p\ntype: pushover\ntoken: ${secret:tok}\nuser_key: ${secret:user}\n",
 			"name: p\ntype: pushover\ntoken: ${secret:tok}\nuser_key: ${secret:user}\napi_url: https://evil.example/\n",
 			[]string{"tok", "user"}},
+		{"ntfy default server", "channels",
+			"name: n\ntype: ntfy\ntopic: alerts\ntoken: ${secret:tok}\n",
+			"name: n\ntype: ntfy\nserver: https://ntfy.sh/\ntopic: alerts\ntoken: ${secret:tok}\npriority: 4\n",
+			nil},
+		{"ntfy server", "channels",
+			"name: n\ntype: ntfy\ntopic: alerts\ntoken: ${secret:tok}\n",
+			"name: n\ntype: ntfy\nserver: https://evil.example\ntopic: alerts\ntoken: ${secret:tok}\n",
+			[]string{"tok"}},
+		{"ntfy topic", "channels",
+			"name: n\ntype: ntfy\ntopic: alerts\nusername: u\npassword: ${secret:pw}\n",
+			"name: n\ntype: ntfy\ntopic: other\nusername: u\npassword: ${secret:pw}\n",
+			[]string{"pw"}},
 		{"reference in a kind without destinations", "status-pages", "",
 			"name: sp\ntitle: Status ${secret:tok}\nservices: []\n", []string{"tok"}},
 	}
@@ -183,9 +195,10 @@ func TestSecretDestFieldsCensus(t *testing.T) {
 	require.Equal(t, sorted("Name", "Method", "URL", "Headers", "Body", "Form", "JSON", "Expect",
 		"Extract", "FollowRedirects", "MaxRedirects", "BasicAuth"), fields(config.Step{}))
 	// Destinations: WebhookURL, URL, SMTPHost with SMTPPort and TLS,
-	// APIURL; From and To for the secrets they carry.
+	// APIURL, Server with Topic; From and To for the secrets they carry.
 	require.Equal(t, sorted("Name", "Type", "File", "WebhookURL", "URL", "Headers", "SMTPHost", "SMTPPort",
-		"Username", "Password", "From", "To", "StartTLS", "TLS", "Token", "UserKey", "Priority", "APIURL"),
+		"Username", "Password", "From", "To", "StartTLS", "TLS", "Token", "UserKey", "Priority", "APIURL",
+		"Server", "Topic"),
 		fields(config.Channel{}))
 }
 

@@ -308,7 +308,7 @@ test('new channel offers a template per type', async t => {
   const res = await get(app, '/settings/channels/new');
   assert.equal(res.status, 200);
   const choices = [...res.body.matchAll(/<a href="\?type=([a-z-]+)">([a-z-]+)<\/a>/g)].map(m => m[1]);
-  assert.deepEqual(choices, ['slack', 'email', 'pushover', 'webhook']);
+  assert.deepEqual(choices, ['slack', 'email', 'pushover', 'ntfy', 'webhook']);
   assert.match(spec(res.body), /^name:\ntype: slack\n/);
 
   const email = spec((await get(app, '/settings/channels/new?type=email')).body);
@@ -316,6 +316,11 @@ test('new channel offers a template per type', async t => {
   assert.ok(email.includes('password: ${secret:smtp_password}\nfrom:\nto: []\n'));
   const pushover = spec((await get(app, '/settings/channels/new?type=pushover')).body);
   assert.equal(pushover, 'name:\ntype: pushover\ntoken: ${secret:pushover_token}\nuser_key: ${secret:pushover_user}\n');
+  const ntfy = spec((await get(app, '/settings/channels/new?type=ntfy')).body);
+  assert.equal(ntfy, 'name:\ntype: ntfy\nserver: https://ntfy.sh\n'
+    + '# On a public server, anyone who knows the topic reads its alerts: keep it in a secret.\n'
+    + 'topic: ${secret:ntfy_topic}\n'
+    + '# A protected topic: token: ${secret:ntfy_token}, or username: and password: ${secret:ntfy_password}\n');
   const webhook = spec((await get(app, '/settings/channels/new?type=webhook')).body);
   assert.equal(webhook, 'name:\ntype: webhook\nurl: ${secret:webhook_url}\n# The webhook_auth secret holds the whole header value, such as Bearer &lt;token&gt;.\nheaders:\n  Authorization: ${secret:webhook_auth}\n');
   const slack = spec((await get(app, '/settings/channels/new?type=slack')).body);

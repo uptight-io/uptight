@@ -1,6 +1,6 @@
 # Uptight
 
-Uptight is a monitoring server. It runs outside checks (HTTP, multi-step HTTP flows with login, TCP, ping, TLS certificate and DNS), turns results into incidents using failure and recovery thresholds, and sends opened, escalated, reminder and resolved alerts to Slack, email, Pushover and webhooks. Checks, channels and alert rules live in YAML, in a directory or a git repository. History is stored in plain PostgreSQL 16+ (no extensions).
+Uptight is a monitoring server. It runs outside checks (HTTP, multi-step HTTP flows with login, TCP, ping, TLS certificate and DNS), turns results into incidents using failure and recovery thresholds, and sends opened, escalated, reminder and resolved alerts to Slack, email, Pushover, ntfy and webhooks. Checks, channels and alert rules live in YAML, in a directory or a git repository. History is stored in plain PostgreSQL 16+ (no extensions).
 
 ![The Uptight dashboard: checks grouped by server, problems first, with problems by type and a 24-hour bar per check](site/img/dashboard.png)
 
@@ -104,6 +104,10 @@ When an agent can't reach central (network, DNS, TLS, proxy or central down), it
 - a WARN, `result buffer limit reached; dropped the oldest unsent results`, if the outage outlasts the buffer (24h or 50 MiB).
 
 Central sees the same outage as the `<host>:agent` heartbeat check going down ("agent silent"), which alerts through the normal rules.
+
+### Unreleased
+
+- **ntfy channel** (free in every edition): alerts to an [ntfy](https://ntfy.sh) topic, on ntfy.sh or your own server, with priority by severity and a tap that opens the incident. See [ntfy](#ntfy).
 
 ### Upgrading to 0.11
 
@@ -707,7 +711,7 @@ Write `${secret:name}` anywhere in checks and channels. A secret is resolved fro
 
 ## Alert rules
 
-Channels (`slack`, `email`, `pushover`, `webhook`) and `alert_rules` are defined in the config directory, see `examples/config/alerting.yaml`.
+Channels (`slack`, `email`, `pushover`, `ntfy`, `webhook`) and `alert_rules` are defined in the config directory, see `examples/config/alerting.yaml`.
 
 ```yaml
 alert_rules:
@@ -723,7 +727,7 @@ alert_rules:
     replace: true                          # replaces channels from other matching rules
 ```
 
-A check's channels are the union of all matching rules plus its `extra_channels`, unless a matching rule sets `replace: true`. `match` keys: `env`, `severity`, `type`, `check`, `tags`, `level` (`warning` or `down`). Every key lists exact values (only `check` takes globs) and there is no wildcard: leave a key out to match everything, as in `match: { env: prod }` for every type. A value that can never match, such as `type: [any]`, `severity: [high]` or `level: [critical]`, is reported as a validation warning; the same applies to `type` and `severity` in `defaults.overrides`, `defaults.by_type` keys and `services` `members.match`. `type: internal` (the `uptight-config` check) also draws a warning in alert rules and defaults, since that check is routed only by rules with an empty `match` and takes no defaults; it is a valid service member. `remind_every` sets the reminder interval. Pushover priority follows severity. Warning and down results route separately.
+A check's channels are the union of all matching rules plus its `extra_channels`, unless a matching rule sets `replace: true`. `match` keys: `env`, `severity`, `type`, `check`, `tags`, `level` (`warning` or `down`). Every key lists exact values (only `check` takes globs) and there is no wildcard: leave a key out to match everything, as in `match: { env: prod }` for every type. A value that can never match, such as `type: [any]`, `severity: [high]` or `level: [critical]`, is reported as a validation warning; the same applies to `type` and `severity` in `defaults.overrides`, `defaults.by_type` keys and `services` `members.match`. `type: internal` (the `uptight-config` check) also draws a warning in alert rules and defaults, since that check is routed only by rules with an empty `match` and takes no defaults; it is a valid service member. `remind_every` sets the reminder interval. Pushover and ntfy priority follow severity. Warning and down results route separately.
 
 **Resource checks read CRITICAL.** Disk, cpu, memory and io checks name their down level CRITICAL in alert titles and the UI; route and escalate them with `level: [down]` as before (`level: [critical]` matches nothing and draws a validation warning that says so). Webhook `level` stays `down`; `level_label` is `critical`. CRITICAL is the level, not the severity: the `[env/severity]` tail is unchanged, so a disk with severity warning reads `CRITICAL: … [prod/warning]` and Pushover sends it at normal priority. Route full disks with `level: [down]`; `severity: [critical]` selects checks by their configured severity, not by this word.
 
@@ -731,6 +735,7 @@ A check's channels are the union of all matching rules plus its `extra_channels`
 
 - Slack alerts escape `<`, `>` and `&` in every title and message, so that text cannot @-mention a channel or a user, or show a disguised link. Formatting characters such as `*` and backticks still format.
 - Pushover alerts are sent as plain text, not HTML (unchanged), so that text shows literally.
+- ntfy alerts are sent as plain text (Markdown stays off), JSON-encoded, so that text shows literally and cannot add a header.
 - Webhook payloads carry the text exactly as received, JSON-encoded, with `<`, `>` and `&` written as `\u003c`, `\u003e` and `\u0026`. If your receiver renders `message`, `check` or `group.members[].check` as HTML or chat markup, escape them there.
 
 ### Email
@@ -764,6 +769,34 @@ channels:
     from: uptight@example.com
     to: [ops@example.com]
 ```
+
+### ntfy
+
+An `ntfy` channel publishes to an [ntfy](https://ntfy.sh) topic, so alerts reach phones through the ntfy app (Android, iOS) or the browser. It is free in every edition. It takes `server` (default `https://ntfy.sh`; your own server works too), `topic` (required: 1 to 64 letters, digits, `-` or `_`), an optional login, either `token` (an access token, sent as `Bearer`) or `username` and `password`, and an optional `priority` (1 min to 5 urgent) that replaces the priority below for every alert except deploy-window notices. Write the token, the password and, on a public server, the topic as `${secret:name}`: on ntfy.sh anyone who knows a topic can read it. A literal token or password draws a validation warning, and the config views show a literal topic as `[redacted]`.
+
+```yaml
+channels:
+  - name: ntfy-oncall                      # ntfy.sh, an unguessable topic kept in a secret
+    type: ntfy
+    topic: ${secret:ntfy_topic}
+  - name: ntfy-selfhosted                  # your own server, access-controlled topic
+    type: ntfy
+    server: https://ntfy.example.com
+    topic: uptight-prod
+    token: ${secret:ntfy_token}
+```
+
+| Alert | Priority | Tag |
+|---|---|---|
+| down, severity critical (opened, escalated, reminder, escalation step, storm) | 5 urgent | 🚨 `rotating_light` |
+| down, other severities | 4 high | 🚨 `rotating_light` |
+| warning | 3 default | ⚠️ `warning` |
+| flapping | by level, as above | 🔁 `repeat` |
+| resolved, stable | 2 low | ✅ `white_check_mark` |
+| deploy window and maintenance notices | 2 low, whatever `priority` says | 🔧 `wrench` |
+| Send test | 3 default | 🔔 `bell` |
+
+The title and message are the same as Pushover's; the message is cut to ntfy's 4096-byte limit (the response excerpt goes first, then group member lines). With `public_url` set in server.yaml, tapping the notification opens the incident's page in uptight-web, where it can be acknowledged; a storm opens the incidents page and a deploy notice the maintenance tab. Without `public_url` there is no tap link. ntfy's JSON API is used (a POST to the server's root URL), so a server behind a proxy must pass `/` through.
 
 ### Storm grouping and flapping
 
@@ -2770,7 +2803,7 @@ API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the databas
 - `GET /api/v1/java?vendor=&host=&q=&page=&per_page=` (the Java inventory, one row per discovered java process, that is per server and identity, sorted by host then identity; `vendor` keeps one vendor, case-insensitive, and `vendor=unknown` the rows whose vendor is unknown; `host` keeps hosts whose display host starts with it; `q` matches host, identity, vendor, version and check name, case-insensitive; each filter at most 256 bytes; `per_page` defaults to 100, at most 200): `{page, per_page, total, matched, vendors, rows}`, where `vendors` counts the rows the `host` and `q` filters keep (the `vendor` filter left out, so each count is what choosing it would show) as `[{"vendor":"Eclipse Temurin","count":12}, …]`, most first, `""` for unknown, and each row has `server_id` (the agent id, as in `/api/v1/servers`), `host`, `identity`, `display`, `state` (`running`, or `ignored-builtin` for a build-tool daemon), `description` (its pids), `vendor`, `version`, `vendor_source` (`release`, `path` or `""`; see [Java vendor](#java-vendor)), `verdict` (`watch`, `ignore` or `waiting`), `watched` (a live check watches it: its discovered check, or an agent check of kind java naming it) and `check` (that check's name, `""` when none). Servers whose agent has no computed assignment yet are left out.
 - `GET /api/v1/discovery/decisions`, `POST /api/v1/discovery/decisions`, `DELETE /api/v1/discovery/decisions/{id}[?action=watch|ignore]`
 - `GET /api/v1/services`
-- `GET /api/v1/alerting` (the live channels and alert rules in order, with how many live checks each reaches when down and when warning, the distinct `env`, `type` and service values of the live checks, and `coverage`: `unrouted`, `critical_not_paged` (critical checks that reach no pushover channel, when one is configured), `single_failure` (fail threshold 1), `rule_no_match` and `unused_channel` (channels no rule, check `extra_channels` or `maintenance_announce` names), each with a count and up to 20 names); `GET /api/v1/alerting/explain?check=&level=down|warning` (the rules a check matches, its channels, reminder and how long a failure takes to alert; 404 for an unknown check); `POST /api/v1/alerting/preview` (`{"spec":"<one alert rule, YAML or JSON>"}`: `problems`, how many live checks the draft matches with a sample, and how many checks' channels or reminder it would change; nothing is saved)
+- `GET /api/v1/alerting` (the live channels and alert rules in order, with how many live checks each reaches when down and when warning, the distinct `env`, `type` and service values of the live checks, and `coverage`: `unrouted`, `critical_not_paged` (critical checks that reach no pushover or ntfy channel, when one is configured), `single_failure` (fail threshold 1), `rule_no_match` and `unused_channel` (channels no rule, check `extra_channels` or `maintenance_announce` names), each with a count and up to 20 names); `GET /api/v1/alerting/explain?check=&level=down|warning` (the rules a check matches, its channels, reminder and how long a failure takes to alert; 404 for an unknown check); `POST /api/v1/alerting/preview` (`{"spec":"<one alert rule, YAML or JSON>"}`: `problems`, how many live checks the draft matches with a sample, and how many checks' channels or reminder it would change; nothing is saved)
 - `GET /api/v1/vulnerabilities`, `GET /api/v1/vulnerabilities/{cve}`, `POST /api/v1/vulnerabilities/{cve}/accepts`, `DELETE /api/v1/vulnerabilities/{cve}/accepts/{id}`, `GET /api/v1/agents/{id}/vulnerabilities`, `GET /api/v1/vulnerability-feeds`, `POST /api/v1/vulnerability-feeds/refresh` (see [Vulnerabilities](#vulnerabilities))
 - `GET /api/v1/edition` (the edition, plan, licensee, expiry, notice, features and `max_hosts`, with `hosts`, the host count against the limit, under a host limit; see [Editions and plans](#editions-and-plans))
 - `GET /api/v1/cluster` (this node's role, the leader, the cluster's nodes and the dead-man status; answered by every node itself). `capabilities` (0.10.0) lists the optional features this node's central serves, such as `["containers"]`, never `null`; uptight-web shows the matching Inventory tabs only when they are listed, and during a rolling upgrade each node answers for its own build

@@ -355,7 +355,7 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 			Checker: checker, Version: version})
 	}
 
-	rt.Senders, err = alert.BuildSenders(icfg.Channels, s.client)
+	rt.Senders, err = alert.BuildSenders(icfg.Channels, s.client, s.sc.PublicURL)
 	if err != nil {
 		return err
 	}

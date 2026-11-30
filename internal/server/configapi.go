@@ -766,7 +766,8 @@ func keepStored(k config.Kind, upsert *config.Config, obj *config.Object, prev s
 }
 
 // redactChannel returns ch with every literal secret field replaced by
-// "[redacted]": webhook_url, url, password, token, user_key and each header
+// "[redacted]": webhook_url, url, password, token, user_key, topic (on a
+// public ntfy server, whoever knows the topic reads it) and each header
 // value. Empty values and exact ${secret:name} references are kept.
 func redactChannel(ch config.Channel) config.Channel {
 	red := func(v string) string {
@@ -780,6 +781,7 @@ func redactChannel(ch config.Channel) config.Channel {
 	ch.Password = red(ch.Password)
 	ch.Token = red(ch.Token)
 	ch.UserKey = red(ch.UserKey)
+	ch.Topic = red(ch.Topic)
 	if ch.Headers != nil {
 		h := make(map[string]string, len(ch.Headers))
 		for k, v := range ch.Headers {
@@ -792,7 +794,8 @@ func redactChannel(ch config.Channel) config.Channel {
 
 // channelTarget is where a channel sends: the slack or webhook URL host (the
 // reference itself when the URL is a ${secret:name}), the email recipients,
-// or "pushover".
+// "pushover", or the ntfy server's host (not the topic, which may be all
+// it takes to read the alerts).
 func channelTarget(ch config.Channel) string {
 	host := func(v string) string {
 		if isSecretRef(v) {
@@ -813,6 +816,11 @@ func channelTarget(ch config.Channel) string {
 		return strings.Join(ch.To, ", ")
 	case "pushover":
 		return "pushover"
+	case "ntfy":
+		if ch.Server == "" {
+			return host(config.DefaultNtfyServer)
+		}
+		return host(ch.Server)
 	}
 	return ""
 }

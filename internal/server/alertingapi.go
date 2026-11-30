@@ -55,7 +55,7 @@ type AlertingChannel struct {
 
 // AlertingCoverage is one thing to look at. Kind is unrouted (checks no
 // channel hears about), critical_not_paged (critical checks that reach no
-// pushover channel, while one is configured), single_failure (checks that
+// pager, a pushover or ntfy channel, while one is configured), single_failure (checks that
 // alert on one failed result), rule_no_match or unused_channel. Items are
 // check, rule or channel names, sorted, at most coverageItems of them.
 type AlertingCoverage struct {
@@ -193,6 +193,9 @@ func sortedSet(set map[string]bool) []string {
 	return out
 }
 
+// isPager reports whether ch pushes to a phone: a pushover or ntfy channel.
+func isPager(ch config.Channel) bool { return ch.Type == "pushover" || ch.Type == "ntfy" }
+
 // buildAlerting computes the view for rt's rules and channels over lcs.
 func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
 	v := AlertingView{Revision: rt.Revision, Checks: len(lcs), Channels: []AlertingChannel{}, Rules: []AlertingRule{},
@@ -204,10 +207,10 @@ func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
 			Channels: slices.Clone(r.Channels), Replace: r.Replace, RemindEveryMS: r.RemindEvery.Milliseconds()})
 	}
 	chIdx := map[string]int{}
-	pushover := map[string]bool{}
+	pager := map[string]bool{}
 	for _, ch := range rt.Config.Channels {
 		chIdx[ch.Name] = len(v.Channels)
-		pushover[ch.Name] = ch.Type == "pushover"
+		pager[ch.Name] = isPager(ch)
 		c := AlertingChannel{Name: ch.Name, Type: ch.Type, Owner: owner(ch.File), File: ch.File, Rules: []string{}}
 		for _, r := range rt.Config.AlertRules {
 			if slices.Contains(r.Channels, ch.Name) {
@@ -216,7 +219,7 @@ func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
 		}
 		v.Channels = append(v.Channels, c)
 	}
-	hasPager := slices.ContainsFunc(rt.Config.Channels, func(ch config.Channel) bool { return ch.Type == "pushover" })
+	hasPager := slices.ContainsFunc(rt.Config.Channels, isPager)
 
 	var unrouted, notPaged, single []string
 	extraUse := map[string]bool{}
@@ -248,7 +251,7 @@ func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
 				if i, ok := chIdx[ch]; ok {
 					v.Channels[i].ChecksDown++
 				}
-				paged = paged || pushover[ch]
+				paged = paged || pager[ch]
 			}
 			if len(route.Channels) == 0 {
 				unrouted = append(unrouted, lc.Name)

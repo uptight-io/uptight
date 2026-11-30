@@ -27,7 +27,7 @@ import (
 
 var (
 	KnownCheckTypes   = []string{"http", "http-flow", "tcp", "ping", "cert", "dns"}
-	KnownChannelTypes = []string{"slack", "email", "pushover", "webhook"}
+	KnownChannelTypes = []string{"slack", "email", "pushover", "ntfy", "webhook"}
 
 	// AgentCheckTypes are the check types central assigns to agents (from
 	// the kinds registry, with the heartbeat's).
@@ -829,6 +829,51 @@ func (v *validator) validateChannel(it item, ch Channel) {
 		if ch.Priority != nil && (*ch.Priority < -2 || *ch.Priority > 2) {
 			v.problem(it, "priority", "priority must be between -2 and 2")
 		}
+	case "ntfy":
+		v.validateNtfy(it, ch)
+	}
+}
+
+// ntfyTopicRe is the topic names ntfy accepts.
+var ntfyTopicRe = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
+
+// validateNtfy checks an ntfy channel: a topic, an http(s) server, at most
+// one kind of login, and a priority ntfy knows (1 min to 5 urgent). A value
+// holding a ${secret:name} is checked by ntfy, once resolved.
+func (v *validator) validateNtfy(it item, ch Channel) {
+	plain := func(s string) bool { return !strings.Contains(s, "${") }
+	v.secretSyntax(it, "server", ch.Server)
+	v.secretSyntax(it, "topic", ch.Topic)
+	v.secretSyntax(it, "token", ch.Token)
+	v.secretSyntax(it, "password", ch.Password)
+	switch {
+	case ch.Topic == "":
+		v.problem(it, "", "topic is required")
+	case plain(ch.Topic) && !ntfyTopicRe.MatchString(ch.Topic):
+		v.problem(it, "topic", "topic must be 1 to 64 letters, digits, - or _")
+	}
+	if ch.Server != "" && plain(ch.Server) {
+		u, err := url.Parse(ch.Server)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			v.problem(it, "server", "server must be an http or https URL such as https://ntfy.sh, without a query or user")
+		}
+	}
+	if ch.Token != "" && (ch.Username != "" || ch.Password != "") {
+		v.problem(it, "", "token and username/password cannot both be set (use an access token, or a username and password)")
+	}
+	if ch.Username != "" && ch.Password == "" {
+		v.problem(it, "", "password is required with username")
+	}
+	if ch.Password != "" && ch.Username == "" {
+		v.problem(it, "", "username is required with password")
+	}
+	for _, f := range []struct{ name, val string }{{"token", ch.Token}, {"password", ch.Password}} {
+		if f.val != "" && plain(f.val) {
+			v.warn(it, f.name+": literal "+f.name+"; store it as a secret and write ${secret:name}")
+		}
+	}
+	if ch.Priority != nil && (*ch.Priority < 1 || *ch.Priority > 5) {
+		v.problem(it, "priority", "priority must be between 1 (min) and 5 (urgent)")
 	}
 }
 
