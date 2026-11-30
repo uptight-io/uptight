@@ -336,12 +336,20 @@ type Channel struct {
 	StartTLS *bool      `yaml:"starttls,omitempty"`
 	TLS      *bool      `yaml:"tls,omitempty"` // TLS from the first byte (SMTPS); default: smtp_port is 465
 
-	// pushover
+	// pushover (ntfy also uses token and priority, and username and
+	// password from email)
 	Token    string `yaml:"token,omitempty"`
 	UserKey  string `yaml:"user_key,omitempty"`
 	Priority *int   `yaml:"priority,omitempty"`
 	APIURL   string `yaml:"api_url,omitempty"`
+
+	// ntfy
+	Server string `yaml:"server,omitempty"` // default https://ntfy.sh
+	Topic  string `yaml:"topic,omitempty"`
 }
+
+// DefaultNtfyServer is where an ntfy channel without server publishes.
+const DefaultNtfyServer = "https://ntfy.sh"
 
 type AlertRule struct {
 	Name        string   `yaml:"name"`

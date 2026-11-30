@@ -41,7 +41,7 @@ func TestValidate(t *testing.T) {
 		{name: "unknown check type", yaml: chk("    type: smtp\n"),
 			wantProblem: `check "c": unknown type "smtp" (known: http, http-flow, tcp, ping, cert, dns)`},
 		{name: "unknown channel type", yaml: "channels:\n  - name: s1\n    type: sms\n" + okRule,
-			wantProblem: `channel "s1": unknown type "sms" (known: slack, email, pushover, webhook)`},
+			wantProblem: `channel "s1": unknown type "sms" (known: slack, email, pushover, ntfy, webhook)`},
 		{name: "missing env", yaml: okChannel + okRule + "checks:\n  - name: c\n    type: ping\n    host: h\n    severity: info\n",
 			wantProblem: `check "c": env is required`},
 		{name: "missing severity", yaml: okChannel + okRule + "checks:\n  - name: c\n    type: ping\n    host: h\n    env: p\n",
@@ -501,4 +501,76 @@ func TestValidateWarnsInternalTypeWhereItNeverApplies(t *testing.T) {
 	require.Contains(t, all, `a.yaml: rule "own": match.type: type "internal" (uptight-config) is routed only by rules with an empty match; this rule never sends it`)
 	require.Contains(t, all, `defaults: by_type.internal: type "internal" (uptight-config) takes no defaults; this entry applies to nothing`)
 	require.Contains(t, all, `defaults: overrides[0].match.type: type "internal" (uptight-config) takes no defaults; this override applies to nothing`)
+}
+
+func TestValidateNtfy(t *testing.T) {
+	rule := "alert_rules:\n  - name: r\n    channels: [n]\n"
+	for _, tc := range []struct {
+		name, fields string
+		problems     []string // all the problems, in order; none when empty
+		warning      string
+	}{
+		{name: "minimal", fields: "topic: uptight-alerts\n"},
+		{name: "self-hosted with token", fields: "server: https://ntfy.example.com/\ntopic: alerts\ntoken: ${secret:ntfy_token}\n"},
+		{name: "username and password", fields: "server: http://10.0.0.5:8080\ntopic: alerts\nusername: uptight\npassword: ${secret:ntfy_password}\n"},
+		{name: "secret topic and server", fields: "server: ${secret:ntfy_url}\ntopic: ${secret:ntfy_topic}\n"},
+		{name: "priority", fields: "topic: t\npriority: 5\n"},
+		{name: "missing topic", fields: "server: https://ntfy.sh\n",
+			problems: []string{`a.yaml: channel "n": topic is required`}},
+		{name: "bad topic", fields: "topic: my alerts/prod\n",
+			problems: []string{`a.yaml: channel "n": topic: topic must be 1 to 64 letters, digits, - or _`}},
+		{name: "long topic", fields: "topic: " + strings.Repeat("a", 65) + "\n",
+			problems: []string{`a.yaml: channel "n": topic: topic must be 1 to 64 letters, digits, - or _`}},
+		{name: "server without scheme", fields: "server: ntfy.sh\ntopic: t\n",
+			problems: []string{`a.yaml: channel "n": server: server must be an http or https URL such as https://ntfy.sh, without a query or user`}},
+		{name: "server ftp", fields: "server: ftp://ntfy.example.com\ntopic: t\n",
+			problems: []string{`a.yaml: channel "n": server: server must be an http or https URL such as https://ntfy.sh, without a query or user`}},
+		{name: "server with query", fields: "server: https://ntfy.example.com/?auth=x\ntopic: t\n",
+			problems: []string{`a.yaml: channel "n": server: server must be an http or https URL such as https://ntfy.sh, without a query or user`}},
+		{name: "server with user", fields: "server: https://u:p@ntfy.example.com\ntopic: t\n",
+			problems: []string{`a.yaml: channel "n": server: server must be an http or https URL such as https://ntfy.sh, without a query or user`}},
+		{name: "malformed secret", fields: "topic: ${secret:}\n",
+			problems: []string{`a.yaml: channel "n": topic: malformed secret reference, want ${secret:name}`}},
+		{name: "token and username", fields: "topic: t\ntoken: ${secret:a}\nusername: u\npassword: ${secret:b}\n",
+			problems: []string{`a.yaml: channel "n": token and username/password cannot both be set (use an access token, or a username and password)`}},
+		{name: "username without password", fields: "topic: t\nusername: u\n",
+			problems: []string{`a.yaml: channel "n": password is required with username`}},
+		{name: "password without username", fields: "topic: t\npassword: ${secret:b}\n",
+			problems: []string{`a.yaml: channel "n": username is required with password`}},
+		{name: "priority too high", fields: "topic: t\npriority: 6\n",
+			problems: []string{`a.yaml: channel "n": priority: priority must be between 1 (min) and 5 (urgent)`}},
+		{name: "priority zero", fields: "topic: t\npriority: 0\n",
+			problems: []string{`a.yaml: channel "n": priority: priority must be between 1 (min) and 5 (urgent)`}},
+		{name: "literal token", fields: "topic: t\ntoken: tk_abc\n",
+			warning: `a.yaml: channel "n": token: literal token; store it as a secret and write ${secret:name}`},
+		{name: "literal password", fields: "topic: t\nusername: u\npassword: hunter2\n",
+			warning: `a.yaml: channel "n": password: literal password; store it as a secret and write ${secret:name}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := "channels:\n  - name: n\n    type: ntfy\n" + indent(tc.fields, "    ") + rule
+			cfg, err := LoadDir(writeDir(t, map[string]string{"a.yaml": yaml}))
+			require.NoError(t, err)
+			warns, err := Validate(cfg, ValidateOptions{})
+			if len(tc.problems) == 0 {
+				require.NoError(t, err)
+			} else {
+				var ve *ValidationError
+				require.ErrorAs(t, err, &ve)
+				require.Equal(t, tc.problems, ve.Problems)
+			}
+			if tc.warning != "" {
+				require.Contains(t, warns, tc.warning)
+			}
+			for _, w := range warns {
+				if tc.warning == "" {
+					require.NotContains(t, w, "literal", w)
+				}
+			}
+		})
+	}
+}
+
+// indent prefixes every line of s with p.
+func indent(s, p string) string {
+	return p + strings.ReplaceAll(strings.TrimSuffix(s, "\n"), "\n", "\n"+p) + "\n"
 }

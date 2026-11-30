@@ -23,7 +23,7 @@ func TestWebChannelTemplatesCreate(t *testing.T) {
 	e := newConfigEnv(t)
 	tmpls := testutil.WebChannelTemplates(t)
 	types := slices.Sorted(maps.Keys(tmpls))
-	require.Equal(t, []string{"email", "pushover", "slack", "webhook"}, types)
+	require.Equal(t, []string{"email", "ntfy", "pushover", "slack", "webhook"}, types)
 	for _, typ := range types {
 		t.Run(typ, func(t *testing.T) {
 			spec := testutil.FillWebChannelTemplate(t, typ, tmpls[typ])

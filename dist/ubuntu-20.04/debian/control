@@ -13,7 +13,7 @@ Suggests: postgresql
 Description: Uptight monitoring and alerting server
  Uptight central server: runs website, TCP, ping, DNS and certificate checks,
  receives results and inventory from uptight-agent, and alerts to Slack,
- email, Pushover and webhooks. Needs PostgreSQL. Several nodes can share one
+ email, Pushover, ntfy and webhooks. Needs PostgreSQL. Several nodes can share one
  database for high availability. The first install creates
  /etc/uptight/server.yaml with generated tokens, secrets.yaml and a starter
  config; set database_url, then restart uptight.

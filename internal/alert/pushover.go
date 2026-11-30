@@ -52,12 +52,19 @@ func (s *pushoverSender) Send(ctx context.Context, n Notification) error {
 	return postBody(ctx, s.client, u, "application/x-www-form-urlencoded", []byte(form.Encode()), nil, "pushover", s.ch.Name)
 }
 
-// pushoverMessage is Body(n) within Pushover's message limit: when it is too
-// long the response excerpt is dropped first (for a group, member lines from
-// the end, keeping "+N more" and the link), then the text is truncated.
+// pushoverMessage is Body(n) within Pushover's message limit (see
+// limitedBody).
 func pushoverMessage(n Notification) string {
+	return limitedBody(n, func(t string) bool { return utf8.RuneCountInString(t) <= pushoverMaxMessage },
+		func(t string) string { return truncateRunes(t, pushoverMaxMessage) })
+}
+
+// limitedBody is Body(n) when fits(Body(n)); else it drops the response
+// excerpt first (for a group, member lines from the end, keeping "+N more"
+// and the link), then truncates what is left with cut.
+func limitedBody(n Notification, fits func(string) bool, cut func(string) string) string {
 	body := Body(n)
-	if utf8.RuneCountInString(body) <= pushoverMaxMessage {
+	if fits(body) {
 		return body
 	}
 	if n.Group != nil {
@@ -65,17 +72,17 @@ func pushoverMessage(n Notification) string {
 		g.Count = groupCount(&g)
 		g.Members = g.Members[:min(len(g.Members), MaxGroupMembers)]
 		n.Group = &g
-		for len(g.Members) > 0 && utf8.RuneCountInString(body) > pushoverMaxMessage {
+		for len(g.Members) > 0 && !fits(body) {
 			g.Members = g.Members[:len(g.Members)-1]
 			body = Body(n)
 		}
-		return truncateRunes(body, pushoverMaxMessage)
+		return cut(body)
 	}
 	n.Steps = slices.Clone(n.Steps)
 	for i := range n.Steps {
 		n.Steps[i].Body = ""
 	}
-	return truncateRunes(Body(n), pushoverMaxMessage)
+	return cut(Body(n))
 }
 
 // truncateRunes returns at most limit runes of s.

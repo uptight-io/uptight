@@ -70,6 +70,7 @@ var WebChannelTemplateSecrets = map[string]string{
 	"smtp_password":  "pw",
 	"pushover_token": "tok",
 	"pushover_user":  "user",
+	"ntfy_topic":     "uptight-alerts",
 	"webhook_url":    "https://hooks.example.com/uptight",
 	"webhook_auth":   "Bearer tok",
 }

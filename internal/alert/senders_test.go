@@ -45,7 +45,7 @@ func testNotification() Notification {
 
 func build(t *testing.T, ch config.Channel) Sender {
 	t.Helper()
-	m, err := BuildSenders([]config.Channel{ch}, http.DefaultClient)
+	m, err := BuildSenders([]config.Channel{ch}, http.DefaultClient, "")
 	require.NoError(t, err)
 	return m[ch.Name]
 }
@@ -210,7 +210,7 @@ func TestEmailSenderEncodesNonASCIISubject(t *testing.T) {
 }
 
 func TestBuildSendersUnknownType(t *testing.T) {
-	_, err := BuildSenders([]config.Channel{{Name: "x", Type: "carrier-pigeon"}}, http.DefaultClient)
+	_, err := BuildSenders([]config.Channel{{Name: "x", Type: "carrier-pigeon"}}, http.DefaultClient, "")
 	require.Error(t, err)
 }
 

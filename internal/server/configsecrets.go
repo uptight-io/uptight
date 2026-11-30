@@ -225,7 +225,7 @@ func checkDests(c config.Check) []string {
 }
 
 // channelDests are the places a channel sends to: its webhook URL, its
-// SMTP server, or its pushover API URL.
+// SMTP server, its pushover API URL, or its ntfy topic.
 func channelDests(ch config.Channel) []string {
 	var out []string
 	for _, u := range []string{ch.WebhookURL, ch.URL} {
@@ -251,7 +251,22 @@ func channelDests(ch config.Channel) []string {
 		}
 		out = append(out, urlDest(u))
 	}
+	if ch.Type == "ntfy" {
+		out = append(out, ntfyDest(ch))
+	}
 	return out
+}
+
+// ntfyDest is an ntfy channel's destination: its topic's URL on its server
+// (config.DefaultNtfyServer when unset). The token and password reach the
+// server, and the topic decides who reads what is published, so another
+// server or another topic is a new destination.
+func ntfyDest(ch config.Channel) string {
+	server := ch.Server
+	if server == "" {
+		server = config.DefaultNtfyServer
+	}
+	return urlDest(strings.TrimRight(server, "/") + "/" + ch.Topic)
 }
 
 // requestDest is an HTTP request as a destination: the method (GET when

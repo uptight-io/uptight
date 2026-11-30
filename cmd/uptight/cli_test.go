@@ -23,14 +23,14 @@ func writeFile(t *testing.T, dir, name, content string) string {
 
 func TestValidateExamples(t *testing.T) {
 	for _, s := range []string{"PORTAL_USER", "PORTAL_PASS", "SLACK_ALERTS_URL", "SLACK_ALERTS_PROD_URL",
-		"SLACK_STAGING_URL", "SMTP_PASSWORD", "PUSHOVER_TOKEN", "PUSHOVER_USER", "WEBHOOK_TOKEN", "STATUS_API_PASS"} {
+		"SLACK_STAGING_URL", "SMTP_PASSWORD", "PUSHOVER_TOKEN", "PUSHOVER_USER", "NTFY_TOKEN", "WEBHOOK_TOKEN", "STATUS_API_PASS"} {
 		t.Setenv("UPTIGHT_SECRET_"+s, "value-"+s)
 	}
 	var out, errb bytes.Buffer
 	code := runValidate([]string{"--strict-secrets", "../../examples/config"}, &out, &errb)
 	require.Equal(t, 0, code, out.String()+errb.String())
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	require.True(t, strings.HasPrefix(lines[len(lines)-1], "ok: 6 checks, 6 channels, 3 rules, 2 services, 2 agent checks"), out.String())
+	require.True(t, strings.HasPrefix(lines[len(lines)-1], "ok: 6 checks, 7 channels, 3 rules, 2 services, 2 agent checks"), out.String())
 	require.NotContains(t, out.String(), "warning: ")
 }
 

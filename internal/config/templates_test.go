@@ -24,7 +24,7 @@ func (s staticSecrets) Lookup(name string) (string, bool) {
 func TestWebChannelTemplatesValidate(t *testing.T) {
 	tmpls := testutil.WebChannelTemplates(t)
 	types := slices.Sorted(maps.Keys(tmpls))
-	require.Equal(t, []string{"email", "pushover", "slack", "webhook"}, types)
+	require.Equal(t, []string{"email", "ntfy", "pushover", "slack", "webhook"}, types)
 
 	res := staticSecrets(testutil.WebChannelTemplateSecrets)
 	for _, typ := range types {

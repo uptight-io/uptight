@@ -99,6 +99,7 @@ channels:
 alert_rules:
   - name: everything
     channels: [slack-ops]</code></pre>
+<p>For phone pushes without Slack, add an <code>ntfy</code> channel: <code>type: ntfy</code> and <code>topic: ${secret:ntfy_topic}</code> (an unguessable topic on ntfy.sh), or <code>server:</code> for your own ntfy server with <code>token: ${secret:ntfy_token}</code>. Install the ntfy app, subscribe to the topic, and set <code>public_url</code> in server.yaml so a tap opens the incident.</p>
 <p>Secrets go in <code>/etc/uptight/secrets.yaml</code> as <code>name: value</code> lines and are referenced as <code>${secret:name}</code>. After an edit, run <code>uptight validate</code>; central picks the change up on its next config poll, or at once with Settings → Config → Reload now. A check you add or change holds its alerts for 5 minutes (<code>config_quiet</code>) so a mistake doesn't page anyone.</p>
 
 <h2 id="agents">Ready for agents</h2>

@@ -44,6 +44,24 @@ func alertingFixture() (*Runtime, []LiveCheck) {
 	return rt, []LiveCheck{lc("a", "prod", "critical", 3), lc("b", "prod", "warning", 3), lc("c", "staging", "critical", 1)}
 }
 
+// An ntfy channel pages as a pushover channel does.
+func TestBuildAlertingNtfyPages(t *testing.T) {
+	rt, lcs := alertingFixture()
+	rt.Config.Channels[2] = config.Channel{Name: "pushover-oncall", Type: "ntfy"}
+	cov := map[string][]string{}
+	for _, c := range buildAlerting(rt, lcs).Coverage {
+		cov[c.Kind] = c.Items
+	}
+	require.Equal(t, []string{"c"}, cov["critical_not_paged"], "a prod critical check reaches the ntfy channel")
+
+	rt.Config.Channels[2].Type = "webhook"
+	cov = map[string][]string{}
+	for _, c := range buildAlerting(rt, lcs).Coverage {
+		cov[c.Kind] = c.Items
+	}
+	require.NotContains(t, cov, "critical_not_paged", "no pager configured")
+}
+
 func TestBuildAlertingCountsAndCoverage(t *testing.T) {
 	rt, lcs := alertingFixture()
 	v := buildAlerting(rt, lcs)

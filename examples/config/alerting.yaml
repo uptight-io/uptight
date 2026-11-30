@@ -18,6 +18,11 @@ channels:
     type: pushover
     token: ${secret:pushover_token}
     user_key: ${secret:pushover_user}
+  - name: ntfy-oncall                      # phone push through ntfy (ntfy.sh or your own server)
+    type: ntfy
+    server: https://ntfy.example.com       # default https://ntfy.sh
+    topic: uptight-oncall
+    token: ${secret:ntfy_token}            # or username + password; none for an open topic
   - name: ops-webhook
     type: webhook
     url: https://hooks.example.com/uptight
@@ -30,7 +35,7 @@ alert_rules:
     channels: [slack-alerts]
   - name: prod-critical
     match: { env: prod, severity: critical }
-    channels: [email-ops, slack-alerts-prod, pushover-oncall]
+    channels: [email-ops, slack-alerts-prod, pushover-oncall, ntfy-oncall]
     # Uptight Team: page the on-call rotation while it stays unacknowledged
     # (uncomment with the escalations: and oncall: blocks below).
     # escalation: prod-critical
