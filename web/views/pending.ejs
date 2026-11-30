@@ -1,0 +1,23 @@
+<%#
+  A signed-in user with no role yet (pending, role none): every page but
+  their account refuses them, so app.js shows this page instead.
+-%>
+<%- include('partials/top') %>
+<div class="frame uptight-error" data-pending>
+<h1>Waiting for access</h1>
+<% const who = locals.actorDisplay || locals.actor || ''; -%>
+<% if (who) { -%>
+<p>You are signed in as <strong><%= who %></strong>.</p>
+<% } -%>
+<p>Your account has no role yet, so Uptight's pages are closed to you. An admin must give you a role in Settings → Users; ask one of them. Until then you can open your account.</p>
+<div class="uptight-actions">
+<a href="/account">Your account</a>
+<% if (locals.nativeAuth && locals.signedIn) { -%>
+<form method="post" action="/auth/logout">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Sign out</button>
+</form>
+<% } -%>
+</div>
+</div>
+<%- include('partials/bottom') %>

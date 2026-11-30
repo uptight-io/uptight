@@ -1,0 +1,28 @@
+<%#
+  Setting up two-factor: the QR code to scan, the secret to type instead,
+  and the code that confirms it. Used by /auth/enroll and Account. locals:
+  enrol ({ secret, qr, uri }), grouped (the secret in groups of four),
+  action, csrf, hidden (extra hidden fields).
+-%>
+<ol class="margin-bottom">
+<li>Open an authenticator app (1Password, Bitwarden, Google Authenticator, Aegis…) and scan this QR code.</li>
+<li>Enter the 6-digit code it shows.</li>
+</ol>
+<img class="auth-qr" src="<%= enrol.qr %>" alt="QR code for your authenticator app" width="200" height="200" data-totp-qr>
+<p class="help-text">Cannot scan it? Enter this key in the app instead<% if (enrol.uri) { %>, or <a href="<%= enrol.uri %>">open it in an authenticator app on this device</a><% } %>:</p>
+<p class="auth-secret" data-totp-secret><%= grouped %></p>
+<form method="post" action="<%= action %>" data-totp-confirm>
+<input type="hidden" name="_csrf" value="<%= csrf %>">
+<% Object.entries(locals.hidden || {}).forEach(([name, value]) => { -%>
+<input type="hidden" name="<%= name %>" value="<%= value %>">
+<% }) -%>
+<%# Carried so a wrong code shows the same QR code again (the app already holds this secret). -%>
+<input type="hidden" name="secret" value="<%= enrol.secret %>">
+<input type="hidden" name="qr" value="<%= enrol.qr %>">
+<input type="hidden" name="uri" value="<%= enrol.uri %>">
+<div>
+<label for="totp-confirm-code">Code from your authenticator app</label>
+<input id="totp-confirm-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required maxlength="64">
+</div>
+<button type="submit" class="button primary">Turn on two-factor</button>
+</form>

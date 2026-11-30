@@ -1,0 +1,12 @@
+<%#
+  Recovery codes, shown once (locals.codes). Central keeps only their
+  hashes; the page that shows them is the answer to a POST, never cached.
+-%>
+<%- ui.alert({ level: 'warning', text: 'Save these recovery codes somewhere safe, such as your password manager. Each one signs you in once if you lose your authenticator app. Uptight shows them only now.' }) %>
+<ul class="recovery-codes" data-recovery-codes>
+<% codes.forEach(c => { -%>
+<li><%= c %></li>
+<% }) -%>
+</ul>
+<textarea id="recovery-codes-text" class="hide" readonly aria-hidden="true"><%= codes.join('\n') %></textarea>
+<button type="button" class="button small margin-bottom" data-copy-from="recovery-codes-text">Copy codes</button>

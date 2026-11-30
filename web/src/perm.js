@@ -56,8 +56,22 @@ function str(v) {
   return typeof v === 'string' ? v.slice(0, MAX_TEXT) : '';
 }
 
+// BREAK_GLASS_MAX caps the break-glass sign-ins kept from /me.
+const BREAK_GLASS_MAX = 10;
+
+// breakGlassOf keeps /me's break_glass list (recent sign-ins with a
+// break-glass link; central sends it only to user managers in native
+// mode): [{ username, at }] with a valid time, newest as central ordered.
+function breakGlassOf(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter(b => b && typeof b === 'object' && typeof b.username === 'string' && b.username
+      && typeof b.at === 'string' && !Number.isNaN(Date.parse(b.at)))
+    .slice(0, BREAK_GLASS_MAX)
+    .map(b => ({ username: str(b.username), at: b.at }));
+}
+
 // parseMe turns central's GET /api/v1/me answer into what the views use:
-// { user, role, perms (a Set), kind, mode }. user is null for a principal
+// { user, role, perms (a Set), kind, mode, breakGlass }. user is null for a principal
 // with no user (the api_token alone). Anything malformed is dropped, so a
 // bad answer hides controls instead of throwing.
 function parseMe(data) {
@@ -80,6 +94,7 @@ function parseMe(data) {
     perms,
     kind: str(principal.kind),
     mode: d.mode === 'native' ? 'native' : 'header',
+    breakGlass: breakGlassOf(d.break_glass),
   };
 }
 

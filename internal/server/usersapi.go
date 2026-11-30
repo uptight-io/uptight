@@ -358,9 +358,13 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 // userDetailResponse is GET /api/v1/users/{id}: the user, their IdP
 // identities and their live tokens.
 type userDetailResponse struct {
-	User       UserView       `json:"user"`
-	Identities []IdentityView `json:"identities"`
-	Tokens     []TokenView    `json:"tokens"`
+	User UserView `json:"user"`
+	// HasPassword and TOTP are the user's local credentials (a confirmed
+	// two-factor enrolment), as on the Users list.
+	HasPassword bool           `json:"has_password"`
+	TOTP        bool           `json:"totp"`
+	Identities  []IdentityView `json:"identities"`
+	Tokens      []TokenView    `json:"tokens"`
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -395,6 +399,18 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, t := range toks {
 		resp.Tokens = append(resp.Tokens, tokenView(t, u))
+	}
+	if _, err := s.st.PasswordOf(ctx, id); err == nil {
+		resp.HasPassword = true
+	} else if !errors.Is(err, store.ErrNoCredential) {
+		writeUserError(w, r, err)
+		return
+	}
+	if t, err := s.st.TOTPOf(ctx, id); err == nil {
+		resp.TOTP = t.Confirmed()
+	} else if !errors.Is(err, store.ErrNoCredential) {
+		writeUserError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

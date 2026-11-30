@@ -86,14 +86,17 @@ type Server struct {
 	// alerts and counts; 0 means 5m.
 	VulnEvalInterval time.Duration
 
-	sc      *config.ServerConfig
-	st      *store.Store
-	src     configsrc.Source
-	client  *http.Client
-	engine  *Engine
-	sched   *scheduler.Scheduler
-	rt      atomic.Pointer[Runtime]
-	manager *agents.Manager
+	sc *config.ServerConfig
+	// signinOnce builds signinState, the local sign-in state, on first use.
+	signinOnce  sync.Once
+	signinState *signin
+	st          *store.Store
+	src         configsrc.Source
+	client      *http.Client
+	engine      *Engine
+	sched       *scheduler.Scheduler
+	rt          atomic.Pointer[Runtime]
+	manager     *agents.Manager
 	// vulns is the vulnerability service; nil when vulnerabilities are
 	// disabled or no feed URL is set.
 	vulns *vulnService

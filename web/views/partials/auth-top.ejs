@@ -1,0 +1,29 @@
+<%#
+  The sign-in pages' shell (auth-*.ejs): one centred card with the logo, no
+  navigation, no summary and no /me (nobody is signed in yet). locals.error
+  and locals.notice show above the card's content.
+-%>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title><%= locals.title ? `${locals.title} · Uptight` : 'Uptight' %></title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=<%= locals.assetVersion || '' %>">
+<link rel="stylesheet" href="/static/uptight.css?v=<%= locals.assetVersion || '' %>" media="(prefers-color-scheme: no-preference), (prefers-color-scheme: light)">
+<link rel="stylesheet" href="/static/uptight.dark.css?v=<%= locals.assetVersion || '' %>" media="(prefers-color-scheme: dark)">
+</head>
+<body>
+<main class="auth-canvas">
+<a class="uptight-logo" href="/"><span class="uptight-logo-mark" aria-hidden="true"></span><strong>Uptight</strong></a>
+<div class="frame auth-card">
+<% if (locals.title) { -%>
+<h1><%= title %></h1>
+<% } -%>
+<% if (locals.notice) { -%>
+<%- ui.alert({ level: 'info', text: notice }) %>
+<% } -%>
+<% if (locals.error) { -%>
+<div data-auth-error><%- ui.alert({ level: 'danger', text: error }) %></div>
+<% } -%>

@@ -139,6 +139,20 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 	return collectAudit(rs)
 }
 
+// RecentAudit lists the rows of action written within the last within,
+// newest first, at most limit. The time bound keeps it on the audit_log at
+// index, so it stays cheap however long the log grows.
+func (s *Store) RecentAudit(ctx context.Context, action string, within time.Duration, limit int) ([]AuditEntry, error) {
+	rs, err := s.pool.Query(ctx, `
+		SELECT `+auditCols+` FROM audit_log
+		WHERE at > now() - $2 * interval '1 millisecond' AND action = $1
+		ORDER BY at DESC, id DESC LIMIT $3`, action, within.Milliseconds(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectAudit(rs)
+}
+
 // listUserAudit is ListAudit with a user filter. The two arms are separate
 // so the first reads audit_log_actor_user (00018) and the second only the
 // rows from before users were recorded; a user that does not exist matches

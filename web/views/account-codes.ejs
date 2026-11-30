@@ -1,0 +1,11 @@
+<%#
+  Recovery codes, shown once: the answer to POST /account/totp/confirm
+  (two-factor is on) or /account/totp/recovery-codes (a new set).
+-%>
+<%- include('partials/top') %>
+<h1 class="margin-bottom"><%= locals.heading || 'Two-factor is on' %></h1>
+<div class="frame frame-section" style="max-width: 520px">
+<%- include('partials/recovery-codes', { codes }) %>
+<p><a class="button primary" href="/account" data-codes-saved>I saved these codes</a></p>
+</div>
+<%- include('partials/bottom') %>

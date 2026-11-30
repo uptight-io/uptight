@@ -119,6 +119,17 @@ func (s *Store) TakePending(ctx context.Context, tokenHash []byte, kind string) 
 	return p, err
 }
 
+// PeekPending returns the live row of kind with this key without using
+// it or counting an attempt (an enrolment page that shows the QR code).
+func (s *Store) PeekPending(ctx context.Context, tokenHash []byte, kind string) (Pending, error) {
+	p, err := scanPending(s.pool.QueryRow(ctx, `SELECT `+pendingCols+` FROM auth_pending p
+		WHERE p.token_hash = $1 AND p.kind = $2 AND p.expires_at > now()`, tokenHash, kind))
+	if err != nil && !errors.Is(err, ErrPendingNotFound) {
+		return Pending{}, fmt.Errorf("peek pending: %w", err)
+	}
+	return p, err
+}
+
 // AttemptPending counts one attempt at the live row of kind with this key
 // (a submitted second-factor code) and returns the row with the count. At
 // most maxAttempts attempts are counted; after that the row is

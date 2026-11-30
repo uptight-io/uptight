@@ -9,10 +9,12 @@ const { createApi, ApiError, requestContext } = require('./api');
 const { identity, hasIdentity, headerValue } = require('./identity');
 const { csrfKey, issueToken, csrfProtect, sessionCsrf, sessionCsrfProtect } = require('./csrf');
 const { sessionToken } = require('./cookies');
+const { PRE_LOGIN_POSTS } = require('./session');
 const { allowedPeer } = require('./config');
 const { parseMe, canFor } = require('./perm');
 const { readFlash, safeReturn } = require('./flash');
 const ui = require('./ui');
+const { ago, fmtTime } = require('./view');
 const { createCapabilities, inventoryTabsMiddleware, visibleTabs } = require('./inventorytabs');
 const { createViewHooks } = require('./viewhooks');
 const checkKinds = require('./checkkinds');
@@ -48,8 +50,14 @@ const NO_SUMMARY_ROUTES = [
   /^\/settings\/[^/]+\/[^/]+\/export$/,
 ];
 
+// AUTH_PATH is a sign-in page (/auth/…). Express matches paths
+// case-insensitively, so this does too.
+const AUTH_PATH = /^\/auth(?:\/|$)/i;
+
 function needsSummary(req) {
   if (req.method !== 'GET') return false;
+  // The sign-in pages show no header badges and run before any session.
+  if (AUTH_PATH.test(req.path)) return false;
   if (NO_SUMMARY_ROUTES.some(re => re.test(req.path))) return false;
   return req.query.partial !== '1' || SUMMARY_PARTIALS.has(req.path);
 }
@@ -95,6 +103,21 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
 };
+
+// The sign-in pages may never be framed (clickjacking a password form).
+const AUTH_SECURITY_HEADERS = {
+  'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy'].replace("frame-ancestors 'self'", "frame-ancestors 'none'"),
+  'X-Frame-Options': 'DENY',
+};
+
+// returnOf is where a request should come back to after signing in again:
+// the page itself for a GET, the form's return_to for a POST (the page the
+// form was on), else the dashboard.
+function returnOf(req) {
+  if (req.method === 'GET') return req.originalUrl;
+  const raw = req.body && typeof req.body.return_to === 'string' ? req.body.return_to : '';
+  return raw || '/';
+}
 
 // createApp builds the uptight-web Express application. views are the
 // views directories (default web/views); tests add one with extra partials.
@@ -146,6 +169,24 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     res.set('Cache-Control', 'public, max-age=86400').redirect(301, '/static/favicon.svg');
   });
 
+  if (native) {
+    // Every page in native mode belongs to a signed-in user, and the
+    // sign-in pages carry passwords, codes and links: no cache may keep
+    // any of them (sso-rbac-plan 9.9). /static, /healthz and /favicon.ico
+    // answered above.
+    app.use((req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      if (AUTH_PATH.test(req.path)) res.set(AUTH_SECURITY_HEADERS);
+      next();
+    });
+  } else {
+    // Header mode has no sign-in pages: the proxy signs people in.
+    app.use((req, res, next) => {
+      if (!AUTH_PATH.test(req.path)) return next();
+      return res.status(404).type('text/plain').send('Not found\n');
+    });
+  }
+
   app.use(logger.requestLogger());
   app.use((req, res, next) => {
     const named = hasIdentity(req, config.identityHeader);
@@ -159,6 +200,9 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     res.locals.actorDisplay = displayName(actor);
     res.locals.identityPresent = named;
     res.locals.assetVersion = version;
+    // Native sign-in: the header shows Sign out when there is a session.
+    res.locals.nativeAuth = native;
+    res.locals.signedIn = !!session;
     if (native) {
       res.locals.csrfToken = session ? sessionCsrf(session) : '';
     } else {
@@ -173,6 +217,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     res.locals.can = canFor(null);
     res.locals.role = '';
     res.locals.authBanner = null;
+    res.locals.breakGlass = [];
     // What every API call of this request forwards besides the actor
     // (api.js). The relay-only headers go out only with the relay token.
     const ctx = {
@@ -209,7 +254,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   // A public demo changes nothing: refuse writes before CSRF and routes.
   if (config.demo) app.use(require('./demo').readOnly);
   if (native) {
-    app.use(sessionCsrfProtect(config.publicOrigin, config.sessionCookie));
+    app.use(sessionCsrfProtect(config.publicOrigin, config.sessionCookie, PRE_LOGIN_POSTS));
   } else {
     app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
   }
@@ -237,6 +282,16 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       res.locals.actor = me.user.username;
       res.locals.actorDisplay = me.user.displayName || me.user.username;
     }
+    // A break-glass link skips every other sign-in check: user managers see
+    // each recent use where they see the other access warnings, so an
+    // unplanned one is noticed (sso-rbac-plan 9.16).
+    if (native && me && me.perms.has('user.manage') && me.breakGlass.length && bannerPage(req)) {
+      res.locals.breakGlass = me.breakGlass.map(b => ({
+        username: b.username,
+        when: ago(b.at, Date.now()),
+        exact: fmtTime(b.at),
+      }));
+    }
     // A request without the identity header acts as the default user. When
     // that user is an admin, anyone who can reach uptight-web is one.
     if (!native && !config.demo && me && me.role === 'admin' && !res.locals.identityPresent && bannerPage(req)) {
@@ -257,7 +312,8 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     const render = res.render.bind(res);
     res.loadMe = () => loadMe(req, res);
     res.render = (view, options, callback) => {
-      if (view === 'error' || res.locals.me !== undefined) return render(view, options, callback);
+      // The sign-in pages (auth-*.ejs) belong to nobody yet.
+      if (view === 'error' || view.startsWith('auth-') || res.locals.me !== undefined) return render(view, options, callback);
       const done = typeof options === 'function' ? options : callback;
       loadMe(req, res).then(() => render(view, options, callback), err => (done ? done(err) : req.next(err)));
       return undefined;
@@ -266,6 +322,9 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   });
 
   app.locals.hasSecurity = require('./routes').includes('security');
+  // Setup and reset links an admin creates are shown with this origin.
+  app.locals.publicOrigin = config.publicOrigin;
+  app.locals.nativeAuth = native;
   // The licence strips of top.ejs, from the summary's edition.
   app.locals.planBanners = require('./planbanner').planBanners;
   app.locals.visibleInventoryTabs = visibleTabs;
@@ -286,13 +345,11 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     let status = 500;
     let title = 'Something went wrong';
     let message = 'The error has been logged. Try again in a moment.';
-    let link;
-    let pendingAccess = false;
     const signIn = err instanceof ApiError && err.status === 401 && native && LOGIN_REASONS.has(err.reason);
     if (signIn || (err instanceof ApiError && err.reauth)) {
       if (res.headersSent) return next(err);
       if (req.query.partial === '1') return res.status(401).type('text/plain').send('Sign in again.');
-      const back = req.method === 'GET' ? req.originalUrl : '/';
+      const back = returnOf(req);
       if (signIn) return res.redirect(303, loginURL(back));
       return res.redirect(303, `/auth/reauth?return_to=${encodeURIComponent(safeReturn(back))}`);
     }
@@ -302,12 +359,9 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       [status, title, message] = [403, 'Account disabled', 'Your Uptight account is disabled. Ask an admin to enable it (Settings → Users).'];
     } else if (err instanceof ApiError && err.needsPermission === 'read') {
       // Only a user with no role yet (pending) lacks read: every page
-      // refuses them. Until the pending page (M1b), say what they wait for
-      // and link to Your account, which works for them.
-      [status, title, message] = [403, 'Waiting for access',
-        'Your account has no role yet, so Uptight\'s pages are closed to you. An admin gives you a role in Settings → Users. Until then you can open your account.'];
-      link = { href: '/account', text: 'Your account' };
-      pendingAccess = true;
+      // refuses them, so they get the pending page instead.
+      if (res.headersSent) return next(err);
+      return pendingPage(req, res);
     } else if (err instanceof ApiError && err.needsPermission) {
       [status, title, message] = [403, 'Not allowed', err.message];
     } else if (err instanceof ApiError && err.needsLicence) {
@@ -332,7 +386,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     if (status === 500 && !(err instanceof ApiError) && err && err.stack) fields.stack = err.stack;
     logger.error('request failed', fields);
     if (res.headersSent) return next(err);
-    res.status(status).render('error', { title, message, link, pendingAccess }, (renderErr, html) => {
+    res.status(status).render('error', { title, message }, (renderErr, html) => {
       if (renderErr) {
         logger.error('error page failed', { path: req.path, error: renderErr.message });
         res.type('text/plain').send(title);
@@ -341,6 +395,27 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       res.send(html);
     });
   });
+
+  // pendingPage is the page of a user with no role yet (pending): who they
+  // are signed in as, what they wait for, Your account (which works for
+  // them) and, in native mode, Sign out.
+  async function pendingPage(req, res) {
+    try {
+      await res.loadMe();
+    } catch {
+      // Show the page without the name rather than another error.
+      res.locals.me = null;
+    }
+    res.locals.pendingAccess = true;
+    res.status(403).render('pending', { title: 'Waiting for access' }, (renderErr, html) => {
+      if (renderErr) {
+        logger.error('pending page failed', { path: req.path, error: renderErr.message });
+        res.type('text/plain').send('Waiting for access');
+        return;
+      }
+      res.send(html);
+    });
+  }
 
   return app;
 }

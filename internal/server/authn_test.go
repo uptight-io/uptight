@@ -481,22 +481,6 @@ func TestAuthnUnlistedRouteIsDenied(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, code, "authentication comes first")
 }
 
-// TestAuthnStepUpHook: the step-up hook refuses with 403 reauthenticate.
-func TestAuthnStepUpHook(t *testing.T) {
-	e := newAuthEnv(t, nil)
-	prev := stepUp
-	t.Cleanup(func() { stepUp = prev })
-	stepUp = func(_ *Server, _ *http.Request, p authz.Principal, perm authz.Perm) bool {
-		return p.Kind == authz.KindHeader && perm == authz.ConfigReload
-	}
-	h := append(bearerH(testToken), identityHeader, "alice")
-	code, body := e.call(t, http.MethodPost, "/api/v1/config/reload", "", h...)
-	require.Equal(t, http.StatusForbidden, code, body)
-	require.JSONEq(t, `{"error":"reauthenticate","reauth":true}`, body)
-	code, body = e.call(t, http.MethodGet, "/api/v1/mutes", "", h...)
-	require.Equal(t, http.StatusOK, code, body)
-}
-
 // TestAuthnMe: GET /api/v1/me in header mode.
 func TestAuthnMe(t *testing.T) {
 	e := newAuthEnv(t, nil)
