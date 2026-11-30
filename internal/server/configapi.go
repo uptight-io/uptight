@@ -176,6 +176,9 @@ func secretRefProblems(prefix string, ch config.Channel) []string {
 	add("password", ch.Password)
 	add("token", ch.Token)
 	add("user_key", ch.UserKey)
+	// The views redact an ntfy topic (on a public server it is the only
+	// key to the alerts), so a literal one could not be edited back.
+	add("topic", ch.Topic)
 	for _, h := range slices.Sorted(maps.Keys(ch.Headers)) {
 		add("headers."+h, ch.Headers[h])
 	}

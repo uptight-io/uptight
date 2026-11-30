@@ -128,6 +128,7 @@ func TestNtfyPriorityAndTags(t *testing.T) {
 		{"resolved", func(n *Notification) { n.Event = EventResolved }, nil, 2, []string{"white_check_mark"}},
 		{"flapping", func(n *Notification) { n.Event = EventFlapping }, nil, 5, []string{"repeat"}},
 		{"stable up", func(n *Notification) { n.Event, n.Level = EventStable, check.StatusUp }, nil, 2, []string{"white_check_mark"}},
+		{"stable down", func(n *Notification) { n.Event = EventStable }, nil, 5, []string{"rotating_light"}},
 		{"test", func(n *Notification) { n.Event, n.Severity, n.Level = EventTest, "info", check.StatusUp }, nil, 3, []string{"bell"}},
 		{"channel priority", func(n *Notification) {}, new(4), 4, []string{"rotating_light"}},
 		{"channel priority on resolved", func(n *Notification) { n.Event = EventResolved }, new(1), 1, []string{"white_check_mark"}},
