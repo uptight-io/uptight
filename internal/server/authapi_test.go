@@ -506,3 +506,73 @@ func TestAuthAdminUnlockAndTOTPReset(t *testing.T) {
 	code, _ = e.call(t, http.MethodPost, "/api/v1/users/"+itoaID(hu.ID)+"/setup-link", "", unsafeSessionH(tok)...)
 	require.Equal(t, http.StatusBadRequest, code)
 }
+
+// TestAuthReviewFixes covers the review's findings: a password change is
+// no step-up, wrong codes count toward the lockout, IPv6 clients share a
+// /64 budget, passwords are refused when local sign-in is off, and the
+// user detail names the credentials.
+func TestAuthReviewFixes(t *testing.T) {
+	e := newSigninEnv(t, func(sc *config.ServerConfig) { sc.Auth.Local.Lockout.Attempts = 3 })
+	root := e.withPassword(t, "root", authz.RoleAdmin)
+	ctx := context.Background()
+
+	// Enrol root so they have TOTP.
+	_, m := e.login(t, "root", signinPassword, false)
+	pending := m["pending"]
+	_, m, _ = e.post(t, "/api/v1/auth/totp", map[string]any{"pending": pending}, relayH()...)
+	secret := m["secret"].(string)
+	now := time.Now()
+	_, m, _ = e.post(t, "/api/v1/auth/totp", map[string]any{"pending": pending, "code": codeAt(t, secret, now)}, relayH()...)
+	tok := sessionToken(t, m)
+
+	// A password change on a stale session does not open the step-up window.
+	_, err := e.st.Pool().Exec(ctx, `UPDATE sessions SET auth_at = now() - interval '1 hour' WHERE user_id = $1`, root.ID)
+	require.NoError(t, err)
+	code, m, body := e.post(t, "/api/v1/me/password", map[string]any{"current_password": signinPassword,
+		"new_password": "a different long passphrase"}, unsafeSessionH(tok)...)
+	require.Equal(t, http.StatusOK, code, body)
+	tok = sessionToken(t, m)
+	code, _, body = e.post(t, "/api/v1/me/totp/recovery-codes", nil, unsafeSessionH(tok)...)
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.JSONEq(t, `{"error":"reauthenticate","reauth":true}`, body)
+
+	// The user detail names the credentials.
+	code, body = e.call(t, http.MethodGet, "/api/v1/users/"+itoaID(root.ID), "", sessionH(tok)...)
+	require.Equal(t, http.StatusOK, code, body)
+	detail := jsonOf(t, body)
+	require.Equal(t, true, detail["has_password"])
+	require.Equal(t, true, detail["totp"])
+
+	// Wrong codes count toward the lockout, across sign-ins.
+	for i := 0; i < 3; i++ {
+		_, m := e.login(t, "root", "a different long passphrase", false)
+		require.Equal(t, "totp", m["result"], i)
+		code, m, _ := e.post(t, "/api/v1/auth/totp", map[string]any{"pending": m["pending"], "code": "000000"},
+			relayH()...)
+		require.Equal(t, http.StatusUnauthorized, code)
+		if i == 2 {
+			require.Equal(t, "expired", m["error"], "the third wrong code locks the account")
+		}
+	}
+	code, m = e.login(t, "root", "a different long passphrase", false)
+	require.Equal(t, http.StatusUnauthorized, code)
+	require.Equal(t, "invalid_credentials", m["error"], "locked")
+
+	require.Equal(t, "2001:db8:1:2::/64", ipKey("2001:db8:1:2:aaaa::1"))
+	require.Equal(t, "192.0.2.7", ipKey("192.0.2.7"))
+	require.Equal(t, "", ipKey(""))
+}
+
+func TestAuthLocalDisabledRefusesPasswords(t *testing.T) {
+	off := false
+	e := newSigninEnv(t, func(sc *config.ServerConfig) { sc.Auth.Local.Enabled = &off })
+	u := e.withPassword(t, "alice", authz.RoleViewer)
+	tok := e.session(t, u)
+	code, m, _ := e.post(t, "/api/v1/me/password", map[string]any{"current_password": signinPassword,
+		"new_password": "another long passphrase"}, unsafeSessionH(tok)...)
+	require.Equal(t, http.StatusBadRequest, code)
+	require.Equal(t, "local_disabled", m["reason"])
+	code, m, _ = e.post(t, "/api/v1/auth/setup", map[string]any{"code": "x", "peek": true}, relayH()...)
+	require.Equal(t, http.StatusBadRequest, code)
+	require.Equal(t, "local_disabled", m["reason"])
+}

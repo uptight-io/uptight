@@ -193,10 +193,17 @@ function register(app, { api, config, logger }) {
 
   // checkPre refuses a sign-in form without its pre-login token (login
   // CSRF: another site posting its own credentials into your browser).
-  function checkPre(req, res, next) {
-    if (sess.preOk(req, config, key)) return next();
-    return message(req, res, 403, 'This form expired', 'This form expired. Go back, reload the page and try again.');
+  // again shows the same form once more with a fresh token, and does
+  // nothing else: a form left open past the pre-login cookie's 10 minutes
+  // (a setup link's password form, whose code is no longer in the address
+  // bar) can then simply be sent again.
+  function checkPre(again) {
+    return (req, res, next) => {
+      if (sess.preOk(req, config, key)) return next();
+      return again(req, res);
+    };
   }
+
 
   // toLogin goes back to the login page with a fixed notice.
   function toLogin(res, back, notice) {
@@ -244,7 +251,9 @@ function register(app, { api, config, logger }) {
 
   app.get('/auth/login', (req, res) => loginPage(req, res));
 
-  app.post('/auth/login', checkPre, async (req, res) => {
+  app.post('/auth/login', checkPre((req, res) => loginPage(req, res, {
+    status: 403, error: 'This form expired. Sign in again.', username: field(req.body, 'username').trim().slice(0, USERNAME_MAX),
+  })), async (req, res) => {
     const username = field(req.body, 'username').trim().slice(0, USERNAME_MAX);
     const password = field(req.body, 'password');
     const cfg = await authConfig();
@@ -283,7 +292,10 @@ function register(app, { api, config, logger }) {
     return totpPage(req, res);
   });
 
-  app.post('/auth/totp', checkPre, async (req, res) => {
+  app.post('/auth/totp', checkPre((req, res) => {
+    if (!sess.pendingToken(req, config)) return toLogin(res, returnTo(req), 'expired');
+    return totpPage(req, res, { status: 403, error: 'This form expired. Enter the code again.' });
+  }), async (req, res) => {
     const back = returnTo(req);
     const pending = sess.pendingToken(req, config);
     if (!pending) return toLogin(res, back, 'expired');
@@ -336,7 +348,13 @@ function register(app, { api, config, logger }) {
     return enrollPage(req, res, enrol);
   });
 
-  app.post('/auth/enroll', checkPre, async (req, res) => {
+  app.post('/auth/enroll', checkPre((req, res) => {
+    const back = returnTo(req);
+    if (!sess.pendingToken(req, config)) return toLogin(res, back, 'expired');
+    const enrol = enrolmentOf({ secret: field(req.body, 'secret'), qr: field(req.body, 'qr'), uri: field(req.body, 'uri') });
+    if (!enrol) return res.redirect(303, withReturn('/auth/enroll', back));
+    return enrollPage(req, res, enrol, { status: 403, error: 'This form expired. Enter the code again.' });
+  }), async (req, res) => {
     const back = returnTo(req);
     const pending = sess.pendingToken(req, config);
     if (!pending) return toLogin(res, back, 'expired');
@@ -362,6 +380,11 @@ function register(app, { api, config, logger }) {
   // The code is in the fragment, which browsers never send; main.js moves
   // it into the page's form, clears it from the address bar and submits.
 
+  function localDisabled(req, res) {
+    return message(req, res, 400, 'Password sign-in is turned off',
+      'Password sign-in is turned off on this Uptight, so this link cannot set a password. Ask an admin how to sign in.');
+  }
+
   function linkInvalid(req, res) {
     return message(req, res, 404, 'This link does not work',
       'The link was already used, has expired, or was copied incompletely. Ask an admin for a new one.');
@@ -379,6 +402,7 @@ function register(app, { api, config, logger }) {
     } catch (err) {
       if (err.status === 404) return linkInvalid(req, res);
       if (err.status === 429) return message(req, res, 429, 'Too many attempts', tooMany(err));
+      if (err.status === 400 && err.reason === 'local_disabled') return localDisabled(req, res);
       throw err;
     }
     const d = data && typeof data === 'object' ? data : {};
@@ -395,13 +419,21 @@ function register(app, { api, config, logger }) {
     }, status);
   }
 
-  app.post('/auth/setup/open', checkPre, (req, res) => {
+  // An expired setup form shows again for the code it carries: the link
+  // stays valid until a password is set.
+  const setupAgain = (req, res) => {
+    const code = field(req.body, 'code');
+    if (!LINK_CODE_RE.test(code)) return linkInvalid(req, res);
+    return setupPage(req, res, code, { status: 403, error: 'This form expired. Enter your new password again.' });
+  };
+
+  app.post('/auth/setup/open', checkPre(setupAgain), (req, res) => {
     const code = field(req.body, 'code');
     if (!LINK_CODE_RE.test(code)) return linkInvalid(req, res);
     return setupPage(req, res, code);
   });
 
-  app.post('/auth/setup', checkPre, async (req, res) => {
+  app.post('/auth/setup', checkPre(setupAgain), async (req, res) => {
     const code = field(req.body, 'code');
     if (!LINK_CODE_RE.test(code)) return linkInvalid(req, res);
     const password = field(req.body, 'password');
@@ -421,12 +453,14 @@ function register(app, { api, config, logger }) {
       }
       if (err.status === 404) return linkInvalid(req, res);
       if (err.status === 429) return setupPage(req, res, code, { status: 429, error: tooMany(err) });
+      if (err.status === 400 && err.reason === 'local_disabled') return localDisabled(req, res);
       throw err;
     }
     return finish(req, res, data, '/');
   });
 
-  app.post('/auth/link', checkPre, async (req, res) => {
+  app.post('/auth/link', checkPre((req, res) => message(req, res, 403, 'This page expired',
+    'This page expired before it could open your link. Open the link again: it works until it is used.')), async (req, res) => {
     const code = field(req.body, 'code');
     if (!LINK_CODE_RE.test(code)) return linkInvalid(req, res);
     let data;

@@ -2534,14 +2534,14 @@ To add someone, create the user on **Settings → Users**, then **Create setup l
 - Changing your password or your two-factor ends your other sessions.
 - A user has at most 20 sessions; a new one ends the oldest.
 - **Sign out** is in the menu. Your Account page lists your sessions and ends them. Admins end someone's sessions on their page, or with `sudo uptight users revoke-sessions alice`. Disabling a user ends them at once.
-- **Step-up.** Managing users or tokens, creating a token, setting up or removing your two-factor, and new recovery codes need a sign-in within the last 15 minutes (`auth.session.reauth_window`). Otherwise Uptight asks for your password (and code) again, then carries on. Changing your password asks for the current one.
+- **Step-up.** Managing users or tokens, creating a token, setting up or removing your two-factor, and new recovery codes need a sign-in within the last 15 minutes (`auth.session.reauth_window`). Otherwise Uptight asks for your password (and code) again, then carries on. Changing your password asks for the current one, but does not count as a fresh sign-in: a step-up right after it still asks for your code.
 
 #### Passwords and lockout
 
 - A password has at least 12 characters (`auth.local.password_min_length`, never below 8) and at most 1024 bytes. There are no rules about digits or symbols. Uptight refuses the 10,000 most common passwords, and your username or email address. Passwords are stored as Argon2id hashes.
 - Every failed sign-in gets the same answer, "Invalid username or password": an unknown user, a wrong password, a locked or disabled account. The audit log has the real reason.
-- **Account lockout:** 10 failures in 15 minutes lock the account's password sign-in for 15 minutes (`auth.local.lockout.attempts`, `window`, `duration`). An admin can **Unlock** it on Settings → Users, or run `sudo uptight users unlock alice`. A break-glass link is never locked.
-- **Per address:** 30 attempts in 10 minutes from one client address. The leader keeps this count in memory, so it starts over after a restart or failover.
+- **Account lockout:** 10 failures in 15 minutes lock the account's password sign-in for 15 minutes. Wrong two-factor codes count as failures too, at sign-in and when asked again for step-up, so codes cannot be guessed by starting sign-in over and over (`auth.local.lockout.attempts`, `window`, `duration`). An admin can **Unlock** it on Settings → Users, or run `sudo uptight users unlock alice`. A break-glass link is never locked.
+- **Per address:** 30 attempts in 10 minutes from one client address; an IPv6 client counts by its /64. The leader keeps this count in memory, so it starts over after a restart or failover.
 - **No "forgot password" email,** by design: whoever controls the email settings could then take over accounts. An admin creates a reset link instead.
 
 #### Recovery
@@ -2554,7 +2554,7 @@ To add someone, create the user on **Settings → Users**, then **Create setup l
 | A device may be in the wrong hands | `sudo uptight users revoke-sessions alice`, and a password reset |
 | No admin can sign in | `sudo uptight users break-glass <admin>` on a central host |
 
-**Break-glass** prints a one-time sign-in link, valid 15 minutes, that signs the user in without a password or two-factor. The session lasts at most 1 hour and is never a "keep me signed in" session. It works even with `auth.local.enabled: false`. Creating the link is audited as `auth.break_glass` and using it as `auth.break_glass_used`, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every `uptight users` command it needs root on a central host, which already holds every secret, and opens the database directly, so it works while central is stopped.
+**Break-glass** prints a one-time sign-in link, valid 15 minutes, that signs the user in without a password or two-factor. The session lasts at most 1 hour and is never a "keep me signed in" session. It works even with `auth.local.enabled: false`, when setup and reset links and password changes are refused (400 `local_disabled`). Creating the link is audited as `auth.break_glass` and using it as `auth.break_glass_used`, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every `uptight users` command it needs root on a central host, which already holds every secret, and opens the database directly, so it works while central is stopped.
 
 #### The secret key
 
@@ -2697,11 +2697,11 @@ Each refused permission is written to the audit log as `authz.denied`, at most o
 
 - `GET /api/v1/me`: the calling user (or `null`), how they authenticated, their role and their permissions. For admins (users who manage users) it also lists `break_glass`: the break-glass sign-ins of the last 7 days, `[{"username":"alice","at":"…"}]`, left out when there are none.
 - `GET /api/v1/me/tokens`, `POST /api/v1/me/tokens` (`{"name":"claude","kind":"mcp","role":"viewer","expires_in_days":90}`), `DELETE /api/v1/me/tokens/{id}`: your own tokens. `kind` is `api` (the default) or `mcp`; `role` defaults to yours. The answer to a create is 201 with `{"token":"upt_mcp_…","item":{…}}`, shown this once.
-- `GET /api/v1/users?status=&role=&origin=&kind=&q=`, `POST /api/v1/users` (`{"username":"alice","kind":"person","role":"viewer"}`; `kind` `service` for a service account), `GET /api/v1/users/{id}`, `PUT /api/v1/users/{id}/role` (`{"role":"viewer"}`, which pins it), `POST /api/v1/users/{id}/unpin`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable`: admins only.
+- `GET /api/v1/users?status=&role=&origin=&kind=&q=`, `POST /api/v1/users` (`{"username":"alice","kind":"person","role":"viewer"}`; `kind` `service` for a service account), `GET /api/v1/users/{id}` (also answers `has_password` and `totp`, a confirmed two-factor), `PUT /api/v1/users/{id}/role` (`{"role":"viewer"}`, which pins it), `POST /api/v1/users/{id}/unpin`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable`: admins only.
 - `GET /api/v1/tokens?owner_id=&kind=&all=1`, `POST /api/v1/tokens` (the body above plus `owner_id`, a service account or you), `DELETE /api/v1/tokens/{id}`: admins only. The list also names the server.yaml credentials, never their values.
 - `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions` (`?keep_current=1` keeps the calling session), `DELETE /api/v1/me/sessions/{id}`: your sessions. `GET /api/v1/users/{id}/sessions`, `DELETE /api/v1/users/{id}/sessions`: admins only.
 - `GET /api/v1/me/credentials`: whether you have a password and two-factor, whether two-factor is required of you, and `recovery_codes_left`.
-- `POST /api/v1/me/password` (`{"current_password":"…","new_password":"…"}`): changes your password and ends your other sessions. A refused password answers 400 `{"error":"weak_password","reason":"too_short","message":"…"}` (or `common`, `same_as_username`, `same_as_email`, `too_long`).
+- `POST /api/v1/me/password` (`{"current_password":"…","new_password":"…"}`): changes your password and ends your other sessions. It answers a new session token but keeps the time of your last sign-in, so it is no step-up. 400 `local_disabled` when `auth.local.enabled` is false. A refused password answers 400 `{"error":"weak_password","reason":"too_short","message":"…"}` (or `common`, `same_as_username`, `same_as_email`, `too_long`).
 - `POST /api/v1/me/totp` (starts two-factor setup: `{"secret","uri","qr"}`; 409 `totp_enrolled` when you have it), `POST /api/v1/me/totp/confirm` (`{"code":"123456"}`; answers the recovery codes, once, and ends your other sessions), `DELETE /api/v1/me/totp` (409 `totp_required` when the policy requires it of you), `POST /api/v1/me/totp/recovery-codes` (a new set of 10 recovery codes, `{"recovery_codes":[…]}`, shown once; the old ones stop working; 409 `no_totp` without two-factor). Step-up applies.
 - `POST /api/v1/users/{id}/setup-link` (answers `{"path":"/auth/setup","code":"…","purpose":"setup"|"reset","expires_at":"…"}`; the link is `<public_url><path>#<code>`), `DELETE /api/v1/users/{id}/totp`, `POST /api/v1/users/{id}/unlock`: admins only, step-up applies.
 - `GET /api/v1/auth/config` and `POST /api/v1/auth/password`, `/auth/totp`, `/auth/setup`, `/auth/link`, `/auth/logout`, `/auth/reauth`: the sign-in flow. uptight-web calls them with its relay token; scripts normally don't.
@@ -2875,7 +2875,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `auth.header.role_mapping` | none | Roles from your proxy's groups (Team): accepted, but not used yet; it comes in a later release |
 | `auth.tokens.default_lifetime` / `max_lifetime` | `2160h` / `8760h` | How long a new API or MCP token lives by default, and at most. Tokens always expire, after at most 365 days |
 | `auth.api_token_access` | `admin` in header mode, `off` in native mode | What the api_token opens under `/api/` in native mode: `off` (it only links HA nodes) or `admin` |
-| `auth.local.enabled` | `true` | Local accounts may sign in. Native mode needs it on until OIDC arrives; a break-glass link works even when it is off |
+| `auth.local.enabled` | `true` | Local accounts may sign in. Native mode needs it on until OIDC arrives. When it is off, password sign-in, setup and reset links and password changes are refused (400 `local_disabled`); only a break-glass link works |
 | `auth.local.require_totp` | `admin` | Who must have two-factor: `admin`, `all` or `none`. Anything but `none` needs `auth.secret_key` |
 | `auth.local.password_min_length` | `12` | Shortest password, at least 8 |
 | `auth.local.lockout.attempts` / `window` / `duration` | `10` / `15m` / `15m` | This many failures within `window` lock an account's password sign-in for `duration` |

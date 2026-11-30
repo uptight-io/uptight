@@ -84,6 +84,7 @@ test('pre-login CSRF: the form token matches only its own cookie', () => {
   assert.equal(sess.preOk(fakeReq(`__Host-uptight_pre=${'x'.repeat(43)}`, { _csrf: token }), HTTPS, key), false, 'another browser\'s token');
   assert.equal(sess.preOk(fakeReq(cookie, { _csrf: token }), HTTPS, csrfKey('s'.repeat(40))), false, 'another relay token');
   assert.equal(sess.preOk(fakeReq(cookie, { _csrf: [token] }), HTTPS, key), false);
+  assert.equal(sess.preOk(fakeReq(cookie, { _csrf: 'é'.repeat(token.length) }), HTTPS, key), false, 'same characters, more bytes: refused, not thrown');
 });
 
 test('the auth config is cached for a minute; failures keep the last answer', async () => {

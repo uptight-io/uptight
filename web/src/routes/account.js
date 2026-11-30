@@ -96,6 +96,7 @@ function credentialRefusal(err) {
   const code = err.data && typeof err.data.error === 'string' ? err.data.error : '';
   const is = c => code === c || err.reason === c;
   if (err.status === 401 && is('invalid_credentials')) return 'Your current password is not right';
+  if (err.status === 400 && is('local_disabled')) return 'Password sign-in is turned off on this Uptight, so there is no password to change';
   if (err.status === 400 && is('weak_password')) {
     return err.data && typeof err.data.message === 'string' && err.data.message ? err.data.message : 'Choose a stronger password';
   }

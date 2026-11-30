@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -233,11 +234,25 @@ func localUser(u store.User) bool {
 // on; on false the request has been answered 429.
 func (s *Server) allowIP(w http.ResponseWriter, r *http.Request) bool {
 	p, _ := authz.From(r.Context())
-	ok, retry := s.signin().ip.Allow("ip\x00" + p.ClientIP)
+	ok, retry := s.signin().ip.Allow("ip\x00" + ipKey(p.ClientIP))
 	if !ok {
 		rateLimited(w, retry)
 	}
 	return ok
+}
+
+// ipKey is the rate-limit key of a client address: the address itself for
+// IPv4, its /64 for IPv6, since one host commonly holds a whole /64.
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return ip
+	}
+	pfx, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return pfx.String()
 }
 
 // ---- sessions ----
@@ -400,8 +415,7 @@ type passwordLogin struct {
 }
 
 func (s *Server) handleAuthPassword(w http.ResponseWriter, r *http.Request) {
-	if !s.sc.Auth.Local.On() {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request", "reason": "local_disabled"})
+	if s.localDisabled(w) {
 		return
 	}
 	var req passwordLogin
@@ -587,7 +601,12 @@ func (s *Server) handleAuthTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		s.loginFailed(ctx, r, u, u.Username, "wrong_code")
+		if s.codeFailed(ctx, r, u) {
+			// The account is now locked: this sign-in is over.
+			_, _ = s.st.TakePending(ctx, h, store.PendingMFA)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "expired"})
+			return
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_code",
 			"attempts_left": max(mfaAttempts-pend.Attempts, 0)})
 		return
@@ -763,7 +782,7 @@ func (s *Server) confirmEnrollment(ctx context.Context, r *http.Request, u store
 	}
 	p, _ := authz.From(ctx)
 	a := &store.AuditEntry{At: time.Now(), Actor: u.Username, ActorUserID: u.ID, Action: auditTOTPEnrolled,
-		Auth: authz.KindSession}
+		Auth: authz.KindSession, TargetKind: "user", Target: u.Username}
 	if p.Kind == authz.KindSession {
 		a.Auth = p.Auth()
 	}
@@ -825,7 +844,21 @@ func weakPassword(w http.ResponseWriter, err error) bool {
 	return false
 }
 
+// localDisabled answers 400 local_disabled when auth.local.enabled is
+// false: passwords do not sign anyone in then, so neither setup and reset
+// links nor password changes are of use. Break-glass links still work.
+func (s *Server) localDisabled(w http.ResponseWriter) bool {
+	if s.sc.Auth.Local.On() {
+		return false
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad_request", "reason": "local_disabled"})
+	return true
+}
+
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	if s.localDisabled(w) {
+		return
+	}
 	var req setupRequest
 	if !decodeLogin(w, r, &req) || !s.allowIP(w, r) {
 		return
@@ -873,15 +906,17 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := &store.AuditEntry{At: time.Now(), Actor: u.Username, ActorUserID: u.ID, Action: auditSetupCompleted,
-		Auth: authz.KindSession}
+		Auth: authz.KindSession, TargetKind: "user", Target: u.Username}
 	if _, err := s.st.SetPassword(ctx, u.ID, hash, 0, a); err != nil {
 		writeUserError(w, r, err)
 		return
 	}
 	// A lockout from before the reset no longer applies.
 	if u.Locked || u.FailedLogins > 0 {
-		if u, err = s.st.UnlockUser(ctx, u.ID, u.Username, nil); err != nil {
+		if unlocked, err := s.st.UnlockUser(ctx, u.ID, u.Username, nil); err != nil {
 			slog.Error("unlock after reset", "user", u.Username, "error", err)
+		} else {
+			u = unlocked
 		}
 	}
 	method := methodSetup
@@ -996,11 +1031,29 @@ func (s *Server) proveIdentity(w http.ResponseWriter, r *http.Request, u store.U
 		return false
 	}
 	if !ok {
-		s.loginFailed(r.Context(), r, u, u.Username, "wrong_code")
+		s.codeFailed(r.Context(), r, u)
 		invalidCredentials(w)
 		return false
 	}
 	return true
+}
+
+// codeFailed counts a wrong second-factor code toward u's account lockout,
+// like a wrong password: whoever has the password still cannot guess codes
+// without bound by cycling sign-ins or client addresses. It reports
+// whether the account is now locked.
+func (s *Server) codeFailed(ctx context.Context, r *http.Request, u store.User) bool {
+	locked, newly, until, err := s.st.RecordLoginFailure(ctx, u.ID, s.lockout())
+	if err != nil {
+		slog.Error("record login failure", "user", u.Username, "error", err)
+	}
+	s.loginFailed(ctx, r, u, u.Username, "wrong_code")
+	if locked && newly {
+		p, _ := authz.From(ctx)
+		slog.Warn("account locked after wrong two-factor codes", "user", u.Username, "until", until, "ip", p.ClientIP)
+		s.recordAuth(ctx, r, u, auditLockout, map[string]any{"until": until, "ip": p.ClientIP, "reason": "wrong_code"})
+	}
+	return locked
 }
 
 // ---- your own credentials ----
@@ -1051,7 +1104,7 @@ type passwordChange struct {
 
 func (s *Server) handleMyPassword(w http.ResponseWriter, r *http.Request) {
 	p, u, ok := s.sessionUser(w, r)
-	if !ok {
+	if !ok || s.localDisabled(w) {
 		return
 	}
 	var req passwordChange
@@ -1076,11 +1129,13 @@ func (s *Server) handleMyPassword(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, r, err)
 		return
 	}
-	if _, err := s.st.SetPassword(r.Context(), u.ID, hash, p.SessionID, auditOf(p, r, auditPasswordChanged, nil)); err != nil {
+	if _, err := s.st.SetPassword(r.Context(), u.ID, hash, p.SessionID, selfAudit(p, r, u, auditPasswordChanged)); err != nil {
 		writeUserError(w, r, err)
 		return
 	}
-	s.rotate(w, r, p, u, true, signedIn{})
+	// A new token against fixation, but no step-up: the current password
+	// alone must not stand in for a two-factor user's reauthentication.
+	s.rotate(w, r, p, u, false, signedIn{})
 }
 
 func (s *Server) handleMyTOTPBegin(w http.ResponseWriter, r *http.Request) {
@@ -1123,7 +1178,7 @@ func (s *Server) handleMyTOTPRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, refusal("two-factor is required for your account", "totp_required"))
 		return
 	}
-	err := s.st.DeleteTOTP(r.Context(), u.ID, auditOf(p, r, auditTOTPRemoved, nil))
+	err := s.st.DeleteTOTP(r.Context(), u.ID, selfAudit(p, r, u, auditTOTPRemoved))
 	if errors.Is(err, store.ErrNoCredential) {
 		writeJSON(w, http.StatusNotFound, refusal("two-factor is not set up", "no_totp"))
 		return
@@ -1133,6 +1188,14 @@ func (s *Server) handleMyTOTPRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// selfAudit is the audit row of p changing their own credential u, with
+// the username as its target.
+func selfAudit(p authz.Principal, r *http.Request, u store.User, action string) *store.AuditEntry {
+	a := auditOf(p, r, action, nil)
+	a.TargetKind, a.Target = "user", u.Username
+	return a
 }
 
 // handleMyRecoveryCodes replaces your recovery codes with a new set, shown
@@ -1198,6 +1261,7 @@ func (s *Server) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 	}
 	code := auth.NewToken()
 	a := auditOf(p, r, action, nil)
+	a.TargetKind, a.Target = "user", u.Username
 	l, err := s.st.CreateAuthLink(r.Context(), store.AuthLink{TokenHash: auth.HashToken(code), UserID: u.ID,
 		Purpose: purpose, CreatedBy: actorName(p, r)}, setupLinkTTL(u), a)
 	if err != nil {
@@ -1218,7 +1282,7 @@ func (s *Server) handleUserTOTPRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := auditOf(p, r, auditTOTPRemoved, nil)
-	a.Target = u.Username
+	a.TargetKind, a.Target = "user", u.Username
 	err := s.st.DeleteTOTP(r.Context(), u.ID, a)
 	if errors.Is(err, store.ErrNoCredential) {
 		writeJSON(w, http.StatusNotFound, refusal("the user has no two-factor", "no_totp"))
@@ -1240,7 +1304,9 @@ func (s *Server) handleUserUnlock(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	u, err := s.st.UnlockUser(r.Context(), u.ID, actorName(p, r), auditOf(p, r, auditUnlock, nil))
+	a := auditOf(p, r, auditUnlock, nil)
+	a.TargetKind, a.Target = "user", u.Username
+	u, err := s.st.UnlockUser(r.Context(), u.ID, actorName(p, r), a)
 	if err != nil {
 		writeUserError(w, r, err)
 		return

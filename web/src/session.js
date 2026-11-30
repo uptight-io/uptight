@@ -9,6 +9,8 @@
 
 const crypto = require('node:crypto');
 const { SESSION_COOKIE, cookieValue } = require('./cookies');
+const { requestContext } = require('./api');
+const { sessionCsrf } = require('./csrf');
 
 // The __Host- prefix makes the browser refuse a cookie unless it is Secure,
 // host-only and Path=/; plain http (localhost, or UPTIGHT_WEB_ALLOW_HTTP=1)
@@ -77,11 +79,27 @@ function sessionOf(data) {
 
 // setSession stores the session of a session answer in the session cookie
 // (replacing any other) and reports whether it could.
+//
+// The rest of this request uses the new session too: central rotates the
+// token on a password or two-factor change and ends the old one, so a page
+// rendered after it (its /me lookup, its forms' CSRF tokens) must not go
+// out with the old token.
 function setSession(res, config, data) {
   const s = sessionOf(data);
   if (!s) return false;
   const n = cookieNames(config);
   setCookie(res, n.session, s.token, s.maxAge, n.secure);
+  const ctx = requestContext.getStore();
+  if (ctx) {
+    ctx.session = s.token;
+    ctx.csrf = sessionCsrf(s.token);
+  }
+  if (res.locals) {
+    res.locals.csrfToken = sessionCsrf(s.token);
+    res.locals.signedIn = true;
+    // A /me answer for the old session is stale.
+    delete res.locals.me;
+  }
   return true;
 }
 
@@ -134,9 +152,11 @@ function preToken(req, res, config, key) {
 function preOk(req, config, key) {
   const pre = cookieValue(req.get('Cookie'), cookieNames(config).pre);
   if (!TOKEN_RE.test(pre)) return false;
-  const got = req.body && typeof req.body._csrf === 'string' ? req.body._csrf : '';
-  const want = preCsrf(key, pre);
-  return got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+  const got = Buffer.from(req.body && typeof req.body._csrf === 'string' ? req.body._csrf : '');
+  const want = Buffer.from(preCsrf(key, pre));
+  // Compare byte lengths: a non-ASCII value can have the right number of
+  // characters and more bytes, which timingSafeEqual refuses by throwing.
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
 module.exports = {

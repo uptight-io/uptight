@@ -93,7 +93,7 @@ UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com</code></pre>
 <li><b>Keep me signed in on this device</b> lasts 14 days without activity and 30 days at most. It is offered only after two-factor. Use it for phones and wall screens, with a viewer account on a wall screen.</li>
 <li>Changing your password or two-factor signs you out everywhere else. A user has at most 20 sessions; a new one ends the oldest.</li>
 <li><b>Sign out</b> is in the menu. Your account page lists where you are signed in and signs out any of them. Disabling a user signs them out at once.</li>
-<li><b>Asked for your password again?</b> Managing users or tokens, creating a token, changing your two-factor and getting new recovery codes need a sign-in within the last 15 minutes. Otherwise Uptight asks for your password (and code), then carries on.</li>
+<li><b>Asked for your password again?</b> Managing users or tokens, creating a token, changing your two-factor and getting new recovery codes need a sign-in within the last 15 minutes. Otherwise Uptight asks for your password (and code), then carries on. Changing your password does not count as a fresh sign-in.</li>
 </ul>
 <pre><code>auth:
   session:
@@ -107,7 +107,7 @@ UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com</code></pre>
 <ul>
 <li>At least 12 characters, and no rules about digits or symbols. Uptight refuses the 10,000 most common passwords, and your username or email address. Passwords are stored as Argon2id hashes.</li>
 <li>Every failed sign-in gets the same answer, "Invalid username or password", whatever went wrong. The audit log has the real reason.</li>
-<li>10 failures in 15 minutes lock the account's password sign-in for 15 minutes (<code>auth.local.lockout</code>). Each client address gets 30 attempts in 10 minutes.</li>
+<li>10 failures in 15 minutes lock the account's password sign-in for 15 minutes (<code>auth.local.lockout</code>). Wrong two-factor codes count as failures too, at sign-in and when you are asked again. Each client address gets 30 attempts in 10 minutes; an IPv6 client counts by its /64.</li>
 <li>There is no "forgot password" email, by design: whoever controls the email settings could then take over accounts. An admin creates a reset link instead.</li>
 </ul>
 
@@ -122,7 +122,7 @@ UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com</code></pre>
 <tr><td>No admin can sign in</td><td><code>sudo uptight users break-glass &lt;admin&gt;</code> on a central host.</td></tr>
 </tbody>
 </table>
-<p><b>Break-glass</b> prints a one-time sign-in link, valid 15 minutes, that needs no password or two-factor. The session lasts at most 1 hour. It works even with <code>auth.local.enabled: false</code>, it is in the audit log, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every <code>uptight users</code> command, it needs root on a central host and opens the database directly, so it works while central is stopped.</p>
+<p><b>Break-glass</b> prints a one-time sign-in link, valid 15 minutes, that needs no password or two-factor. The session lasts at most 1 hour. It works even with <code>auth.local.enabled: false</code>, when setup and reset links and password changes are refused. It is in the audit log, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every <code>uptight users</code> command, it needs root on a central host and opens the database directly, so it works while central is stopped.</p>
 
 <h2 id="secret-key">Back up the secret key</h2>
 <p><code>auth.secret_key</code> encrypts the two-factor secrets in the database. Back it up, apart from the database backup. If you lose it, nobody's two-factor works: restore the key, or run <code>sudo uptight users totp-reset &lt;name&gt;</code> for everyone who had two-factor, and they set it up again.</p>

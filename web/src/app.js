@@ -324,6 +324,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   app.locals.hasSecurity = require('./routes').includes('security');
   // Setup and reset links an admin creates are shown with this origin.
   app.locals.publicOrigin = config.publicOrigin;
+  app.locals.nativeAuth = native;
   // The licence strips of top.ejs, from the summary's edition.
   app.locals.planBanners = require('./planbanner').planBanners;
   app.locals.visibleInventoryTabs = visibleTabs;

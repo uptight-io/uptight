@@ -31,6 +31,6 @@
 <% } else { -%>
 <a href="/auth/totp?recovery=1<%= params ? `&${params}` : '' %>" data-use-recovery>Use a recovery code</a>
 <% } -%>
-· <a href="/auth/login">Start again</a>
+· <a href="<%= back !== '/' ? `/auth/login?return_to=${encodeURIComponent(back)}` : '/auth/login' %>">Start again</a>
 </p>
 <%- include('partials/auth-bottom') %>

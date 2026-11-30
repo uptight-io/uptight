@@ -111,6 +111,10 @@ async function userPage(req, res, api, id, { setupLink = null } = {}) {
   const d = detail.data || {};
   const user = acc.cleanUser(d.user);
   if (!user) throw new ApiError(404, { error: 'user not found' });
+  // Central answers whether they have a password and two-factor next to
+  // the user, not inside it (the list's users never carry them).
+  if (typeof d.has_password === 'boolean') user.hasPassword = d.has_password;
+  if (typeof d.totp === 'boolean') user.totp = d.totp;
   const ceiling = acc.ceilingOf(res);
   return {
     partial: 'settings-users-detail',
@@ -244,6 +248,8 @@ function register(app, { api, renderPage }) {
   // once, in the answer to this POST, never in a URL; central keeps only
   // its hash.
   app.post('/settings/users/:id/setup-link', idRoute(async (req, res, id) => {
+    // The link opens /auth/setup, which only native sign-in serves.
+    if (req.app.locals.nativeAuth !== true) return res.redirect(303, flashURL(userURL(id), 'error', 'Setup links need native sign-in (UPTIGHT_WEB_AUTH=native)'));
     let data;
     try {
       ({ data } = await api.request('POST', apiPath('users', id, 'setup-link'), { actor: res.locals.actor }));

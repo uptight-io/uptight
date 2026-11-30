@@ -99,7 +99,6 @@ func internalFail() *authFail {
 	return &authFail{http.StatusInternalServerError, map[string]any{"error": "internal error", "reason": reasonInternal}}
 }
 
-
 // authn holds the credentials of server.yaml, compiled once per Handler.
 type authn struct {
 	s           *Server
@@ -579,14 +578,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		v.Principal.AuthAt = &at
 	}
 	if p.Can(authz.UserManage) && s.sc.Auth.Native() {
-		rows, err := s.st.ListAudit(r.Context(), store.AuditFilter{Action: auditBreakGlassUsed, Limit: 10})
+		rows, err := s.st.RecentAudit(r.Context(), auditBreakGlassUsed, breakGlassNoticeFor, 10)
 		if err != nil {
 			slog.Error("read break-glass sign-ins", "error", err)
 		}
 		for _, row := range rows {
-			if time.Since(row.At) <= breakGlassNoticeFor {
-				v.BreakGlass = append(v.BreakGlass, breakGlassView{Username: row.Actor, At: row.At.UTC()})
-			}
+			v.BreakGlass = append(v.BreakGlass, breakGlassView{Username: row.Actor, At: row.At.UTC()})
 		}
 	}
 	if p.UserID != 0 {

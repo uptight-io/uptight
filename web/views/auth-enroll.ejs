@@ -5,5 +5,5 @@
 <%- include('partials/auth-top') %>
 <p>Your account needs two-factor sign-in. Set it up once; afterwards you enter a code from your app each time you sign in.</p>
 <%- include('partials/totp-setup', { action: '/auth/enroll', csrf: preCsrf, hidden: { return_to: back } }) %>
-<p class="margin-top"><a href="/auth/login">Start again</a></p>
+<p class="margin-top"><a href="<%= back !== '/' ? `/auth/login?return_to=${encodeURIComponent(back)}` : '/auth/login' %>">Start again</a></p>
 <%- include('partials/auth-bottom') %>

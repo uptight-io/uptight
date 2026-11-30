@@ -255,11 +255,18 @@ test('pre-login CSRF: a sign-in form needs its cookie, its token and the public 
   b.jar.delete('__Host-uptight_pre');
   res = await b.post('/auth/login', form);
   assert.equal(res.status, 403);
-  for (const p of ['/auth/totp', '/auth/enroll', '/auth/setup', '/auth/setup/open', '/auth/link']) {
+  // The other sign-in forms: never acted on. Without a pending step the
+  // two-factor forms go back to login; the link forms show a page.
+  for (const [p, status] of [['/auth/totp', 303], ['/auth/enroll', 303], ['/auth/link', 403]]) {
     res = await b.post(p, { _csrf: token, code: LINK_CODE });
-    assert.equal(res.status, 403, p);
+    assert.equal(res.status, status, p);
   }
+  // A non-ASCII token of the right length is refused, not a 500.
+  res = await b.post('/auth/login', { ...form, _csrf: 'é'.repeat(43) });
+  assert.equal(res.status, 403);
   assert.deepEqual(calls(api, 'POST', '/api/v1/auth/password'), [], 'nothing reached central');
+  assert.deepEqual(calls(api, 'POST', '/api/v1/auth/totp'), []);
+  assert.deepEqual(calls(api, 'POST', '/api/v1/auth/link'), []);
   b.jar.set('__Host-uptight_pre', saved);
   res = await b.post('/auth/login', form, { Origin: '', Referer: `${HTTPS_ORIGIN}/auth/login` });
   assert.equal(res.status, 303, 'a Referer from the public origin stands in for Origin');
@@ -282,6 +289,7 @@ test('two-factor: the mfa cookie, wrong codes with attempts left, a recovery cod
   assert.match(res.body, /inputmode="numeric"/);
   assert.match(res.body, /autocomplete="one-time-code"/);
   assert.match(res.body, /href="\/auth\/totp\?recovery=1&amp;return_to=%2Fincidents"[^>]*>Use a recovery code/);
+  assert.match(res.body, /href="\/auth\/login\?return_to=%2Fincidents">Start again/, 'Start again keeps return_to');
   const token = csrfOf(res.body);
 
   res = await b.post('/auth/totp', { _csrf: token, code: '123 456', return_to: '/incidents' });
@@ -741,7 +749,11 @@ async function withUsers(t, user, routes = {}) {
   const env = await withNative(t, {
     'GET /api/v1/config/notices': () => [200, { items: [], next_cursor: null }],
     'GET /api/v1/users': () => [200, { items: [], next_cursor: null, pending: 0 }],
-    'GET /api/v1/users/8': () => [200, { user: user(), identities: [], tokens: [] }],
+    // As central answers: has_password and totp next to the user.
+    'GET /api/v1/users/8': () => {
+      const { has_password: hasPassword, totp, ...u } = user();
+      return [200, { user: u, has_password: hasPassword, totp, identities: [], tokens: [] }];
+    },
     'GET /api/v1/users/8/sessions': () => [200, { items: [], next_cursor: null }],
     ...routes,
   });
@@ -858,4 +870,109 @@ test('parseMe keeps break_glass, and header mode never shows it', async t => {
   const body = await res.text();
   assert.equal(res.status, 200, body);
   assert.doesNotMatch(body, /data-break-glass/);
+});
+
+// Review fixes.
+
+test('enrolment: Start again keeps return_to; an expired code form shows again', async t => {
+  const { browser: b } = await withNative(t, {
+    'POST /api/v1/auth/password': () => [200, { result: 'enroll', pending: PENDING, max_age: 600 }],
+    'POST /api/v1/auth/totp': () => [200, { result: 'enroll', secret: SECRET, uri: '', qr: QR }],
+  });
+  let res = await login(b, { return_to: '/checks' });
+  res = await b.get(res.location);
+  assert.match(res.body, /href="\/auth\/login\?return_to=%2Fchecks">Start again/);
+  // The pre-login cookie ran out while the user found their phone.
+  b.jar.delete('__Host-uptight_pre');
+  res = await b.post('/auth/enroll', { _csrf: csrfOf(res.body), return_to: '/checks', secret: SECRET, qr: QR, code: '123456' });
+  assert.equal(res.status, 403);
+  assert.match(res.body, /This form expired\. Enter the code again\./);
+  assert.ok(res.body.includes(`src="${QR}"`));
+  assert.ok(b.jar.has('__Host-uptight_pre'), 'a fresh pre-login cookie');
+});
+
+test('setup: a password form left open past the pre-login cookie can be sent again', async t => {
+  const { api, browser: b } = await withNative(t, {
+    'POST /api/v1/auth/setup': (req, body) => (body.peek
+      ? [200, { username: 'carol', purpose: 'setup', expires_at: '2026-12-01T10:00:00Z', password_min_length: 12 }]
+      : [200, sessionAnswer()]),
+  });
+  let res = await b.get('/auth/setup');
+  res = await b.post('/auth/setup/open', { _csrf: csrfOf(res.body), code: LINK_CODE });
+  const stale = csrfOf(res.body);
+  b.jar.delete('__Host-uptight_pre');
+  const form = { code: LINK_CODE, password: 'a long passphrase', confirm: 'a long passphrase' };
+  res = await b.post('/auth/setup', { ...form, _csrf: stale });
+  assert.equal(res.status, 403);
+  assert.match(res.body, /This form expired\. Enter your new password again\./);
+  assert.match(res.body, /Choose a password for <strong>carol<\/strong>/);
+  assert.doesNotMatch(res.body, /a long passphrase/, 'the password is not echoed');
+  assert.equal(calls(api, 'POST', '/api/v1/auth/setup').filter(c => !c.body.peek).length, 0, 'the link was not used');
+  res = await b.post('/auth/setup', { ...form, _csrf: csrfOf(res.body) });
+  assert.equal(res.status, 303);
+  assert.equal(b.jar.get('__Host-uptight_session'), NEW_SESSION);
+});
+
+test('setup and account: local_disabled is explained', async t => {
+  const { browser: b } = await withNative(t, {
+    ...ACCOUNT_ROUTES,
+    'POST /api/v1/auth/setup': () => [400, { error: 'bad_request', reason: 'local_disabled' }],
+    'POST /api/v1/me/password': () => [400, { error: 'bad_request', reason: 'local_disabled' }],
+  });
+  let res = await b.get('/auth/setup');
+  res = await b.post('/auth/setup/open', { _csrf: csrfOf(res.body), code: LINK_CODE });
+  assert.equal(res.status, 400);
+  assert.match(res.body, /Password sign-in is turned off on this Uptight, so this link cannot set a password/);
+  b.jar.set('__Host-uptight_session', SESSION);
+  res = await b.post('/account/password', { _csrf: sessionCsrf(SESSION), return_to: '/account', current_password: 'a', new_password: 'b', confirm_password: 'b' });
+  assert.equal(res.location, '/account?flash=error&subject=Password%20sign-in%20is%20turned%20off%20on%20this%20Uptight%2C%20so%20there%20is%20no%20password%20to%20change');
+});
+
+test('account: confirming two-factor renders the codes on the new session, never the ended one', async t => {
+  let revoked = false;
+  const { api, browser: b } = await withNative(t, {
+    ...ACCOUNT_ROUTES,
+    // Central ends the old session when it rotates the token.
+    'GET /api/v1/me': req => (revoked && req.headers['x-uptight-session'] === SESSION
+      ? [401, { error: 'unauthorized', reason: 'session_expired' }]
+      : [200, me('admin')]),
+    'POST /api/v1/me/totp/confirm': () => {
+      revoked = true;
+      return [200, sessionAnswer({ recovery_codes: ['aaaa-bbbb', 'cccc-dddd'] })];
+    },
+  });
+  b.jar.set('__Host-uptight_session', SESSION);
+  const res = await b.post('/account/totp/confirm', { _csrf: sessionCsrf(SESSION), return_to: '/account', secret: SECRET, qr: QR, code: '123456' });
+  assert.equal(res.status, 200, `${res.location || ''} ${res.body.slice(0, 200)}`);
+  assert.match(res.body, /<li>aaaa-bbbb<\/li>/);
+  assert.equal(b.jar.get('__Host-uptight_session'), NEW_SESSION);
+  assert.equal(/<meta name="csrf-token" content="([^"]*)">/.exec(res.body)[1], sessionCsrf(NEW_SESSION), 'forms on the page carry the new session\'s token');
+  assert.match(res.body, new RegExp(`data-sign-out>\\s*<input type="hidden" name="_csrf" value="${sessionCsrf(NEW_SESSION)}"`));
+  const meCalls = calls(api, 'GET', '/api/v1/me');
+  assert.equal(meCalls.at(-1).headers['x-uptight-session'], NEW_SESSION);
+});
+
+test('users in header mode: no setup links, two-factor or unlock controls', async t => {
+  const { tokenFor } = require('./helpers');
+  const headerMe = { ...me('admin'), principal: { kind: 'header', auth: 'header', name: 'alice', role: 'admin' }, mode: 'header' };
+  const { api, app } = await withNative(t, {
+    'GET /api/v1/me': () => [200, headerMe],
+    'GET /api/v1/config/notices': () => [200, { items: [], next_cursor: null }],
+    'GET /api/v1/users': () => [200, { items: [], next_cursor: null, pending: 0 }],
+    'GET /api/v1/users/8': () => [200, { user: adminUser({ locked: true }), has_password: true, totp: true, identities: [], tokens: [] }],
+    'GET /api/v1/users/8/sessions': () => [200, { items: [], next_cursor: null }],
+    'POST /api/v1/users/8/setup-link': () => [200, { path: '/auth/setup', code: LINK_CODE, purpose: 'reset', expires_at: '2026-12-01T10:00:00Z' }],
+  }, { mode: 'header' });
+  const headers = { 'X-Forwarded-User': 'alice' };
+  let res = await fetch(`${app.url}/settings/users/8`, { headers });
+  const body = await res.text();
+  assert.equal(res.status, 200, body);
+  assert.match(body, /data-user-detail="bob"/);
+  assert.doesNotMatch(body, /data-user-signin-actions|setup-link|totp\/remove|\/unlock"/);
+  res = await fetch(`${app.url}/settings/users/8/setup-link`, {
+    method: 'POST', headers, body: new URLSearchParams({ _csrf: tokenFor('alice') }), redirect: 'manual',
+  });
+  assert.equal(res.status, 303);
+  assert.match(res.headers.get('location'), /flash=error&subject=Setup%20links%20need%20native%20sign-in/);
+  assert.equal(calls(api, 'POST', '/api/v1/users/8/setup-link').length, 0);
 });

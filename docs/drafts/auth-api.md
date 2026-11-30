@@ -358,7 +358,7 @@ Body (at most 4 KiB): `{"username": "alice", "password": "…", "device": true}`
   password, a disabled, invited, locked, header or service user: one
   answer, similar timing (an unknown user costs a dummy hash).
 - 429 `{"error":"rate_limited","retry_after":<seconds>}`: 30 attempts per
-  10 min per client IP, or the password hasher is busy.
+  10 min per client IP (per /64 for IPv6), or the password hasher is busy.
 - 400 `{"error":"bad_request","reason":"local_disabled"}` when
   `auth.local.enabled` is false.
 
@@ -367,7 +367,10 @@ Body (at most 4 KiB): `{"username": "alice", "password": "…", "device": true}`
 - With a `totp` pending: `{"pending": "…", "code": "123456"}`. The code is
   a 6-digit TOTP or a recovery code. 200 session; 401
   `{"error":"invalid_code","attempts_left":3}`; after 5 wrong codes, or
-  past 5 min, 401 `{"error":"expired"}` (sign in again).
+  past 5 min, 401 `{"error":"expired"}` (sign in again). Every wrong code
+  also counts toward the account lockout, like a wrong password, so codes
+  cannot be guessed without bound by starting new sign-ins; the code that
+  locks the account answers `expired`.
 - With an `enroll` pending and no code: `{"pending": "…"}` starts (or
   restarts) enrolment: 200 `{"result":"enroll","secret":"BASE32",
   "uri":"otpauth://totp/…","qr":"data:image/png;base64,…"}`. An
@@ -379,7 +382,8 @@ Body (at most 4 KiB): `{"username": "alice", "password": "…", "device": true}`
 #### `POST /api/v1/auth/setup` (`auth.flow`)
 
 A setup or reset link (`/auth/setup#<code>`). The web's page moves the
-fragment into a form field; the code never reaches a URL.
+fragment into a form field; the code never reaches a URL. 400
+`reason: local_disabled` when `auth.local.enabled` is false.
 
 - `{"code": "…", "peek": true}`: 200 `{"username": "alice",
   "purpose": "setup"|"reset", "expires_at": "…", "password_min_length": 12}`
@@ -405,8 +409,8 @@ Ends the session making the request. 200 `{}`.
 
 `{"password": "…", "code": "123456"}` (`code` when the user has TOTP).
 200 session: a new token, `auth_at` now, the absolute expiry kept. 401
-`{"error":"invalid_credentials"}`; 429 as for the password. It counts
-toward the account lockout.
+`{"error":"invalid_credentials"}`; 429 as for the password. Wrong
+passwords and wrong codes count toward the account lockout.
 
 #### Step-up (C1)
 
@@ -421,7 +425,9 @@ A session whose `auth_at` is older than `auth.session.reauth_window`
 #### `POST /api/v1/me/password` (`self`, session)
 
 `{"current_password": "…", "new_password": "…"}`. 200 session (a new
-token); the user's other sessions end. 401 `{"error":"invalid_credentials"}`
+token, `auth_at` unchanged: a password alone is no step-up for a
+two-factor user); the user's other sessions end. 400 `local_disabled`
+when `auth.local.enabled` is false. 401 `{"error":"invalid_credentials"}`
 for a wrong current password; 400 `weak_password` as for setup.
 
 #### `GET /api/v1/me/credentials` (`self`)
@@ -457,6 +463,8 @@ Refusals here use the users API shape: `{"error":"<sentence>","reason":"<code>"}
   has no password, `reset` otherwise (the old password works until the
   link is used). 24h, or 1h for an admin. 400 for header and service
   users.
+- `GET /api/v1/users/{id}` also answers `has_password` and `totp` (a
+  confirmed enrolment) next to `user`.
 - `DELETE /api/v1/users/{id}/totp`: removes their TOTP and recovery codes.
   404 `reason: no_totp` when they have none.
 - `POST /api/v1/users/{id}/unlock`: clears a password lockout. 200 user.

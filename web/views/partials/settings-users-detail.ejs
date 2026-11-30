@@ -78,7 +78,8 @@
 </p>
 </section>
 <% } -%>
-<% if (canChange && can('user.manage') && user.kind !== 'service' && user.origin === 'native') { -%>
+<%# Setup links, two-factor and lockouts belong to native sign-in: in header mode the proxy signs people in and /auth/ does not exist. -%>
+<% if (locals.nativeAuth && canChange && can('user.manage') && user.kind !== 'service' && user.origin === 'native') { -%>
 <div class="margin-bottom" data-user-signin-actions>
 <form method="post" action="<%= base %>/setup-link" class="inline-block">
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
