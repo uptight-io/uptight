@@ -1,0 +1,16 @@
+<%#
+  Signed in, with something to say first: the recovery codes of a
+  just-finished enrolment (shown once), or that few recovery codes are left.
+-%>
+<%- include('partials/auth-top') %>
+<% if (codes.length) { -%>
+<p>Two-factor is on.</p>
+<%- include('partials/recovery-codes', { codes }) %>
+<p><a class="button primary" href="<%= back %>" data-codes-saved>I saved these codes</a></p>
+<% } else { -%>
+<% const few = left === 0 ? 'You used your last recovery code.' : `You have ${left} recovery ${left === 1 ? 'code' : 'codes'} left.`; -%>
+<div data-codes-low><%- ui.alert({ level: 'warning', text: `${few} Create new ones under Password and two-factor on Your account (New recovery codes).` }) %></div>
+<p><a class="button primary" href="<%= back %>">Continue</a></p>
+<p><a href="/account">Your account</a></p>
+<% } -%>
+<%- include('partials/auth-bottom') %>

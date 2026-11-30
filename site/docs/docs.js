@@ -10,6 +10,7 @@
     ]],
     ['Using Uptight', [
       ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java containers discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet'],
+      ['sign-in.html', 'Built-in sign-in', 'sign in login log in password two-factor 2fa mfa totp authenticator recovery codes local accounts native auth.mode setup link reset password locked lockout unlock break-glass sessions keep me signed in reauth secret key public_url https allow_http'],
       ['users-and-roles.html', 'Users and roles', 'users roles rbac permissions viewer responder editor admin none pending sso proxy header x-forwarded-user tokens api token mcp token service account ci relay token uptight_web_token auth init secrets account disable'],
     ]],
     ['Agent', [
@@ -25,7 +26,7 @@
     ]],
     ['Help', [
       ['troubleshooting.html', 'Troubleshooting', 'error silent enroll 409 401 78 logs disk not found stale no data host key timeout upgrade rolled back self-update remediation fix now refused java node demo docker container socket'],
-      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers sso roles'],
+      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers sso roles sign-in login two-factor'],
     ]],
   ];
 

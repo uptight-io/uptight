@@ -304,15 +304,162 @@ checks its relay token with `GET /api/v1/me`, naming no user; 200, 403, or
 
 ### Local sign-in (M1b)
 
-Relay token alone (`auth.flow`): `GET /api/v1/auth/config`,
-`POST /api/v1/auth/password`, `POST /api/v1/auth/totp`,
-`POST /api/v1/auth/setup`, `POST /api/v1/auth/link`.
+uptight-web calls these with the relay token. The browser never sees a
+central URL: the web keeps the session token in `__Host-uptight_session`
+(`uptight_session` over plain http) and a pending second step in
+`__Host-uptight_mfa`.
 
-Session (`self`): `POST /api/v1/auth/logout`, `POST /api/v1/auth/reauth`,
-`POST /api/v1/me/password`, `POST /api/v1/me/totp`,
-`POST /api/v1/me/totp/confirm`, `DELETE /api/v1/me/totp`.
+**The session object.** Every answer that signs someone in carries:
 
-TODO(B2, C1): bodies.
+```json
+{"result": "session",
+ "session": {"token": "<43 chars>", "max_age": 86400, "device": false, "method": "password+totp"},
+ "user": {"username": "alice", "display_name": "Alice", "role": "admin"},
+ "recovery_codes": ["abcd-efgh-…"],        // only when TOTP enrolment just finished
+ "recovery_codes_left": 9}                  // only when a recovery code was used
+```
+
+`max_age` is the seconds left of the absolute lifetime: the cookie's
+Max-Age. `device` is true for a "keep me signed in" session.
+
+**The pending object.** A correct first factor that needs more:
+
+```json
+{"result": "totp",   "pending": "<43 chars>", "max_age": 300}   // enter a TOTP or recovery code
+{"result": "enroll", "pending": "<43 chars>", "max_age": 600}   // policy needs TOTP: enrol first
+```
+
+The web stores `pending` in `__Host-uptight_mfa` (Max-Age `max_age`) and
+shows the code or enrolment page. No session exists before the second
+factor; the enrol-only state reaches nothing but `POST /auth/totp`.
+
+#### `GET /api/v1/auth/config` (`auth.flow`)
+
+```json
+{"mode": "native", "public_url": "https://uptight.example.com",
+ "local": {"enabled": true, "password_min_length": 12, "require_totp": "admin"},
+ "device_sessions": true, "providers": [], "admins": true}
+```
+
+`admins` is false while no active admin exists: the login page then
+says to run `sudo uptight users setup-link --admin <name>`. `providers`
+lists OIDC providers (M1c). In header mode it answers too, with
+`mode: "header"`; the web started with `UPTIGHT_WEB_AUTH=native` exits.
+
+#### `POST /api/v1/auth/password` (`auth.flow`)
+
+Body (at most 4 KiB): `{"username": "alice", "password": "…", "device": true}`.
+
+- 200 session, or 200 pending (`totp` when the user has TOTP, `enroll`
+  when the policy needs it and they have none). `device` is honoured only
+  through TOTP: a password-only sign-in gets an ordinary session
+  (`session.device: false`).
+- 401 `{"error":"invalid_credentials"}` for an unknown user, a wrong
+  password, a disabled, invited, locked, header or service user: one
+  answer, similar timing (an unknown user costs a dummy hash).
+- 429 `{"error":"rate_limited","retry_after":<seconds>}`: 30 attempts per
+  10 min per client IP, or the password hasher is busy.
+- 400 `{"error":"bad_request","reason":"local_disabled"}` when
+  `auth.local.enabled` is false.
+
+#### `POST /api/v1/auth/totp` (`auth.flow`)
+
+- With a `totp` pending: `{"pending": "…", "code": "123456"}`. The code is
+  a 6-digit TOTP or a recovery code. 200 session; 401
+  `{"error":"invalid_code","attempts_left":3}`; after 5 wrong codes, or
+  past 5 min, 401 `{"error":"expired"}` (sign in again).
+- With an `enroll` pending and no code: `{"pending": "…"}` starts (or
+  restarts) enrolment: 200 `{"result":"enroll","secret":"BASE32",
+  "uri":"otpauth://totp/…","qr":"data:image/png;base64,…"}`. An
+  unconfirmed seed from an earlier start is shown again, so reloading the
+  page never invalidates a scanned code.
+- With an `enroll` pending and a code: confirms the enrolment. 200 session
+  with `recovery_codes` (show them once).
+
+#### `POST /api/v1/auth/setup` (`auth.flow`)
+
+A setup or reset link (`/auth/setup#<code>`). The web's page moves the
+fragment into a form field; the code never reaches a URL.
+
+- `{"code": "…", "peek": true}`: 200 `{"username": "alice",
+  "purpose": "setup"|"reset", "expires_at": "…", "password_min_length": 12}`
+  without using the link; 404 `{"error":"link_invalid"}` when it is unknown,
+  used or expired.
+- `{"code": "…", "password": "…", "device": false}`: sets the password and
+  uses the link. 400 `{"error":"weak_password","reason":"too_short",
+  "message":"…"}` leaves the link unused. Then, as after a password: a
+  session, or a `totp` pending (the user has TOTP), or an `enroll`
+  pending (the policy needs it). The user's other sessions end.
+
+#### `POST /api/v1/auth/link` (`auth.flow`)
+
+A break-glass link (`/auth/link#<code>`): `{"code": "…"}`. 200 session
+(`method: "link:break_glass"`, at most 1h, never a device session); it
+works when `auth.local.enabled` is false. 404 `{"error":"link_invalid"}`.
+
+#### `POST /api/v1/auth/logout` (`self`, session)
+
+Ends the session making the request. 200 `{}`.
+
+#### `POST /api/v1/auth/reauth` (`self`, session)
+
+`{"password": "…", "code": "123456"}` (`code` when the user has TOTP).
+200 session: a new token, `auth_at` now, the absolute expiry kept. 401
+`{"error":"invalid_credentials"}`; 429 as for the password. It counts
+toward the account lockout.
+
+#### Step-up (C1)
+
+A session whose `auth_at` is older than `auth.session.reauth_window`
+(15m) gets 403 `{"error":"reauthenticate","reauth":true}` on:
+- every unsafe `user.manage` and `token.manage` route;
+- `POST /api/v1/me/tokens`, `POST /api/v1/me/totp`, `DELETE /api/v1/me/totp`,
+  `POST /api/v1/me/totp/recovery-codes`.
+
+`POST /api/v1/me/password` needs the current password instead.
+
+#### `POST /api/v1/me/password` (`self`, session)
+
+`{"current_password": "…", "new_password": "…"}`. 200 session (a new
+token); the user's other sessions end. 401 `{"error":"invalid_credentials"}`
+for a wrong current password; 400 `weak_password` as for setup.
+
+#### `GET /api/v1/me/credentials` (`self`)
+
+```json
+{"password": true, "password_changed_at": "…", "totp": true,
+ "totp_required": true, "recovery_codes_left": 10, "local": true}
+```
+
+`local` is false for header users and when `auth.local.enabled` is off.
+
+#### `POST /api/v1/me/totp`, `POST /api/v1/me/totp/confirm`, `DELETE /api/v1/me/totp` (`self`, session, step-up)
+
+- `POST /me/totp`: starts enrolment, `{"secret","uri","qr"}` as above, with
+  a new seed each time. 409 `reason: totp_enrolled` when one is confirmed
+  (remove it first).
+- `POST /me/totp/confirm` `{"code": "123456"}`: 200 session (a new token)
+  with `recovery_codes`; the user's other sessions end. 400
+  `{"error":"invalid_code"}`.
+- `DELETE /me/totp`: removes TOTP and the recovery codes; 200 `{}`, the
+  session is kept. 409 `reason: totp_required` when `require_totp` covers
+  the user; 404 `reason: no_totp` when there is none.
+- `POST /me/totp/recovery-codes` (step-up): 200 `{"recovery_codes":[…]}`,
+  a new set shown once; the old codes stop working. 409 `reason: no_totp`.
+
+Refusals here use the users API shape: `{"error":"<sentence>","reason":"<code>"}`.
+
+#### Admin actions on users (`user.manage`, step-up)
+
+- `POST /api/v1/users/{id}/setup-link`: 200 `{"path": "/auth/setup",
+  "code": "…", "purpose": "setup"|"reset", "expires_at": "…"}`. The web
+  shows `<UPTIGHT_WEB_PUBLIC_URL><path>#<code>` once. `setup` when the user
+  has no password, `reset` otherwise (the old password works until the
+  link is used). 24h, or 1h for an admin. 400 for header and service
+  users.
+- `DELETE /api/v1/users/{id}/totp`: removes their TOTP and recovery codes.
+  404 `reason: no_totp` when they have none.
+- `POST /api/v1/users/{id}/unlock`: clears a password lockout. 200 user.
 
 ### OIDC (M1c, M2)
 

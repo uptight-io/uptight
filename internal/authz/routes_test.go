@@ -587,7 +587,9 @@ func TestMaintenanceTokensKeepTheirRoutes(t *testing.T) {
 // The relay token alone reaches the public status page and the login
 // endpoints, nothing else.
 func TestRelayTokenReach(t *testing.T) {
-	assert.Equal(t, []string{"GET /api/v1/status-pages/{name}/public"}, reach(RelayPerms(), false))
+	assert.Equal(t, []string{"GET /api/v1/auth/config", "POST /api/v1/auth/link", "POST /api/v1/auth/password",
+		"POST /api/v1/auth/setup", "POST /api/v1/auth/totp", "GET /api/v1/status-pages/{name}/public"},
+		reach(RelayPerms(), false))
 	for _, p := range reach(RelayPerms(), true) {
 		perm, _ := Required(p)
 		assert.Contains(t, []Perm{Public, AuthFlow}, perm, p)

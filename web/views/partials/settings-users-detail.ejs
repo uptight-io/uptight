@@ -13,7 +13,7 @@
 <dt>Kind</dt><dd><%= user.kind === 'service' ? 'Service account (owns tokens, never signs in)' : 'Person' %></dd>
 <% if (user.displayName) { %><dt>Display name</dt><dd><%= user.displayName %></dd><% } %>
 <% if (user.email) { %><dt>Email</dt><dd><%= user.email %></dd><% } %>
-<dt>Signs in</dt><dd><%= user.kind === 'service' ? 'never' : (user.origin === 'header' ? 'through your sign-in proxy' : 'to Uptight itself') %></dd>
+<dt>Signs in</dt><dd><%= user.kind === 'service' ? 'never' : (user.origin === 'header' ? 'through your sign-in proxy' : 'to Uptight itself') %><% if (user.kind !== 'service' && user.origin === 'native') { %><div class="help-text" data-user-credentials><%= user.hasPassword ? 'has a password' : 'no password yet' %> · two-factor <%= user.totp ? 'on' : 'off' %></div><% } %></dd>
 <dt>Role</dt><dd><% if (isPending(user)) { %><span class="badge actionable">pending</span> waiting for access<% } else { %><span class="badge designation"><%= user.role %></span><% } %><div class="help-text"><%= SOURCE_TEXT[user.roleSource] || user.roleSource %></div></dd>
 <dt>Status</dt><dd><span class="badge <%= STATUS_CLASS[user.status] %>"><%= user.status %></span><% if (user.status === 'disabled' && user.disabledAt) { %> <span class="help-text">since <%= view.fmtTime(user.disabledAt) %><%= user.disabledBy ? ` by ${user.disabledBy}` : '' %></span><% } %><% if (user.locked) { %> <span class="badge negative">locked</span><% } %></dd>
 <% if (user.kind !== 'service') { %><dt>Last seen</dt><dd><%= view.ago(user.lastSeenAt, now) %></dd><dt>Last sign-in</dt><dd><%= view.ago(user.lastLoginAt, now) %></dd><% } %>
@@ -58,6 +58,45 @@
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 <input type="hidden" name="return_to" value="<%= returnTo %>">
 <button type="submit" class="button small">Disable</button>
+</form>
+<% } -%>
+</div>
+<% } -%>
+<% if (locals.setupLink) { -%>
+<section class="frame frame-section margin-bottom" data-setup-link>
+<h3 class="no-margin-top"><%= setupLink.purpose === 'reset' ? 'Password reset link' : 'Setup link' %> for <%= user.username %></h3>
+<%- ui.alert({ level: 'warning', text: 'Copy the link now and send it to them over a channel you trust. Uptight shows it only once; it works once.' }) %>
+<div class="margin-top margin-bottom">
+<label for="setup-link">Link</label>
+<input id="setup-link" type="text" readonly value="<%= setupLink.url %>" autocomplete="off" spellcheck="false">
+<button type="button" class="button small margin-top" data-copy-from="setup-link">Copy</button>
+</div>
+<p class="help-text">
+<% if (setupLink.expiresAt) { %>It expires <%= view.fmtTime(setupLink.expiresAt) %>. <% } %>
+<%= setupLink.purpose === 'reset' ? 'Their old password works until they use it.' : 'They choose their password when they open it.' %>
+<% if (setupLink.relative) { %> Put this site's address in front of it (set UPTIGHT_WEB_PUBLIC_URL and uptight-web adds it).<% } %>
+</p>
+</section>
+<% } -%>
+<% if (canChange && can('user.manage') && user.kind !== 'service' && user.origin === 'native') { -%>
+<div class="margin-bottom" data-user-signin-actions>
+<form method="post" action="<%= base %>/setup-link" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small"><%= user.hasPassword ? 'Create password reset link' : 'Create setup link' %></button>
+</form>
+<% if (user.totp) { -%>
+<form method="post" action="<%= base %>/totp/remove" class="inline-block" data-confirm="<%= `Remove ${user.username}'s two-factor? They then sign in with their password alone (or set two-factor up again, if their role must use it).` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Remove two-factor</button>
+</form>
+<% } -%>
+<% if (user.locked) { -%>
+<form method="post" action="<%= base %>/unlock" class="inline-block">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Unlock</button>
 </form>
 <% } -%>
 </div>

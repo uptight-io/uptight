@@ -33,7 +33,7 @@ Uptight is open source under the AGPL v3. The **Community edition** (this reposi
 
 | Plan | Hosts | Adds |
 |---|---|---|
-| Community | unlimited | everything in this repository: inventory (servers, disks, Java, packages, containers), discovery, every check type, incidents, alert rules and all channels, one status page, agent upgrades, the MCP server, [users and roles](#users-and-roles) with service accounts and API and MCP tokens; planned: built-in sign-in with local accounts (2FA) or your OIDC provider |
+| Community | unlimited | everything in this repository: inventory (servers, disks, Java, packages, containers), discovery, every check type, incidents, alert rules and all channels, one status page, agent upgrades, the MCP server, [users and roles](#users-and-roles) with service accounts and API and MCP tokens, [built-in sign-in](#built-in-sign-in) with local accounts and two-factor; planned: sign-in with your OIDC provider |
 | Team | up to 50 | escalation and on-call rotations, the audit log viewer, high availability, staged agent upgrade rings, vulnerabilities (with opt-in Fix now), the Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources, unlimited status pages; planned: roles from your identity provider's groups |
 | Business | up to 250 | Team's features, plus a commercial licence (no AGPL obligations) and priority support; SAML on request; planned: SCIM provisioning, team-scoped roles, audit export and access reviews |
 | Enterprise | as agreed | Business, for any number of hosts |
@@ -104,6 +104,28 @@ When an agent can't reach central (network, DNS, TLS, proxy or central down), it
 - a WARN, `result buffer limit reached; dropped the oldest unsent results`, if the outage outlasts the buffer (24h or 50 MiB).
 
 Central sees the same outage as the `<host>:agent` heartbeat check going down ("agent silent"), which alerts through the normal rules.
+
+### Upgrading to 0.12
+
+0.12.0 adds [built-in sign-in](#built-in-sign-in): local accounts with a password and two-factor (TOTP), so uptight-web no longer needs a sign-in proxy in front. Central runs the sign-in and keeps the sessions; uptight-web shows the pages. It is free in every edition. Sign-in with your OIDC provider comes in the next release.
+
+- **Nothing changes on upgrade.** Header mode stays the default. Central and uptight-web work as in 0.11 until you set `auth.mode: native` in server.yaml.
+- **Upgrade every central node and uptight-web to 0.12 before you switch.** uptight-web 0.12 with `UPTIGHT_WEB_AUTH=native` exits 78 while central is older or still in header mode, and uptight-web 0.11 exits 78 with `native`.
+- **To switch,** on central:
+
+  ```sh
+  sudo uptight auth init                      # secret key + relay token, fills UPTIGHT_WEB_TOKEN in web.env
+  sudo uptight users setup-link --admin you   # prints https://…/auth/setup#…
+  # server.yaml:  auth: { mode: native, … }   ; public_url: https://uptight.example.com
+  # /etc/uptight/web.env: UPTIGHT_WEB_AUTH=native, UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com
+  systemctl restart uptight uptight-web
+  ```
+
+  Then open the link within the hour, choose a password and set up two-factor. In a cluster, give every node the same `auth:` block. Details, and what https needs, are in [Turning it on](#turning-it-on).
+- **The api_token stops opening `/api/` in native mode** (`auth.api_token_access: off`). Move scripts to a service account's token first, or set `auth.api_token_access: admin`.
+- **People your proxy named cannot sign in in native mode.** Header users have no password; give each person a local account. Their old user and its audit history stay.
+- **NixOS:** `services.uptight-web.auth = "native"` and `services.uptight.authSecretKeyFile`, with `settings.auth.mode = "native"` ([Central and web on one host](#central-and-web-on-one-host)).
+- **Migrations.** None: the tables for sign-in came with 0.11.
 
 ### Upgrading to 0.11
 
@@ -360,7 +382,23 @@ Then `imports = [ inputs.uptight.nixosModules.uptight-agent ];` in the host's co
 - Ports: central `settings.listen` (127.0.0.1:8090), uptight-web `listen` (127.0.0.1:8091), and `statusListen` (off unless set, e.g. 127.0.0.1:8092).
 - `services.uptight.settings` is server.yaml. The config comes from exactly one of `configDir` and `settings.config.git`. A `configDir` given as a Nix path is copied into the store and checked with `uptight validate` at build time (`validateConfig`), so a config error fails `nixos-rebuild` instead of central; a string path (for example `"/etc/uptight/config"`) is used in place. With neither, central gets the deb's starter config.
 - `openFirewall` only makes sense with a non-loopback `listen`.
-- uptight-web has no sign-in of its own (it trusts `identityHeader`): keep its `listen` on 127.0.0.1 behind the sign-in proxy, which still sits in front, or set `extraEnvironment.UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address. A non-loopback `listen` warns. Only `statusListen` is meant to be public. See [Users and roles](#users-and-roles).
+- With `auth = "header"` (the default), uptight-web has no sign-in of its own (it trusts `identityHeader`): keep its `listen` on 127.0.0.1 behind the sign-in proxy, which still sits in front, or set `extraEnvironment.UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address. A non-loopback `listen` warns. Only `statusListen` is meant to be public. See [Users and roles](#users-and-roles).
+- `auth = "native"` turns on [built-in sign-in](#built-in-sign-in) (`UPTIGHT_WEB_AUTH=native`) and needs a relay token, an https `publicUrl`, and on central `settings.auth.mode = "native"` and `authSecretKeyFile`:
+
+  ```nix
+  services.uptight = {
+    # … as above, plus:
+    authSecretKeyFile = config.sops.secrets.uptight-auth-key.path;   # base64 of 32 bytes: head -c 32 /dev/urandom | base64
+    settings.auth.mode = "native";
+  };
+  services.uptight-web = {
+    enable = true;
+    auth = "native";
+    publicUrl = "https://uptight.example.com";   # https: the session cookie needs it
+  };
+  ```
+
+  Then create the first admin on that host with `uptight users setup-link --admin you`, with `-c` pointing at the rendered server.yaml (`config.services.uptight.configFile`) and run as a user that can reach the database (with `database.createLocally`, `sudo -u uptight`), and open the link it prints. Back up the secret key ([The secret key](#the-secret-key)).
 - On the same host, uptight-web's `webTokenFile` and `apiUrl` default to central's relay token file and port, so uptight-web never holds the API token. Without a `webTokenFile`, its `apiTokenFile` defaults to central's API token file, as before.
 - Central runs as the static user `uptight` (home `/var/lib/uptight`, git workdir `/var/lib/uptight/config`); uptight-web runs with a dynamic user.
 
@@ -374,6 +412,7 @@ Every `*File` option takes a runtime path, for example from sops-nix (`config.so
 | `services.uptight.enrollmentTokenFile` | `UPTIGHT_ENROLLMENT_TOKEN` (an enrollment token named `env`) |
 | `services.uptight.mcpTokenFile` | `UPTIGHT_MCP_TOKEN` |
 | `services.uptight.webTokenFile` | `UPTIGHT_WEB_TOKEN` (a relay token named `env`) |
+| `services.uptight.authSecretKeyFile` | `UPTIGHT_AUTH_SECRET_KEY` (`auth.secret_key`, which encrypts two-factor secrets) |
 | `services.uptight.databaseUrlFile` | `UPTIGHT_DATABASE_URL` |
 | `services.uptight.deadmanUrlFile` | `UPTIGHT_DEADMAN_URL` |
 | `services.uptight.secretsFile`, `services.uptight-agent.secretsFile` | `secrets_file` |
@@ -424,7 +463,7 @@ Run N identical nodes behind a load balancer, each running `uptight` (and, if yo
 
 **Database failover.** Use a multi-host DSN with `target_session_attrs=read-write&connect_timeout=5`, for example `postgres://uptight:pw@db-a,db-b/uptight?target_session_attrs=read-write&connect_timeout=5`. If the database is unavailable for longer than about 7s, evaluation and the dead-man pings stop. This is correct behavior, because Uptight cannot see anything while the database is down. Delivery is at-least-once across a failover: a notification the old leader sent but could not mark as sent is sent again by the new leader. With asynchronous replication, a database failover can also lose recent sends, which are then sent again; use Patroni `synchronous_mode` to avoid that.
 
-**Network.** Node-to-node traffic is plain HTTP and carries agent keys, the API token and API tokens. Keep it on a private network.
+**Network.** Node-to-node traffic is plain HTTP and carries agent keys, the API token, API tokens and, with built-in sign-in, session tokens. Keep it on a private network.
 
 **Load balancer.** Agents need `client_max_body_size 16m` and `proxy_read_timeout 60s` (nginx), as in the compose `lb` service.
 
@@ -1956,7 +1995,7 @@ A server row is eligible when both switches are on, the server runs a deb instal
 
 ## Web UI (uptight-web)
 
-`uptight-web` (in `web/`) is a Node/Express app with its own stylesheet and no front-end framework. It has no database and no login of its own: it trusts the identity header set by the sign-in proxy (SSO console) in front of it, and calls central's API with its own relay token (`UPTIGHT_WEB_TOKEN`) naming that user, or, on installs from before 0.11, with the shared `api_token`. Central decides what each user may do ([Users and roles](#users-and-roles)). Locally, `make up` also starts it at `http://localhost:8091`; `make web` builds it and `make web-test` runs its tests. Building needs Node 20.9+ or 22. Running the package needs only `nodejs (>= 18.19)`.
+`uptight-web` (in `web/`) is a Node/Express app with its own stylesheet and no front-end framework. It has no database. In header mode (the default) it has no login of its own: it trusts the identity header set by the sign-in proxy (SSO console) in front of it, and calls central's API with its own relay token (`UPTIGHT_WEB_TOKEN`) naming that user, or, on installs from before 0.11, with the shared `api_token`. With `UPTIGHT_WEB_AUTH=native` it shows central's [built-in sign-in](#built-in-sign-in) pages instead, and sends central the session cookie's token with the relay token. Central decides what each user may do ([Users and roles](#users-and-roles)). Locally, `make up` also starts it at `http://localhost:8091`; `make web` builds it and `make web-test` runs its tests. Building needs Node 20.9+ or 22. Running the package needs only `nodejs (>= 18.19)`.
 
 ### Install
 
@@ -1996,8 +2035,9 @@ At startup uptight-web calls the API once and logs an ERROR naming `UPTIGHT_WEB_
 | `UPTIGHT_WEB_DEFAULT_USER` | `web` | User for a request without the identity header (trimmed, control characters removed, capped at 256 bytes; empty means `web`). It is an admin until you lower its role |
 | `UPTIGHT_WEB_GROUPS_HEADER` | | Your proxy's groups header, for example `X-Forwarded-Groups`, passed to central with the relay token. Central does not use the groups yet: roles from groups (Team) come in a later release |
 | `UPTIGHT_WEB_LOG_FILE` | (stdout only) | Also append log lines here; the packaged unit sets `/var/log/uptight-web/uptight-web.log` |
-| `UPTIGHT_WEB_PUBLIC_URL` | | uptight-web's browser-facing URL behind the SSO console, for example `https://uptight.example.com`; enables the Origin check |
-| `UPTIGHT_WEB_AUTH` | `header` | `header`: the sign-in proxy names the user, or everyone is the default user. `native` is for built-in sign-in, which comes in a later release: uptight-web 0.11 exits 78 with it, because central does not offer sign-in yet |
+| `UPTIGHT_WEB_PUBLIC_URL` | | uptight-web's browser-facing URL, for example `https://uptight.example.com`; enables the Origin check. Required with `UPTIGHT_WEB_AUTH=native`, and https unless the host is localhost or `UPTIGHT_WEB_ALLOW_HTTP=1`. Setup and reset links are shown with it |
+| `UPTIGHT_WEB_AUTH` | `header` | `header`: the sign-in proxy names the user, or everyone is the default user. `native`: [built-in sign-in](#built-in-sign-in); needs `UPTIGHT_WEB_TOKEN`, `UPTIGHT_WEB_PUBLIC_URL` and central 0.12 with `auth.mode: native`, and exits 78 otherwise. `UPTIGHT_API_TOKEN` is never used in native mode |
+| `UPTIGHT_WEB_ALLOW_HTTP` | | `1` lets native mode run on a plain http `UPTIGHT_WEB_PUBLIC_URL` that is not localhost, for a homelab. Passwords and session cookies then cross the network unencrypted. Central needs the same variable in /etc/uptight/env for its `public_url` |
 | `UPTIGHT_WEB_STATUS_LISTEN` | (off) | Listen address of the public status pages, for example `127.0.0.1:8092`; must differ from `UPTIGHT_WEB_LISTEN`. The only listener meant for the internet: put a TLS reverse proxy on its own hostname in front of it |
 
 Set `public_url` in central's server.yaml to **uptight-web's** URL (the same browser-facing URL), because alert links point at `<public_url>/checks/<name>`, which is a uptight-web page.
@@ -2006,7 +2046,7 @@ Set `public_url` in central's server.yaml to **uptight-web's** URL (the same bro
 
 uptight-web must only be reachable through the SSO console, which authenticates the user and sets the identity header (`X-Forwarded-User` unless `UPTIGHT_WEB_IDENTITY_HEADER` names another). uptight-web sends that user to central as `X-Forwarded-User` on its own fresh API requests (it never forwards client headers). Central records each new name as a [header user](#header-users), checks every request against that user's role, and records the user on every action and in the audit log. Keep the default listen address (`127.0.0.1:8091`) and set `UPTIGHT_WEB_PROXY_ADDRS` to the console's address, so nothing bypasses the console.
 
-Without the SSO console, everyone acts as `web` (or `UPTIGHT_WEB_DEFAULT_USER`), an admin until you lower its role: see [Without a sign-in proxy, everyone is admin](#without-a-sign-in-proxy-everyone-is-admin).
+Without the SSO console, everyone acts as `web` (or `UPTIGHT_WEB_DEFAULT_USER`), an admin until you lower its role: see [Without a sign-in proxy, everyone is admin](#without-a-sign-in-proxy-everyone-is-admin). To sign people in without a proxy, use [built-in sign-in](#built-in-sign-in).
 
 With the relay token (`UPTIGHT_WEB_TOKEN`), uptight-web also tells central the browser's address (as Express sees it under `UPTIGHT_WEB_TRUST_PROXY`) and User-Agent, and the proxy's groups header when `UPTIGHT_WEB_GROUPS_HEADER` names one. Central accepts these `X-Uptight-*` headers only with the relay token. The public status listener sends the relay token naming no user, so it reads only the public status pages.
 
@@ -2393,7 +2433,7 @@ A tag rule that uses `runs`, left in the UI before downgrading central below thi
 
 ## Users and roles
 
-Central records who acts, gives every user a role and checks every API call against that role. Users, roles, service accounts and API and MCP tokens are free in every edition. In 0.11 people still sign in through the proxy in front of uptight-web ([header mode](#sso-console-in-front)). Built-in sign-in (local accounts with two-factor, and OIDC) comes in a later release.
+Central records who acts, gives every user a role and checks every API call against that role. Users, roles, service accounts, API and MCP tokens and built-in sign-in are free in every edition. People sign in one of two ways: through the proxy in front of uptight-web ([header mode](#sso-console-in-front), the default), or with Uptight's own [built-in sign-in](#built-in-sign-in) (`auth.mode: native`, from 0.12): local accounts with a password and two-factor. Sign-in with your OIDC provider comes in the next release.
 
 ### Roles
 
@@ -2411,7 +2451,7 @@ Central looks up the permission each API route needs in a fixed table. A route t
 
 Other credentials:
 
-- **The api_token** acts as an admin, as before. With `X-Forwarded-User` it acts as that header user instead (see [Header users](#header-users)). It also links HA nodes.
+- **The api_token** acts as an admin, as before. With `X-Forwarded-User` it acts as that header user instead (see [Header users](#header-users)). It also links HA nodes. With built-in sign-in it opens nothing under `/api/` unless `auth.api_token_access: admin`.
 - **A maintenance token** (`maintenance.tokens`) can list, open, change and end maintenance windows. Nothing else.
 - **An MCP token from server.yaml** (`mcp.tokens`) can read everything a viewer reads, plus the audit log.
 - **uptight-web's relay token** (`auth.web_tokens`, sent as `UPTIGHT_WEB_TOKEN`) can only read the public status pages on its own. Everything else needs the user it names.
@@ -2431,7 +2471,102 @@ Without a sign-in proxy, everyone who reaches uptight-web acts as the same user,
 
 - uptight-web logs a warning at start when neither `UPTIGHT_WEB_PUBLIC_URL` nor `UPTIGHT_WEB_PROXY_ADDRS` is set.
 - Admins see a banner on the dashboard and on Settings when a page was opened without the identity header, and on Settings → Users while `UPTIGHT_WEB_PROXY_ADDRS` is unset.
-- To close it: put uptight-web behind a sign-in proxy, set `UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address, make another user admin, and then lower `web` to `viewer` or `none` (Settings → Users, or `sudo uptight users set-role web viewer`).
+- To close it: put uptight-web behind a sign-in proxy, set `UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address, make another user admin, and then lower `web` to `viewer` or `none` (Settings → Users, or `sudo uptight users set-role web viewer`). Or turn on [built-in sign-in](#built-in-sign-in), which needs no proxy.
+
+### Built-in sign-in
+
+From 0.12, Uptight can sign people in itself, with local accounts: a username, a password and two-factor (TOTP). Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. You no longer need a sign-in proxy in front of uptight-web. It is free in every edition. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release, and passkeys later.
+
+Header mode stays the default. Nothing changes until you set `auth.mode: native`.
+
+#### Turning it on
+
+Upgrade every central node and uptight-web to 0.12 first. Built-in sign-in needs uptight-web on https. On central, as root:
+
+```sh
+sudo uptight auth init                      # secret key + relay token, fills UPTIGHT_WEB_TOKEN in web.env
+sudo uptight users setup-link --admin you   # prints https://…/auth/setup#…
+```
+
+In /etc/uptight/server.yaml (`auth init` wrote `secret_key` and `web_tokens` already):
+
+```yaml
+public_url: https://uptight.example.com
+auth:
+  mode: native
+  secret_key: …
+  web_tokens: …
+```
+
+In /etc/uptight/web.env:
+
+```sh
+UPTIGHT_WEB_AUTH=native
+UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com
+```
+
+Then `systemctl restart uptight uptight-web`, open the link, choose a password and set up two-factor. The link works once, within 1 hour; if it runs out, run `setup-link` again. Pick a name your proxy never sent: a header user cannot get a password. With Docker: `docker compose exec uptight uptight users setup-link --admin me`.
+
+- **https.** `public_url` and `UPTIGHT_WEB_PUBLIC_URL` are the same browser-facing address, and both must be https: the session cookie is only safe over https. `http://localhost` and `http://127.0.0.1` are fine. For a homelab on plain http, set `UPTIGHT_WEB_ALLOW_HTTP=1` in both /etc/uptight/env (central) and web.env; passwords and session cookies then cross the network unencrypted, and uptight-web logs a warning.
+- **What refuses to start.** Central in native mode exits 78 without `public_url`, `auth.secret_key` or a relay token (`auth.web_tokens` or `UPTIGHT_WEB_TOKEN`), and names the key. uptight-web with `UPTIGHT_WEB_AUTH=native` exits 78 without `UPTIGHT_WEB_TOKEN` or `UPTIGHT_WEB_PUBLIC_URL`, and when central is older than 0.12 or still in header mode.
+- **The api_token stops opening `/api/`** in native mode (`auth.api_token_access: off`, the default). It still links HA nodes. Move scripts to a service account's token (`sudo uptight tokens create --service ci --role responder`) before you switch, or set `auth.api_token_access: admin`.
+- **People your proxy named** (header users) cannot sign in in native mode: central no longer takes `X-Forwarded-User`, and header users have no password. Give each person a local account (below). Their old user, and its audit history, stays.
+- **Going back:** set `auth.mode: header` and `UPTIGHT_WEB_AUTH=header`, and restart. Accounts, passwords and two-factor stay in the database for next time.
+
+#### The first admin and new accounts
+
+There is no first-run page and no "first visitor becomes admin". `sudo uptight users setup-link --admin <name>` on a central host creates the user as an admin if needed and prints a one-time link to set a password. While there is no active admin, the sign-in page says to run it. The code in a link comes after `#`, so it never reaches a proxy's or web server's access log.
+
+To add someone, create the user on **Settings → Users**, then **Create setup link** on their page, or run `sudo uptight users create alice --role editor`, which prints the link. Send it to them. A setup link works once, within 24 hours, or 1 hour for an admin. Uptight shows it once.
+
+#### Two-factor
+
+- Two-factor uses TOTP codes from any authenticator app (1Password, Google Authenticator, Aegis…): scan the QR code or type the key. Set it up on your **Account** page, or at sign-in when it is required.
+- `auth.local.require_totp`: `admin` (the default) requires it of admins, `all` of everyone, `none` of no one. An admin without two-factor is asked to set it up at sign-in, and gets no session until they have.
+- Setting it up shows **10 recovery codes**, once. Each one works once in place of a code. Your Account page shows how many are left; **New recovery codes** there makes a new set of 10, shown once, and the old ones stop working.
+- A code works once: the same code is refused a second time.
+- Lost the phone and the recovery codes? An admin uses **Remove two-factor** on Settings → Users, or runs `sudo uptight users totp-reset alice`. The person sets it up again at their next sign-in if it is required.
+
+#### Sessions
+
+- A session ends after 8 hours without activity, and 24 hours after sign-in at the latest (`auth.session.idle_timeout`, `auth.session.absolute_timeout`). A page that refreshes itself in an open tab is not activity, so a forgotten tab still times out.
+- **Keep me signed in on this device** makes a session that lasts 14 days without activity and 30 days at most (`auth.session.device_idle_timeout`, `device_absolute_timeout`; 0 removes the option). It is offered only after two-factor: a password alone gets an ordinary session. Use it for phones and wall screens, with a viewer account on a wall screen.
+- Changing your password or your two-factor ends your other sessions.
+- A user has at most 20 sessions; a new one ends the oldest.
+- **Sign out** is in the menu. Your Account page lists your sessions and ends them. Admins end someone's sessions on their page, or with `sudo uptight users revoke-sessions alice`. Disabling a user ends them at once.
+- **Step-up.** Managing users or tokens, creating a token, setting up or removing your two-factor, and new recovery codes need a sign-in within the last 15 minutes (`auth.session.reauth_window`). Otherwise Uptight asks for your password (and code) again, then carries on. Changing your password asks for the current one.
+
+#### Passwords and lockout
+
+- A password has at least 12 characters (`auth.local.password_min_length`, never below 8) and at most 1024 bytes. There are no rules about digits or symbols. Uptight refuses the 10,000 most common passwords, and your username or email address. Passwords are stored as Argon2id hashes.
+- Every failed sign-in gets the same answer, "Invalid username or password": an unknown user, a wrong password, a locked or disabled account. The audit log has the real reason.
+- **Account lockout:** 10 failures in 15 minutes lock the account's password sign-in for 15 minutes (`auth.local.lockout.attempts`, `window`, `duration`). An admin can **Unlock** it on Settings → Users, or run `sudo uptight users unlock alice`. A break-glass link is never locked.
+- **Per address:** 30 attempts in 10 minutes from one client address. The leader keeps this count in memory, so it starts over after a restart or failover.
+- **No "forgot password" email,** by design: whoever controls the email settings could then take over accounts. An admin creates a reset link instead.
+
+#### Recovery
+
+| Problem | Fix |
+|---|---|
+| Forgot the password | **Create password reset link** on Settings → Users, or `sudo uptight users reset-password alice`. The link works once, within 24 hours, or 1 hour for an admin. The old password works until the link is used |
+| Lost the authenticator and the recovery codes | **Remove two-factor**, or `sudo uptight users totp-reset alice` |
+| Locked after failed attempts | **Unlock**, or `sudo uptight users unlock alice`, or wait 15 minutes |
+| A device may be in the wrong hands | `sudo uptight users revoke-sessions alice`, and a password reset |
+| No admin can sign in | `sudo uptight users break-glass <admin>` on a central host |
+
+**Break-glass** prints a one-time sign-in link, valid 15 minutes, that signs the user in without a password or two-factor. The session lasts at most 1 hour and is never a "keep me signed in" session. It works even with `auth.local.enabled: false`. Creating the link is audited as `auth.break_glass` and using it as `auth.break_glass_used`, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every `uptight users` command it needs root on a central host, which already holds every secret, and opens the database directly, so it works while central is stopped.
+
+#### The secret key
+
+`auth.secret_key` encrypts the two-factor secrets in the database. Back it up, apart from the database backup, and keep it as secret as the database password. If you lose it, nobody's two-factor works: restore the key, or run `sudo uptight users totp-reset <name>` for everyone who has two-factor, and they set it up again. To change the key, put the new one in `secret_key` and the old one in `auth.previous_secret_keys`, restart every node, run `sudo uptight auth reseal`, then remove the old key.
+
+#### In a cluster
+
+Every node needs the same `auth:` block, `secret_key`, relay tokens and `public_url`; Settings → Config flags a node whose auth settings differ. Sessions live in the database, so any node and any uptight-web instance serves any user, and the load balancer needs no sticky sessions. Give every uptight-web the same `UPTIGHT_WEB_PUBLIC_URL` and relay token. Node-to-node traffic carries session tokens, so keep it on a private network or TLS.
+
+#### Audit
+
+Sign-in is recorded in the audit log in every edition (viewing it needs Team): `auth.login`, `auth.login_failed`, `auth.lockout`, `auth.logout`, `auth.reauth`, `auth.setup_completed`, `auth.setup_link_created`, `auth.password_reset_link`, `auth.password_changed`, `auth.totp_enrolled`, `auth.totp_removed`, `auth.recovery_code_used`, `auth.recovery_codes_renewed`, `auth.break_glass`, `auth.break_glass_used`, `auth.session_revoked` and `user.unlock`. Passwords, codes and tokens are never logged.
 
 ### Users, tokens and your account in the web UI
 
@@ -2441,7 +2576,8 @@ Admins manage people on **Settings → Users**:
 - **Set role** gives someone a role and pins it. Pinning matters once roles come from your identity provider's groups (Team, a later release): a pinned role is left alone, and **Unpin** on the user's page hands it back.
 - **Disable** locks the person out at once, even through the proxy, and stops their tokens. **Enable** brings them back with the role they had.
 - You cannot change your own role or disable yourself; ask another admin. Uptight also refuses to leave no active admin.
-- **Add a user or service account** creates a header user before their first visit, with the exact name your proxy sends, or a service account. A service account never signs in; it owns tokens for CI and integrations.
+- **Add a user or service account** creates a header user before their first visit, with the exact name your proxy sends, or a service account. A service account never signs in; it owns tokens for CI and integrations. With built-in sign-in it creates a local account.
+- With [built-in sign-in](#built-in-sign-in), a user's page also has **Create setup link** (or **Create password reset link** once they have a password; shown once, valid 24 hours, 1 hour for an admin), **Remove two-factor** and **Unlock**.
 
 Admins manage tokens on **Settings → Tokens**:
 
@@ -2453,7 +2589,8 @@ Every user has an **Account** page (`/account`, Your account in the menu):
 
 - **Profile:** your username, your role and what it lets you do.
 - **Your tokens:** a personal API or MCP token for your own scripts or an AI assistant. It acts as you, with at most your role, and stops working when your account is disabled. Behind a sign-in proxy this is off unless `auth.header.tokens: true`, because a token keeps working after the proxy drops you. For CI, use a service account's token.
-- **Sessions:** behind a sign-in proxy Uptight keeps no sessions; sign out at the proxy.
+- **Password and two-factor** (built-in sign-in): change your password, set up or remove two-factor, see how many recovery codes are left, and get **New recovery codes** (a new set of 10, shown once; the old ones stop working).
+- **Sessions:** with built-in sign-in, every browser you are signed in on, with its address and last use; end one, or all but this one. Behind a sign-in proxy Uptight keeps no sessions; sign out at the proxy.
 
 What each role sees:
 
@@ -2487,19 +2624,25 @@ Run these on a central host as root. They read /etc/uptight/server.yaml (`-c` pi
 | Command | What it does |
 |---|---|
 | `uptight users list [--role R] [--status S]` | Lists users with their role, status, sign-in methods and last sign-in |
-| `uptight users create alice --role editor` | Creates a header user before their first visit (in header mode) |
+| `uptight users create alice --role editor` | Creates a header user before their first visit in header mode; in native mode a local account, and prints its setup link |
 | `uptight users create ci --role responder --service` | Creates a service account. It never signs in; it only owns tokens |
 | `uptight users set-role alice viewer` | Sets and pins a role |
 | `uptight users disable alice` / `enable alice` | Disabling locks them out and stops their tokens at once |
 | `uptight users import-actors [--all]` | Lists the names in the audit log that are not users yet; `--all` creates them as header users |
 | `uptight users purge alice` | Blanks their email and display name for a privacy request. The user and the audit history stay |
+| `uptight users setup-link [--admin] alice` | Prints a one-time link to set a password (1 hour for an admin, 24 hours otherwise). `--admin` creates the user as an admin if needed: the first admin |
+| `uptight users reset-password alice` | Prints a one-time link to choose a new password. The old one works until the link is used |
+| `uptight users totp-reset alice` | Removes their two-factor and recovery codes |
+| `uptight users unlock alice` | Clears a password lockout |
+| `uptight users revoke-sessions alice` | Signs them out everywhere. Their tokens keep working |
+| `uptight users break-glass alice` | Prints a one-time sign-in link, valid 15 minutes, for when no admin can sign in ([Recovery](#recovery)) |
 | `uptight tokens create --service ci --role responder --expires 90d` | Prints a new token once, on its own line. `--service` creates the service account if needed; `--user alice` makes a personal token instead; `--kind mcp` makes a token for `/mcp` |
 | `uptight tokens list [--all]` | Each token's first characters, owner, role, expiry and last use |
 | `uptight tokens revoke <id>` | Stops a token at once |
 | `uptight auth init` | Adds a secret key and a relay token to server.yaml and fills `UPTIGHT_WEB_TOKEN` in web.env ([below](#uptight-webs-relay-token)) |
 | `uptight auth reseal` | Re-encrypts stored secrets with a new `auth.secret_key` after a key change |
 
-You cannot disable or demote the last active admin; make another user admin first. The other `uptight users` commands (`setup-link`, `reset-password`, `totp-reset`, `unlock`, `revoke-sessions`, `break-glass`, `invite-header`) are for built-in sign-in, which comes in a later release.
+You cannot disable or demote the last active admin; make another user admin first. The links print `public_url` followed by the path and code. `uptight users invite-header` is for OIDC sign-in, which comes in the next release.
 
 ### uptight-web's relay token
 
@@ -2516,7 +2659,7 @@ systemctl restart uptight-web
 - It adds `auth.secret_key` and a relay token named `web` to the `auth:` block of server.yaml. It keeps your comments and leaves `auth.mode` as it is. Running it again changes nothing.
 - On the same host it sets `UPTIGHT_WEB_TOKEN` in /etc/uptight/web.env and removes `UPTIGHT_API_TOKEN`. Pass `--keep-api-token` if uptight-web there is older than 0.11. On another host, set `UPTIGHT_WEB_TOKEN` in its web.env to the token from server.yaml yourself.
 - A relay token is at least 32 characters and differs from the api_token and every enrollment, MCP and maintenance token. `UPTIGHT_WEB_TOKEN` in central's environment adds one more, named `env`.
-- The secret key is not used in header mode yet. It will encrypt two-factor secrets once built-in sign-in arrives. Back it up with your database backup.
+- The secret key encrypts two-factor secrets for [built-in sign-in](#built-in-sign-in); header mode does not use it. Back it up ([The secret key](#the-secret-key)).
 
 ### Secrets and editors
 
@@ -2548,13 +2691,21 @@ Every request to `/api/` needs a credential: the api_token, a token from `uptigh
 | 400 `{"error":"bad_request","reason":"relay_header_without_relay"}` | A request sent an `X-Uptight-*` header that only uptight-web may send |
 | 403 `{"error":"forbidden","needs_permission":"<permission>"}` | The role lacks the permission the route needs. Ask an admin for a higher role |
 | 403 `reason: header_conflict` | The proxy sent a name that belongs to a user who does not sign in through the proxy, such as a service account |
+| 403 `{"error":"reauthenticate","reauth":true}` | Built-in sign-in: the session's last sign-in is older than `auth.session.reauth_window`. uptight-web asks for the password (and code) again |
 
 Each refused permission is written to the audit log as `authz.denied`, at most once a minute per caller and route.
 
-- `GET /api/v1/me`: the calling user (or `null`), how they authenticated, their role and their permissions.
+- `GET /api/v1/me`: the calling user (or `null`), how they authenticated, their role and their permissions. For admins (users who manage users) it also lists `break_glass`: the break-glass sign-ins of the last 7 days, `[{"username":"alice","at":"…"}]`, left out when there are none.
 - `GET /api/v1/me/tokens`, `POST /api/v1/me/tokens` (`{"name":"claude","kind":"mcp","role":"viewer","expires_in_days":90}`), `DELETE /api/v1/me/tokens/{id}`: your own tokens. `kind` is `api` (the default) or `mcp`; `role` defaults to yours. The answer to a create is 201 with `{"token":"upt_mcp_…","item":{…}}`, shown this once.
 - `GET /api/v1/users?status=&role=&origin=&kind=&q=`, `POST /api/v1/users` (`{"username":"alice","kind":"person","role":"viewer"}`; `kind` `service` for a service account), `GET /api/v1/users/{id}`, `PUT /api/v1/users/{id}/role` (`{"role":"viewer"}`, which pins it), `POST /api/v1/users/{id}/unpin`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable`: admins only.
 - `GET /api/v1/tokens?owner_id=&kind=&all=1`, `POST /api/v1/tokens` (the body above plus `owner_id`, a service account or you), `DELETE /api/v1/tokens/{id}`: admins only. The list also names the server.yaml credentials, never their values.
+- `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions` (`?keep_current=1` keeps the calling session), `DELETE /api/v1/me/sessions/{id}`: your sessions. `GET /api/v1/users/{id}/sessions`, `DELETE /api/v1/users/{id}/sessions`: admins only.
+- `GET /api/v1/me/credentials`: whether you have a password and two-factor, whether two-factor is required of you, and `recovery_codes_left`.
+- `POST /api/v1/me/password` (`{"current_password":"…","new_password":"…"}`): changes your password and ends your other sessions. A refused password answers 400 `{"error":"weak_password","reason":"too_short","message":"…"}` (or `common`, `same_as_username`, `same_as_email`, `too_long`).
+- `POST /api/v1/me/totp` (starts two-factor setup: `{"secret","uri","qr"}`; 409 `totp_enrolled` when you have it), `POST /api/v1/me/totp/confirm` (`{"code":"123456"}`; answers the recovery codes, once, and ends your other sessions), `DELETE /api/v1/me/totp` (409 `totp_required` when the policy requires it of you), `POST /api/v1/me/totp/recovery-codes` (a new set of 10 recovery codes, `{"recovery_codes":[…]}`, shown once; the old ones stop working; 409 `no_totp` without two-factor). Step-up applies.
+- `POST /api/v1/users/{id}/setup-link` (answers `{"path":"/auth/setup","code":"…","purpose":"setup"|"reset","expires_at":"…"}`; the link is `<public_url><path>#<code>`), `DELETE /api/v1/users/{id}/totp`, `POST /api/v1/users/{id}/unlock`: admins only, step-up applies.
+- `GET /api/v1/auth/config` and `POST /api/v1/auth/password`, `/auth/totp`, `/auth/setup`, `/auth/link`, `/auth/logout`, `/auth/reauth`: the sign-in flow. uptight-web calls them with its relay token; scripts normally don't.
+- Step-up: with built-in sign-in, every change under `/api/v1/users` and `/api/v1/tokens`, `POST /api/v1/me/tokens`, `POST /api/v1/me/totp`, `DELETE /api/v1/me/totp` and `POST /api/v1/me/totp/recovery-codes` answer 403 `reauthenticate` when the session's last sign-in is older than `auth.session.reauth_window`. Tokens are not sessions, so they are never asked.
 - Refused changes answer `{"error":"<sentence>","reason":"<code>"}`: 409 `own_account` (your own role or account), 409 `last_admin`, 409 `config_managed`, 409 `user_exists` or `token_name_taken`, 403 `role_above_own`, 403 `personal_token_of_another_user`, 403 `token_cannot_create_tokens`, 403 `header_user_tokens_off`, 400 `no_user` (the credential has no user, such as the api_token alone).
 
 ## MCP server
@@ -2695,7 +2846,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `listen` | `:8090` | HTTP listen address |
 | `database_url` | required | PostgreSQL URL (override: `UPTIGHT_DATABASE_URL`) |
 | `api_token` | required | Bearer token for `/api/`, with admin rights; HA nodes also use it to trust each other (override: `UPTIGHT_API_TOKEN`) |
-| `public_url` | | Base URL used in alert links |
+| `public_url` | | uptight-web's browser-facing URL: the base of alert links and of setup, reset and break-glass links. Required in native mode, and https unless the host is localhost or `UPTIGHT_WEB_ALLOW_HTTP=1` is set |
 | `secrets_file` | | YAML map of secrets |
 | `config.dir` | | Local config directory (exactly one of `dir` or `git`) |
 | `config.git.url` / `branch` / `workdir` | `main`, `/var/lib/uptight/config` | Git repository holding config |
@@ -2714,16 +2865,24 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `UPTIGHT_MCP_TOKEN` (env) | | Adds one more MCP token, named `env` |
 | `maintenance.tokens` | none | List of `{name, token}` for deploy jobs ([Deploy windows](#deploy-windows-jenkins)); each token at least 32 printable non-space characters, unique, different from `api_token`, every enrollment token and every MCP token. A token may only open, change, end and list maintenance windows |
 | `UPTIGHT_MAINTENANCE_TOKEN` (env) | | Adds one more maintenance token, named `env` |
-| `auth.mode` | `header` | `header`: uptight-web passes on the user your sign-in proxy names ([Users and roles](#users-and-roles)). `native` is for built-in sign-in, which comes in a later release; keep `header`. central reads the `auth` block only at start, every HA node needs the same block, and an older central refuses a server.yaml that has one |
+| `auth.mode` | `header` | `header`: uptight-web passes on the user your sign-in proxy names ([Users and roles](#users-and-roles)). `native`: [built-in sign-in](#built-in-sign-in), which needs `public_url`, `auth.secret_key` and a relay token. central reads the `auth` block only at start, every HA node needs the same block, and an older central refuses a server.yaml that has one |
 | `auth.web_tokens` | none | List of `{name, token}`: [relay tokens](#uptight-webs-relay-token) uptight-web sends as `UPTIGHT_WEB_TOKEN`. Each token at least 32 printable non-space characters, unique, different from `api_token` and every enrollment, MCP and maintenance token |
 | `UPTIGHT_WEB_TOKEN` (env) | | Adds one more relay token, named `env` |
-| `auth.secret_key` | | Base64 of 32 random bytes (`head -c 32 /dev/urandom \| base64`, or `uptight auth init`). Not used in header mode yet: it will encrypt two-factor secrets once built-in sign-in arrives. Back it up with the database (override: `UPTIGHT_AUTH_SECRET_KEY`) |
+| `auth.secret_key` | | Base64 of 32 random bytes (`head -c 32 /dev/urandom \| base64`, or `uptight auth init`). Encrypts two-factor secrets; required in native mode. Back it up apart from the database: losing it means `uptight users totp-reset` for everyone with two-factor (override: `UPTIGHT_AUTH_SECRET_KEY`) |
 | `auth.previous_secret_keys` | none | Old keys, only to decrypt during a key change: put the new key in `secret_key` and the old one here, restart every node, run `uptight auth reseal`, then remove the old key |
 | `auth.header.default_role` | `admin` | The role of a new header user: `none` (waits for an admin), `viewer`, `responder`, `editor` or `admin`. `admin` keeps an upgraded install as it was |
 | `auth.header.tokens` | `false` | `true` lets header users own API and MCP tokens. Off by default because a token keeps working after the proxy drops the person. Service accounts own tokens either way |
 | `auth.header.role_mapping` | none | Roles from your proxy's groups (Team): accepted, but not used yet; it comes in a later release |
 | `auth.tokens.default_lifetime` / `max_lifetime` | `2160h` / `8760h` | How long a new API or MCP token lives by default, and at most. Tokens always expire, after at most 365 days |
-| `auth.api_token_access`, `auth.session`, `auth.local`, `auth.oidc`, `auth.header.enabled` | | For built-in sign-in, which comes in a later release. Central 0.11 checks them, but they change nothing in header mode |
+| `auth.api_token_access` | `admin` in header mode, `off` in native mode | What the api_token opens under `/api/` in native mode: `off` (it only links HA nodes) or `admin` |
+| `auth.local.enabled` | `true` | Local accounts may sign in. Native mode needs it on until OIDC arrives; a break-glass link works even when it is off |
+| `auth.local.require_totp` | `admin` | Who must have two-factor: `admin`, `all` or `none`. Anything but `none` needs `auth.secret_key` |
+| `auth.local.password_min_length` | `12` | Shortest password, at least 8 |
+| `auth.local.lockout.attempts` / `window` / `duration` | `10` / `15m` / `15m` | This many failures within `window` lock an account's password sign-in for `duration` |
+| `auth.session.idle_timeout` / `absolute_timeout` | `8h` / `24h` | A session ends after this long without activity, or this long after sign-in. `absolute_timeout` at most `720h` |
+| `auth.session.device_idle_timeout` / `device_absolute_timeout` | `336h` / `720h` | The same for "Keep me signed in on this device" (offered after two-factor only). `0` removes the option |
+| `auth.session.reauth_window` | `15m` | Managing users or tokens, creating a token, changing your two-factor and new recovery codes need a sign-in within this window |
+| `auth.oidc`, `auth.header.enabled` | | For OIDC sign-in, which comes in the next release. Central checks them, but does not use them yet |
 | `ha.node_id` | the hostname | This node's name in the cluster: 1-64 letters, digits, `.`, `_` or `-` (override: `UPTIGHT_NODE_ID`) |
 | `ha.advertise_url` | `http://<hostname>:<listen port>` | The URL other nodes use to forward to this node when it leads (override: `UPTIGHT_ADVERTISE_URL`) |
 | `ha.lease_ttl` | `10s` | Leader lease length; at most `30s` |
@@ -2818,6 +2977,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 | 8 | Inventory → Packages; Team, Business and Enterprise plans with host bands |
 | 9 | Docker containers on Linux: Inventory → Containers, container checks (exited, unhealthy, crash-looping, out-of-memory-killed, removed) and `<host>:docker-daemon`, image discovery rules, `list_containers` |
 | 10 | Users and roles behind your sign-in proxy: five roles, Settings → Users and Tokens, the Account page, service accounts, API and personal MCP tokens with a role and an expiry, uptight-web's relay token |
+| 11 | Built-in sign-in: local accounts with Argon2id passwords and two-factor (TOTP, recovery codes), sessions with "keep me signed in", step-up, lockout, setup and reset links, break-glass |
 
 ### Next
 
@@ -2825,7 +2985,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 |---|---|
 | Kubernetes | A read-only reader per cluster: nodes and workloads (Deployments, StatefulSets, DaemonSets, CronJobs) in the inventory, with alerts for missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs, one check per workload; a Helm chart |
 | Log checks | Alert on patterns in log files and journald, container logs later (for example more than 5 errors in 5 minutes), keeping only the matching lines, redacted, as incident evidence; not log storage or search |
-| Built-in sign-in | Local accounts with two-factor sign-in, and OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML on request, and audit export and access reviews (Business) |
+| OIDC sign-in | Sign-in with OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition, then passkeys; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML on request, and audit export and access reviews (Business) |
 
 ### Later
 

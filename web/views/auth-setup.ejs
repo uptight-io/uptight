@@ -1,0 +1,32 @@
+<%#
+  Choosing a password from a setup or reset link (POST /auth/setup/open
+  after main.js moved the code from the fragment, and POST /auth/setup).
+-%>
+<%- include('partials/auth-top') %>
+<p data-setup-user><% if (purpose === 'reset') { %>Choose a new password for <strong><%= username %></strong>. Your old password works until you do.<% } else { %>Welcome. Choose a password for <strong><%= username %></strong>.<% } %></p>
+<form method="post" action="/auth/setup" data-setup-form>
+<input type="hidden" name="_csrf" value="<%= preCsrf %>">
+<input type="hidden" name="code" value="<%= code %>">
+<%# The username helps password managers save the new password. -%>
+<input type="text" name="username" value="<%= username %>" autocomplete="username" class="hide" readonly tabindex="-1" aria-hidden="true">
+<div>
+<label for="setup-password">New password</label>
+<input id="setup-password" type="password" name="password" autocomplete="new-password" minlength="<%= minLength %>" required autofocus>
+<div class="help-text">At least <%= minLength %> characters. A long passphrase is best; common passwords are refused.</div>
+</div>
+<div>
+<label for="setup-confirm">Confirm the password</label>
+<input id="setup-confirm" type="password" name="confirm" autocomplete="new-password" minlength="<%= minLength %>" required>
+</div>
+<% if (deviceSessions) { -%>
+<div data-device-option>
+<label class="inline-block"><input type="checkbox" name="device" value="1"> Keep me signed in on this device</label>
+<div class="help-text">Only when you sign in with two-factor. Leave it off on a shared computer.</div>
+</div>
+<% } -%>
+<button type="submit" class="button primary"><%= purpose === 'reset' ? 'Reset password' : 'Set password' %></button>
+</form>
+<% if (expiresAt) { -%>
+<p class="help-text margin-top">This link works once, until <%= new Date(expiresAt).toUTCString() %>.</p>
+<% } -%>
+<%- include('partials/auth-bottom') %>

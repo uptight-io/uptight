@@ -148,8 +148,8 @@ var coreRoutes = []Route{
 	{Pattern: "POST /api/v1/agents/{id}/revoke", Perm: AgentManage},
 	{Pattern: "POST /api/v1/agents/{id}/upgrade", Perm: AgentManage},
 
-	// Sign-in and roles. These routes have no handler yet; each names the
-	// milestone that adds it. docs/drafts/auth-api.md has their bodies.
+	// Sign-in and roles. A route with Planned has no handler yet; it names
+	// the milestone that adds it. docs/drafts/auth-api.md has the bodies.
 
 	// Your own account (M1a: B1 and B4).
 	{Pattern: "GET /api/v1/me", Perm: Self},
@@ -159,6 +159,7 @@ var coreRoutes = []Route{
 	{Pattern: "GET /api/v1/me/tokens", Perm: Self},
 	{Pattern: "POST /api/v1/me/tokens", Perm: Self},
 	{Pattern: "DELETE /api/v1/me/tokens/{id}", Perm: Self},
+	{Pattern: "GET /api/v1/me/credentials", Perm: Self},
 
 	// Users and service accounts (M1a: B4).
 	{Pattern: "GET /api/v1/users", Perm: UserManage},
@@ -171,6 +172,9 @@ var coreRoutes = []Route{
 	{Pattern: "POST /api/v1/users/{id}/unpin", Perm: UserManage},
 	{Pattern: "GET /api/v1/users/{id}/sessions", Perm: UserManage},
 	{Pattern: "DELETE /api/v1/users/{id}/sessions", Perm: UserManage},
+	{Pattern: "POST /api/v1/users/{id}/setup-link", Perm: UserManage},
+	{Pattern: "DELETE /api/v1/users/{id}/totp", Perm: UserManage},
+	{Pattern: "POST /api/v1/users/{id}/unlock", Perm: UserManage},
 
 	// API and MCP tokens of every user (M1a: B4).
 	{Pattern: "GET /api/v1/tokens", Perm: TokenManage},
@@ -179,17 +183,18 @@ var coreRoutes = []Route{
 
 	// Local sign-in (M1b: B2 and C1). The relay token alone reaches the
 	// AuthFlow routes; logout, reauth and own credentials need a session.
-	{Pattern: "GET /api/v1/auth/config", Perm: AuthFlow, Planned: "M1b"},
-	{Pattern: "POST /api/v1/auth/link", Perm: AuthFlow, Planned: "M1b"},
-	{Pattern: "POST /api/v1/auth/password", Perm: AuthFlow, Planned: "M1b"},
-	{Pattern: "POST /api/v1/auth/setup", Perm: AuthFlow, Planned: "M1b"},
-	{Pattern: "POST /api/v1/auth/totp", Perm: AuthFlow, Planned: "M1b"},
-	{Pattern: "POST /api/v1/auth/logout", Perm: Self, Planned: "M1b"},
-	{Pattern: "POST /api/v1/auth/reauth", Perm: Self, Planned: "M1b"},
-	{Pattern: "POST /api/v1/me/password", Perm: Self, Planned: "M1b"},
-	{Pattern: "POST /api/v1/me/totp", Perm: Self, Planned: "M1b"},
-	{Pattern: "DELETE /api/v1/me/totp", Perm: Self, Planned: "M1b"},
-	{Pattern: "POST /api/v1/me/totp/confirm", Perm: Self, Planned: "M1b"},
+	{Pattern: "GET /api/v1/auth/config", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/link", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/password", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/setup", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/totp", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/logout", Perm: Self},
+	{Pattern: "POST /api/v1/auth/reauth", Perm: Self},
+	{Pattern: "POST /api/v1/me/password", Perm: Self},
+	{Pattern: "POST /api/v1/me/totp", Perm: Self},
+	{Pattern: "DELETE /api/v1/me/totp", Perm: Self},
+	{Pattern: "POST /api/v1/me/totp/confirm", Perm: Self},
+	{Pattern: "POST /api/v1/me/totp/recovery-codes", Perm: Self},
 
 	// OIDC (M1c: B3; back-channel logout M2: C3).
 	{Pattern: "POST /api/v1/auth/oidc/{provider}/start", Perm: AuthFlow, Planned: "M1c"},

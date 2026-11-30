@@ -30,7 +30,19 @@
 <% const onAccount = locals.active === 'account'; -%>
 <%# The header's user name links to /account; narrow screens hide it, so the menu has the link instead. -%>
 <a href="/account" class="app-nav-account<% if (onAccount) { %> active" aria-current="page<% } %>">Your account</a>
+<%# Native sign-in: Sign out is a POST with the session's CSRF token, so no other site can sign you out. -%>
+<% const signOut = locals.nativeAuth && locals.signedIn; -%>
+<% if (signOut) { -%>
+<form method="post" action="/auth/logout" class="app-nav-account" data-sign-out>
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Sign out</button>
+</form>
+<% } -%>
 </nav>
 <% const userName = locals.actorDisplay || locals.actor || ''; -%>
-<span class="app-user"><% if (userName) { %><a class="help-text" href="/account" title="Your account"<% if (onAccount) { %> aria-current="page"<% } %>><%= userName %></a><% } %></span>
+<span class="app-user"><% if (userName) { %><a class="help-text" href="/account" title="Your account"<% if (onAccount) { %> aria-current="page"<% } %>><%= userName %></a><% } %><% if (signOut) { %>
+<form method="post" action="/auth/logout" data-sign-out>
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<button type="submit" class="button small">Sign out</button>
+</form><% } %></span>
 </header>

@@ -66,9 +66,10 @@ async function checkApi(config, logger, { attempt = 1, delayMs } = {}) {
 
 // checkAuthConfig is the startup check of native mode: GET
 // /api/v1/auth/config with the relay token. A 404 means central offers no
-// sign-in (an older central, or one without native sign-in yet), and
-// uptight-web exits 78 instead of serving pages nobody can sign in to. It
-// resolves like checkApi, or to 'exit' after calling exit.
+// sign-in (an older central, or one without native sign-in yet), and a mode
+// other than native means central refuses sessions: either way uptight-web
+// exits 78 instead of serving pages nobody can sign in to. It resolves like
+// checkApi, or to 'exit' after calling exit.
 async function checkAuthConfig(config, logger, { attempt = 1, delayMs, exit = process.exit } = {}) {
   const api = startupClient(config);
   const opts = { delayMs, exit };
@@ -90,7 +91,12 @@ async function checkAuthConfig(config, logger, { attempt = 1, delayMs, exit = pr
   }
   const d = data && typeof data === 'object' ? data : {};
   if (d.mode !== undefined && d.mode !== 'native') {
+    // Central in header mode refuses sessions: every sign-in would fail.
+    // Exit like a config error rather than serve a login nobody can pass.
     logger.error('central\'s auth.mode is not native, so nobody can sign in; set auth.mode: native in server.yaml, or UPTIGHT_WEB_AUTH=header', { api: config.apiURL, mode: String(d.mode) });
+    logger.close();
+    exit(EXIT_CONFIG);
+    return 'exit';
   }
   if (typeof d.public_url === 'string' && d.public_url && originOf(d.public_url) !== config.publicOrigin) {
     logger.error('central\'s public_url differs from UPTIGHT_WEB_PUBLIC_URL; sign-in redirects fail until they match', { central: originOf(d.public_url), web: config.publicOrigin });
