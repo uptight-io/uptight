@@ -370,7 +370,8 @@ Body (at most 4 KiB): `{"username": "alice", "password": "…", "device": true}`
   past 5 min, 401 `{"error":"expired"}` (sign in again). Every wrong code
   also counts toward the account lockout, like a wrong password, so codes
   cannot be guessed without bound by starting new sign-ins; the code that
-  locks the account answers `expired`.
+  locks the account answers `expired`, and so does every other pending
+  sign-in of that user while the lock lasts, even with the right code.
 - With an `enroll` pending and no code: `{"pending": "…"}` starts (or
   restarts) enrolment: 200 `{"result":"enroll","secret":"BASE32",
   "uri":"otpauth://totp/…","qr":"data:image/png;base64,…"}`. An

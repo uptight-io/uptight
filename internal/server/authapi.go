@@ -586,7 +586,9 @@ func (s *Server) handleAuthTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.st.UserByID(ctx, pend.UserID)
-	if err != nil || !localUser(u) {
+	// A lock set after this step began (by wrong codes on other sign-ins)
+	// ends it: a correct code must not sign in a locked account.
+	if err != nil || !localUser(u) || u.Locked {
 		_, _ = s.st.TakePending(ctx, h, pend.Kind)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "expired"})
 		return

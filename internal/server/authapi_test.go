@@ -543,6 +543,10 @@ func TestAuthReviewFixes(t *testing.T) {
 	require.Equal(t, true, detail["has_password"])
 	require.Equal(t, true, detail["totp"])
 
+	// A sign-in waiting for its code when the account locks cannot finish,
+	// even with the right code.
+	_, m = e.login(t, "root", "a different long passphrase", false)
+	hoarded := m["pending"]
 	// Wrong codes count toward the lockout, across sign-ins.
 	for i := 0; i < 3; i++ {
 		_, m := e.login(t, "root", "a different long passphrase", false)
@@ -557,6 +561,10 @@ func TestAuthReviewFixes(t *testing.T) {
 	code, m = e.login(t, "root", "a different long passphrase", false)
 	require.Equal(t, http.StatusUnauthorized, code)
 	require.Equal(t, "invalid_credentials", m["error"], "locked")
+	code, m, _ = e.post(t, "/api/v1/auth/totp", map[string]any{"pending": hoarded,
+		"code": codeAt(t, secret, time.Now().Add(totp.Period))}, relayH()...)
+	require.Equal(t, http.StatusUnauthorized, code)
+	require.Equal(t, "expired", m["error"])
 
 	require.Equal(t, "2001:db8:1:2::/64", ipKey("2001:db8:1:2:aaaa::1"))
 	require.Equal(t, "192.0.2.7", ipKey("192.0.2.7"))
