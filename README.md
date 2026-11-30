@@ -808,7 +808,7 @@ channels:
 
 ### ntfy
 
-An `ntfy` channel publishes to an [ntfy](https://ntfy.sh) topic, so alerts reach phones through the ntfy app (Android, iOS) or the browser. It is free in every edition. It takes `server` (default `https://ntfy.sh`; your own server works too), `topic` (required: 1 to 64 letters, digits, `-` or `_`), an optional login, either `token` (an access token, sent as `Bearer`) or `username` and `password`, and an optional `priority` (1 min to 5 urgent) that replaces the priority below for every alert except deploy-window notices. Write the token, the password and, on a public server, the topic as `${secret:name}`: on ntfy.sh anyone who knows a topic can read it. A literal token or password draws a validation warning, and the config views show a literal topic as `[redacted]`.
+An `ntfy` channel publishes to an [ntfy](https://ntfy.sh) topic, so alerts reach phones through the ntfy app (Android, iOS) or the browser. It is free in every edition. It takes `server` (default `https://ntfy.sh`; your own server works too), `topic` (required: 1 to 64 letters, digits, `-` or `_`), an optional login, either `token` (an access token, sent as `Bearer`) or `username` and `password`, and an optional `priority` (1 min to 5 urgent) that replaces the priority below for every alert except deploy-window notices. Write the token, the password and, on a public server, the topic as `${secret:name}`: on ntfy.sh anyone who knows a topic can read it. A literal token or password draws a validation warning, and the config views show a literal topic as `[redacted]`. A channel made in the web UI must use `${secret:name}` for the topic, the token and the password, so it can be edited later.
 
 ```yaml
 channels:
@@ -828,7 +828,8 @@ channels:
 | down, other severities | 4 high | 🚨 `rotating_light` |
 | warning | 3 default | ⚠️ `warning` |
 | flapping | by level, as above | 🔁 `repeat` |
-| resolved, stable | 2 low | ✅ `white_check_mark` |
+| resolved, stable at UP | 2 low | ✅ `white_check_mark` |
+| stable at DOWN or warning | by level, as above | by level, as above |
 | deploy window and maintenance notices | 2 low, whatever `priority` says | 🔧 `wrench` |
 | Send test | 3 default | 🔔 `bell` |
 

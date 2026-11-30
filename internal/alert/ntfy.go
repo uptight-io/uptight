@@ -89,7 +89,8 @@ func (s *ntfySender) click(n Notification) string {
 // ntfyPriority maps n to an ntfy priority: a deploy notice is low whatever
 // the channel says; else the channel's priority when set; else urgent for
 // a critical check down, high for another check down, default for a
-// warning or a test, and low once resolved or stable.
+// warning or a test, and low once resolved or stable at UP (a check that
+// settled DOWN keeps the priority of its level).
 func ntfyPriority(ch config.Channel, n Notification) int {
 	switch {
 	case n.Event == EventMaintenance:
@@ -98,7 +99,7 @@ func ntfyPriority(ch config.Channel, n Notification) int {
 		return *ch.Priority
 	case n.Event == EventTest:
 		return ntfyDefault
-	case n.Event == EventResolved, n.Event == EventStable:
+	case n.Event == EventResolved, n.Event == EventStable && n.Level == check.StatusUp:
 		return ntfyLow
 	case n.Level == check.StatusDown && n.Severity == "critical":
 		return ntfyUrgent

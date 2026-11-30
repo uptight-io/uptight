@@ -513,6 +513,11 @@ func TestUIChannelRequiresSecretRefs(t *testing.T) {
 	require.Equal(t, []string{`ui: channel "hook-x": headers.X-A: must be a ${secret:name} reference`}, problems(t, body))
 
 	code, body = e.do(t, http.MethodPost, "/api/v1/config/channels",
+		specBody(t, "name: ntfy-x\ntype: ntfy\ntopic: uptight-oncall\n"))
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	require.Equal(t, []string{`ui: channel "ntfy-x": topic: must be a ${secret:name} reference`}, problems(t, body))
+
+	code, body = e.do(t, http.MethodPost, "/api/v1/config/channels",
 		specBody(t, "name: slack-x\ntype: slack\nwebhook_url: ${secret:slackx}\n"))
 	require.Equal(t, http.StatusCreated, code, body)
 	v := view(t, body)
