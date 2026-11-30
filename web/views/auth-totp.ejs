@@ -1,0 +1,36 @@
+<%#
+  The second step after a correct password (GET and POST /auth/totp): a
+  TOTP code, or a recovery code in the same field.
+-%>
+<%- include('partials/auth-top') %>
+<% if (attemptsLeft !== null) { -%>
+<p class="help-text" data-attempts-left><%= attemptsLeft === 1 ? '1 attempt left.' : `${attemptsLeft} attempts left.` %></p>
+<% } -%>
+<form method="post" action="/auth/totp" data-totp-form>
+<input type="hidden" name="_csrf" value="<%= preCsrf %>">
+<input type="hidden" name="return_to" value="<%= back %>">
+<% if (recovery) { -%>
+<input type="hidden" name="recovery" value="1">
+<div>
+<label for="totp-code">Recovery code</label>
+<input id="totp-code" type="text" name="code" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus maxlength="64">
+<div class="help-text">Each recovery code works once.</div>
+</div>
+<% } else { -%>
+<div>
+<label for="totp-code">Code from your authenticator app</label>
+<input id="totp-code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required autofocus maxlength="64">
+</div>
+<% } -%>
+<button type="submit" class="button primary">Continue</button>
+</form>
+<p class="margin-top">
+<% const params = back !== '/' ? `return_to=${encodeURIComponent(back)}` : ''; -%>
+<% if (recovery) { -%>
+<a href="/auth/totp<%= params ? `?${params}` : '' %>">Use your authenticator app</a>
+<% } else { -%>
+<a href="/auth/totp?recovery=1<%= params ? `&${params}` : '' %>" data-use-recovery>Use a recovery code</a>
+<% } -%>
+· <a href="<%= back !== '/' ? `/auth/login?return_to=${encodeURIComponent(back)}` : '/auth/login' %>">Start again</a>
+</p>
+<%- include('partials/auth-bottom') %>

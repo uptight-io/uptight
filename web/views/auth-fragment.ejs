@@ -1,0 +1,14 @@
+<%#
+  /auth/setup#<code> and /auth/link#<code>. Browsers never send the
+  fragment, so the code reaches no log or Referer: main.js moves it into
+  this form, clears it from the address bar and submits (action).
+-%>
+<%- include('partials/auth-top') %>
+<form method="post" action="<%= action %>" data-fragment-form>
+<input type="hidden" name="_csrf" value="<%= preCsrf %>">
+<input type="hidden" name="code" value="">
+<p data-fragment-wait>Opening your link…</p>
+<p class="hide" data-fragment-missing>This link is incomplete: the part after # is missing. Copy the whole link and open it again.</p>
+<noscript><p>Opening this link needs JavaScript. Turn it on for this site and reload the page.</p></noscript>
+</form>
+<%- include('partials/auth-bottom') %>

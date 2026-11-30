@@ -99,11 +99,6 @@ func internalFail() *authFail {
 	return &authFail{http.StatusInternalServerError, map[string]any{"error": "internal error", "reason": reasonInternal}}
 }
 
-// stepUp is the step-up hook (chunk C1 sets it from its own file in an
-// init function). It reports whether p must re-authenticate before using
-// perm on r; nil means no step-up is enforced.
-var stepUp func(s *Server, r *http.Request, p authz.Principal, perm authz.Perm) bool
-
 // authn holds the credentials of server.yaml, compiled once per Handler.
 type authn struct {
 	s           *Server
@@ -422,7 +417,7 @@ func (a *authn) authorize(r *http.Request, got authenticated, pattern string) *a
 		a.deny(r.Context(), p, r.Method, pattern, perm)
 		return needsPermission(perm)
 	}
-	if stepUp != nil && stepUp(a.s, r, p, perm) {
+	if a.s.needsStepUp(r, p, pattern, perm) {
 		return reauthenticate()
 	}
 	if p.Kind == authz.KindSession && isUnsafe(r.Method) && !auth.CheckCSRF(got.session, r.Header.Get(headerCSRF)) {
@@ -516,7 +511,19 @@ type meView struct {
 	Permissions authz.PermSet   `json:"permissions"`
 	// Mode is central's auth.mode: header or native.
 	Mode string `json:"mode"`
+	// BreakGlass lists the break-glass sign-ins of the last 7 days, for
+	// principals who manage users (they see a notice); omitted otherwise.
+	BreakGlass []breakGlassView `json:"break_glass,omitempty"`
 }
+
+// breakGlassView is one recent break-glass sign-in.
+type breakGlassView struct {
+	Username string    `json:"username"`
+	At       time.Time `json:"at"`
+}
+
+// breakGlassNoticeFor is how long admins see a break-glass sign-in.
+const breakGlassNoticeFor = 7 * 24 * time.Hour
 
 // meUserView is the user part of GET /api/v1/me.
 type meUserView struct {
@@ -551,6 +558,7 @@ func (s *Server) authRoutes(mux *http.ServeMux) {
 	s.meRoutes(mux)
 	s.userRoutes(mux)
 	s.tokenRoutes(mux)
+	s.signinRoutes(mux)
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -568,6 +576,15 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	if p.Kind == authz.KindSession {
 		at := p.AuthAt.UTC()
 		v.Principal.AuthAt = &at
+	}
+	if p.Can(authz.UserManage) && s.sc.Auth.Native() {
+		rows, err := s.st.RecentAudit(r.Context(), auditBreakGlassUsed, breakGlassNoticeFor, 10)
+		if err != nil {
+			slog.Error("read break-glass sign-ins", "error", err)
+		}
+		for _, row := range rows {
+			v.BreakGlass = append(v.BreakGlass, breakGlassView{Username: row.Actor, At: row.At.UTC()})
+		}
 	}
 	if p.UserID != 0 {
 		u, ok := r.Context().Value(authUserKey).(store.User)

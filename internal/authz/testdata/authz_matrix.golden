@@ -24,17 +24,17 @@ GET /api/v1/alerting/explain                   read               .     x       
 POST /api/v1/alerting/preview                  read               .     x       x          x       x      .      x    .
 GET /api/v1/audit                              audit.read         .     .       .          .       x      .      x    .
 GET /api/v1/audit/export                       audit.read         .     .       .          .       x      .      x    .  M2
-GET /api/v1/auth/config                        auth.flow          .     .       .          .       .      x      .    .  M1b
-POST /api/v1/auth/link                         auth.flow          .     .       .          .       .      x      .    .  M1b
-POST /api/v1/auth/logout                       self               x     x       x          x       x      .      .    .  M1b
+GET /api/v1/auth/config                        auth.flow          .     .       .          .       .      x      .    .
+POST /api/v1/auth/link                         auth.flow          .     .       .          .       .      x      .    .
+POST /api/v1/auth/logout                       self               x     x       x          x       x      .      .    .
 POST /api/v1/auth/oidc/{provider}/backchannel  auth.flow          .     .       .          .       .      x      .    .  M2
 POST /api/v1/auth/oidc/{provider}/callback     auth.flow          .     .       .          .       .      x      .    .  M1c
 POST /api/v1/auth/oidc/{provider}/start        auth.flow          .     .       .          .       .      x      .    .  M1c
-POST /api/v1/auth/password                     auth.flow          .     .       .          .       .      x      .    .  M1b
-POST /api/v1/auth/reauth                       self               x     x       x          x       x      .      .    .  M1b
-POST /api/v1/auth/setup                        auth.flow          .     .       .          .       .      x      .    .  M1b
+POST /api/v1/auth/password                     auth.flow          .     .       .          .       .      x      .    .
+POST /api/v1/auth/reauth                       self               x     x       x          x       x      .      .    .
+POST /api/v1/auth/setup                        auth.flow          .     .       .          .       .      x      .    .
 GET /api/v1/auth/status                        user.manage        .     .       .          .       x      .      .    .  M1c
-POST /api/v1/auth/totp                         auth.flow          .     .       .          .       .      x      .    .  M1b
+POST /api/v1/auth/totp                         auth.flow          .     .       .          .       .      x      .    .
 GET /api/v1/checks                             read               .     x       x          x       x      .      x    .
 GET /api/v1/checks/{name}                      read               .     x       x          x       x      .      x    .
 GET /api/v1/checks/{name}/history              read               .     x       x          x       x      .      x    .
@@ -76,16 +76,18 @@ DELETE /api/v1/maintenance/windows/{id}        maintenance.write  .     .       
 GET /api/v1/maintenance/windows/{id}           maintenance.read   .     x       x          x       x      .      x    x
 PATCH /api/v1/maintenance/windows/{id}         maintenance.write  .     .       x          x       x      .      .    x
 GET /api/v1/me                                 self               x     x       x          x       x      .      .    .
-POST /api/v1/me/password                       self               x     x       x          x       x      .      .    .  M1b
+GET /api/v1/me/credentials                     self               x     x       x          x       x      .      .    .
+POST /api/v1/me/password                       self               x     x       x          x       x      .      .    .
 DELETE /api/v1/me/sessions                     self               x     x       x          x       x      .      .    .
 GET /api/v1/me/sessions                        self               x     x       x          x       x      .      .    .
 DELETE /api/v1/me/sessions/{id}                self               x     x       x          x       x      .      .    .
 GET /api/v1/me/tokens                          self               x     x       x          x       x      .      .    .
 POST /api/v1/me/tokens                         self               x     x       x          x       x      .      .    .
 DELETE /api/v1/me/tokens/{id}                  self               x     x       x          x       x      .      .    .
-DELETE /api/v1/me/totp                         self               x     x       x          x       x      .      .    .  M1b
-POST /api/v1/me/totp                           self               x     x       x          x       x      .      .    .  M1b
-POST /api/v1/me/totp/confirm                   self               x     x       x          x       x      .      .    .  M1b
+DELETE /api/v1/me/totp                         self               x     x       x          x       x      .      .    .
+POST /api/v1/me/totp                           self               x     x       x          x       x      .      .    .
+POST /api/v1/me/totp/confirm                   self               x     x       x          x       x      .      .    .
+POST /api/v1/me/totp/recovery-codes            self               x     x       x          x       x      .      .    .
 GET /api/v1/mutes                              read               .     x       x          x       x      .      x    .
 POST /api/v1/mutes                             mute.write         .     .       x          x       x      .      .    .
 DELETE /api/v1/mutes/{id}                      mute.write         .     .       x          x       x      .      .    .
@@ -118,4 +120,7 @@ POST /api/v1/users/{id}/invite                 user.manage        .     .       
 PUT /api/v1/users/{id}/role                    user.manage        .     .       .          .       x      .      .    .
 DELETE /api/v1/users/{id}/sessions             user.manage        .     .       .          .       x      .      .    .
 GET /api/v1/users/{id}/sessions                user.manage        .     .       .          .       x      .      .    .
+POST /api/v1/users/{id}/setup-link             user.manage        .     .       .          .       x      .      .    .
+DELETE /api/v1/users/{id}/totp                 user.manage        .     .       .          .       x      .      .    .
+POST /api/v1/users/{id}/unlock                 user.manage        .     .       .          .       x      .      .    .
 POST /api/v1/users/{id}/unpin                  user.manage        .     .       .          .       x      .      .    .

@@ -187,7 +187,7 @@ test('the startup check uses the relay token on /me and names no user', async t 
   assert.equal(api.calls.at(-1).headers['x-forwarded-user'], undefined);
 });
 
-test('native startup: no sign-in at central exits 78; a refused token or mismatch is an ERROR', async t => {
+test('native startup: no sign-in at central, or central in header mode, exits 78; a refused token or mismatch is an ERROR', async t => {
   const answers = { config: [404, { error: 'not found' }] };
   const api = await startFakeApi({ 'GET /api/v1/auth/config': () => answers.config });
   t.after(() => api.close());
@@ -217,7 +217,9 @@ test('native startup: no sign-in at central exits 78; a refused token or mismatc
 
   answers.config = [200, { mode: 'header', public_url: 'https://uptight.example.com' }];
   log = capture();
-  assert.equal(await checkAuthConfig(config, log.logger), 'ok');
+  exited = null;
+  assert.equal(await checkAuthConfig(config, log.logger, { exit: code => { exited = code; } }), 'exit');
+  assert.equal(exited, EXIT_CONFIG, 'central in header mode refuses every sign-in');
   assert.equal(log.lines.length, 1);
   assert.match(log.lines[0].msg, /auth\.mode is not native/);
 

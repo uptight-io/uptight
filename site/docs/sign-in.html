@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Built-in sign-in · Uptight docs</title>
+<meta name="description" content="Turn on Uptight's built-in sign-in: local accounts with a password and two-factor, the first admin, sessions, lockout, and recovery when someone is locked out.">
+<link rel="canonical" href="https://uptight.io/docs/sign-in">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Built-in sign-in · Uptight docs">
+<meta property="og:description" content="Turn on Uptight's built-in sign-in: local accounts with a password and two-factor, the first admin, sessions, lockout, and recovery when someone is locked out.">
+<meta property="og:url" content="https://uptight.io/docs/sign-in">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
+<h1>Built-in sign-in</h1>
+<p class="lead">Uptight can sign people in itself, with local accounts: a username, a password and two-factor. Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. You no longer need a sign-in proxy. Free in every edition, from 0.12.0.</p>
+<div class="note"><p>Sign-in through a proxy (header mode) stays the default, and nothing changes on upgrade until you turn this on. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release, and passkeys later.</p></div>
+
+<h2 id="turn-on">Turn it on</h2>
+<p>Upgrade every central node and uptight-web to 0.12 first. uptight-web must be on https. On central, as root:</p>
+<pre><code>sudo uptight auth init                      # secret key + relay token, fills UPTIGHT_WEB_TOKEN in web.env
+sudo uptight users setup-link --admin you   # prints https://…/auth/setup#…</code></pre>
+<p>In <code>/etc/uptight/server.yaml</code> (<code>auth init</code> wrote <code>secret_key</code> and <code>web_tokens</code> already):</p>
+<pre><code>public_url: https://uptight.example.com
+auth:
+  mode: native
+  secret_key: …
+  web_tokens: …</code></pre>
+<p>In <code>/etc/uptight/web.env</code>:</p>
+<pre><code>UPTIGHT_WEB_AUTH=native
+UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com</code></pre>
+<p>Then restart both:</p>
+<pre><code>systemctl restart uptight uptight-web</code></pre>
+<p>Open the link, choose a password and set up two-factor. The link works once, within 1 hour; if it runs out, run <code>setup-link</code> again. Pick a name your proxy never sent: a user the proxy named cannot get a password. With Docker: <code>docker compose exec uptight uptight users setup-link --admin me</code>. On NixOS: <code>services.uptight-web.auth = "native"</code>, an https <code>publicUrl</code>, and on central <code>settings.auth.mode = "native"</code> and <code>authSecretKeyFile</code> (see <a href="install-central.html#nixos">NixOS</a>).</p>
+<ul>
+<li><b>https.</b> <code>public_url</code> and <code>UPTIGHT_WEB_PUBLIC_URL</code> are the same browser-facing address, and both must be https, because the session cookie is only safe over https. <code>http://localhost</code> and <code>http://127.0.0.1</code> are fine. For a homelab on plain http, set <code>UPTIGHT_WEB_ALLOW_HTTP=1</code> in both <code>/etc/uptight/env</code> (central) and <code>web.env</code>. Passwords and session cookies then cross the network unencrypted.</li>
+<li><b>What refuses to start.</b> Central in native mode exits 78 without <code>public_url</code>, <code>auth.secret_key</code> or a relay token, and names the key. uptight-web exits 78 without <code>UPTIGHT_WEB_TOKEN</code> or <code>UPTIGHT_WEB_PUBLIC_URL</code>, and while central is older than 0.12 or still in header mode.</li>
+<li><b>The api_token stops working for the API</b> in native mode. It still links the nodes of a cluster. Move scripts to a service account's token before you switch (<code>sudo uptight tokens create --service ci --role responder</code>), or set <code>auth.api_token_access: admin</code>.</li>
+<li><b>People your proxy named</b> cannot sign in in native mode: they have no password. Give each person a local account (below). Their old user and its audit history stay.</li>
+<li><b>Going back:</b> set <code>auth.mode: header</code> and <code>UPTIGHT_WEB_AUTH=header</code>, and restart. Accounts stay in the database.</li>
+</ul>
+
+<h2 id="accounts">The first admin and new accounts</h2>
+<p>There is no first-run page and no "first visitor becomes admin". <code>sudo uptight users setup-link --admin &lt;name&gt;</code> on a central host creates the user as an admin if needed and prints a one-time link to set a password. While there is no admin, the sign-in page says to run it. The code in a link comes after <code>#</code>, so it never reaches a proxy's access log.</p>
+<p>To add someone, create the user on <b>Settings → Users</b>, then <b>Create setup link</b> on their page, or run <code>sudo uptight users create alice --role editor</code>, which prints the link. Send it to them. A setup link works once, within 24 hours (1 hour for an admin), and Uptight shows it once.</p>
+
+<h2 id="two-factor">Two-factor</h2>
+<ul>
+<li>Codes come from any authenticator app: scan the QR code or type the key. Set it up on <b>Your account</b>, or at sign-in when it is required.</li>
+<li>By default admins must have it. <code>auth.local.require_totp</code> is <code>admin</code>, <code>all</code> or <code>none</code>. An admin without two-factor is asked to set it up at sign-in, and gets in only after that.</li>
+<li>Setting it up shows <b>10 recovery codes</b>, once. Each works once in place of a code. Your account page shows how many are left, and <b>New recovery codes</b> there makes a new set of 10, shown once; the old ones stop working.</li>
+<li>A code works once: the same code is refused a second time.</li>
+</ul>
+<pre><code>auth:
+  mode: native
+  local:
+    require_totp: all          # admin (default) | all | none
+    password_min_length: 12    # at least 8</code></pre>
+
+<h2 id="sessions">Sessions</h2>
+<ul>
+<li>A session ends after 8 hours without activity, and 24 hours after sign-in at the latest. A page refreshing itself in a forgotten tab does not count as activity.</li>
+<li><b>Keep me signed in on this device</b> lasts 14 days without activity and 30 days at most. It is offered only after two-factor. Use it for phones and wall screens, with a viewer account on a wall screen.</li>
+<li>Changing your password or two-factor signs you out everywhere else. A user has at most 20 sessions; a new one ends the oldest.</li>
+<li><b>Sign out</b> is in the menu. Your account page lists where you are signed in and signs out any of them. Disabling a user signs them out at once.</li>
+<li><b>Asked for your password again?</b> Managing users or tokens, creating a token, changing your two-factor and getting new recovery codes need a sign-in within the last 15 minutes. Otherwise Uptight asks for your password (and code), then carries on. Changing your password does not count as a fresh sign-in.</li>
+</ul>
+<pre><code>auth:
+  session:
+    idle_timeout: 8h
+    absolute_timeout: 24h            # at most 720h
+    device_idle_timeout: 336h        # "keep me signed in"; 0 removes the option
+    device_absolute_timeout: 720h
+    reauth_window: 15m</code></pre>
+
+<h2 id="passwords">Passwords and lockout</h2>
+<ul>
+<li>At least 12 characters, and no rules about digits or symbols. Uptight refuses the 10,000 most common passwords, and your username or email address. Passwords are stored as Argon2id hashes.</li>
+<li>Every failed sign-in gets the same answer, "Invalid username or password", whatever went wrong. The audit log has the real reason.</li>
+<li>10 failures in 15 minutes lock the account's password sign-in for 15 minutes (<code>auth.local.lockout</code>). Wrong two-factor codes count as failures too, at sign-in and when you are asked again. Each client address gets 30 attempts in 10 minutes; an IPv6 client counts by its /64.</li>
+<li>There is no "forgot password" email, by design: whoever controls the email settings could then take over accounts. An admin creates a reset link instead.</li>
+</ul>
+
+<h2 id="recovery">When someone is locked out</h2>
+<table>
+<thead><tr><th>Problem</th><th>Fix</th></tr></thead>
+<tbody>
+<tr><td>Forgot the password</td><td><b>Create password reset link</b> on Settings → Users, or <code>sudo uptight users reset-password alice</code>. It works once, within 24 hours (1 hour for an admin). The old password works until then.</td></tr>
+<tr><td>Lost the phone and the recovery codes</td><td><b>Remove two-factor</b>, or <code>sudo uptight users totp-reset alice</code>. They set it up again at their next sign-in.</td></tr>
+<tr><td>Locked after failed attempts</td><td><b>Unlock</b>, or <code>sudo uptight users unlock alice</code>, or wait 15 minutes.</td></tr>
+<tr><td>A device in the wrong hands</td><td><code>sudo uptight users revoke-sessions alice</code>, and a password reset.</td></tr>
+<tr><td>No admin can sign in</td><td><code>sudo uptight users break-glass &lt;admin&gt;</code> on a central host.</td></tr>
+</tbody>
+</table>
+<p><b>Break-glass</b> prints a one-time sign-in link, valid 15 minutes, that needs no password or two-factor. The session lasts at most 1 hour. It works even with <code>auth.local.enabled: false</code>, when setup and reset links and password changes are refused. It is in the audit log, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every <code>uptight users</code> command, it needs root on a central host and opens the database directly, so it works while central is stopped.</p>
+
+<h2 id="secret-key">Back up the secret key</h2>
+<p><code>auth.secret_key</code> encrypts the two-factor secrets in the database. Back it up, apart from the database backup. If you lose it, nobody's two-factor works: restore the key, or run <code>sudo uptight users totp-reset &lt;name&gt;</code> for everyone who had two-factor, and they set it up again.</p>
+
+<h2 id="cluster">High availability <span class="pro">Team</span></h2>
+<p>Give every node the same <code>auth:</code> block, secret key, relay tokens and <code>public_url</code>; Settings → Config flags a node whose auth settings differ. Sessions live in the database, so any node and any uptight-web serve any user, and the load balancer needs no sticky sessions. Node-to-node traffic carries session tokens: keep it on a private network.</p>
+
+<p>Every setting, command and API route is in the README's "Built-in sign-in" section. Roles and tokens work the same way in both modes: see <a href="users-and-roles.html">Users and roles</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

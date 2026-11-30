@@ -14,6 +14,7 @@ let
     { env = "UPTIGHT_ENROLLMENT_TOKEN"; id = "enrollment-token"; file = cfg.enrollmentTokenFile; }
     { env = "UPTIGHT_MCP_TOKEN"; id = "mcp-token"; file = cfg.mcpTokenFile; }
     { env = "UPTIGHT_WEB_TOKEN"; id = "web-token"; file = cfg.webTokenFile; }
+    { env = "UPTIGHT_AUTH_SECRET_KEY"; id = "auth-secret-key"; file = cfg.authSecretKeyFile; }
     { env = "UPTIGHT_DATABASE_URL"; id = "database-url"; file = cfg.databaseUrlFile; }
     { env = "UPTIGHT_DEADMAN_URL"; id = "deadman-url"; file = cfg.deadmanUrlFile; }
   ];
@@ -144,6 +145,11 @@ in
       "env" (UPTIGHT_WEB_TOKEN): at least 32 characters, different from every
       other token. services.uptight-web on the same host sends it instead of
       the API token.'';
+    authSecretKeyFile = secretFileOption "/run/secrets/uptight-auth-key" ''
+      auth.secret_key (UPTIGHT_AUTH_SECRET_KEY): base64 of 32 random bytes
+      (head -c 32 /dev/urandom | base64). It encrypts two-factor secrets, so
+      built-in sign-in (settings.auth.mode = "native") needs it. Back it up:
+      losing it means resetting everyone's two-factor.'';
     databaseUrlFile = secretFileOption "/run/secrets/uptight-database-url"
       "The PostgreSQL URL, with its password (UPTIGHT_DATABASE_URL).";
     deadmanUrlFile = secretFileOption "/run/secrets/uptight-deadman-url"
@@ -205,7 +211,7 @@ in
   config = lib.mkIf cfg.enable {
     assertions =
       uptightLib.absolutePathAssertions "services.uptight" {
-        inherit (cfg) apiTokenFile enrollmentTokenFile mcpTokenFile webTokenFile databaseUrlFile
+        inherit (cfg) apiTokenFile enrollmentTokenFile mcpTokenFile webTokenFile authSecretKeyFile databaseUrlFile
           deadmanUrlFile secretsFile environmentFile;
       }
       ++ [

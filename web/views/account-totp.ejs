@@ -1,0 +1,15 @@
+<%#
+  Setting up two-factor from Your account (POST /account/totp, and POST
+  /account/totp/confirm when the code was wrong).
+-%>
+<%- include('partials/top') %>
+<p class="margin-bottom"><a href="/account">← Your account</a></p>
+<h1 class="margin-bottom">Set up two-factor</h1>
+<div class="frame frame-section" style="max-width: 520px" data-account-totp-setup>
+<% if (locals.error) { -%>
+<%- ui.alert({ level: 'danger', text: error }) %>
+<% } -%>
+<%- include('partials/totp-setup', { action: '/account/totp/confirm', csrf: csrfToken, hidden: { return_to: '/account' } }) %>
+<p class="help-text margin-top">Turning it on signs you out everywhere else.</p>
+</div>
+<%- include('partials/bottom') %>

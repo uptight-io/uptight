@@ -24,6 +24,7 @@ let
       UPTIGHT_WEB_LISTEN = cfg.listen;
       UPTIGHT_WEB_IDENTITY_HEADER = cfg.identityHeader;
     }
+    // lib.optionalAttrs (cfg.auth == "native") { UPTIGHT_WEB_AUTH = "native"; }
     // lib.optionalAttrs (cfg.publicUrl != null) { UPTIGHT_WEB_PUBLIC_URL = cfg.publicUrl; }
     // lib.optionalAttrs (cfg.defaultUser != null) { UPTIGHT_WEB_DEFAULT_USER = cfg.defaultUser; }
     // lib.optionalAttrs (cfg.statusListen != null) { UPTIGHT_WEB_STATUS_LISTEN = cfg.statusListen; }
@@ -102,6 +103,18 @@ in
         LoadCredential=; it never enters the Nix store, so this is a string,
         not a path. Defaults to the hub's token file when the hub runs on this
         host and no webTokenFile is set (the .deb's postinst does the same).
+      '';
+    };
+
+    auth = lib.mkOption {
+      type = lib.types.enum [ "header" "native" ];
+      default = "header";
+      description = ''
+        How people sign in (UPTIGHT_WEB_AUTH). "header" trusts the sign-in
+        proxy's identityHeader. "native" shows Uptight's own sign-in pages
+        (local accounts with two-factor) and needs webTokenFile, an https
+        publicUrl, and settings.auth.mode = "native" plus authSecretKeyFile
+        on the hub.
       '';
     };
 

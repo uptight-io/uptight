@@ -123,10 +123,10 @@ mcp:
 # Users and roles (README "Users and roles"). Without this block central
 # runs in header mode: uptight-web forwards the user your sign-in proxy
 # names, each new name becomes a user with default_role (admin, as before),
-# and admins can lower roles in Settings > Users. native mode is for
-# Uptight's own sign-in, which comes in a later release: keep header until
-# then. Read at start only; give every HA node the same block, secret key
-# and relay tokens. sudo uptight auth init adds a secret key and a relay token.
+# and admins can lower roles in Settings > Users. mode: native turns on
+# Uptight's own sign-in (local accounts with two-factor; README "Built-in
+# sign-in"). Read at start only; give every HA node the same block, secret
+# key and relay tokens. sudo uptight auth init adds a secret key and a relay token.
 # auth:
 #   mode: header                       # header (default) | native
 #   secret_key: ${secret:auth_key}     # base64 of 32 bytes: head -c 32 /dev/urandom | base64 (UPTIGHT_AUTH_SECRET_KEY)

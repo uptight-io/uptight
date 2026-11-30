@@ -1,0 +1,32 @@
+<%#
+  The login page (GET and POST /auth/login). cfg is central's auth config
+  (routes/auth.js parseAuthConfig); back is where to go after signing in.
+-%>
+<%- include('partials/auth-top') %>
+<% if (!cfg.admins) { -%>
+<div data-no-admins><%- ui.alert({ level: 'warning', title: 'No admin yet', text: 'Nobody can manage this Uptight yet. On the central host, run sudo uptight users setup-link --admin <name> and open the link it prints.' }) %></div>
+<% } -%>
+<% if (cfg.localEnabled) { -%>
+<form method="post" action="/auth/login" class="margin-top" data-login-form>
+<input type="hidden" name="_csrf" value="<%= preCsrf %>">
+<input type="hidden" name="return_to" value="<%= back %>">
+<div>
+<label for="login-username">Username</label>
+<input id="login-username" type="text" name="username" value="<%= username %>" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus maxlength="256">
+</div>
+<div>
+<label for="login-password">Password</label>
+<input id="login-password" type="password" name="password" autocomplete="current-password" required>
+</div>
+<% if (cfg.deviceSessions) { -%>
+<div data-device-option>
+<label class="inline-block"><input type="checkbox" name="device" value="1"<% if (device) { %> checked<% } %>> Keep me signed in on this device</label>
+<div class="help-text">Only when you sign in with two-factor. Leave it off on a shared computer.</div>
+</div>
+<% } -%>
+<button type="submit" class="button primary">Sign in</button>
+</form>
+<% } else { -%>
+<p data-local-disabled>Password sign-in is turned off on this Uptight. Ask an admin how to sign in.</p>
+<% } -%>
+<%- include('partials/auth-bottom') %>

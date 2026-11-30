@@ -9,6 +9,9 @@
 <%- include('partials/account-token-created', { created }) %>
 <% } -%>
 <%- include('partials/account-profile') %>
+<% if (locals.creds && creds.local && locals.nativeAuth) { -%>
+<%- include('partials/account-credentials') %>
+<% } -%>
 <%- include('partials/account-tokens') %>
 <%- include('partials/account-sessions') %>
 <% } -%>

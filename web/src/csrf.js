@@ -91,14 +91,16 @@ function originOf(url) {
 // sessionCsrfProtect checks every unsafe request in native mode. The
 // request must come from the public origin (Origin, or the Referer when a
 // browser sends no Origin) and carry the session's token. A request with no
-// session is refused: the sign-in forms (chunk W2) bring their own pre-login
-// token.
-function sessionCsrfProtect(publicOrigin, cookieName) {
+// session is refused. The sign-in forms (preLogin, exact paths) are checked
+// for their origin only here: they have no session yet and check their own
+// pre-login token (session.js, routes/auth.js).
+function sessionCsrfProtect(publicOrigin, cookieName, preLogin = new Set()) {
   return (req, res, next) => {
     if (SAFE_METHODS.has(req.method)) return next();
     const origin = req.get('Origin');
     const from = origin !== undefined ? origin : originOf(req.get('Referer') || '');
     if (from !== publicOrigin) return refuse(res, 'Cross-origin request refused');
+    if (req.method === 'POST' && preLogin.has(req.path)) return next();
     const session = sessionToken(req, cookieName);
     const token = (req.body && typeof req.body._csrf === 'string' && req.body._csrf) || req.get('X-CSRF-Token');
     if (!session || !sameString(sessionCsrf(session), token)) {

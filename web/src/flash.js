@@ -70,11 +70,33 @@ function readFlash(query) {
   return { level, text: subject ? `${text}: ${subject}` : text };
 }
 
-// safeReturn allows only same-site absolute paths: "/" not followed by "/"
-// or "\" (browsers treat "\" as "/"), and no control characters.
-function safeReturn(p) {
-  if (typeof p === 'string' && /^\/(?![/\\])/.test(p) && !/[\u0000-\u001f\u007f]/.test(p)) return p;
-  return '/';
+// RETURN_MAX is the longest return_to kept, in bytes.
+const RETURN_MAX = 2048;
+
+// unsafePath reports whether p is not a plain same-site path: it must start
+// with "/" not followed by "/" or "\" (browsers treat "\" as "/", and "//x"
+// is another host), hold no control characters (browsers strip tabs and
+// newlines, so "/\t/evil" becomes "//evil"), and not be a sign-in page
+// ("/auth/…"), which would send the user round in a loop. Express matches
+// paths case-insensitively, so "/AUTH/" is a sign-in page too.
+function unsafePath(p) {
+  return !/^\/(?![/\\])/.test(p) || /[\u0000-\u001f\u007f]/.test(p) || /^\/auth(?:[/?#\\]|$)/i.test(p);
 }
 
-module.exports = { FLASH, flashURL, readFlash, safeReturn };
+// safeReturn allows only same-site absolute paths (see unsafePath), and
+// '/' for anything else. It checks the value as given and once
+// percent-decoded, so "/%2F%2Fevil" or "/%5Cevil" cannot become another
+// host in a component that decodes before redirecting (sso-rbac-plan 9.6).
+function safeReturn(p) {
+  if (typeof p !== 'string' || Buffer.byteLength(p) > RETURN_MAX) return '/';
+  let decoded;
+  try {
+    decoded = decodeURIComponent(p);
+  } catch {
+    return '/';
+  }
+  if (unsafePath(p) || unsafePath(decoded)) return '/';
+  return p;
+}
+
+module.exports = { FLASH, flashURL, readFlash, safeReturn, RETURN_MAX };

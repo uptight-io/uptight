@@ -76,6 +76,7 @@ async function poll() {
     const url = new URL(window.location.href);
     url.searchParams.set('partial', '1');
     const res = await fetch(url, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+    if (signedOut(res)) return;
     if (!res.ok || res.redirected) return;
     const html = await res.text();
     // The user may have started editing while the request was in flight.
@@ -87,6 +88,16 @@ async function poll() {
   } finally {
     polling = false;
   }
+}
+
+// signedOut reloads the page when a background request finds the session
+// gone (native sign-in answers a polled fragment with 401 "Sign in again."),
+// so the user lands on the login page instead of a page that stopped
+// updating. It reports whether it did.
+function signedOut(res) {
+  if (res.status !== 401) return false;
+  window.location.reload();
+  return true;
 }
 
 const pollEl = document.querySelector('[data-poll]');
@@ -140,6 +151,7 @@ function watchRunNow(target, btn) {
     }
     try {
       const res = await fetch(url, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+      if (signedOut(res)) return;
       const html = await res.text();
       // A full page (an SSO sign-in, an error page) never ends the poll.
       if (!res.redirected && !FULL_PAGE.test(html)) {
@@ -239,3 +251,26 @@ document.addEventListener('click', event => {
   else form.requestSubmit();
 });
 
+
+// form[data-fragment-form]: a setup, reset or break-glass link
+// (/auth/setup#<code>). The code is in the fragment so that it reaches no
+// server log, proxy or Referer. Move it into the form, take it out of the
+// address bar and history, and submit.
+const fragmentForm = document.querySelector('form[data-fragment-form]');
+if (fragmentForm) {
+  const code = window.location.hash.slice(1);
+  if (code) {
+    let value = code;
+    try {
+      value = decodeURIComponent(code);
+    } catch {
+      // Not percent-encoded: send it as it is.
+    }
+    fragmentForm.elements.code.value = value;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    fragmentForm.submit();
+  } else {
+    fragmentForm.querySelector('[data-fragment-wait]').hidden = true;
+    fragmentForm.querySelector('[data-fragment-missing]').classList.remove('hide');
+  }
+}

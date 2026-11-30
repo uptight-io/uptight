@@ -1,0 +1,8 @@
+<%#
+  A sign-in card that only says something (a link that does not work, a
+  form that expired), with a link onwards.
+-%>
+<%- include('partials/auth-top') %>
+<p data-auth-message><%= text %></p>
+<p><a href="<%= link.href %>"><%= link.text %></a></p>
+<%- include('partials/auth-bottom') %>

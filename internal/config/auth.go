@@ -903,3 +903,7 @@ func validateOIDC(i int, p OIDCProvider, names map[string]bool) error {
 	}
 	return nil
 }
+
+// ApplyAuthDefaults fills every unset auth setting, as loading server.yaml
+// does. Tests that build a ServerConfig by hand call it.
+func ApplyAuthDefaults(a *AuthConfig) { applyAuthDefaults(a) }

@@ -5,6 +5,10 @@
 // unpin it, disable, enable and sign a user out everywhere. Central checks
 // every change; this page only offers what the admin may do. settings.js
 // shows the tab and calls register.
+//
+// For a person who signs in to Uptight itself (native sign-in) the admin
+// can also create a setup or password reset link (shown once), remove
+// their two-factor and unlock a locked password.
 
 const { ApiError, apiPath } = require('../api');
 const { flashURL, safeReturn } = require('../flash');
@@ -75,8 +79,30 @@ async function usersTab(req, res, api) {
   };
 }
 
+// LINK_PATH_RE and LINK_CODE_RE check a setup link central created
+// before it is shown.
+const LINK_PATH_RE = /^\/auth\/[a-z-]{1,32}$/;
+const LINK_CODE_RE = /^[A-Za-z0-9_-]{16,256}$/;
+
+// setupLinkOf turns central's setup-link answer into what the page shows:
+// the link (UPTIGHT_WEB_PUBLIC_URL, the path, # and the code; the code is
+// in the fragment, so it reaches no server log), its purpose and expiry.
+// origin is '' when UPTIGHT_WEB_PUBLIC_URL is unset: the link then starts
+// with the path and the page says to add this site's address.
+function setupLinkOf(data, origin) {
+  const d = data && typeof data === 'object' ? data : {};
+  if (typeof d.path !== 'string' || !LINK_PATH_RE.test(d.path) || typeof d.code !== 'string' || !LINK_CODE_RE.test(d.code)) return null;
+  return {
+    url: `${origin || ''}${d.path}#${d.code}`,
+    relative: !origin,
+    purpose: d.purpose === 'reset' ? 'reset' : 'setup',
+    expiresAt: typeof d.expires_at === 'string' && !Number.isNaN(Date.parse(d.expires_at)) ? d.expires_at : null,
+  };
+}
+
 // userPage loads one user: the profile, identities, tokens and sessions.
-async function userPage(req, res, api, id) {
+// setupLink is a link just created, shown once.
+async function userPage(req, res, api, id, { setupLink = null } = {}) {
   const actor = res.locals.actor;
   const [detail, sessions] = await Promise.all([
     api.request('GET', apiPath('users', id), { actor }),
@@ -85,6 +111,10 @@ async function userPage(req, res, api, id) {
   const d = detail.data || {};
   const user = acc.cleanUser(d.user);
   if (!user) throw new ApiError(404, { error: 'user not found' });
+  // Central answers whether they have a password and two-factor next to
+  // the user, not inside it (the list's users never carry them).
+  if (typeof d.has_password === 'boolean') user.hasPassword = d.has_password;
+  if (typeof d.totp === 'boolean') user.totp = d.totp;
   const ceiling = acc.ceilingOf(res);
   return {
     partial: 'settings-users-detail',
@@ -99,6 +129,10 @@ async function userPage(req, res, api, id) {
     roleText: acc.ROLE_TEXT,
     self: user.id === myUserId(res),
     isPending,
+    setupLink,
+    // The page of a new link answers a POST; its forms go back to the
+    // user's page, which has a GET.
+    returnTo: userURL(user.id),
   };
 }
 
@@ -138,6 +172,22 @@ async function change(req, res, call, ok) {
     throw err;
   }
   return res.redirect(303, flashURL(back, 'saved', ok(answer)));
+}
+
+// SIGN_IN_REFUSALS words the refusals of the sign-in admin actions.
+const SIGN_IN_REFUSALS = Object.freeze({
+  no_totp: 'This user has no two-factor to remove',
+});
+
+// signInRefusal is the sentence for a refused sign-in admin action, or ''
+// (the caller rethrows err).
+// Central names it in "error" or, users-API style, in "reason".
+function signInRefusal(err) {
+  if (!(err instanceof ApiError)) return '';
+  const code = err.data && typeof err.data.error === 'string' ? err.data.error : '';
+  const known = [code, err.reason].find(c => Object.prototype.hasOwnProperty.call(SIGN_IN_REFUSALS, c));
+  if (known) return SIGN_IN_REFUSALS[known];
+  return acc.refusal(err);
 }
 
 function nameOf(answer, fallback) {
@@ -194,6 +244,42 @@ function register(app, { api, renderPage }) {
     () => api.request('POST', apiPath('users', id, 'enable'), { actor: res.locals.actor }),
     a => `${nameOf(a, `user ${id}`)} is enabled`)));
 
+  // A setup link (no password yet) or a password reset link. It is shown
+  // once, in the answer to this POST, never in a URL; central keeps only
+  // its hash.
+  app.post('/settings/users/:id/setup-link', idRoute(async (req, res, id) => {
+    // The link opens /auth/setup, which only native sign-in serves.
+    if (req.app.locals.nativeAuth !== true) return res.redirect(303, flashURL(userURL(id), 'error', 'Setup links need native sign-in (UPTIGHT_WEB_AUTH=native)'));
+    let data;
+    try {
+      ({ data } = await api.request('POST', apiPath('users', id, 'setup-link'), { actor: res.locals.actor }));
+    } catch (err) {
+      const why = signInRefusal(err);
+      if (why) return res.redirect(303, flashURL(userURL(id), 'error', why));
+      throw err;
+    }
+    const setupLink = setupLinkOf(data, req.app.locals.publicOrigin);
+    if (!setupLink) throw new ApiError(502, { error: 'unexpected answer from the Uptight API' });
+    res.set('Cache-Control', 'no-store');
+    return renderPage(req, res, 'users', () => userPage(req, res, api, id, { setupLink }));
+  }));
+
+  app.post('/settings/users/:id/totp/remove', idRoute(async (req, res, id) => {
+    const back = backTo(req);
+    try {
+      await api.request('DELETE', apiPath('users', id, 'totp'), { actor: res.locals.actor, expect: [200, 204] });
+    } catch (err) {
+      const why = signInRefusal(err);
+      if (why) return res.redirect(303, flashURL(back, 'error', why));
+      throw err;
+    }
+    return res.redirect(303, flashURL(back, 'saved', 'two-factor removed'));
+  }));
+
+  app.post('/settings/users/:id/unlock', idRoute((req, res, id) => change(req, res,
+    () => api.request('POST', apiPath('users', id, 'unlock'), { actor: res.locals.actor }),
+    a => `${nameOf(a, `user ${id}`)} is unlocked`)));
+
   app.post('/settings/users/:id/sessions/revoke', idRoute((req, res, id) => change(req, res,
     () => api.request('DELETE', apiPath('users', id, 'sessions'), { actor: res.locals.actor }),
     a => {
@@ -202,4 +288,4 @@ function register(app, { api, renderPage }) {
     })));
 }
 
-module.exports = { register, usersTab, pendingCount, filtersOf, USERS };
+module.exports = { register, usersTab, pendingCount, filtersOf, setupLinkOf, USERS };
