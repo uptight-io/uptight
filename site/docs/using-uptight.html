@@ -27,7 +27,7 @@
 <div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -52,6 +52,8 @@
 <li>People sign in with Uptight's own <a href="sign-in.html">built-in sign-in</a> (a password and two-factor, or a passkey; the default), or, in header mode, through your SSO proxy, which sets the <code>X-Forwarded-User</code> header for who is acting. Behind a proxy, a request without that header acts as <code>web</code> (<code>UPTIGHT_WEB_DEFAULT_USER</code>).</li>
 <li>Each person has a role (viewer, responder, editor or admin), and the pages show only the buttons that role can use. See <a href="users-and-roles.html">Users and roles</a>. Your account page (<code>/account</code>, <b>Your account</b> in the menu) shows your role, your tokens and where you are signed in; with built-in sign-in you also change your password and two-factor, and add or remove passkeys, there.</li>
 <li>The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, while a panel or modal is open, or while you are editing a control on the page.</li>
+<li><b>Theme:</b> <b>System / Light / Dark</b> sits next to your name in the header (in the <b>Menu</b> on narrow screens, and under the sign-in card). System follows the operating system. The choice is remembered per browser in the <code>uptight_theme</code> cookie, not per user. Public <a href="#status-pages">status pages</a> follow it when they are served on the same host name as uptight-web; on their own host name they follow the system setting.</li>
+<li><b>Colours:</b> blue is for actions and links; green means up, amber warning, red down (or critical), violet waiting for your decision (the dashboard's <b>Waiting for approval</b> tile, the Discovered count, items waiting for approval), and cyan information.</li>
 <li>Every UI action is recorded in every edition. Viewing it in Settings → Audit, <code>GET /api/v1/audit</code> or the MCP <code>audit_log</code> tool needs <span class="pro">Team</span>; without it the API answers 403.</li>
 </ul>
 
@@ -293,7 +295,7 @@
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

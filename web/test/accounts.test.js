@@ -182,7 +182,7 @@ test('users list: pending first, your row and server.yaml roles have no controls
 
   const carol = row(res.body, 'carol');
   assert.match(carol, /data-pending/);
-  assert.match(carol, /badge actionable">pending/);
+  assert.match(carol, /badge pending">pending/);
   assert.match(carol, /Give role/);
   // Give role starts at viewer and does not offer none: one click grants
   // access, never pins the pending state.

@@ -127,7 +127,7 @@ test('the Containers page lists each container item with state, health, replicas
   assert.match(worker, /<td class="nowrap">4<\/td>/);
 
   const redis = tr(html, ID2, 'redis');
-  assert.match(redis, /<span class="badge actionable">Waiting<\/span>/);
+  assert.match(redis, /<span class="badge pending">Waiting<\/span>/);
   assert.match(redis, /<span class="badge negative">Stopped<\/span>/);
   assert.match(redis, /No: waiting for approval/);
   // standalone: the host is named under it
