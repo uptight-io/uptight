@@ -20,9 +20,9 @@ function attrs(map) {
     .join('');
 }
 
-const ALERT_ICONS = { info: 'info', success: 'circle-check', warning: 'circle-warning', danger: 'circle-warning' };
+const ALERT_ICONS = { info: 'info', success: 'circle-check', warning: 'circle-warning', danger: 'circle-warning', pending: 'clock' };
 
-// alert renders a notice: { level: info|success|warning|danger, text, title,
+// alert renders a notice: { level: info|success|warning|danger|pending, text, title,
 // textSafe (text and title are HTML), dismissable, id, hidden }.
 function alert({ level = 'info', text, title, textSafe = false, dismissable = false, id, hidden = false } = {}) {
   if (!ALERT_ICONS[level]) throw new Error(`alert: unknown level ${level}`);

@@ -227,7 +227,7 @@ test('header badge and nav', async t => {
   const body = await res.text();
   assert.equal(res.status, 404);
   assert.match(body, /<header id="header"/);
-  assert.match(body, /Discovered\s*<span class="badge actionable">3<\/span>/);
+  assert.match(body, /Discovered\s*<span class="badge pending">3<\/span>/);
   for (const [href, text] of [['/', 'Dashboard'], ['/checks', 'Checks'], ['/incidents', 'Incidents'], ['/oncall', 'On-call'], ['/status-pages', 'Status Pages'], ['/settings', 'Settings']]) {
     assert.match(body, new RegExp(`href="${href}"[^>]*>\\s*${text}`));
   }
@@ -341,7 +341,7 @@ test('api down still renders the layout', async t => {
   const body = await res.text();
   assert.equal(res.status, 404);
   assert.match(body, /<header id="header"/);
-  assert.doesNotMatch(body, /class="badge actionable"/);
+  assert.doesNotMatch(body, /class="badge (?:actionable|pending)"/);
   const errors = app.logLines.map(l => JSON.parse(l)).filter(l => l.level === 'ERROR');
   assert.equal(errors.length, 1);
   assert.match(errors[0].msg, /summary/);

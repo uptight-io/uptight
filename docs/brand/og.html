@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- Source of site/og.png (1200x630 social preview). Re-render: see docs/brand/README.md.
+     Self-contained: the mark is inline (same as docs/logo/uptight-mark.svg), fonts come from Google Fonts. -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;width:1200px;height:630px;overflow:hidden}
+  body{position:relative;background:#0A0D12;color:#EAF1FB;font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased}
+  .glow{position:absolute;inset:0;background:radial-gradient(620px 420px at 1010px 90px,rgba(68,147,248,.16),transparent 72%)}
+  .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(154,168,186,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(154,168,186,.045) 1px,transparent 1px);background-size:48px 48px;background-position:-1px -1px}
+  .c{position:absolute;left:80px;top:72px;right:80px}
+  .brand{display:flex;align-items:center;gap:17px;font:700 40px/1 "Space Grotesk";letter-spacing:-.01em}
+  .brand svg{width:64px;height:64px;display:block}
+  h1{margin:68px 0 0;font:700 76px/80px "Space Grotesk";letter-spacing:-.025em}
+  h1 span{color:#4493F8;display:block}
+  p{margin:24px 0 0;font:400 28px/36px Inter;color:#9AA8BA}
+  .pills{display:flex;gap:14px;margin-top:58px}
+  .pill{font:500 21px/1 "JetBrains Mono";color:#9AA8BA;border:1px solid #233046;background:rgba(17,23,34,.7);border-radius:999px;padding:10px 17px}
+  .pill.b{color:#EAF1FB;font-weight:600}
+</style></head><body>
+<div class="glow"></div><div class="grid"></div>
+<div class="c">
+  <div class="brand"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>uptight</div>
+  <h1>Know what’s running.<span>Know when it isn’t.</span></h1>
+  <p>Server inventory, monitoring and alerting<br>in one Go binary and one Postgres database.</p>
+  <div class="pills"><span class="pill b">uptight.io</span><span class="pill">Open source · AGPL v3</span><span class="pill">Agent optional</span></div>
+</div>
+</body></html>

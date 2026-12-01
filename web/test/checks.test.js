@@ -222,7 +222,7 @@ test('check page keeps the nav badges (its history line does not shadow the head
   if (require('../src/routes').includes('security')) {
     assert.ok(body.includes('<a href="/security">Security <span class="badge danger">3</span></a>'), body);
   }
-  assert.ok(body.includes('<a href="/discovered">Discovered <span class="badge actionable">2</span></a>'), body);
+  assert.ok(body.includes('<a href="/discovered">Discovered <span class="badge pending">2</span></a>'), body);
   assert.ok(/<p data-history-summary>[^<]+ · last 24h<\/p>/.test(body), body);
 });
 

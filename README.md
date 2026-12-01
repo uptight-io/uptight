@@ -142,6 +142,7 @@ Central sees the same outage as the `<host>:agent` heartbeat check going down ("
 - **Plain http on loopback** is now allowed on the same hosts in central and uptight-web without `UPTIGHT_WEB_ALLOW_HTTP`: `localhost`, any `*.localhost` name (in any case), a 127.x.x.x address written as a full dotted quad, `[::1]`, and an IPv4-mapped 127 address (`[::ffff:127.0.0.1]`). Both now accept `1`, `true`, `yes` or `on` (any case) for `UPTIGHT_WEB_ALLOW_HTTP`.
 - **New uptight-web next to an existing central.** When the uptight-web package creates web.env on a host whose server.yaml is not in native mode, it writes `UPTIGHT_WEB_AUTH=header`, so it matches central, and prints how to switch both to built-in sign-in. Next to a native central it stays native, even when it cannot read a literal relay token; then set `UPTIGHT_WEB_TOKEN` yourself.
 - **NixOS:** `services.uptight-web.auth` now defaults to `"native"`, and the hub follows it. A proxy setup must set `services.uptight-web.auth = "header"` (and `services.uptight.settings.auth.mode = "header"` on a hub without uptight-web). See [Central and web on one host](#central-and-web-on-one-host).
+- **New look, nothing to do.** The web UI's accent and logo are now blue (green means up only), waiting items are violet, and the header has a **System / Light / Dark** theme toggle ([Theme](#pages)). System, the default, behaves as before.
 - **Migrations.** None.
 
 ### Upgrading to 0.12
@@ -2171,6 +2172,10 @@ Every form carries a stateless CSRF token. Behind the console the browser's orig
 - **Settings**: Alerting (the live routing explained: channels with their reach and delivery health, rules in order with how many checks each matches, things to look at such as critical checks that never page, "Who gets told?" for one check (its rules, channels, reminder and escalation steps, with each `oncall:` rotation shown as whoever is on call now, overrides included), and a rule draft that previews what it would match and gives the YAML to commit; it saves nothing), Channels (with Send test and delivery health), Alert rules, Escalations, On-call rotations, Services, Discovery rules, Tag rules, Maintenance (config windows and deploy windows, with End now and a form to start one), Fleet (hostname, OS, platform, tags, version, last seen, actionable vulnerabilities; revoke, retire, reset key), Data sources (each [data source](#hosts-without-the-agent-data-sources) with its status, hosts, checks and last data, and how to push to it), Config (live commit, last reload result, notices, cluster nodes, Reload now) and Audit.
 
 The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, a panel or modal is open, or you are editing a control on the page.
+
+**Theme.** **System / Light / Dark** sits next to your name in the header (in the **Menu** on narrow screens, and under the sign-in card). System follows the operating system, as before. The choice is remembered per browser, in the `uptight_theme` cookie (a year), not per user. Public [status pages](#status-pages) follow it when they are served on the same host name as uptight-web (cookies ignore the port); on their own host name they follow the system setting.
+
+**Colours.** Blue is for actions and links; green means up, amber warning, red down (or critical), violet waiting for your decision (the dashboard's **Waiting for approval** tile, the Discovered count, items waiting for approval), and cyan information.
 
 ### Check page
 

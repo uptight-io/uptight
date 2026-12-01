@@ -168,6 +168,29 @@ hr {
 .button.menu-button { display: none; }
 .app-nav .app-nav-account { display: none; }
 
+/* The theme toggle (partials/theme-toggle.ejs): System, Light, Dark. The
+   current choice is aria-pressed. */
+.theme-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.theme-toggle-label { color: var(--muted); }
+
+.theme-toggle .button-group { gap: 2px; }
+
+.theme-toggle .button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.app-user .theme-toggle-label { display: none; }
+.auth-theme { display: flex; justify-content: center; margin-top: 16px; }
+
 @media (max-width: 900px) {
   .app-header { padding: 10px 16px; }
   .button.menu-button { display: inline-flex; margin-left: auto; }
@@ -180,6 +203,7 @@ hr {
   .app-nav.open { display: flex; }
   .app-user { display: none; }
   .app-nav .app-nav-account { display: block; }
+  .app-nav .theme-toggle.app-nav-account { display: flex; padding: 8px 14px; }
 }
 
 .canvas {
@@ -497,6 +521,8 @@ legend {
 .alert.warning > .icon { color: var(--warn); }
 .alert.danger { border-color: color-mix(in srgb, var(--down) 55%, var(--border)); background: color-mix(in srgb, var(--down) 8%, var(--panel)); }
 .alert.danger > .icon { color: var(--down); }
+.alert.pending { border-color: color-mix(in srgb, var(--pending) 55%, var(--border)); background: var(--pending-soft); }
+.alert.pending > .icon { color: var(--pending); }
 
 /* Icons: one-colour shapes that take the text colour. */
 
@@ -511,6 +537,7 @@ legend {
 }
 
 .icon-close { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E"); }
+.icon-clock { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E"); }
 .icon-info { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v6M12 7.5v.5'/%3E%3C/svg%3E"); }
 .icon-circle-warning { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v6M12 16.5v.5'/%3E%3C/svg%3E"); }
 .icon-circle-check { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M8 12.5l3 3 5-6'/%3E%3C/svg%3E"); }
@@ -556,6 +583,14 @@ legend {
   border-color: color-mix(in srgb, var(--info) 55%, transparent);
   background: color-mix(in srgb, var(--info) 14%, transparent);
   color: var(--info);
+}
+
+/* Waiting for a decision. An opaque tint, not a see-through one: a
+   see-through tint over a hovered nav link drops the text below AA. */
+.badge.pending {
+  border-color: color-mix(in srgb, var(--pending) 55%, transparent);
+  background: var(--pending-soft);
+  color: var(--pending);
 }
 
 .badge.designation,
@@ -801,8 +836,8 @@ details > summary { cursor: pointer; }
 }
 
 .tile.up b { color: var(--up); }
-.tile.warning b,
-.tile.waiting b { color: var(--warn); }
+.tile.warning b { color: var(--warn); }
+.tile.waiting b { color: var(--pending); }
 .tile.down b { color: var(--down); }
 .tile.unknown b { color: var(--unknown); }
 
@@ -935,8 +970,9 @@ a:focus > .uptight-inc { opacity: .7; }
 }
 
 /* Demo mode (UPTIGHT_WEB_DEMO=1): the read-only banner under the header. */
-.uptight-demo-banner { padding: 8px 16px; text-align: center; font-size: 14px; background: #3FB95022; border-bottom: 1px solid #3FB95055; }
-.uptight-demo-banner a { text-decoration: underline; }
+/* The brand tint, not green: green means "up" only. */
+.uptight-demo-banner { padding: 8px 16px; text-align: center; font-size: 14px; background: var(--accent-soft); border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.uptight-demo-banner a { color: var(--text-strong); text-decoration: underline; }
 /* The licence strip (partials/plan-banner.ejs): over the host limit, or a licence notice. */
 .uptight-plan-banner { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: center;
   padding: 8px 16px; font-size: 14px; text-align: center; border-bottom: 1px solid var(--border); }

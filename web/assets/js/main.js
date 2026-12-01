@@ -3,6 +3,7 @@
 // as the CSP requires.
 import { initUI, initCollapses, openModal, closeOverlays } from './ui.mjs';
 import { initRegion, toggleCollapse, fillFromTrigger, shouldPoll, refreshToken, runNowNext } from './region.mjs';
+import { initThemeToggle } from './theme.mjs';
 
 // Collapse state the user chose, by data-collapse key; it survives swaps.
 const collapseState = new Map();
@@ -16,6 +17,7 @@ document.addEventListener('click', event => {
 }, true);
 
 initUI();
+initThemeToggle(document);
 
 function closestIn(event, selector) {
   return event.target instanceof Element ? event.target.closest(selector) : null;

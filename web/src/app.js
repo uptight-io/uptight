@@ -14,7 +14,8 @@ const { allowedPeer } = require('./config');
 const { parseMe, canFor } = require('./perm');
 const { readFlash, safeReturn } = require('./flash');
 const ui = require('./ui');
-const { ago, fmtTime } = require('./view');
+const { ago, fmtTime, selfURL } = require('./view');
+const { themeOf, themeMedia, themeReturn, themeRoute } = require('./theme');
 const { createCapabilities, inventoryTabsMiddleware, visibleTabs } = require('./inventorytabs');
 const { createViewHooks } = require('./viewhooks');
 const checkKinds = require('./checkkinds');
@@ -210,6 +211,11 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       res.locals.csrfToken = issueToken(key, actor, Math.floor(Date.now() / 1000));
     }
     res.locals.flash = readFlash(req.query);
+    // The colour theme (src/theme.js): top.ejs picks the stylesheets' media
+    // from it, so the page paints in the chosen theme from the start.
+    res.locals.theme = themeOf(req);
+    res.locals.themeMedia = themeMedia(res.locals.theme);
+    res.locals.themeReturn = themeReturn(req, selfURL);
     res.locals.now = Date.now();
     res.locals.demo = !!config.demo;
     res.locals.summary = null;
@@ -259,13 +265,16 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   });
   app.use(inventoryTabsMiddleware(capabilities));
 
+  const csrf = native
+    ? sessionCsrfProtect(config.publicOrigin, config.sessionCookie, PRE_LOGIN_POSTS)
+    : csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser);
+  // The theme toggle's form (no script): a cookie in this browser and
+  // nothing sent to central, so a read-only demo allows it too. It still
+  // needs the page's CSRF token, like every other form.
+  app.post('/theme', csrf, themeRoute(config));
   // A public demo changes nothing: refuse writes before CSRF and routes.
   if (config.demo) app.use(require('./demo').readOnly);
-  if (native) {
-    app.use(sessionCsrfProtect(config.publicOrigin, config.sessionCookie, PRE_LOGIN_POSTS));
-  } else {
-    app.use(csrfProtect(key, config.identityHeader, config.publicOrigin, config.defaultUser));
-  }
+  app.use(csrf);
 
   // GET /api/v1/me, once per rendered page: who the user is and what they
   // may do. res.locals.can(perm) hides the controls they may not use; the

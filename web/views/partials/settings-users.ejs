@@ -19,7 +19,7 @@ People come from your sign-in proxy: Uptight adds each one here the first time t
 Your own sign-in details and tokens are on <a href="/account">your account page</a>.
 </p>
 <% if (pending > 0 && !filters.pending) { -%>
-<div class="alert warning" role="status" data-users-pending><span class="alert-content"><strong><%= pending %> <%= pending === 1 ? 'person waits' : 'people wait' %> for access.</strong> Give them a role, or disable them. <a href="/settings?tab=users&amp;view=pending">Show only them</a></span></div>
+<div class="alert pending" role="status" data-users-pending><span class="alert-content"><strong><%= pending %> <%= pending === 1 ? 'person waits' : 'people wait' %> for access.</strong> Give them a role, or disable them. <a href="/settings?tab=users&amp;view=pending">Show only them</a></span></div>
 <% } -%>
 <form method="get" action="/settings" class="frame frame-section margin-bottom uptight-filters">
 <input type="hidden" name="tab" value="users">
@@ -43,7 +43,7 @@ Your own sign-in details and tokens are on <a href="/account">your account page<
 <a class="button link" href="/settings?tab=users">Clear</a>
 </form>
 <% if (filters.pending) { -%>
-<p class="margin-bottom"><span class="badge actionable">Waiting for access</span> <a href="/settings?tab=users">Show everyone</a></p>
+<p class="margin-bottom"><span class="badge pending">Waiting for access</span> <a href="/settings?tab=users">Show everyone</a></p>
 <% } -%>
 <div class="frame margin-bottom">
 <div class="frame-section no-padding scroll-x">
@@ -56,7 +56,7 @@ Your own sign-in details and tokens are on <a href="/account">your account page<
 <tr data-user="<%= u.username %>"<% if (isPending(u)) { %> data-pending<% } %>>
 <td><a href="<%= href %>"><strong><%= u.username %></strong></a><% if (self) { %> <span class="badge designation">you</span><% } %><% if (u.kind === 'service') { %> <span class="badge designation">service account</span><% } %>
 <% if (u.displayName || u.email) { %><div class="help-text"><%= [u.displayName, u.email].filter(Boolean).join(' · ') %></div><% } %></td>
-<td><% if (isPending(u)) { %><span class="badge actionable">pending</span><% } else { %><span class="badge designation"><%= u.role %></span><% } %>
+<td><% if (isPending(u)) { %><span class="badge pending">pending</span><% } else { %><span class="badge designation"><%= u.role %></span><% } %>
 <div class="help-text"><%= SOURCE_TEXT[u.roleSource] || u.roleSource %><% if (u.pinned) { %> · <span title="Set by hand: group mapping (Team) leaves it alone">pinned</span><% } %></div></td>
 <td><span class="badge <%= STATUS_CLASS[u.status] %>"><%= u.status %></span><% if (u.locked) { %> <span class="badge negative">locked</span><% } %></td>
 <td><%= u.kind === 'service' ? '' : view.ago(u.lastSeenAt, now) %></td>

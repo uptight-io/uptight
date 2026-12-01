@@ -285,7 +285,7 @@ function groupTitle(g, by, filters) {
 // message, or, for a row no check watches, why not.
 function statusCell(r) {
   if (!r.watched) {
-    const badge = r.verdict === 'ignore' ? '<span class="badge designation">Ignored</span>' : '<span class="badge actionable">Waiting</span>';
+    const badge = r.verdict === 'ignore' ? '<span class="badge designation">Ignored</span>' : '<span class="badge pending">Waiting</span>';
     return badge;
   }
   const label = view.statusLabel(r.status_label, 'container', r.status) || 'unknown';
