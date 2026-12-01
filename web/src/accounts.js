@@ -83,7 +83,64 @@ function cleanUser(u) {
     identities: count(u.identities),
     liveTokens: count(u.live_tokens),
     lastTokenUse: time(u.last_token_use),
+    // The list carries a count; the user's page replaces it with the
+    // length of its passkeys list (cleanPasskey).
+    passkeys: count(u.passkeys),
   };
+}
+
+// MAX_PASSKEY_NAME is the longest passkey name central accepts.
+const MAX_PASSKEY_NAME = 64;
+
+// TRANSPORTS are the WebAuthn transports a passkey row may name.
+const TRANSPORTS = new Set(['usb', 'nfc', 'ble', 'smart-card', 'hybrid', 'internal']);
+
+// cleanPasskey keeps a passkey of GET /api/v1/me/credentials or
+// /api/v1/users/{id} with known fields only, or null.
+function cleanPasskey(p) {
+  if (!p || typeof p !== 'object' || !Number.isSafeInteger(p.id) || p.id < 1 || typeof p.name !== 'string') return null;
+  return {
+    id: p.id,
+    name: str(p.name).slice(0, MAX_PASSKEY_NAME),
+    createdAt: time(p.created_at),
+    lastUsedAt: time(p.last_used_at),
+    synced: p.synced === true,
+    backupEligible: p.backup_eligible === true,
+    transports: Array.isArray(p.transports) ? p.transports.filter(x => TRANSPORTS.has(x)) : [],
+    rpId: str(p.rp_id),
+    // An older answer without usable: assume it works.
+    usable: p.usable !== false,
+    cloneWarning: p.clone_warning === true,
+  };
+}
+
+// passkeyName checks a passkey name as central does: trimmed, 1 to 64
+// characters, no control characters. It returns { name } or { error }.
+function passkeyName(raw) {
+  const name = typeof raw === 'string' ? raw.trim() : '';
+  if (!name) return { error: 'Give the passkey a name' };
+  if (Array.from(name).length > MAX_PASSKEY_NAME) return { error: `A passkey name is ${MAX_PASSKEY_NAME} characters at most` };
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name)) return { error: 'A passkey name cannot hold control characters' };
+  return { name };
+}
+
+// passkeyRemoved words central's answer to a passkey removal
+// ({"sessions_revoked": n}): how many sessions that signed in with it
+// ended.
+function passkeyRemoved(answer) {
+  const n = answer && answer.data && Number.isSafeInteger(answer.data.sessions_revoked) ? answer.data.sessions_revoked : 0;
+  if (n <= 0) return 'passkey removed';
+  return `passkey removed; ${n} ${n === 1 ? 'session' : 'sessions'} that signed in with it ended`;
+}
+
+// nextPasskeyName is the first "Passkey N" no passkey of list is called
+// (case-insensitively), N counting from the list's length plus one.
+function nextPasskeyName(list) {
+  const taken = new Set((list || []).map(p => String(p.name).toLowerCase()));
+  for (let n = (list || []).length + 1; ; n++) {
+    const name = `Passkey ${n}`;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
 }
 
 // cleanToken keeps a token of the tokens API with known fields only, or null.
@@ -185,5 +242,6 @@ function tokenRequest(form) {
 }
 
 module.exports = {
-  ID, ROLE_TEXT, TOKEN_ROLES, MAX_TOKEN_DAYS, refusal, cleanUser, cleanToken, cleanSession, items, rolesUpTo, ceilingOf, field, tokenRequest,
+  ID, ROLE_TEXT, TOKEN_ROLES, MAX_TOKEN_DAYS, MAX_PASSKEY_NAME, refusal, cleanUser, cleanToken, cleanSession, cleanPasskey, passkeyName,
+  passkeyRemoved, nextPasskeyName, items, rolesUpTo, ceilingOf, field, tokenRequest,
 };

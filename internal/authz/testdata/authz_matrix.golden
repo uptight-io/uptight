@@ -30,8 +30,12 @@ POST /api/v1/auth/logout                       self               x     x       
 POST /api/v1/auth/oidc/{provider}/backchannel  auth.flow          .     .       .          .       .      x      .    .  M2
 POST /api/v1/auth/oidc/{provider}/callback     auth.flow          .     .       .          .       .      x      .    .  M1c
 POST /api/v1/auth/oidc/{provider}/start        auth.flow          .     .       .          .       .      x      .    .  M1c
+POST /api/v1/auth/passkey/begin                auth.flow          .     .       .          .       .      x      .    .
+POST /api/v1/auth/passkey/finish               auth.flow          .     .       .          .       .      x      .    .
 POST /api/v1/auth/password                     auth.flow          .     .       .          .       .      x      .    .
 POST /api/v1/auth/reauth                       self               x     x       x          x       x      .      .    .
+POST /api/v1/auth/reauth/passkey/begin         self               x     x       x          x       x      .      .    .
+POST /api/v1/auth/reauth/passkey/finish        self               x     x       x          x       x      .      .    .
 POST /api/v1/auth/setup                        auth.flow          .     .       .          .       .      x      .    .
 GET /api/v1/auth/status                        user.manage        .     .       .          .       x      .      .    .  M1c
 POST /api/v1/auth/totp                         auth.flow          .     .       .          .       .      x      .    .
@@ -77,6 +81,10 @@ GET /api/v1/maintenance/windows/{id}           maintenance.read   .     x       
 PATCH /api/v1/maintenance/windows/{id}         maintenance.write  .     .       x          x       x      .      .    x
 GET /api/v1/me                                 self               x     x       x          x       x      .      .    .
 GET /api/v1/me/credentials                     self               x     x       x          x       x      .      .    .
+POST /api/v1/me/passkeys/begin                 self               x     x       x          x       x      .      .    .
+POST /api/v1/me/passkeys/finish                self               x     x       x          x       x      .      .    .
+DELETE /api/v1/me/passkeys/{id}                self               x     x       x          x       x      .      .    .
+PATCH /api/v1/me/passkeys/{id}                 self               x     x       x          x       x      .      .    .
 POST /api/v1/me/password                       self               x     x       x          x       x      .      .    .
 DELETE /api/v1/me/sessions                     self               x     x       x          x       x      .      .    .
 GET /api/v1/me/sessions                        self               x     x       x          x       x      .      .    .
@@ -117,6 +125,7 @@ GET /api/v1/users/{id}                         user.manage        .     .       
 POST /api/v1/users/{id}/disable                user.manage        .     .       .          .       x      .      .    .
 POST /api/v1/users/{id}/enable                 user.manage        .     .       .          .       x      .      .    .
 POST /api/v1/users/{id}/invite                 user.manage        .     .       .          .       x      .      .    .
+DELETE /api/v1/users/{id}/passkeys/{passkey}   user.manage        .     .       .          .       x      .      .    .
 PUT /api/v1/users/{id}/role                    user.manage        .     .       .          .       x      .      .    .
 DELETE /api/v1/users/{id}/sessions             user.manage        .     .       .          .       x      .      .    .
 GET /api/v1/users/{id}/sessions                user.manage        .     .       .          .       x      .      .    .

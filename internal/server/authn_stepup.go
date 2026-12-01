@@ -20,6 +20,11 @@ var stepUpPatterns = map[string]bool{
 	"POST /api/v1/me/totp":                true,
 	"DELETE /api/v1/me/totp":              true,
 	"POST /api/v1/me/totp/recovery-codes": true,
+	// Adding a passkey needs a recent sign-in at begin only: its pending
+	// row lives 5 minutes and is bound to this session, so finish is
+	// already proven.
+	"POST /api/v1/me/passkeys/begin":  true,
+	"DELETE /api/v1/me/passkeys/{id}": true,
 }
 
 // needsStepUp reports whether p must re-authenticate before calling

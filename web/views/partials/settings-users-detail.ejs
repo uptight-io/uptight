@@ -1,6 +1,7 @@
 <%#
   One user in Settings → Users: who they are, their role and where it comes
-  from, their sign-in sessions and their tokens, with the admin's actions.
+  from, their passkeys, sign-in sessions and tokens, with the admin's
+  actions.
   src/routes/users.js loads it.
 -%>
 <% const SOURCE_TEXT = { manual: 'Set by hand. It is pinned: group mapping (Team) leaves it alone.', default: 'The default role for new users.', idp: 'From the IdP groups (Team).', config: 'Set in server.yaml; change it there.' }; -%>
@@ -13,7 +14,7 @@
 <dt>Kind</dt><dd><%= user.kind === 'service' ? 'Service account (owns tokens, never signs in)' : 'Person' %></dd>
 <% if (user.displayName) { %><dt>Display name</dt><dd><%= user.displayName %></dd><% } %>
 <% if (user.email) { %><dt>Email</dt><dd><%= user.email %></dd><% } %>
-<dt>Signs in</dt><dd><%= user.kind === 'service' ? 'never' : (user.origin === 'header' ? 'through your sign-in proxy' : 'to Uptight itself') %><% if (user.kind !== 'service' && user.origin === 'native') { %><div class="help-text" data-user-credentials><%= user.hasPassword ? 'has a password' : 'no password yet' %> · two-factor <%= user.totp ? 'on' : 'off' %></div><% } %></dd>
+<dt>Signs in</dt><dd><%= user.kind === 'service' ? 'never' : (user.origin === 'header' ? 'through your sign-in proxy' : 'to Uptight itself') %><% if (user.kind !== 'service' && user.origin === 'native') { %><div class="help-text" data-user-credentials><%= user.hasPassword ? 'has a password' : 'no password yet' %> · two-factor <%= user.totp ? 'on' : 'off' %><%= user.passkeys ? ` · ${user.passkeys === 1 ? '1 passkey' : `${user.passkeys} passkeys`}` : '' %></div><% } %></dd>
 <dt>Role</dt><dd><% if (isPending(user)) { %><span class="badge actionable">pending</span> waiting for access<% } else { %><span class="badge designation"><%= user.role %></span><% } %><div class="help-text"><%= SOURCE_TEXT[user.roleSource] || user.roleSource %></div></dd>
 <dt>Status</dt><dd><span class="badge <%= STATUS_CLASS[user.status] %>"><%= user.status %></span><% if (user.status === 'disabled' && user.disabledAt) { %> <span class="help-text">since <%= view.fmtTime(user.disabledAt) %><%= user.disabledBy ? ` by ${user.disabledBy}` : '' %></span><% } %><% if (user.locked) { %> <span class="badge negative">locked</span><% } %></dd>
 <% if (user.kind !== 'service') { %><dt>Last seen</dt><dd><%= view.ago(user.lastSeenAt, now) %></dd><dt>Last sign-in</dt><dd><%= view.ago(user.lastLoginAt, now) %></dd><% } %>
@@ -109,6 +110,39 @@
 <li><strong><%= i.provider %></strong> <code><%= i.subject %></code><%= i.email ? ` · ${i.email}` : '' %></li>
 <% }) -%>
 </ul>
+<% } -%>
+<%# Passkeys of a native person; an admin may remove one (a lost device, a suspected compromise). -%>
+<% const passkeyRows = locals.passkeys || []; if (user.kind !== 'service' && user.origin === 'native' && passkeyRows.length) { -%>
+<h3 class="margin-bottom">Passkeys</h3>
+<% const canRemovePasskeys = locals.nativeAuth && canChange && can('user.manage'); -%>
+<div class="frame margin-bottom" data-user-passkeys>
+<div class="frame-section no-padding scroll-x">
+<table id="user-passkeys-table" class="table">
+<thead>
+<tr><th>Name</th><th>Added</th><th>Last used</th><% if (canRemovePasskeys) { %><th>Actions</th><% } %></tr>
+</thead>
+<tbody>
+<% passkeyRows.forEach(p => { -%>
+<tr data-passkey="<%= p.id %>">
+<td><strong><%= p.name %></strong><% if (p.synced) { %> <span class="badge designation">synced</span><% } %><% if (p.cloneWarning) { %> <span class="badge negative" title="Its signature counter went backwards, so it may have been copied; Uptight refuses it">refused: possible copy</span><% } else if (!p.usable) { %><div class="help-text">Registered for <%= p.rpId %>; it does not work at this address.</div><% } %></td>
+<td><%= view.fmtTime(p.createdAt) %></td>
+<td><%= view.ago(p.lastUsedAt, now) %></td>
+<% if (canRemovePasskeys) { -%>
+<td class="nowrap">
+<form method="post" action="<%= `${base}/passkeys/${p.id}/remove` %>" class="inline-block" data-confirm="<%= `Remove ${user.username}'s passkey ${p.name}? Sessions that signed in with it end.` %>">
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= returnTo %>">
+<button type="submit" class="button small">Remove</button>
+</form>
+</td>
+<% } -%>
+</tr>
+<% }) -%>
+</tbody>
+</table>
+</div>
+</div>
+<p class="help-text margin-bottom" data-passkeys-compromise>After a suspected compromise, remove the passkeys too: a reset link does not.</p>
 <% } -%>
 <% if (user.kind !== 'service') { -%>
 <h3 class="margin-bottom">Sessions</h3>

@@ -67,7 +67,9 @@ const sessionLive = `(s.expires_at > now() AND s.last_seen_at + s.idle_seconds *
 
 // NewSession is a session to create. Idle and Absolute are its limits
 // (device sessions pass the longer device limits). MaxPerUser caps the
-// user's live sessions (0 means MaxSessionsPerUser).
+// user's live sessions (0 means MaxSessionsPerUser). PasskeyID is the
+// passkey a passkey sign-in used (0 for none): removing that passkey ends
+// the session.
 type NewSession struct {
 	TokenHash                    []byte
 	UserID                       int64
@@ -78,6 +80,7 @@ type NewSession struct {
 	IDTokenEnc, RefreshTokenEnc  []byte
 	IP, UserAgent                string
 	MaxPerUser                   int
+	PasskeyID                    int64
 }
 
 // CreateSession creates a session for an active user, with created_at,
@@ -110,12 +113,12 @@ func (s *Store) CreateSession(ctx context.Context, n NewSession) (Session, error
 		out, err = scanSession(tx.QueryRow(ctx, `
 			INSERT INTO sessions AS s (token_hash, user_id, method, device, idle_seconds, created_at, auth_at,
 				last_seen_at, expires_at, provider, idp_sid, idp_subject, id_token_enc, refresh_token_enc,
-				revalidated_at, ip, user_agent)
+				revalidated_at, ip, user_agent, passkey_id)
 			VALUES ($1, $2, $3, $4, $5, now(), now(), now(), now() + $6 * interval '1 millisecond', $7, $8, $9,
-				$10, $11, CASE WHEN $11::bytea IS NULL THEN NULL ELSE now() END, $12, $13)
+				$10, $11, CASE WHEN $11::bytea IS NULL THEN NULL ELSE now() END, $12, $13, $14)
 			RETURNING `+sessionCols,
 			n.TokenHash, n.UserID, n.Method, n.Device, int(n.Idle/time.Second), n.Absolute.Milliseconds(),
-			n.Provider, n.IdPSID, n.IdPSubject, n.IDTokenEnc, n.RefreshTokenEnc, n.IP, n.UserAgent))
+			n.Provider, n.IdPSID, n.IdPSubject, n.IDTokenEnc, n.RefreshTokenEnc, n.IP, n.UserAgent, nullID(n.PasskeyID)))
 		if err != nil {
 			return err
 		}

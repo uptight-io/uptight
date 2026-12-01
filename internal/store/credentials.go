@@ -72,8 +72,11 @@ func (s *Store) RehashPassword(ctx context.Context, userID int64, oldHash, newHa
 	return tag.RowsAffected() == 1, nil
 }
 
-// DeletePassword removes user id's password (local login is then
-// impossible), with audit. It is ErrNoCredential when there is none.
+// DeletePassword removes user id's password, with audit. It is
+// ErrNoCredential when there is none. A caller must also remove the
+// user's passkeys (DeletePasskeys): they sign in without the password, and
+// registering one requires a password, so nothing else guards a user left
+// with passkeys only.
 func (s *Store) DeletePassword(ctx context.Context, userID int64, audit *AuditEntry) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM user_passwords WHERE user_id = $1`, userID)

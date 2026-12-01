@@ -144,8 +144,9 @@ test('the login page: a card with no /me or summary call, no-store, never framed
   assert.match(res.body, /autocomplete="current-password"/);
   assert.match(res.body, /data-device-option/);
   assert.match(res.body, /Keep me signed in on this device/);
-  assert.match(res.body, /Only when you sign in with two-factor/);
+  assert.match(res.body, /Only when you sign in with two-factor or a passkey\./);
   assert.doesNotMatch(res.body, /data-no-admins/);
+  assert.doesNotMatch(res.body, /data-passkey-login/, 'central did not offer passkeys');
   assert.doesNotMatch(res.body, /class="app-nav"/, 'no navigation');
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
@@ -569,6 +570,25 @@ test('main.js reloads on a poll\'s 401 and moves a link\'s fragment into its for
   assert.match(src, /window\.location\.reload\(\)/);
   assert.match(src, /form\[data-fragment-form\]/);
   assert.match(src, /history\.replaceState\(null, '', window\.location\.pathname \+ window\.location\.search\)/);
+});
+
+test('main.js runs passkeys only where the browser can, and never evaluates code', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'main.js'), 'utf8');
+  assert.match(src, /from '\.\/passkey\.mjs'/);
+  assert.match(src, /if \(passkeysSupported\(window\)\)/);
+  for (const sel of ['[data-passkey-login]', '[data-passkey-reauth]', 'form[data-passkey-register]', '[data-passkey-start]', '[data-passkey-error]']) {
+    assert.ok(src.includes(sel), sel);
+  }
+  for (const route of ['/auth/passkey/options', '/auth/passkey', '/auth/reauth/passkey/options', '/auth/reauth/passkey', '/account/passkeys/options', '/account/passkeys']) {
+    assert.ok(src.includes(`'${route}'`), route);
+  }
+  assert.match(src, /navigator\.credentials\.get\(/);
+  assert.match(src, /navigator\.credentials\.create\(/);
+  const helpers = fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'passkey.mjs'), 'utf8');
+  for (const s of [src, helpers]) assert.doesNotMatch(s, /\beval\(|new Function\(/);
+  // Error texts are set as text, never markup.
+  assert.doesNotMatch(helpers, /innerHTML/);
+  assert.match(src, /el\.textContent = text;/);
 });
 
 // Account: password and two-factor.

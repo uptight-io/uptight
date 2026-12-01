@@ -435,7 +435,7 @@ func TestAuthCanonicalHash(t *testing.T) {
 	// Writing the defaults out changes nothing.
 	explicit := load(nativeAuth("  api_token_access: \"off\"\n  header:\n    enabled: false\n    default_role: none\n" +
 		"  session:\n    idle_timeout: 8h\n    absolute_timeout: 24h\n    device_idle_timeout: 336h\n    device_absolute_timeout: 720h\n" +
-		"  local:\n    enabled: true\n    require_totp: admin\n    password_min_length: 12\n" +
+		"  local:\n    enabled: true\n    require_totp: admin\n    password_min_length: 12\n    passkeys: true\n" +
 		"  tokens:\n    default_lifetime: 2160h\n    max_lifetime: 8760h\n" +
 		oktaProvider("      scopes: [openid, profile, email, groups]\n      signing_algs: [RS256]\n      clock_skew: 60s\n")))
 	require.Equal(t, h, explicit.CanonicalHash())
@@ -571,4 +571,53 @@ func TestAuthExamples(t *testing.T) {
 			require.Equal(t, "s", c.Auth.OIDC[0].ClientSecret)
 		})
 	}
+}
+
+func TestPasskeysDefault(t *testing.T) {
+	clearAuthEnv(t)
+	c, err := loadAuthYAML(t, nativeAuth(""))
+	require.NoError(t, err)
+	require.True(t, c.Auth.Local.PasskeysOn())
+	c, err = loadAuthYAML(t, nativeAuth("  local:\n    passkeys: false\n"))
+	require.NoError(t, err)
+	require.False(t, c.Auth.Local.PasskeysOn())
+	require.True(t, c.Auth.Local.On())
+	off := false
+	require.False(t, LocalAuthConfig{Enabled: &off}.PasskeysOn(), "passkeys need local accounts")
+	require.True(t, LocalAuthConfig{}.PasskeysOn())
+}
+
+func TestPasskeyRP(t *testing.T) {
+	native := AuthConfig{Mode: AuthModeNative}
+	for _, c := range []struct{ url, rp, origin string }{
+		{"https://h:8443", "h", "https://h:8443"},
+		{"https://H.Example.com:443", "h.example.com", "https://h.example.com"},
+		{"https://uptight.example.com/sub/path", "uptight.example.com", "https://uptight.example.com"},
+		{"http://localhost:8091", "localhost", "http://localhost:8091"},
+		{"http://a.localhost", "a.localhost", "http://a.localhost"},
+		{"http://localhost:80", "localhost", "http://localhost"},
+		{"https://xn--bcher-kva.example", "xn--bcher-kva.example", "https://xn--bcher-kva.example"},
+	} {
+		rp, origin, err := PasskeyRP(native, c.url)
+		require.NoError(t, err, c.url)
+		require.Equal(t, c.rp, rp, c.url)
+		require.Equal(t, c.origin, origin, c.url)
+	}
+	for _, c := range []struct{ url, reason string }{
+		{"https://10.0.0.5", "host is an IP address"},
+		{"https://[::1]", "host is an IP address"},
+		{"http://127.0.0.1", "host is an IP address"},
+		{"http://uptight.lan", "plain http on a host that is not localhost"},
+		{"http://uptight.lan:8091", "plain http on a host that is not localhost"},
+		{"https://bücher.example", "host is not ASCII; write it in punycode (xn--…)"},
+		{"https://h.example.", "host ends with a dot"},
+		{"https://under_score.example", "host is not a DNS name"},
+		{"", "public_url is not set"},
+		{"ftp://h.example", "public_url is not http or https"},
+	} {
+		_, _, err := PasskeyRP(native, c.url)
+		require.EqualError(t, err, c.reason, c.url)
+	}
+	_, _, err := PasskeyRP(AuthConfig{Mode: AuthModeHeader}, "https://h.example.com")
+	require.EqualError(t, err, "header mode")
 }

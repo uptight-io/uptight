@@ -44,7 +44,7 @@
 <p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
 <h1>Users and roles</h1>
 <p class="lead">Central records who acts, gives every user one of five roles, and checks every API call against that role. Scripts and AI assistants get tokens with a role and an expiry. Free in every edition, from 0.11.0.</p>
-<div class="note"><p>People sign in with Uptight's own <a href="sign-in.html">built-in sign-in</a> (local accounts with a password and two-factor, the default for new installs from 0.12.1), or through a proxy in front of uptight-web, such as oauth2-proxy or Pomerium. Roles and tokens work the same either way. Sign-in with your OIDC provider comes in the next release.</p></div>
+<div class="note"><p>People sign in with Uptight's own <a href="sign-in.html">built-in sign-in</a> (local accounts with a password and two-factor or a passkey, the default for new installs from 0.12.1), or through a proxy in front of uptight-web, such as oauth2-proxy or Pomerium. Roles and tokens work the same either way. Sign-in with your OIDC provider comes in the next release.</p></div>
 
 <h2 id="roles">Roles</h2>
 <p>Every user has one role. Each role can do everything the role before it can.</p>
@@ -95,9 +95,10 @@
 <li>You cannot change your own role or disable yourself, and Uptight refuses to leave no active admin.</li>
 <li><b>Add a user or service account</b> creates a person before their first visit, with the exact name your proxy sends, or a service account for CI and integrations. With built-in sign-in it creates a local account.</li>
 <li>With built-in sign-in, a user's page also has <b>Create setup link</b> (or <b>Create password reset link</b>), <b>Remove two-factor</b> and <b>Unlock</b>. See <a href="sign-in.html#recovery">When someone is locked out</a>.</li>
+<li>It also lists their <a href="sign-in.html#passkeys">passkeys</a>, each with <b>Remove</b>, which signs out the sessions that signed in with it; the list shows how many each person has. A reset link does not remove passkeys: after a suspected compromise, remove them too.</li>
 </ul>
 <p>Admins manage tokens on <b>Settings → Tokens</b>: every API and MCP token with its owner, role, expiry and last use, and <b>Revoke</b>. The tokens in server.yaml are listed by name only.</p>
-<p>Everyone has <b>Your account</b> (<code>/account</code>): their role and what it allows, their own tokens, and their sessions. With built-in sign-in it also changes your password and two-factor and shows how many recovery codes are left.</p>
+<p>Everyone has <b>Your account</b> (<code>/account</code>): their role and what it allows, their own tokens, and their sessions. With built-in sign-in it also changes your password and two-factor, shows how many recovery codes are left, and adds, renames and removes your passkeys.</p>
 
 <h2 id="tokens">Service accounts and tokens</h2>
 <p>Scripts and CI use a service account's token, not a person's:</p>
@@ -132,6 +133,7 @@ systemctl restart uptight-web</code></pre>
 <tr><td><code>uptight tokens create</code> / <code>list</code> / <code>revoke &lt;id&gt;</code></td><td>Tokens</td></tr>
 <tr><td><code>uptight users setup-link [--admin] alice</code></td><td>A one-time link to set a password; <code>--admin</code> makes the first admin</td></tr>
 <tr><td><code>uptight users reset-password</code> / <code>totp-reset</code> / <code>unlock alice</code></td><td>A password reset link; remove two-factor; clear a lockout</td></tr>
+<tr><td><code>uptight users passkey-reset alice</code></td><td>Remove all their passkeys and sign out the sessions that used them</td></tr>
 <tr><td><code>uptight users revoke-sessions alice</code></td><td>Signs them out everywhere</td></tr>
 <tr><td><code>uptight users break-glass alice</code></td><td>A one-time sign-in link, valid 15 minutes, for when no admin can sign in</td></tr>
 <tr><td><code>uptight auth init</code></td><td>The relay token and secret key</td></tr>
