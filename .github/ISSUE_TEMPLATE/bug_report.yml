@@ -1,0 +1,52 @@
+name: Bug report
+description: Something in Uptight does not work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `uptight version` and `uptight-agent version`, and the uptight-web version.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install method
+      options: [Debian/Ubuntu package, Docker compose, NixOS, Binary, Built from source]
+  - type: input
+    id: os
+    attributes:
+      label: OS and architecture
+      placeholder: Ubuntu 24.04 amd64
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config (remove secrets)
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues.
+          required: true

@@ -1,10 +1,9 @@
-# Sign-in and roles: central's API (draft)
+# Sign-in and roles: central's API
 
-Status: skeleton, written by chunk A0. Each chunk fills in the bodies of
-the routes it builds. Do not publish this file; chunk D1 merges what users
-need into the README.
-
-Design: uptight-pro/docs/sso-rbac-plan.md, sections 3 and 4.
+The routes central serves for sign-in, accounts, users and tokens, and the
+rules every API route follows. uptight-web is the main caller; scripts use
+API tokens. The README's "Users and roles" and "Built-in sign-in" sections
+describe the same features for operators.
 
 ## Rules every route follows
 
@@ -28,13 +27,13 @@ Design: uptight-pro/docs/sso-rbac-plan.md, sections 3 and 4.
 | 400 | `{"error":"bad_request","reason":"api_token_cannot_name_user"}` | The api_token with `X-Forwarded-User` in native mode |
 | 403 | `{"error":"forbidden","needs_permission":"config.write"}` | The principal lacks the route's permission |
 | 403 | `{"error":"reauthenticate","reauth":true}` | Step-up needed (user, token and own-credential changes) |
-| 400 | `{"error":"bad_request","reason":"header_not_accepted"}` | `X-Forwarded-User` where central does not take it: native mode without `auth.header.enabled`, or any credential but the relay token in native mode (B1) |
-| 403 | `{"error":"forbidden","reason":"header_conflict"}` | The header name is a native user's username (audited as `auth.header_conflict`) (B1) |
-| 403 | `{"error":"forbidden","reason":"csrf_failed"}` | A session request that changes something without the session's CSRF token in `X-Uptight-CSRF` (B1) |
-| 403 | `{"error":"forbidden"}` | A registered route with no route table entry (default deny; central logs an ERROR) (B1) |
-| 500 | `{"error":"internal error","reason":"internal_error"}` | The users, sessions or tokens lookup failed (B1) |
+| 400 | `{"error":"bad_request","reason":"header_not_accepted"}` | `X-Forwarded-User` where central does not take it: native mode without `auth.header.enabled`, or any credential but the relay token in native mode |
+| 403 | `{"error":"forbidden","reason":"header_conflict"}` | The header name is a native user's username (audited as `auth.header_conflict`) |
+| 403 | `{"error":"forbidden","reason":"csrf_failed"}` | A session request that changes something without the session's CSRF token in `X-Uptight-CSRF` |
+| 403 | `{"error":"forbidden"}` | A registered route with no route table entry (default deny; central logs an ERROR) |
+| 500 | `{"error":"internal error","reason":"internal_error"}` | The users, sessions or tokens lookup failed |
 
-Order of checks (B1): the relay-only header rule (400), authentication
+Order of checks: the relay-only header rule (400), authentication
 (401, or 400 and 403 above), then a path with no route gets the mux's
 404 or 405, then the route table (403), the step-up hook (403
 `reauthenticate`), and last the CSRF check for sessions. The relay token
@@ -62,9 +61,9 @@ The relay-only headers are exactly these six: `X-Uptight-Session`,
 Each section lists the route, its permission and the milestone that adds
 it. Fill in the request and response for each.
 
-### Your own account (M1a; `self`)
+### Your own account (0.11; `self`)
 
-#### `GET /api/v1/me` (B1)
+#### `GET /api/v1/me`
 
 Answers in header and native mode, so uptight-web has one code path. It
 needs `self`: every user principal has it; the api_token alone has it (as
@@ -100,7 +99,7 @@ Response:
   `auth.flow` and `public`.
 - `mode` is central's `auth.mode`: `header` or `native`.
 
-#### `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id}` (B4)
+#### `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{id}`
 
 `GET` returns `{"items":[Session],"next_cursor":null}`, most recently seen
 first. A Session is:
@@ -120,7 +119,7 @@ session gives 404. Both write `auth.session_revoked`.
 A credential with no user (the api_token alone, a server.yaml token) gets
 400 `no_user` on every `/me/sessions` and `/me/tokens` route.
 
-#### `GET /api/v1/me/tokens`, `POST /api/v1/me/tokens`, `DELETE /api/v1/me/tokens/{id}` (B4)
+#### `GET /api/v1/me/tokens`, `POST /api/v1/me/tokens`, `DELETE /api/v1/me/tokens/{id}`
 
 The create body is:
 
@@ -160,9 +159,9 @@ user owns no token unless `auth.header.tokens: true` (403
 `header_user_tokens_off`; an existing token of a header user is refused
 with 401 `no_credentials` while the setting is off), since a token keeps
 working after the proxy drops the person. Service accounts are not
-affected. Creating a token needs step-up (C1).
+affected. Creating a token needs step-up.
 
-### Users and service accounts (M1a; `user.manage`, step-up)
+### Users and service accounts (0.11; `user.manage`, step-up)
 
 `GET /api/v1/users`, `POST /api/v1/users`, `GET /api/v1/users/{id}`,
 `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable`,
@@ -229,7 +228,7 @@ Every other route answers `{"user": User}`:
 `DELETE /api/v1/users/{id}/sessions` signs the user out everywhere and
 answers `{"revoked": n}`. Their tokens keep working.
 
-#### Errors of the users and tokens routes (B4)
+#### Errors of the users and tokens routes
 
 Refused changes answer `{"error":"<sentence>","reason":"<code>"}`:
 
@@ -246,7 +245,7 @@ Refused changes answer `{"error":"<sentence>","reason":"<code>"}`:
 | 409 | `user_disabled` | The user, or the token's owner, is disabled |
 | 409 | `user_exists`, `token_name_taken` | The name is taken |
 
-### Tokens of every user (M1a; `token.manage`, step-up)
+### Tokens of every user (0.11; `token.manage`, step-up)
 
 `GET /api/v1/tokens`, `POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}`.
 
@@ -261,7 +260,7 @@ another person. The role may not be above yours or the owner's.
 `DELETE /api/v1/tokens/{id}` answers 204, or 404 when the token is already
 revoked.
 
-### Config writes and `config.secrets` (M1a; B6)
+### Config writes and `config.secrets` (0.11)
 
 `POST /api/v1/config/{kind}`, `PUT /api/v1/config/{kind}/{name}` and
 `POST /api/v1/config/checks/test` also answer 403
@@ -277,7 +276,7 @@ draft's name. Each refusal is audited as `authz.denied` with the secret
 names (not rate-limited); each admin write that adds pairs is audited as
 `config.secrets_used`.
 
-### How uptight-web calls central (W1)
+### How uptight-web calls central
 
 uptight-web always sends `Authorization: Bearer <UPTIGHT_WEB_TOKEN>`, the
 relay token; it no longer has an api_token path. Its web.env needs only
@@ -308,7 +307,7 @@ relay token alone; until that succeeds it serves a 503 holding page. It
 reads it again at once when central answers 400 with reason `header_off`,
 `relay_header` or `api_token_no_user`, which mean the mode changed.
 
-### Local sign-in (M1b)
+### Local sign-in (0.12)
 
 uptight-web calls these with the relay token. The browser never sees a
 central URL: the web keeps the session token in `__Host-uptight_session`
@@ -387,7 +386,7 @@ What uptight-web runs by. Central decides; the web follows.
   false, the login page then says to open the one-time setup link in the
   Uptight server's log (`grep setup_url`) or to run
   `sudo uptight users setup-link --admin <name>` on the central host.
-- `providers` lists OIDC providers (M1c).
+- `providers` lists OIDC providers (planned).
 
 No secrets are in it; header names and `proxy_addrs` are visible to relay
 token holders. An HA follower forwards `/api/` to the leader.
@@ -504,7 +503,7 @@ Ends the session making the request. 200 `{}`.
 `{"error":"invalid_credentials"}`; 429 as for the password. Wrong
 passwords and wrong codes count toward the account lockout.
 
-#### Step-up (C1)
+#### Step-up
 
 A session whose `auth_at` is older than `auth.session.reauth_window`
 (15m) gets 403 `{"error":"reauthenticate","reauth":true}` on:
@@ -685,23 +684,23 @@ nothing removes passwords.
   sessions_revoked}`, `auth.passkey_clone_warning`, and
   `auth.passkeys_reset` (`uptight users passkey-reset`).
 
-### OIDC (M1c, M2)
+### OIDC (planned)
 
 Relay token alone (`auth.flow`):
 `POST /api/v1/auth/oidc/{provider}/start`,
 `POST /api/v1/auth/oidc/{provider}/callback`,
-`POST /api/v1/auth/oidc/{provider}/backchannel` (M2).
+`POST /api/v1/auth/oidc/{provider}/backchannel` (planned).
 
 Admin (`user.manage`): `GET /api/v1/auth/status`.
 
-TODO(B3, C3): bodies.
+The request and response bodies are written when OIDC ships.
 
-### Audit export and access review (M2; `audit.read`, Business)
+### Audit export and access review (planned; `audit.read`, Business)
 
 `GET /api/v1/audit/export?format=jsonl|csv&since&until`,
 `GET /api/v1/users/access-review?format=csv`.
 
-TODO(C6): columns.
+The columns are not settled yet.
 
 ## Adding a route
 

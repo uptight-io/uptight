@@ -2,7 +2,7 @@
 
 // Native sign-in (auth.mode: native at central; sso-rbac-plan 3.4, 3.7, 3.8):
 // the login, two-factor, enrolment, setup and reset link, break-glass link,
-// reauth and sign-out pages. Central runs every check (docs/drafts/
+// reauth and sign-out pages. Central runs every check (docs/
 // auth-api.md, "Local sign-in"); these pages carry forms to it and keep
 // what it answers in cookies (session.js). In header mode the proxy signs
 // people in and app.js answers 404 under /auth/.

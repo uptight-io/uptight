@@ -149,7 +149,7 @@ var coreRoutes = []Route{
 	{Pattern: "POST /api/v1/agents/{id}/upgrade", Perm: AgentManage},
 
 	// Sign-in and roles. A route with Planned has no handler yet; it names
-	// the milestone that adds it. docs/drafts/auth-api.md has the bodies.
+	// the milestone that adds it. docs/auth-api.md has the bodies.
 
 	// Your own account (M1a: B1 and B4).
 	{Pattern: "GET /api/v1/me", Perm: Self},
@@ -196,7 +196,7 @@ var coreRoutes = []Route{
 	{Pattern: "POST /api/v1/me/totp/confirm", Perm: Self},
 	{Pattern: "POST /api/v1/me/totp/recovery-codes", Perm: Self},
 
-	// Passkeys (free; docs/drafts/auth-api.md "Passkeys").
+	// Passkeys (free; docs/auth-api.md "Passkeys").
 	{Pattern: "POST /api/v1/auth/passkey/begin", Perm: AuthFlow},
 	{Pattern: "POST /api/v1/auth/passkey/finish", Perm: AuthFlow},
 	{Pattern: "POST /api/v1/auth/reauth/passkey/begin", Perm: Self},

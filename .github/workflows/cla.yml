@@ -56,4 +56,4 @@ jobs:
           path-to-document: https://github.com/uptight-io/uptight/blob/main/CLA.md
           path-to-signatures: signatures/cla.json
           branch: cla-signatures
-          allowlist: dependabot[bot],github-actions[bot]
+          allowlist: brandonmc21,dependabot[bot],github-actions[bot]

@@ -25,7 +25,7 @@ import (
 )
 
 // Local sign-in (section 3.4 of the sign-in design; the bodies are in
-// docs/drafts/auth-api.md). uptight-web calls these routes with the relay
+// docs/auth-api.md). uptight-web calls these routes with the relay
 // token and keeps the tokens they return in cookies. Central never faces a
 // browser.
 
