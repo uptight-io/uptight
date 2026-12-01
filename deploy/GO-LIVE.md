@@ -258,9 +258,9 @@ curl -fsSL https://uptight.io/compose.yaml | grep '@sha256:'                    
 docker run --rm ghcr.io/uptight-io/uptight:0.13.0 version
 ```
 
-Then remove the "Coming soon" preview banner (`<div class="preview-banner"`)
-from `site/index.html` and every page in `site/docs/`, and deploy the site
-again.
+The site no longer has the "Coming soon" banner, so deploy it only once the
+release is published (as above): until then its install commands point at
+downloads that do not exist yet.
 
 ## 11. Live demo on Fly.io (about $3-4 a month)
 
@@ -306,8 +306,9 @@ changes: run `deploy/fly-demo-pro/deploy.sh` again; the demo restarts fresh.
   must print the tag. Release tags are bare (`0.13.0`), which Go does not
   read as module versions: to make `go install uptight.io/uptight/...@v0.13.0`
   work, also push a `v0.13.0` tag on the same commit.
-- The Pro "Buy" buttons in `site/index.html` (`data-buy`) need Stripe
-  Payment Links.
+- The pricing buttons say "Contact sales" (sales@uptight.io). Once Stripe
+  Payment Links exist, swap each `data-buy` link for its Payment Link (the
+  comment above them in `site/index.html` says how).
 - The CLA check (`.github/workflows/cla.yml`) stores signatures in
   `signatures/cla.json` on the `cla-signatures` branch. Its first step
   creates that branch (one file, no history) when it is missing; to have it

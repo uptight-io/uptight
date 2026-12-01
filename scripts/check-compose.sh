@@ -337,8 +337,8 @@ check_images() {
 log "building images ($PLATFORMS): $PREV_TAG, $TAG"
 build_images "$PREV_RELEASE" "$PREV_TAG" "$PREV_VERSION" community
 build_images "$RELEASE" "$TAG" "$VERSION" community
-check_images "$PREV_RELEASE" "$PREV_TAG" "$PREV_VERSION" AGPL-3.0-or-later
-check_images "$RELEASE" "$TAG" "$VERSION" AGPL-3.0-or-later
+check_images "$PREV_RELEASE" "$PREV_TAG" "$PREV_VERSION" AGPL-3.0-only
+check_images "$RELEASE" "$TAG" "$VERSION" AGPL-3.0-only
 if [ -n "${PRO_RELEASE:-}" ]; then
 	log "building images ($PLATFORMS): $TAG-pro"
 	build_images "$PRO_RELEASE" "$TAG-pro" "$VERSION" pro
