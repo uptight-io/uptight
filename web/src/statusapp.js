@@ -14,6 +14,7 @@ const express = require('express');
 
 const { createApi, apiPath, ApiError } = require('./api');
 const view = require('./view');
+const { themeOf, withTheme } = require('./theme');
 
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'public', 'dist');
@@ -76,6 +77,16 @@ function hhmm(iso) {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return '';
   return `${new Date(t).toISOString().slice(11, 16)} UTC`;
+}
+
+// themedCache is the Cache-Control of a page shown in the theme a visitor
+// chose in uptight-web (the uptight_theme cookie, sent here when the status
+// listener shares uptight-web's host name). The cookie is only read: nothing
+// of it reaches central. A Light or Dark copy is this browser's alone, so no
+// shared cache keeps it; a shared cache may still answer a visitor with the
+// System copy, which follows their OS.
+function themedCache(theme) {
+  return theme === 'system' ? 'public, max-age=30' : 'private, max-age=30';
 }
 
 function fileVersion(file) {
@@ -253,37 +264,39 @@ function createStatusApp({ config, logger, now = Date.now, fetchImpl }) {
     if (!NAME_RE.test(name)) return next();
     try {
       const entry = await load(name);
+      const theme = themeOf(req);
       res.status(entry.status);
       if (entry.status === 503) {
         res.set({ 'Cache-Control': 'no-store', 'Retry-After': '30' });
       } else {
-        res.set('Cache-Control', 'public, max-age=30');
+        res.set('Cache-Control', themedCache(theme));
       }
       if (entry.status === 200 && entry.logo) res.set('Content-Security-Policy', csp(entry.logo));
-      res.type('html').send(entry.html);
+      res.type('html').send(withTheme(entry.html, theme));
     } catch (err) {
       next(err);
     }
   });
 
-  function sendError(res, notFound) {
+  function sendError(req, res, notFound) {
     publicHeaders(res);
     const page = notFound ? NOT_FOUND : UNAVAILABLE;
+    const theme = themeOf(req);
     res.status(notFound ? 404 : 503);
     if (notFound) {
-      res.set('Cache-Control', 'public, max-age=30');
+      res.set('Cache-Control', themedCache(theme));
     } else {
       res.set({ 'Cache-Control': 'no-store', 'Retry-After': '30' });
     }
     render('error', page).then(
-      html => res.type('html').send(html),
+      html => res.type('html').send(withTheme(html, theme)),
       () => res.type('text/plain').send(page.title),
     );
   }
 
   // Anything else, '/' and every multi-segment path included, is not found
   // without an API call.
-  app.use((req, res) => sendError(res, true));
+  app.use((req, res) => sendError(req, res, true));
 
   // No stack trace, path or error text ever reaches the response. A 400 or
   // 404 (a malformed percent escape in the slug, a missing asset) is the
@@ -299,7 +312,7 @@ function createStatusApp({ config, logger, now = Date.now, fetchImpl }) {
       logger.error('status request failed', fields);
     }
     if (res.headersSent) return next(err);
-    return sendError(res, notFound);
+    return sendError(req, res, notFound);
   });
 
   return app;

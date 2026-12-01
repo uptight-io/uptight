@@ -9,15 +9,24 @@
   --text: #E6EDF3;
   --text-strong: #FFFFFF;
   --muted: #9BA3AE;
-  --link: #7EE08F;
-  --accent: #3FB950;
-  --accent-ink: #06140A;
+  --link: #4493F8;
+  /* The brand colour: buttons, focus rings, active tabs, chart series, the
+     logo. Never a status: up/healthy is --up (green) only. */
+  --accent: #4493F8;
+  --accent-ink: #04172E;
+  --accent-soft: rgba(68, 147, 248, .14);
   --hover: #1C232D;
   --input: #0D1117;
   --up: #3FB950;
   --warn: #F0883E;
   --down: #F85149;
   --unknown: #8B949E;
-  --info: #58A6FF;
+  /* Cyan, so information never reads as the blue accent. */
+  --info: #39C5CF;
+  /* Violet: waiting for someone's decision (discovered items to approve,
+     people waiting for access). Not info, not a status. --pending-soft is
+     the opaque tint behind it, so its text keeps AA on any surface. */
+  --pending: #A371F7;
+  --pending-soft: #221E36;
   --shadow: rgba(0, 0, 0, .5);
 }

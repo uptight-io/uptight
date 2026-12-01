@@ -309,6 +309,7 @@ type UserListItem struct {
 	Identities   int
 	LiveTokens   int
 	LastTokenUse *time.Time
+	Passkeys     int
 }
 
 // ListUsers returns the users matching f, by username.
@@ -319,7 +320,8 @@ func (s *Store) ListUsers(ctx context.Context, f UserFilter) ([]UserListItem, er
 			EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL),
 			(SELECT count(*) FROM user_identities i WHERE i.user_id = u.id),
 			(SELECT count(*) FROM api_tokens k WHERE k.owner_id = u.id AND k.revoked_at IS NULL AND k.expires_at > now()),
-			(SELECT max(k.last_used_at) FROM api_tokens k WHERE k.owner_id = u.id)
+			(SELECT max(k.last_used_at) FROM api_tokens k WHERE k.owner_id = u.id),
+			(SELECT count(*) FROM user_passkeys pk WHERE pk.user_id = u.id)
 		FROM users u
 		WHERE ($1 = '' OR u.status = $1) AND ($2 = '' OR u.role = $2) AND ($3 = '' OR u.origin = $3)
 			AND ($4 = '' OR u.kind = $4)
@@ -330,7 +332,8 @@ func (s *Store) ListUsers(ctx context.Context, f UserFilter) ([]UserListItem, er
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (UserListItem, error) {
 		var it UserListItem
-		err := r.Scan(append(userDests(&it.User), &it.HasPassword, &it.TOTP, &it.Identities, &it.LiveTokens, &it.LastTokenUse)...)
+		err := r.Scan(append(userDests(&it.User), &it.HasPassword, &it.TOTP, &it.Identities, &it.LiveTokens, &it.LastTokenUse,
+			&it.Passkeys)...)
 		return it, err
 	})
 	if err != nil {
@@ -528,7 +531,9 @@ func (s *Store) SetUserProfile(ctx context.Context, id int64, p UserProfile, by 
 }
 
 // PurgeUserPII blanks a user's display name and email, and the email of
-// each of their identities, for a privacy request; with audit.
+// each of their identities, and renames each of their passkeys to
+// "Passkey <id>" (the names are the user's own words), for a privacy
+// request; with audit.
 func (s *Store) PurgeUserPII(ctx context.Context, id int64, by string, audit *AuditEntry) (User, error) {
 	var u User
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -540,6 +545,16 @@ func (s *Store) PurgeUserPII(ctx context.Context, id int64, by string, audit *Au
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE user_identities SET email = '' WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		// Two steps: a user's own "Passkey 7" on another row would collide
+		// with a row renamed to it before that row is renamed in turn.
+		// Names never hold control characters, so the first step's names
+		// collide with none.
+		if _, err := tx.Exec(ctx, `UPDATE user_passkeys SET name = chr(1) || id WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE user_passkeys SET name = 'Passkey ' || id WHERE user_id = $1`, id); err != nil {
 			return err
 		}
 		return auditIn(ctx, tx, audit, "user", u.Username, nil)

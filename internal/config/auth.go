@@ -182,7 +182,8 @@ func (s SessionConfig) DeviceAbsolute() time.Duration {
 // DeviceSessions reports whether "keep me signed in" is offered.
 func (s SessionConfig) DeviceSessions() bool { return s.DeviceIdle() > 0 && s.DeviceAbsolute() > 0 }
 
-// LocalAuthConfig covers local accounts (username, password, TOTP).
+// LocalAuthConfig covers local accounts (username, password, TOTP,
+// passkeys).
 type LocalAuthConfig struct {
 	Enabled *bool `yaml:"enabled"` // default true
 	// RequireTOTP is none, admin (the default) or all.
@@ -192,6 +193,10 @@ type LocalAuthConfig struct {
 	// Bootstrap is the first admin: while no usable admin exists, the
 	// leader creates (or reuses) this user and logs a one-time setup link.
 	Bootstrap BootstrapConfig `yaml:"bootstrap"`
+	// Passkeys lets local accounts add passkeys (WebAuthn) and sign in
+	// with them. Default true; they also need a public_url PasskeyRP
+	// accepts (https, or localhost, on a host name).
+	Passkeys *bool `yaml:"passkeys"`
 }
 
 // On reports whether local accounts may sign in (the default).
@@ -206,6 +211,71 @@ type BootstrapConfig struct {
 // On reports whether the leader logs the first admin's setup link (the
 // default).
 func (b BootstrapConfig) On() bool { return b.Enabled == nil || *b.Enabled }
+
+// PasskeysOn reports whether local accounts may use passkeys (the
+// default, while local accounts are on).
+func (l LocalAuthConfig) PasskeysOn() bool { return l.On() && (l.Passkeys == nil || *l.Passkeys) }
+
+// PasskeyRP derives the WebAuthn relying party of central from publicURL,
+// read by ParsePublicURL as the config reads it, so the passkey origin is
+// always ServerConfig.PublicOrigin: the RP ID is its host (never a parent
+// domain) and the origin is PublicURL.Origin. Passkeys need native mode, a
+// host that is a DNS name (not an IP address) and a secure context: https
+// (TransportHTTPS), or plain http on localhost or a name under .localhost
+// (TransportLocalhost). Plain http that auth.allow_http lets through is
+// not one. err says in words why passkeys are not available; it is never a
+// config error.
+func PasskeyRP(a AuthConfig, publicURL string) (rpID, origin string, err error) {
+	if !a.Native() {
+		return "", "", errors.New("header mode")
+	}
+	if publicURL == "" {
+		return "", "", errors.New("public_url is not set")
+	}
+	p, perr := ParsePublicURL(publicURL, a.AllowHTTP)
+	if perr != nil {
+		return "", "", perr
+	}
+	if p.Transport == TransportPlainHTTP {
+		return "", "", errors.New("public_url is plain http on a host that is not localhost (auth.allow_http); " +
+			"passkeys need https")
+	}
+	_, hostport, _ := strings.Cut(p.Origin, "://")
+	host := hostport
+	if strings.HasPrefix(hostport, "[") {
+		return "", "", errors.New("public_url's host is an IP address")
+	} else if i := strings.LastIndexByte(hostport, ':'); i >= 0 {
+		host = hostport[:i]
+	}
+	switch {
+	case net.ParseIP(host) != nil:
+		return "", "", errors.New("public_url's host is an IP address")
+	case !dnsName(host):
+		return "", "", errors.New("public_url's host is not a DNS name (letters, digits and '-' only)")
+	}
+	return host, p.Origin, nil
+}
+
+// dnsName reports whether host (lower case) is a DNS name of letters,
+// digits and hyphens, with labels of 1 to 63 characters, at most 253 in
+// all, and a last label that is not all digits (that is an IPv4 address).
+func dnsName(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, c := range l {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
+}
 
 // LockoutConfig locks an account's password login for Duration after
 // Attempts failures within Window.
@@ -573,6 +643,10 @@ func applyAuthDefaults(a *AuthConfig) {
 	}
 	if l.RequireTOTP == "" {
 		l.RequireTOTP = "admin"
+	}
+	if l.Passkeys == nil {
+		on := true
+		l.Passkeys = &on
 	}
 	if l.PasswordMinLength == 0 {
 		l.PasswordMinLength = 12

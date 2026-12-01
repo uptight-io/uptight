@@ -185,8 +185,8 @@ A User is:
  "disabled_at": null, "disabled_by": ""}
 ```
 
-A UserListItem adds `has_password`, `totp`, `identities`, `live_tokens` and
-`last_token_use`.
+A UserListItem adds `has_password`, `totp`, `identities`, `live_tokens`,
+`last_token_use` and `passkeys` (how many the user has).
 
 `POST /api/v1/users`:
 
@@ -211,7 +211,8 @@ A UserListItem adds `has_password`, `totp`, `identities`, `live_tokens` and
 - It answers 201 `{"user": User}`.
 
 `GET /api/v1/users/{id}` returns
-`{"user": User, "identities": [...], "tokens": [Token]}`.
+`{"user": User, "identities": [...], "tokens": [Token], "passkeys": [Passkey]}`
+(Passkey: see "Passkeys" below).
 
 Every other route answers `{"user": User}`:
 - `PUT /api/v1/users/{id}/role` with `{"role":"viewer"}` sets the role and
@@ -311,8 +312,9 @@ reads it again at once when central answers 400 with reason `header_off`,
 
 uptight-web calls these with the relay token. The browser never sees a
 central URL: the web keeps the session token in `__Host-uptight_session`
-(`uptight_session` over plain http) and a pending second step in
-`__Host-uptight_mfa`.
+(`uptight_session` over plain http), a pending second step in
+`__Host-uptight_mfa`, and a pending passkey ceremony in
+`__Host-uptight_webauthn` (`uptight_webauthn` over plain http).
 
 **The session object.** Every answer that signs someone in carries:
 
@@ -325,7 +327,9 @@ central URL: the web keeps the session token in `__Host-uptight_session`
 ```
 
 `max_age` is the seconds left of the absolute lifetime: the cookie's
-Max-Age. `device` is true for a "keep me signed in" session.
+Max-Age. `device` is true for a "keep me signed in" session. `method` is
+`password`, `password+totp`, `passkey`, `link:break_glass` or an OIDC
+method.
 
 **The pending object.** A correct first factor that needs more:
 
@@ -345,7 +349,8 @@ What uptight-web runs by. Central decides; the web follows.
 ```json
 {"mode": "native", "public_url": "https://192.168.1.10:8091",
  "public_origin": "https://192.168.1.10:8091", "transport": "https", "header": null,
- "local": {"enabled": true, "password_min_length": 12, "require_totp": "admin"},
+ "local": {"enabled": true, "password_min_length": 12, "require_totp": "admin",
+           "passkeys": false},
  "device_sessions": true, "providers": [], "admins": false, "first_admin_link": true}
 ```
 
@@ -365,6 +370,14 @@ What uptight-web runs by. Central decides; the web follows.
   `{"identity_header": "X-Forwarded-User", "groups_header": "",
   "default_user": "web", "proxy_addrs": ["10.0.0.5"]}`. These are
   `auth.header.*` in server.yaml. Combined mode requires `proxy_addrs`.
+- `local.passkeys` is true only when passkeys work at public_url:
+  native mode, `auth.local.enabled` and `auth.local.passkeys` on, and
+  public_url's origin (`public_origin`, the passkeys' origin; its host is
+  the RP ID) with a host name, not an IP address, and `transport` `https`
+  or `localhost`. `plain_http` (`auth.allow_http`) is not a secure
+  context, so passkeys are off there. In the example it is false because
+  the host is an IP address. The login page shows "Sign in with a passkey"
+  only when it is true.
 - `admins`: whether an admin exists that someone can sign in as: an
   active person with a password or an IdP identity, or a header admin
   while header users are accepted. An admin without a password (such as
@@ -497,7 +510,14 @@ A session whose `auth_at` is older than `auth.session.reauth_window`
 (15m) gets 403 `{"error":"reauthenticate","reauth":true}` on:
 - every unsafe `user.manage` and `token.manage` route;
 - `POST /api/v1/me/tokens`, `POST /api/v1/me/totp`, `DELETE /api/v1/me/totp`,
-  `POST /api/v1/me/totp/recovery-codes`.
+  `POST /api/v1/me/totp/recovery-codes`;
+- `POST /api/v1/me/passkeys/begin` and `DELETE /api/v1/me/passkeys/{id}`
+  (adding a passkey's finish is not step-up: its pending was made under
+  step-up, for this session, and lives 5 minutes).
+
+A session can step up with its password (`POST /api/v1/auth/reauth`) or
+with one of its passkeys (`POST /api/v1/auth/reauth/passkey/begin` and
+`/finish`).
 
 `POST /api/v1/me/password` needs the current password instead.
 
@@ -513,10 +533,12 @@ for a wrong current password; 400 `weak_password` as for setup.
 
 ```json
 {"password": true, "password_changed_at": "…", "totp": true,
- "totp_required": true, "recovery_codes_left": 10, "local": true}
+ "totp_required": true, "recovery_codes_left": 10, "local": true,
+ "passkeys_available": true, "passkeys": [Passkey]}
 ```
 
 `local` is false for header users and when `auth.local.enabled` is off.
+`passkeys_available` is `local.passkeys` of `GET /api/v1/auth/config`.
 
 #### `POST /api/v1/me/totp`, `POST /api/v1/me/totp/confirm`, `DELETE /api/v1/me/totp` (`self`, session, step-up)
 
@@ -547,6 +569,121 @@ Refusals here use the users API shape: `{"error":"<sentence>","reason":"<code>"}
 - `DELETE /api/v1/users/{id}/totp`: removes their TOTP and recovery codes.
   404 `reason: no_totp` when they have none.
 - `POST /api/v1/users/{id}/unlock`: clears a password lockout. 200 user.
+- `DELETE /api/v1/users/{id}/passkeys/{passkey}`: removes one of their
+  passkeys and ends the sessions that signed in with it (never the
+  admin's own). 200 `{"sessions_revoked": n}`; 404 `reason: no_passkey`.
+  A reset link or a password change does not remove passkeys: after a
+  suspected compromise, remove them too.
+
+### Passkeys (free)
+
+WebAuthn passkeys of local accounts, in native mode only. A passkey
+replaces the password and the TOTP code: user verification (a
+fingerprint, face, PIN or screen lock) is required, so a passkey sign-in
+satisfies `require_totp` and never asks for enrolment. Sign-in is
+usernameless (discoverable credentials only).
+
+- **Relying party.** The RP ID is `public_url`'s host, lower-cased; the
+  origin is `public_url`'s scheme, host and port (the default port left
+  out). Passkeys work only with a host name (no IP address, no trailing
+  dot, ASCII: write an IDN in punycode) over https, or `localhost` /
+  `*.localhost` over http. Otherwise they are off, `auth/config` says
+  `local.passkeys: false`, every begin answers 400
+  `reason: passkeys_unavailable`, and central logs a WARN at start.
+- **Ceremonies.** Each begin stores the library's challenge in
+  `auth_pending` (5 minutes, single use) and answers a 43-character
+  `pending` token, which uptight-web keeps in the webauthn cookie.
+  `credential` is the browser's PublicKeyCredential as JSON, binary fields
+  in base64url. Finish bodies take at most 64 KiB, the others 4 KiB.
+- **Who.** An active native person with a password may add up to 20
+  passkeys. A header or service user, or `auth.local.enabled: false`,
+  cannot use them.
+- **Lockout.** A passkey sign-in ignores the password lockout, and a
+  failed one never counts toward it; it counts toward the per-IP limit
+  (30 per 10 min, per /64 for IPv6), as does every begin. At most 2000
+  passkey sign-ins may be pending at once (429 beyond).
+- **Counters.** A signature counter that goes backwards (or a lost race)
+  flags the passkey as a possible copy: it is refused at every sign-in
+  until it is removed. Synced passkeys (counter 0) are fine.
+
+A Passkey is:
+
+```json
+{"id": 3, "name": "MacBook", "created_at": "…", "last_used_at": null,
+ "synced": true, "backup_eligible": true, "transports": ["internal", "hybrid"],
+ "rp_id": "uptight.example.com", "usable": true, "clone_warning": false}
+```
+
+`synced` is the backup state (the platform copies it to the user's other
+devices). `usable` is false when `rp_id` is not the current RP ID (the
+host name in `public_url` changed): remove it and add it again.
+
+#### `POST /api/v1/auth/passkey/begin` (`auth.flow`)
+
+`{"device": true}`. 200 `{"result":"passkey","pending":"<43>","max_age":300,
+"options":{"publicKey":{…}}}` with an empty `allowCredentials`. 400
+`reason: local_disabled` or `passkeys_unavailable`; 429.
+
+#### `POST /api/v1/auth/passkey/finish` (`auth.flow`)
+
+`{"pending": "…", "credential": {…}}`. 200 session (`method: "passkey"`;
+`device` as asked at begin, when `device_sessions` is on); never a second
+step. 401 `{"error":"expired"}` for an unknown, used or expired pending;
+401 `{"error":"invalid_credentials"}` for everything else (an unknown
+passkey, a user handle that does not match, a disabled, invited, header
+or service user, no user verification, a passkey of another RP ID, a
+flagged copy).
+
+#### `POST /api/v1/auth/reauth/passkey/begin`, `POST /api/v1/auth/reauth/passkey/finish` (`self`, session)
+
+Step-up with one of your usable passkeys. begin `{}`: 200 as above, the
+pending bound to this session; 409 `reason: no_passkey`; 400
+`passkeys_unavailable`; 429. finish `{"pending","credential"}`: 200
+session (a new token, `auth_at` now), as `POST /auth/reauth`; 401
+`expired` or `invalid_credentials`.
+
+#### `POST /api/v1/me/passkeys/begin` (`self`, session, step-up)
+
+`{}`. 200 `{"pending","max_age":300,"options":{"publicKey":{…}}}`:
+resident key and user verification required, no attestation, ES256,
+EdDSA and RS256, your passkeys excluded. 409 `reason: not_local`,
+`no_password` or `too_many_passkeys`; 400 `passkeys_unavailable` or
+`local_disabled`.
+
+#### `POST /api/v1/me/passkeys/finish` (`self`, session)
+
+`{"pending","name","credential"}`. The name is checked first (trimmed, 1
+to 64 characters, no control characters): 400 `reason: invalid_name`
+leaves the pending unused. Then 200 `{"passkey": Passkey}` (the session
+is kept, no rotation); 401 `{"error":"expired"}` for a pending of another
+session or user; 400 `reason: invalid_passkey` (no user verification, a
+wrong origin or RP ID); 409 `passkey_exists`, `name_taken` (per user,
+any case) or `too_many_passkeys`.
+
+#### `PATCH /api/v1/me/passkeys/{id}`, `DELETE /api/v1/me/passkeys/{id}` (`self`, session)
+
+- PATCH `{"name": "…"}`: 200 `{"passkey": Passkey}`; 404 `no_passkey`;
+  409 `name_taken`; 400 `invalid_name`.
+- DELETE (step-up): removes it and ends the sessions that signed in with
+  it, except this one. 200 `{"sessions_revoked": n}`; 404 `no_passkey`.
+
+There is no last-credential guard: a passkey needs a password, and
+nothing removes passwords.
+
+#### Audit
+
+- `auth.login` `{method:"passkey", passkey_id, passkey, device, ip, ua}`.
+- `auth.login_failed` reasons `passkey_unknown` (actor unknown_user; only
+  an 8-byte hash prefix of the credential id is logged),
+  `passkey_invalid`, `passkey_clone`, and the usual `not_local`,
+  `disabled`, `invited`.
+- `auth.reauth` `{method:"passkey", passkey_id}`.
+- `auth.passkey_added` `{passkey_id, name, aaguid, backup_eligible,
+  transports, session_method}` (a break-glass session may add one; it is
+  recorded here).
+- `auth.passkey_renamed`, `auth.passkey_removed` `{passkey_id, name,
+  sessions_revoked}`, `auth.passkey_clone_warning`, and
+  `auth.passkeys_reset` (`uptight users passkey-reset`).
 
 ### OIDC (M1c, M2)
 

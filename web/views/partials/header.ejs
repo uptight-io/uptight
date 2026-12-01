@@ -8,7 +8,7 @@
     { key: 'dashboard', href: '/', text: 'Dashboard' },
     { key: 'servers', href: '/servers', text: 'Inventory' },
     { key: 'checks', href: '/checks', text: 'Checks' },
-    { key: 'discovered', href: '/discovered', text: 'Discovered', badge: locals.summary && locals.summary.waiting > 0 ? locals.summary.waiting : 0 },
+    { key: 'discovered', href: '/discovered', text: 'Discovered', badge: locals.summary && locals.summary.waiting > 0 ? locals.summary.waiting : 0, badgeClass: 'pending' },
     // Security is a page of the Pro edition (src/routes/pro.js).
     locals.hasSecurity && vulnsLicensed && { key: 'security', href: '/security', text: 'Security', badge: vulns && vulns.enabled === true && Number(vulns.actionable) > 0 ? vulns.actionable : 0, badgeClass: 'danger' },
     { key: 'incidents', href: '/incidents', text: 'Incidents' },
@@ -30,6 +30,7 @@
 <% const onAccount = locals.active === 'account'; -%>
 <%# The header's user name links to /account; narrow screens hide it, so the menu has the link instead. -%>
 <a href="/account" class="app-nav-account<% if (onAccount) { %> active" aria-current="page<% } %>">Your account</a>
+<%- include('theme-toggle', { place: 'nav' }) %>
 <%# Native sign-in: Sign out is a POST with the session's CSRF token, so no other site can sign you out. -%>
 <% const signOut = locals.nativeAuth && locals.signedIn; -%>
 <% if (signOut) { -%>
@@ -40,7 +41,8 @@
 <% } -%>
 </nav>
 <% const userName = locals.actorDisplay || locals.actor || ''; -%>
-<span class="app-user"><% if (userName) { %><a class="help-text" href="/account" title="Your account"<% if (onAccount) { %> aria-current="page"<% } %>><%= userName %></a><% } %><% if (signOut) { %>
+<span class="app-user"><% if (userName) { %><a class="help-text" href="/account" title="Your account"<% if (onAccount) { %> aria-current="page"<% } %>><%= userName %></a><% } %>
+<%- include('theme-toggle', { place: 'user' }) %><% if (signOut) { %>
 <form method="post" action="/auth/logout" data-sign-out>
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 <button type="submit" class="button small">Sign out</button>

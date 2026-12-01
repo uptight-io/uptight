@@ -355,6 +355,7 @@ commands:
                             as an admin if needed (the first admin)
   reset-password <name>     print a one-time link to choose a new password
   totp-reset <name>         remove a user's two-factor (TOTP) enrolment and recovery codes
+  passkey-reset <name>      remove all of a user's passkeys and end the sessions made with them
   unlock <name>             clear a password lockout
   revoke-sessions <name>    sign a user out everywhere
   break-glass <name>        print a one-time sign-in link, valid 15 minutes
@@ -382,6 +383,7 @@ func runUsers(args []string, stdout, stderr io.Writer) int {
 		"setup-link":      usersSetupLink,
 		"reset-password":  usersResetPassword,
 		"totp-reset":      usersTOTPReset,
+		"passkey-reset":   usersPasskeyReset,
 		"unlock":          usersUnlock,
 		"revoke-sessions": usersRevokeSessions,
 		"break-glass":     usersBreakGlass,
@@ -533,6 +535,9 @@ func usersList(ctx context.Context, c *cli, args []string) error {
 		}
 		if u.TOTP {
 			signin = append(signin, "totp")
+		}
+		if u.Passkeys > 0 {
+			signin = append(signin, "passkey")
 		}
 		if u.Identities > 0 {
 			signin = append(signin, "oidc")
@@ -796,6 +801,29 @@ func usersTOTPReset(ctx context.Context, c *cli, args []string) error {
 	}
 	fmt.Fprintf(c.stderr, "Removed %s's two-factor enrolment and recovery codes. "+
 		"They enrol again at their next sign-in when the policy requires it.\n", u.Username)
+	return nil
+}
+
+// usersPasskeyReset removes all of a user's passkeys (a lost device, or
+// after a suspected compromise: a password reset does not remove them).
+func usersPasskeyReset(ctx context.Context, c *cli, args []string) error {
+	u, err := oneUser(ctx, c, "users passkey-reset", args)
+	if err != nil {
+		return err
+	}
+	a := c.audit("auth.passkeys_reset")
+	a.Target = u.Username
+	removed, revoked, err := c.st.DeletePasskeys(ctx, u.ID, a)
+	if err != nil {
+		return err
+	}
+	if removed == 0 {
+		fmt.Fprintf(c.stderr, "%s has no passkeys.\n", u.Username)
+		return nil
+	}
+	fmt.Fprintf(c.stderr, "Removed %s of %s and ended %s made with them. "+
+		"Their password and other sessions still work; end those with: uptight users revoke-sessions %s\n",
+		plural(int(removed), "passkey"), u.Username, plural(int(revoked), "session"), u.Username)
 	return nil
 }
 

@@ -10,6 +10,12 @@
 // your other sessions), which replaces the session cookie. Central asks to
 // confirm who you are first (403 reauth): app.js sends the browser to
 // /auth/reauth and back to the form's return_to, /account.
+//
+// Passkeys (native sign-in, local accounts with a password): main.js adds
+// one through the JSON routes /account/passkeys/options (central's
+// registration options; the pending token goes in the webauthn cookie) and
+// /account/passkeys (the browser's credential). Rename and remove are
+// plain forms. Adding (its begin) and removing need step-up.
 
 const { ApiError, apiPath } = require('../api');
 const { flashURL, safeReturn } = require('../flash');
@@ -18,8 +24,12 @@ const view = require('../view');
 const { createAndShow, revoke } = require('./tokens');
 const sess = require('../session');
 const { enrolmentOf, groupSecret, recoveryCodes, minutes } = require('./auth');
+const pk = require('../passkeys');
 
 const ACCOUNT = '/account';
+
+// MAX_PASSKEYS is central's limit per account (store.MaxPasskeys).
+const MAX_PASSKEYS = 20;
 
 // mine runs GET path (/me/tokens or /me/sessions) and returns its data, or
 // null when central cannot answer for this credential: an older central
@@ -44,7 +54,58 @@ function cleanCredentials(d) {
     totpRequired: d.totp_required === true,
     recoveryCodesLeft: Number.isSafeInteger(d.recovery_codes_left) && d.recovery_codes_left >= 0 ? d.recovery_codes_left : null,
     local: d.local === true,
+    passkeysAvailable: d.passkeys_available === true,
+    passkeys: Array.isArray(d.passkeys) ? d.passkeys.map(acc.cleanPasskey).filter(Boolean) : [],
   };
+}
+
+// codeOf is the refusal code of central's answer: its "error" or, for the
+// users-API style refusals, its "reason".
+function codeOf(err) {
+  const code = err.data && typeof err.data.error === 'string' ? err.data.error : '';
+  return c => code === c || err.reason === c;
+}
+
+// PASSKEY_REFUSALS words central's refusals of a passkey change; the
+// status of the answer to the browser (JSON routes) is central's.
+const PASSKEY_REFUSALS = [
+  [409, 'not_local', 'Only an account that signs in to Uptight itself can have passkeys.'],
+  [409, 'no_password', 'Set a password first: passkeys are added to an account that has one.'],
+  [409, 'too_many_passkeys', 'You have 20 passkeys, the most an account can have. Remove one to add another.'],
+  [409, 'passkey_exists', 'That passkey is already registered.'],
+  [409, 'name_taken', 'You already have a passkey with that name. Choose another.'],
+  [400, 'passkeys_unavailable', 'Passkeys need https (or localhost) and a host name in public_url.'],
+  [400, 'local_disabled', 'Password sign-in is turned off on this Uptight, and passkeys with it.'],
+  [400, 'invalid_name', 'Give the passkey a name of 1 to 64 characters.'],
+  [400, 'invalid_passkey', 'Uptight could not accept that passkey. Try again, or use another one.'],
+  [401, 'expired', 'This took too long. Try again.'],
+  [404, 'no_passkey', 'That passkey is no longer there.'],
+];
+
+// passkeyRefusal is the sentence for a refused passkey change, or ''.
+function passkeyRefusal(err) {
+  if (!(err instanceof ApiError)) return '';
+  const is = codeOf(err);
+  const known = PASSKEY_REFUSALS.find(([status, code]) => err.status === status && is(code));
+  return known ? known[2] : '';
+}
+
+// jsonAnswer answers a JSON passkey route with status and body; it is never
+// cached.
+function jsonAnswer(res, status, body) {
+  res.set('Cache-Control', 'no-store');
+  return res.status(status).json(body);
+}
+
+// jsonRefused answers a JSON passkey route whose call to central failed: a
+// refusal of this change as {error}, the rest as passkeys.js words it
+// (sign in again, confirm it is you, too many attempts…).
+function jsonRefused(res, err) {
+  if (!(err instanceof ApiError)) throw err;
+  const why = passkeyRefusal(err);
+  res.set('Cache-Control', 'no-store');
+  if (why) return res.status(err.status).json({ error: why });
+  return pk.jsonRefusal(res, err, ACCOUNT);
 }
 
 async function page(req, res, api, { created = null, native = false } = {}) {
@@ -61,6 +122,7 @@ async function page(req, res, api, { created = null, native = false } = {}) {
       native ? mine(api, res, '/api/v1/me/credentials') : null,
     ]);
   }
+  const cleanCreds = creds ? cleanCredentials(creds) : null;
   res.render('account', {
     title: 'Your account',
     active: 'account',
@@ -80,8 +142,11 @@ async function page(req, res, api, { created = null, native = false } = {}) {
     created,
     // Shown for a local account of native sign-in (not a proxy's user,
     // and not when auth.local.enabled is off).
-    creds: creds ? cleanCredentials(creds) : null,
+    creds: cleanCreds,
     returnTo: ACCOUNT,
+    maxPasskeys: MAX_PASSKEYS,
+    // The add form's suggested name.
+    nextPasskeyName: cleanCreds ? acc.nextPasskeyName(cleanCreds.passkeys) : '',
   });
 }
 
@@ -148,6 +213,7 @@ function register(app, { api, config }) {
 
   // Password and two-factor: native sign-in only.
   const nativeOnly = fn => (req, res, next) => (native ? fn(req, res) : next());
+  const nativeId = fn => (req, res, next) => (native && acc.ID.test(req.params.id) ? fn(req, res, req.params.id) : next());
   const refused = (res, err) => {
     const why = credentialRefusal(err);
     if (why) return res.redirect(303, flashURL(ACCOUNT, 'error', why));
@@ -226,6 +292,69 @@ function register(app, { api, config }) {
     return res.redirect(303, flashURL(ACCOUNT, 'saved', 'two-factor removed'));
   }));
 
+  // Passkeys. options and finish answer JSON to main.js (passkeys.js and
+  // section 6 of docs/passkeys-plan.md); rename and remove are forms.
+  app.post('/account/passkeys/options', nativeOnly(async (req, res) => {
+    let data;
+    try {
+      ({ data } = await api.request('POST', '/api/v1/me/passkeys/begin', { json: {} }));
+    } catch (err) {
+      return jsonRefused(res, err);
+    }
+    const options = pk.passkeyOptionsOf(data && data.options);
+    if (!options || !pk.setWebAuthnPending(res, config, data)) {
+      return jsonAnswer(res, 502, { error: 'Something went wrong. Try again.' });
+    }
+    return jsonAnswer(res, 200, options);
+  }));
+
+  app.post('/account/passkeys', nativeOnly(async (req, res) => {
+    const named = acc.passkeyName(req.body && req.body.name);
+    if (named.error) return jsonAnswer(res, 400, { error: `${named.error}.` });
+    const credential = pk.credentialOf(req.body);
+    if (!credential) return jsonAnswer(res, 400, { error: 'Your browser sent no passkey. Try again.' });
+    const pending = pk.webAuthnPending(req, config);
+    if (!pending) return jsonAnswer(res, 401, { error: 'This took too long. Try again.' });
+    try {
+      await api.request('POST', '/api/v1/me/passkeys/finish', { json: { pending, name: named.name, credential } });
+    } catch (err) {
+      // Central checks the name before it takes the pending, so a refused
+      // name leaves it (and the cookie) usable. Every other answer used it
+      // up: forget it.
+      if (!(err instanceof ApiError && err.status === 400 && codeOf(err)('invalid_name'))) pk.clearWebAuthnPending(res, config);
+      return jsonRefused(res, err);
+    }
+    pk.clearWebAuthnPending(res, config);
+    return jsonAnswer(res, 200, { redirect: flashURL(ACCOUNT, 'saved', `passkey ${named.name} added`) });
+  }));
+
+  app.post('/account/passkeys/:id/rename', nativeId(async (req, res, id) => {
+    const named = acc.passkeyName(acc.field(req.body, 'name'));
+    if (named.error) return res.redirect(303, flashURL(ACCOUNT, 'error', named.error));
+    try {
+      await api.request('PATCH', apiPath('me', 'passkeys', id), { json: { name: named.name } });
+    } catch (err) {
+      const why = passkeyRefusal(err);
+      if (why) return res.redirect(303, flashURL(ACCOUNT, 'error', why.replace(/\.$/, '')));
+      throw err;
+    }
+    return res.redirect(303, flashURL(ACCOUNT, 'saved', `passkey renamed to ${named.name}`));
+  }));
+
+  // Removing a passkey ends the sessions that signed in with it, except
+  // this one.
+  app.post('/account/passkeys/:id/remove', nativeId(async (req, res, id) => {
+    let answer;
+    try {
+      answer = await api.request('DELETE', apiPath('me', 'passkeys', id), { expect: [200, 204] });
+    } catch (err) {
+      const why = passkeyRefusal(err);
+      if (why) return res.redirect(303, flashURL(ACCOUNT, 'error', why.replace(/\.$/, '')));
+      throw err;
+    }
+    return res.redirect(303, flashURL(ACCOUNT, 'saved', acc.passkeyRemoved(answer)));
+  }));
+
   app.post('/account/tokens/:id/revoke', (req, res, next) => {
     if (!acc.ID.test(req.params.id)) return next();
     return revoke(req, res, api, apiPath('me', 'tokens', req.params.id), ACCOUNT);
@@ -244,4 +373,4 @@ function register(app, { api, config }) {
     }));
 }
 
-module.exports = { register };
+module.exports = { register, cleanCredentials, passkeyRefusal };

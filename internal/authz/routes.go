@@ -196,6 +196,17 @@ var coreRoutes = []Route{
 	{Pattern: "POST /api/v1/me/totp/confirm", Perm: Self},
 	{Pattern: "POST /api/v1/me/totp/recovery-codes", Perm: Self},
 
+	// Passkeys (free; docs/drafts/auth-api.md "Passkeys").
+	{Pattern: "POST /api/v1/auth/passkey/begin", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/passkey/finish", Perm: AuthFlow},
+	{Pattern: "POST /api/v1/auth/reauth/passkey/begin", Perm: Self},
+	{Pattern: "POST /api/v1/auth/reauth/passkey/finish", Perm: Self},
+	{Pattern: "POST /api/v1/me/passkeys/begin", Perm: Self},
+	{Pattern: "POST /api/v1/me/passkeys/finish", Perm: Self},
+	{Pattern: "PATCH /api/v1/me/passkeys/{id}", Perm: Self},
+	{Pattern: "DELETE /api/v1/me/passkeys/{id}", Perm: Self},
+	{Pattern: "DELETE /api/v1/users/{id}/passkeys/{passkey}", Perm: UserManage},
+
 	// OIDC (M1c: B3; back-channel logout M2: C3).
 	{Pattern: "POST /api/v1/auth/oidc/{provider}/start", Perm: AuthFlow, Planned: "M1c"},
 	{Pattern: "POST /api/v1/auth/oidc/{provider}/callback", Perm: AuthFlow, Planned: "M1c"},

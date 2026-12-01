@@ -73,11 +73,12 @@ function fakeTimers() {
 
 // start runs startWeb on a free port against a fake central whose
 // /api/v1/auth/config answers answers.config.
-async function start(t, { env = {}, answers } = {}) {
+async function start(t, { env = {}, answers, routes = {} } = {}) {
   const api = await startFakeApi({
     'GET /api/v1/auth/config': () => answers.config,
     'GET /api/v1/summary': () => [200, {}],
     'GET /api/v1/me': () => [200, { user: { username: 'alice' }, role: 'admin', permissions: [] }],
+    ...routes,
   });
   t.after(() => api.close());
   const port = await freePort();
@@ -134,6 +135,70 @@ test('the holding page and a 503 /healthz until central answers; then the app, s
   answers.config = [502, { error: 'no leader' }];
   await s.timers.fire(s.web.supervisor);
   assert.equal((await get(`${s.base}/auth/login`)).status, 200);
+});
+
+// request sends one request with a body (http only) and resolves to
+// { status, headers, body }.
+function request(url, { method = 'POST', headers = {}, body = '' } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(new URL(url), { method, headers: { 'Content-Length': Buffer.byteLength(body), ...headers }, agent: false }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('passkeys behind the holding page and the app central describes', async t => {
+  const pending = 'P'.repeat(43);
+  const publicKey = { challenge: 'Y2hhbGxlbmdlLWNoYWxsZW5nZS1jaGFsbGVuZ2UtMzI', rpId: 'localhost', userVerification: 'required' };
+  const answers = { config: [503, { error: 'starting' }] };
+  const s = await start(t, {
+    answers,
+    routes: { 'POST /api/v1/auth/passkey/begin': () => [200, { result: 'passkey', pending, max_age: 300, options: { publicKey } }] },
+  });
+  await s.web.supervisor.runOnce();
+  const origin = `http://localhost:${s.port}`;
+
+  // Holding: the passkey routes wait for central like every other page.
+  const held = await request(`${s.base}/auth/passkey/options`, {
+    headers: { Origin: origin, 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{}',
+  });
+  assert.equal(held.status, 503);
+  assert.equal(s.api.calls.filter(c => c.path === '/api/v1/auth/passkey/begin').length, 0);
+
+  // Central answers: native on localhost (a secure context), with
+  // passkeys. The passkey origin is central's public_origin.
+  answers.config = [200, {
+    mode: 'native', public_url: origin, public_origin: origin, transport: 'localhost', header: null, admins: false,
+    first_admin_link: true, device_sessions: true, providers: [],
+    local: { enabled: true, password_min_length: 12, require_totp: 'admin', passkeys: true },
+  }];
+  await s.timers.fire(s.web.supervisor);
+  const login = await get(`${s.base}/auth/login`);
+  assert.equal(login.status, 200, login.body);
+  assert.match(login.body, /data-passkey-login hidden>/);
+  assert.match(login.body, /grep setup_url/, 'the first admin\'s link and passkeys share the page');
+  const csrf = /data-passkey-login hidden>\s*<input type="hidden" name="_csrf" value="([^"]+)">/.exec(login.body)[1];
+  const cookie = login.headers['set-cookie'].map(c => c.split(';')[0]).join('; ');
+  const opts = await request(`${s.base}/auth/passkey/options`, {
+    headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ _csrf: csrf }),
+  });
+  assert.equal(opts.status, 200, opts.body);
+  assert.deepEqual(JSON.parse(opts.body), { publicKey });
+  assert.match(opts.headers['set-cookie'].join('\n'), /^uptight_webauthn=P+; Path=\/; Max-Age=300; HttpOnly; SameSite=Lax$/m,
+    'transport localhost: the plain cookie name, no Secure');
+
+  // Another origin than central's public_origin is refused.
+  const cross = await request(`${s.base}/auth/passkey/options`, {
+    headers: { Origin: `http://127.0.0.1:${s.port}`, Cookie: cookie, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ _csrf: csrf }),
+  });
+  assert.equal(cross.status, 403);
+  assert.equal(s.api.calls.filter(c => c.path === '/api/v1/auth/passkey/begin').length, 1);
 });
 
 test('built-in https: self-signed on the same port, http redirected, and the certificate reused for the holding page', async t => {

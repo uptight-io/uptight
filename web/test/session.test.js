@@ -64,6 +64,13 @@ test('the pending second step lives in the mfa cookie', () => {
   assert.equal(sess.pendingToken(fakeReq('__Host-uptight_mfa=x'), HTTPS), '');
 });
 
+test('the passkey sign-in posts bring their own pre-login token; reauth and logout do not', () => {
+  for (const p of ['/auth/passkey/options', '/auth/passkey', '/auth/login']) assert.ok(sess.PRE_LOGIN_POSTS.has(p), p);
+  for (const p of ['/auth/reauth', '/auth/reauth/passkey/options', '/auth/reauth/passkey', '/auth/logout', '/account/passkeys']) {
+    assert.equal(sess.PRE_LOGIN_POSTS.has(p), false, p);
+  }
+});
+
 test('pre-login CSRF: the form token matches only its own cookie', () => {
   const key = csrfKey(RELAY);
   const res = fakeRes();
@@ -97,7 +104,7 @@ test('the auth config is cached for a minute; failures keep the last answer', as
   const get = createAuthConfig(api, { error: (msg, f) => errors.push([msg, f]) }, { now: () => clock });
   const [a, b] = await Promise.all([get(), get()]);
   assert.equal(calls, 1, 'concurrent renders share one request');
-  assert.deepEqual(a, { mode: 'native', localEnabled: true, passwordMinLength: 14, deviceSessions: true, admins: false, firstAdminLink: true });
+  assert.deepEqual(a, { mode: 'native', localEnabled: true, passwordMinLength: 14, deviceSessions: true, admins: false, firstAdminLink: true, passkeys: false });
   assert.equal(b, a);
   clock = 59999;
   await get();
@@ -111,9 +118,13 @@ test('the auth config is cached for a minute; failures keep the last answer', as
 });
 
 test('auth config defaults, enrolment and recovery code parsing', () => {
-  assert.deepEqual(parseAuthConfig(null), { mode: '', localEnabled: true, passwordMinLength: 12, deviceSessions: false, admins: true, firstAdminLink: false });
+  assert.deepEqual(parseAuthConfig(null), { mode: '', localEnabled: true, passwordMinLength: 12, deviceSessions: false, admins: true, firstAdminLink: false, passkeys: false });
   assert.equal(parseAuthConfig({ first_admin_link: true }).firstAdminLink, true);
   assert.equal(parseAuthConfig({ first_admin_link: 'yes' }).firstAdminLink, false);
+  // Passkeys only when central says so, in so many words.
+  assert.equal(parseAuthConfig({ local: { passkeys: true } }).passkeys, true);
+  for (const v of [false, 'true', 1, null]) assert.equal(parseAuthConfig({ local: { passkeys: v } }).passkeys, false, String(v));
+  assert.equal(parseAuthConfig({ passkeys: true }).passkeys, false, 'it is a field of local');
   assert.equal(parseAuthConfig({ local: { enabled: false, password_min_length: 4 } }).passwordMinLength, 12);
   assert.equal(parseAuthConfig({ local: { enabled: false } }).localEnabled, false);
 

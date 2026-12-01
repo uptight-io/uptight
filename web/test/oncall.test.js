@@ -235,7 +235,8 @@ test('on-call page against an older central', async t => {
   const res = await get(app, '/oncall');
   assert.equal(res.status, 200);
   assert.ok(res.body.includes('Central does not support on-call yet (upgrade central to 0.5)'));
-  assert.ok(!res.body.includes('<form'));
+  // The header's theme toggle is a form; the page itself has none.
+  assert.ok(!res.body.slice(res.body.indexOf('</header>')).includes('<form'));
 });
 
 test('on-call form falls back to members when channels fail', async t => {

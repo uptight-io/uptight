@@ -182,7 +182,7 @@ test('users list: pending first, your row and server.yaml roles have no controls
 
   const carol = row(res.body, 'carol');
   assert.match(carol, /data-pending/);
-  assert.match(carol, /badge actionable">pending/);
+  assert.match(carol, /badge pending">pending/);
   assert.match(carol, /Give role/);
   // Give role starts at viewer and does not offer none: one click grants
   // access, never pins the pending state.
@@ -211,6 +211,7 @@ test('users list: pending first, your row and server.yaml roles have no controls
   assert.ok(!erin.includes('/role"'));
 
   assert.match(row(res.body, 'ci-bot'), /service account/);
+  assert.doesNotMatch(res.body, /data-passkey-count/, 'no passkeys in the list');
   assert.match(res.body, /data-user-create/);
   assert.match(res.body, /auth\.header\.default_role/);
 });
@@ -575,5 +576,9 @@ test('accounts helpers: roles up to a ceiling, refusals, token bodies', () => {
   assert.equal(acc.tokenRequest({ name: 'a', expires_in_days: '365' }).body.expires_in_days, 365);
   assert.equal(acc.tokenRequest({ name: 'a', expires_in_days: '400' }).error, 'A token expires after 365 days at most');
   assert.equal(acc.cleanUser({ id: 'x', username: 'a' }), null);
+  // The list's passkey count (an older central sends none).
+  assert.equal(acc.cleanUser({ id: 1, username: 'a' }).passkeys, 0);
+  assert.equal(acc.cleanUser({ id: 1, username: 'a', passkeys: 2 }).passkeys, 2);
+  assert.equal(acc.cleanUser({ id: 1, username: 'a', passkeys: '2' }).passkeys, 0);
   assert.equal(acc.cleanToken({ id: 1 }), null);
 });

@@ -27,7 +27,7 @@
 <div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -49,9 +49,11 @@
 <h2 id="basics">The basics</h2>
 <ul>
 <li>uptight-web listens on <code>127.0.0.1:8091</code> by default (<code>UPTIGHT_WEB_LISTEN</code>). On <code>0.0.0.0:8091</code> with an https <code>public_url</code> it serves https itself (<a href="sign-in.html#https">Built-in https</a>).</li>
-<li>People sign in with Uptight's own <a href="sign-in.html">built-in sign-in</a> (a password and two-factor, the default), or, in header mode, through your SSO proxy, which sets the identity header (<code>X-Forwarded-User</code> by default) for who is acting. Behind a proxy, a request without that header acts as <code>web</code> (<code>auth.header.default_user</code>). Central's server.yaml decides which; uptight-web follows it.</li>
-<li>Each person has a role (viewer, responder, editor or admin), and the pages show only the buttons that role can use. See <a href="users-and-roles.html">Users and roles</a>. Your account page (<code>/account</code>, <b>Your account</b> in the menu) shows your role, your tokens and where you are signed in; with built-in sign-in you also change your password and two-factor there.</li>
+<li>People sign in with Uptight's own <a href="sign-in.html">built-in sign-in</a> (a password and two-factor, or a passkey; the default), or, in header mode, through your SSO proxy, which sets the identity header (<code>X-Forwarded-User</code> by default) for who is acting. Behind a proxy, a request without that header acts as <code>web</code> (<code>auth.header.default_user</code>). Central's server.yaml decides which; uptight-web follows it.</li>
+<li>Each person has a role (viewer, responder, editor or admin), and the pages show only the buttons that role can use. See <a href="users-and-roles.html">Users and roles</a>. Your account page (<code>/account</code>, <b>Your account</b> in the menu) shows your role, your tokens and where you are signed in; with built-in sign-in you also change your password and two-factor, and add or remove passkeys, there.</li>
 <li>The Dashboard, Incidents and Discovered pages refresh live by polling every 5 seconds. A refresh is skipped while the tab is hidden, while a panel or modal is open, or while you are editing a control on the page.</li>
+<li><b>Theme:</b> <b>System / Light / Dark</b> sits next to your name in the header (in the <b>Menu</b> on narrow screens, and under the sign-in card). System follows the operating system. The choice is remembered per browser in the <code>uptight_theme</code> cookie, not per user. Public <a href="#status-pages">status pages</a> follow it when they are served on the same host name as uptight-web; on their own host name they follow the system setting.</li>
+<li><b>Colours:</b> blue is for actions and links; green means up, amber warning, red down (or critical), violet waiting for your decision (the dashboard's <b>Waiting for approval</b> tile, the Discovered count, items waiting for approval), and cyan information.</li>
 <li>Every UI action is recorded in every edition. Viewing it in Settings → Audit, <code>GET /api/v1/audit</code> or the MCP <code>audit_log</code> tool needs <span class="pro">Team</span>; without it the API answers 403.</li>
 </ul>
 
@@ -248,7 +250,7 @@
 <tr><td>Fleet</td><td>Every agent: hostname, OS, platform, tags, version, last seen and actionable vulnerabilities, with Revoke, Retire, Reset key and Upgrade now.</td></tr>
 <tr><td>Data sources</td><td>Each <a href="data-sources.html">data source</a> with its status, hosts, checks and last data, and how to push to it.</td></tr>
 <tr><td>Config</td><td>The live commit, the last reload result, notices, cluster nodes (flagging a node whose auth settings differ) and <b>Reload now</b>. It shows the <code>claude mcp add</code> command when MCP is on.</td></tr>
-<tr><td>Users</td><td>Everyone who has used Uptight, with their role. <b>Set role</b>, <b>Disable</b> and <b>Enable</b>, people waiting for access first, and <b>Add a user or service account</b>. With <a href="sign-in.html">built-in sign-in</a>, also <b>Create setup link</b>, <b>Create password reset link</b>, <b>Remove two-factor</b> and <b>Unlock</b>. See <a href="users-and-roles.html#web-ui">Users and roles</a>.</td></tr>
+<tr><td>Users</td><td>Everyone who has used Uptight, with their role. <b>Set role</b>, <b>Disable</b> and <b>Enable</b>, people waiting for access first, and <b>Add a user or service account</b>. With <a href="sign-in.html">built-in sign-in</a>, also <b>Create setup link</b>, <b>Create password reset link</b>, <b>Remove two-factor</b>, <b>Unlock</b> and removing a passkey. See <a href="users-and-roles.html#web-ui">Users and roles</a>.</td></tr>
 <tr><td>Tokens</td><td>Every API and MCP token with its owner, role, expiry and last use, <b>Revoke</b>, and <b>Create token</b> for a service account or yourself. The tokens in server.yaml are listed by name only.</td></tr>
 <tr><td>Audit <span class="pro">Team</span></td><td>Every UI action and config reload, with its user, time and target. They are recorded in every edition; without Team the tab says that viewing them needs a Team licence.</td></tr>
 </tbody>
@@ -293,7 +295,7 @@
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

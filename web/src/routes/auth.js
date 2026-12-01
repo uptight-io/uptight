@@ -8,14 +8,19 @@
 // people in and app.js answers 404 under /auth/.
 //
 // Every sign-in form before a session (login, TOTP, enrolment, setup,
-// link) carries the pre-login CSRF token; reauth and sign-out carry the
-// session's.
+// link, passkey sign-in) carries the pre-login CSRF token; reauth and
+// sign-out carry the session's.
+//
+// Passkeys (passkeys.js): the login and reauth pages hold a hidden passkey
+// button that main.js shows when the browser can use it; its two JSON
+// posts each run one half of central's ceremony.
 
 const { ApiError, requestContext } = require('../api');
 const { safeReturn } = require('../flash');
 const { csrfKey } = require('../csrf');
 const { sessionToken } = require('../cookies');
 const sess = require('../session');
+const pk = require('../passkeys');
 
 // LINK_CODE_RE is the code of a setup, reset or break-glass link: central
 // makes it base64url. Anything else is not sent.
@@ -69,15 +74,18 @@ function withReturn(page, back, extra = '') {
   return params.length ? `${page}?${params.join('&')}` : page;
 }
 
-// minutes words a retry_after in seconds.
-function minutes(seconds) {
-  const n = Math.max(1, Math.ceil((Number.isFinite(seconds) ? seconds : 60) / 60));
-  return n === 1 ? '1 minute' : `${n} minutes`;
-}
+const { minutes, tooMany } = pk;
 
-function tooMany(err) {
-  return `Too many attempts, try again in ${minutes(err.data && err.data.retry_after)}.`;
-}
+// PASSKEY_MESSAGES are the passkey routes' answers to main.js.
+const PASSKEY_MESSAGES = Object.freeze({
+  invalid: 'That passkey did not work. Try again, or sign in with your password.',
+  invalidReauth: 'That passkey did not work. Try again, or enter your password.',
+  expired: pk.MESSAGES.expired,
+  pageExpired: pk.MESSAGES.pageExpired,
+  localDisabled: 'Sign-in with a passkey is turned off on this Uptight.',
+  unavailable: 'Passkeys are not available at this address of Uptight.',
+  noPasskey: 'You have no passkey that works here. Enter your password.',
+});
 
 // errorCode is central's "error" of a refused sign-in step, or ''.
 function errorCode(err) {
@@ -132,6 +140,9 @@ function parseAuthConfig(d) {
     // firstAdminLink: central logs a one-time setup link for the first
     // admin (auth.local.bootstrap), so the login page points at its log.
     firstAdminLink: c.first_admin_link === true,
+    // Central offers passkeys only when it can (https or localhost, a host
+    // name in public_url, auth.local.passkeys on).
+    passkeys: local.passkeys === true,
   };
 }
 
@@ -276,6 +287,72 @@ function register(app, { api, config, logger }) {
       throw err;
     }
     return finish(req, res, data, returnTo(req));
+  });
+
+  // Sign in with a passkey (main.js, JSON). options starts the ceremony at
+  // central and keeps its pending token in the webauthn cookie; the
+  // credential then finishes it. A passkey sign-in is never followed by a
+  // second step.
+
+  // passkeyAgain answers a passkey post whose pre-login token is missing or
+  // stale: the page must be reloaded for a fresh one.
+  const passkeyAgain = (req, res) => res.status(403).json({ error: PASSKEY_MESSAGES.pageExpired });
+
+  // passkeyStart answers a begin of central: the cookie and the options,
+  // or a 502 when central's answer is not one.
+  function passkeyStart(res, data) {
+    const options = pk.passkeyOptionsOf(data);
+    if (!options || !pk.setWebAuthnPending(res, config, data)) {
+      logger.error('unexpected passkey options from the Uptight API', {});
+      return res.status(502).json({ error: pk.MESSAGES.failed });
+    }
+    return res.json(options);
+  }
+
+  // passkeyUnavailable answers central's 400 when local sign-in or
+  // passkeys are off, or null for another error.
+  function passkeyUnavailable(res, err) {
+    if (err.status !== 400) return null;
+    if (err.reason === 'local_disabled') return res.status(400).json({ error: PASSKEY_MESSAGES.localDisabled });
+    if (err.reason === 'passkeys_unavailable') return res.status(400).json({ error: PASSKEY_MESSAGES.unavailable });
+    return null;
+  }
+
+  app.post('/auth/passkey/options', checkPre(passkeyAgain), async (req, res) => {
+    const cfg = await authConfig();
+    const device = cfg.deviceSessions && req.body && req.body.device === true;
+    let data;
+    try {
+      ({ data } = await flow('/api/v1/auth/passkey/begin', { device }));
+    } catch (err) {
+      return passkeyUnavailable(res, err) || pk.jsonRefusal(res, err, returnTo(req));
+    }
+    return passkeyStart(res, data);
+  });
+
+  app.post('/auth/passkey', checkPre(passkeyAgain), async (req, res) => {
+    const back = returnTo(req);
+    const pending = pk.webAuthnPending(req, config);
+    if (!pending) return res.status(401).json({ error: PASSKEY_MESSAGES.expired });
+    const credential = pk.credentialOf(req.body);
+    // Central takes the pending ceremony on any finish: the cookie goes.
+    pk.clearWebAuthnPending(res, config);
+    if (!credential) return res.status(400).json({ error: PASSKEY_MESSAGES.invalid });
+    let data;
+    try {
+      ({ data } = await flow('/api/v1/auth/passkey/finish', { pending, credential }));
+    } catch (err) {
+      const why = errorCode(err);
+      if (err.status === 401 && why === 'expired') return res.status(401).json({ error: PASSKEY_MESSAGES.expired });
+      if (err.status === 401 && why === 'invalid_credentials') return res.status(401).json({ error: PASSKEY_MESSAGES.invalid });
+      return passkeyUnavailable(res, err) || pk.jsonRefusal(res, err, back);
+    }
+    if (!data || data.result !== 'session' || !sess.setSession(res, config, data)) {
+      logger.error('unexpected passkey sign-in answer from the Uptight API', {});
+      return res.status(502).json({ error: pk.MESSAGES.failed });
+    }
+    sess.clearPending(res, config);
+    return res.json({ redirect: back });
   });
 
   // The second step: a TOTP or recovery code.
@@ -492,6 +569,14 @@ function register(app, { api, config, logger }) {
     }
   }
 
+  // hasUsablePasskey reports whether the credentials list a passkey that
+  // works at this address (not registered for another host name, not
+  // flagged as cloned) while central offers passkeys.
+  function hasUsablePasskey(creds) {
+    return creds.passkeys_available === true && Array.isArray(creds.passkeys)
+      && creds.passkeys.some(p => p && typeof p === 'object' && p.usable === true && p.clone_warning !== true);
+  }
+
   function reauthPage(req, res, creds, { status = 200, error = '' } = {}) {
     res.status(status).render('auth-reauth', {
       title: 'Confirm it is you',
@@ -499,6 +584,7 @@ function register(app, { api, config, logger }) {
       csrfToken: res.locals.csrfToken,
       password: creds.password !== false,
       totp: creds.totp === true,
+      passkey: hasUsablePasskey(creds),
       error,
     });
   }
@@ -510,7 +596,10 @@ function register(app, { api, config, logger }) {
 
   app.post('/auth/reauth', async (req, res) => {
     const password = field(req.body, 'password');
+    // The form says what the page offered, so a wrong password shows the
+    // same choices again without asking central.
     const creds = { password: true, totp: field(req.body, 'totp') === '1' };
+    if (field(req.body, 'passkey') === '1') Object.assign(creds, { passkeys_available: true, passkeys: [{ usable: true }] });
     if (!password) return reauthPage(req, res, creds, { status: 400, error: 'Enter your password.' });
     const json = { password };
     if (creds.totp) {
@@ -530,6 +619,43 @@ function register(app, { api, config, logger }) {
     return res.redirect(303, returnTo(req));
   });
 
+  // Confirm it is you with a passkey (main.js, JSON; the session's CSRF
+  // token). Central binds the ceremony to this session.
+
+  app.post('/auth/reauth/passkey/options', async (req, res) => {
+    let data;
+    try {
+      ({ data } = await api.request('POST', '/api/v1/auth/reauth/passkey/begin', { json: {} }));
+    } catch (err) {
+      if (err.status === 409 && (errorCode(err) === 'no_passkey' || err.reason === 'no_passkey')) return res.status(409).json({ error: PASSKEY_MESSAGES.noPasskey });
+      return passkeyUnavailable(res, err) || pk.jsonRefusal(res, err, returnTo(req));
+    }
+    return passkeyStart(res, data);
+  });
+
+  app.post('/auth/reauth/passkey', async (req, res) => {
+    const back = returnTo(req);
+    const pending = pk.webAuthnPending(req, config);
+    if (!pending) return res.status(401).json({ error: PASSKEY_MESSAGES.expired });
+    const credential = pk.credentialOf(req.body);
+    pk.clearWebAuthnPending(res, config);
+    if (!credential) return res.status(400).json({ error: PASSKEY_MESSAGES.invalidReauth });
+    let data;
+    try {
+      ({ data } = await api.request('POST', '/api/v1/auth/reauth/passkey/finish', { json: { pending, credential } }));
+    } catch (err) {
+      const why = errorCode(err);
+      if (err.status === 401 && why === 'expired') return res.status(401).json({ error: PASSKEY_MESSAGES.expired });
+      if (err.status === 401 && why === 'invalid_credentials') return res.status(401).json({ error: PASSKEY_MESSAGES.invalidReauth });
+      return passkeyUnavailable(res, err) || pk.jsonRefusal(res, err, back);
+    }
+    if (!sess.setSession(res, config, data)) {
+      logger.error('unexpected passkey reauth answer from the Uptight API', {});
+      return res.status(502).json({ error: pk.MESSAGES.failed });
+    }
+    return res.json({ redirect: back });
+  });
+
   // Sign out: end the session at central, then forget the cookie. A session
   // central no longer knows (401) is already ended; any other failure is
   // logged and the cookie still goes.
@@ -543,6 +669,7 @@ function register(app, { api, config, logger }) {
     }
     sess.clearSession(res, config);
     sess.clearPending(res, config);
+    pk.clearWebAuthnPending(res, config);
     return res.redirect(303, '/auth/logged-out');
   });
 

@@ -1,0 +1,34 @@
+<%#
+  The theme toggle: System, Light or Dark (src/theme.js). place is 'user'
+  (the header's user area, wide screens), 'nav' (the narrow-screen menu) or
+  'auth' (under the sign-in card). With a CSRF token it is a form that posts
+  /theme and comes back here, so it works without script; main.js switches
+  in place instead. Without one (signed out) it needs script: hidden until
+  main.js shows it. aria-pressed marks the current choice.
+-%>
+<%
+  const place = locals.place || 'user';
+  const current = locals.theme || 'system';
+  const withForm = !!locals.csrfToken && place !== 'auth';
+  const cls = 'theme-toggle' + (place === 'nav' ? ' app-nav-account' : '') + (place === 'auth' ? ' auth-theme' : '');
+  const choices = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+-%>
+<% if (withForm) { -%>
+<form method="post" action="/theme" class="<%= cls %>" data-theme-toggle>
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<%# The page's own return_to when it has one (a page rendered by a POST), else the page itself. -%>
+<input type="hidden" name="return_to" value="<%= typeof locals.returnTo === 'string' && locals.returnTo ? locals.returnTo : (locals.themeReturn || '/') %>">
+<% } else { -%>
+<div class="<%= cls %>" data-theme-toggle hidden>
+<% } -%>
+<span class="theme-toggle-label" aria-hidden="true">Theme</span>
+<span class="button-group" role="group" aria-label="Colour theme">
+<% choices.forEach(([value, text]) => { -%>
+<button type="<%= withForm ? 'submit' : 'button' %>" class="button small" name="theme" value="<%= value %>" data-theme-choice="<%= value %>" aria-pressed="<%= value === current ? 'true' : 'false' %>"><%= text %></button>
+<% }) -%>
+</span>
+<% if (withForm) { -%>
+</form>
+<% } else { -%>
+</div>
+<% } -%>

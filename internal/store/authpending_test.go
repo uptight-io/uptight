@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -115,4 +116,44 @@ func TestPendingCapAndJTI(t *testing.T) {
 	fresh, err = s.RecordJTI(ctx, tokenHash("jti-1"), time.Hour)
 	require.NoError(t, err)
 	require.False(t, fresh, "a replayed logout token")
+}
+
+// The passkey kinds keep their ceremony data, and passkey_login rows have
+// their own cap: a flood of passkey starts never blocks the other flows.
+func TestPasskeyPending(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	u := mkUser(t, s, "alice", authz.RoleViewer)
+	data := json.RawMessage(`{"webauthn": {"challenge": "abc", "user_id": null}, "session_id": 42}`)
+	for _, kind := range []string{store.PendingPasskeyLogin, store.PendingPasskeyRegister, store.PendingPasskeyReauth} {
+		created, err := s.CreatePending(ctx, store.Pending{TokenHash: tokenHash(kind), Kind: kind, UserID: u.ID,
+			Device: true, Data: data}, 5*time.Minute)
+		require.NoError(t, err, kind)
+		require.JSONEq(t, string(data), string(created.Data))
+		got, err := s.TakePending(ctx, tokenHash(kind), kind)
+		require.NoError(t, err)
+		require.JSONEq(t, string(data), string(got.Data))
+		require.Equal(t, u.ID, got.UserID)
+		require.True(t, got.Device)
+	}
+	created, err := s.CreatePending(ctx, store.Pending{TokenHash: tokenHash("plain"), Kind: store.PendingMFA, UserID: u.ID}, time.Minute)
+	require.NoError(t, err)
+	require.Nil(t, created.Data, "no data is NULL")
+
+	exec(t, s, `INSERT INTO auth_pending (token_hash, kind, expires_at)
+		SELECT sha256(('pk' || i)::bytea), 'passkey_login', now() + interval '1 minute' FROM generate_series(1, $1) i`,
+		store.MaxPasskeyLoginPending)
+	_, err = s.CreatePending(ctx, store.Pending{TokenHash: tokenHash("one more"), Kind: store.PendingPasskeyLogin}, time.Minute)
+	require.ErrorIs(t, err, store.ErrTooManyPending)
+	for _, kind := range []string{store.PendingMFA, store.PendingPasskeyRegister, store.PendingOIDC} {
+		_, err = s.CreatePending(ctx, store.Pending{TokenHash: tokenHash("other " + kind), Kind: kind, UserID: u.ID}, time.Minute)
+		require.NoError(t, err, "%s rows are not capped by passkey starts", kind)
+	}
+	// Expired rows do not count, and the sweep removes them.
+	exec(t, s, `UPDATE auth_pending SET expires_at = now() - interval '1 second' WHERE token_hash = sha256('pk1'::bytea)`)
+	_, err = s.CreatePending(ctx, store.Pending{TokenHash: tokenHash("one more"), Kind: store.PendingPasskeyLogin}, time.Minute)
+	require.NoError(t, err)
+	purged, err := s.PurgeAuth(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, purged.Pending)
 }

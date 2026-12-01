@@ -252,6 +252,7 @@ type UserListView struct {
 	Identities   int        `json:"identities"`
 	LiveTokens   int        `json:"live_tokens"`
 	LastTokenUse *time.Time `json:"last_token_use"`
+	Passkeys     int        `json:"passkeys"`
 }
 
 // IdentityView is one IdP identity of a user.
@@ -350,7 +351,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		resp.Items = append(resp.Items, UserListView{UserView: userView(it.User), HasPassword: it.HasPassword,
 			TOTP: it.TOTP, Identities: it.Identities, LiveTokens: it.LiveTokens,
-			LastTokenUse: utcPtr(it.LastTokenUse)})
+			LastTokenUse: utcPtr(it.LastTokenUse), Passkeys: it.Passkeys})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -365,6 +366,9 @@ type userDetailResponse struct {
 	TOTP        bool           `json:"totp"`
 	Identities  []IdentityView `json:"identities"`
 	Tokens      []TokenView    `json:"tokens"`
+	// Passkeys are the user's passkeys: an admin removes them after a
+	// lost device or a suspected compromise (a reset link does not).
+	Passkeys []passkeyView `json:"passkeys"`
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -412,6 +416,12 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, r, err)
 		return
 	}
+	pks, err := s.st.PasskeysOf(ctx, id)
+	if err != nil {
+		writeUserError(w, r, err)
+		return
+	}
+	resp.Passkeys = s.passkeyViews(pks)
 	writeJSON(w, http.StatusOK, resp)
 }
 

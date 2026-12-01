@@ -1,6 +1,8 @@
 <%#
   The login page (GET and POST /auth/login). cfg is central's auth config
   (routes/auth.js parseAuthConfig); back is where to go after signing in.
+  The passkey button (data-passkey-login) is there only when central offers
+  passkeys and password sign-in is on; main.js shows it.
 -%>
 <%- include('partials/auth-top') %>
 <% if (!cfg.admins && cfg.firstAdminLink) { -%>
@@ -23,11 +25,20 @@
 <% if (cfg.deviceSessions) { -%>
 <div data-device-option>
 <label class="inline-block"><input type="checkbox" name="device" value="1"<% if (device) { %> checked<% } %>> Keep me signed in on this device</label>
-<div class="help-text">Only when you sign in with two-factor. Leave it off on a shared computer.</div>
+<div class="help-text">Only when you sign in with two-factor or a passkey. Leave it off on a shared computer.</div>
 </div>
 <% } -%>
 <button type="submit" class="button primary">Sign in</button>
 </form>
+<% if (cfg.passkeys) { -%>
+<%# Shown by main.js when the browser can use a passkey here. -%>
+<div class="margin-top" data-passkey-login hidden>
+<input type="hidden" name="_csrf" value="<%= preCsrf %>">
+<input type="hidden" name="return_to" value="<%= back %>">
+<button type="button" class="button" data-passkey-start>Sign in with a passkey</button>
+<div class="alert danger margin-top-compact" role="alert" data-passkey-error hidden></div>
+</div>
+<% } -%>
 <% } else { -%>
 <p data-local-disabled>Password sign-in is turned off on this Uptight. Ask an admin how to sign in.</p>
 <% } -%>

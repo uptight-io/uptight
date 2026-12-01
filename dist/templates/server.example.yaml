@@ -167,6 +167,7 @@ mcp:
 #     enabled: true
 #     require_totp: admin              # none | admin | all
 #     password_min_length: 12          # at least 8
+#     passkeys: true                   # sign in with a passkey; needs https (or localhost) and a host name in public_url
 #     bootstrap:                       # with no usable admin, the leader logs a 1h setup link (setup_url) at start
 #       enabled: true
 #       username: admin

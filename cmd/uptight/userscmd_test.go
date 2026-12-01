@@ -587,3 +587,58 @@ func TestUsersReservedNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, users)
 }
+
+func TestUsersPasskeyReset(t *testing.T) {
+	path, st := cliDB(t, "")
+	ctx := context.Background()
+	require.Equal(t, 0, runCLI(runUsers, path, "create", "alice", "--role", "editor", "--origin", "native").code)
+	alice, err := st.UserByUsername(ctx, "alice")
+	require.NoError(t, err)
+
+	r := runCLI(runUsers, path, "passkey-reset", "alice")
+	require.Equal(t, 0, r.code, r.stderr)
+	require.Contains(t, r.stderr, "alice has no passkeys")
+	require.Empty(t, cliAudit(t, st, "auth.passkeys_reset"))
+
+	var ids []int64
+	for i, name := range []string{"laptop", "phone"} {
+		p, err := st.AddPasskey(ctx, store.Passkey{UserID: alice.ID, CredentialID: []byte{byte(i + 1)},
+			PublicKey: []byte{1}, AAGUID: make([]byte, 16), RPID: "uptight.example.com", Name: name,
+			UserVerified: true}, nil)
+		require.NoError(t, err)
+		ids = append(ids, p.ID)
+	}
+	for i, tok := range []string{"a", "b"} {
+		_, err := st.CreateSession(ctx, store.NewSession{TokenHash: auth.HashToken(tok), UserID: alice.ID,
+			Method: "passkey", Idle: time.Hour, Absolute: time.Hour, PasskeyID: ids[i]})
+		require.NoError(t, err)
+	}
+	_, err = st.CreateSession(ctx, store.NewSession{TokenHash: auth.HashToken("c"), UserID: alice.ID,
+		Method: "password", Idle: time.Hour, Absolute: time.Hour})
+	require.NoError(t, err)
+
+	r = runCLI(runUsers, path, "list")
+	require.Equal(t, 0, r.code, r.stderr)
+	require.Contains(t, r.stdout, "passkey")
+
+	r = runCLI(runUsers, path, "passkey-reset", "alice")
+	require.Equal(t, 0, r.code, r.stderr)
+	require.Contains(t, r.stderr, "Removed 2 passkeys of alice and ended 2 sessions")
+	left, err := st.PasskeysOf(ctx, alice.ID)
+	require.NoError(t, err)
+	require.Empty(t, left)
+	sessions, err := st.SessionsOf(ctx, alice.ID)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1, "the password session stays")
+	rows := cliAudit(t, st, "auth.passkeys_reset")
+	require.Len(t, rows, 1)
+	require.Equal(t, "alice", rows[0].Target)
+	var d map[string]any
+	require.NoError(t, json.Unmarshal(rows[0].Detail, &d))
+	require.EqualValues(t, 2, d["passkeys_removed"])
+	require.EqualValues(t, 2, d["sessions_revoked"])
+
+	r = runCLI(runUsers, path, "list")
+	require.NotContains(t, r.stdout, "passkey")
+	require.Contains(t, runCLI(runUsers, "", "-h").stderr, "passkey-reset")
+}

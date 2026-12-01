@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Built-in sign-in · Uptight docs</title>
-<meta name="description" content="Uptight's built-in sign-in, the default for new installs: local accounts with a password and two-factor, the first admin, sessions, lockout, and recovery when someone is locked out.">
+<meta name="description" content="Uptight's built-in sign-in, the default for new installs: local accounts with a password and two-factor or a passkey, the first admin, sessions, lockout, and recovery when someone is locked out.">
 <link rel="canonical" href="https://uptight.io/docs/sign-in">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Uptight">
 <meta property="og:title" content="Built-in sign-in · Uptight docs">
-<meta property="og:description" content="Uptight's built-in sign-in, the default for new installs: local accounts with a password and two-factor, the first admin, sessions, lockout, and recovery when someone is locked out.">
+<meta property="og:description" content="Uptight's built-in sign-in, the default for new installs: local accounts with a password and two-factor or a passkey, the first admin, sessions, lockout, and recovery when someone is locked out.">
 <meta property="og:url" content="https://uptight.io/docs/sign-in">
 <meta property="og:image" content="https://uptight.io/og.png">
 <meta property="og:image:width" content="1200">
@@ -27,7 +27,7 @@
 <div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
     <nav class="nav-links" aria-label="Main">
       <a href="../#features">Features</a>
       <a href="../#agent">Agent</a>
@@ -43,8 +43,8 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
 <h1>Built-in sign-in</h1>
-<p class="lead">Uptight signs people in itself, with local accounts: a username, a password and two-factor. Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. No sign-in proxy needed. Free in every edition, from 0.12.0, and the default from 0.13: a server.yaml without <code>auth.mode</code> means built-in sign-in.</p>
-<div class="note"><p>New installs have it: the Ubuntu packages, the Docker quick start and the NixOS modules all set it up. Central's server.yaml decides how people sign in, and uptight-web follows it. An upgrade never changes your config files; an install that runs a proxy must say <code>auth.mode: header</code> (see <a href="#proxy">below</a>). Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release, and passkeys later.</p></div>
+<p class="lead">Uptight signs people in itself, with local accounts: a username, a password and two-factor, or a passkey. Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. No sign-in proxy needed. Free in every edition, from 0.12.0, and the default from 0.13: a server.yaml without <code>auth.mode</code> means built-in sign-in.</p>
+<div class="note"><p>New installs have it: the Ubuntu packages, the Docker quick start and the NixOS modules all set it up. Central's server.yaml decides how people sign in, and uptight-web follows it. An upgrade never changes your config files; an install that runs a proxy must say <code>auth.mode: header</code> (see <a href="#proxy">below</a>). Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release.</p></div>
 
 <h2 id="first-admin">On a new install</h2>
 <p>There is one step: open the first admin's setup link. While no admin can sign in, central logs a one-time link for the user <code>admin</code>, valid 1 hour:</p>
@@ -108,6 +108,7 @@ auth:
 <li><b>The certificate</b> is self-signed, valid 825 days, for <code>public_url</code>'s host, <code>localhost</code>, 127.0.0.1 and ::1. uptight-web keeps it in <code>/var/lib/uptight-web/tls/</code> and renews it when less than 30 days are left or the host changes.</li>
 <li><b>Fingerprint.</b> uptight-web logs it at start: <code>journalctl -u uptight-web -o cat | grep sha256</code>. Browsers warn once about a self-signed certificate; compare the fingerprint the browser shows before you accept it.</li>
 <li><b>Plain http</b> on the same port redirects to <code>public_url</code>.</li>
+<li><b>Passkeys</b> need a host name in <code>public_url</code>, not an IP address, and a certificate the browser trusts; see <a href="#passkeys">Passkeys</a>.</li>
 <li><b>Your own certificate:</b> <code>UPTIGHT_WEB_TLS_CERT</code> and <code>UPTIGHT_WEB_TLS_KEY</code> in web.env (PEM files); <code>systemctl reload uptight-web</code> reads them again after a renewal. <code>UPTIGHT_WEB_TLS=off</code> turns built-in https off, <code>on</code> forces it.</li>
 </ul>
 
@@ -128,13 +129,29 @@ auth:
     require_totp: all          # admin (default) | all | none
     password_min_length: 12    # at least 8</code></pre>
 
+<h2 id="passkeys">Passkeys</h2>
+<p>A passkey signs you in without your password or a code: your phone, laptop, password manager or security key checks your fingerprint, face, PIN or screen lock. Passkeys are free in every edition and on by default.</p>
+<ul>
+<li><b>Add one</b> on <b>Your account</b> under <b>Passkeys</b>: <b>Add a passkey</b>, give it a name ("MacBook", "YubiKey") and follow your browser. Your account needs a password first, and Uptight may ask for your password again (a sign-in within the last 15 minutes). An account has at most 20 passkeys; rename or remove them on the same page.</li>
+<li><b>Sign in</b> with <b>Sign in with a passkey</b> on the sign-in page: no username, password or code. A passkey always checks your fingerprint, face or PIN, so it counts as two-factor, and <b>Keep me signed in</b> works with it. Your password and code still work too.</li>
+<li><b>Asked to confirm it is you?</b> The page offers your passkey next to the password.</li>
+<li><b>Synced passkeys</b> (iCloud Keychain, Google Password Manager, 1Password and others) work, and the list marks them "synced". A passkey that looks copied (its counter went backwards) is refused until you remove it.</li>
+<li><b>Lockout.</b> A passkey sign-in ignores the password lockout, and a failed one does not count toward it. It counts toward the 30 attempts per address like any sign-in.</li>
+<li><b>Removing a passkey</b> signs out the sessions that signed in with it, but not the one you are using.</li>
+</ul>
+<div class="note"><p><b>Where passkeys work.</b> A passkey belongs to the address in <code>public_url</code>. Browsers allow passkeys on a host name over https, or on <code>localhost</code> over plain http, so the default <code>http://localhost:8091</code> (and an <code>ssh -L</code> tunnel to it) works. They do not work on <code>http://127.0.0.1</code>, an IP address (<code>https://192.168.1.10:8091</code> included), or plain http on a home network name, even with <code>auth.allow_http: true</code>. With <a href="#https">built-in https</a>, set <code>public_url</code> to a name your network resolves, such as <code>https://uptight.lan:8091</code>; Chrome and Edge refuse passkeys on a page whose certificate they warned about, so trust uptight-web's self-signed certificate on each computer (check its fingerprint first) or use your own. Where they cannot work, Uptight hides them, and central says why in its log at start.</p></div>
+<div class="warn-box"><p><b>After a suspected compromise, remove the passkeys too.</b> A password change or a reset link does not remove them. The user removes them on Your account; an admin removes them on the user's page in Settings → Users, or all at once with <code>sudo uptight users passkey-reset alice</code>. Your password can still be phished; passkeys do not change that yet.</p></div>
+<pre><code>auth:
+  local:
+    passkeys: true             # the default; false turns passkeys off</code></pre>
+
 <h2 id="sessions">Sessions</h2>
 <ul>
 <li>A session ends after 8 hours without activity, and 24 hours after sign-in at the latest. A page refreshing itself in a forgotten tab does not count as activity.</li>
-<li><b>Keep me signed in on this device</b> lasts 14 days without activity and 30 days at most. It is offered only after two-factor. Use it for phones and wall screens, with a viewer account on a wall screen.</li>
+<li><b>Keep me signed in on this device</b> lasts 14 days without activity and 30 days at most. It is offered only after two-factor or a passkey. Use it for phones and wall screens, with a viewer account on a wall screen.</li>
 <li>Changing your password or two-factor signs you out everywhere else. A user has at most 20 sessions; a new one ends the oldest.</li>
 <li><b>Sign out</b> is in the menu. Your account page lists where you are signed in and signs out any of them. Disabling a user signs them out at once.</li>
-<li><b>Asked for your password again?</b> Managing users or tokens, creating a token, changing your two-factor and getting new recovery codes need a sign-in within the last 15 minutes. Otherwise Uptight asks for your password (and code), then carries on. Changing your password does not count as a fresh sign-in.</li>
+<li><b>Asked for your password again?</b> Managing users or tokens, creating a token, changing your two-factor, getting new recovery codes, and adding or removing a passkey need a sign-in within the last 15 minutes. Otherwise Uptight asks for your password (and code), or a passkey, then carries on. Changing your password does not count as a fresh sign-in.</li>
 </ul>
 <pre><code>auth:
   session:
@@ -157,9 +174,10 @@ auth:
 <thead><tr><th>Problem</th><th>Fix</th></tr></thead>
 <tbody>
 <tr><td>Forgot the password</td><td><b>Create password reset link</b> on Settings → Users, or <code>sudo uptight users reset-password alice</code>. It works once, within 24 hours (1 hour for an admin). The old password works until then.</td></tr>
+<tr><td>Lost a device with a passkey</td><td>Sign in with your password and remove it on Your account. Or an admin removes it on Settings → Users, or <code>sudo uptight users passkey-reset alice</code> removes them all.</td></tr>
 <tr><td>Lost the phone and the recovery codes</td><td><b>Remove two-factor</b>, or <code>sudo uptight users totp-reset alice</code>. They set it up again at their next sign-in.</td></tr>
 <tr><td>Locked after failed attempts</td><td><b>Unlock</b>, or <code>sudo uptight users unlock alice</code>, or wait 15 minutes.</td></tr>
-<tr><td>A device in the wrong hands</td><td><code>sudo uptight users revoke-sessions alice</code>, and a password reset.</td></tr>
+<tr><td>A device in the wrong hands</td><td><code>sudo uptight users revoke-sessions alice</code>, a password reset, and <code>sudo uptight users passkey-reset alice</code>: a reset does not remove passkeys.</td></tr>
 <tr><td>No admin can sign in</td><td><code>sudo uptight users break-glass &lt;admin&gt;</code> on a central host.</td></tr>
 </tbody>
 </table>
@@ -176,7 +194,7 @@ auth:
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
-    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#22C55E"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#052E14" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
     <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
     <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
   </div>

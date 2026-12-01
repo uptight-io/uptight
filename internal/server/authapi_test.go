@@ -105,7 +105,7 @@ func TestAuthConfig(t *testing.T) {
 	require.JSONEq(t, `{"mode":"native","public_url":"https://uptight.example.com",
 		"public_origin":"https://uptight.example.com","transport":"https","header":null,"providers":[],"admins":false,
 		"first_admin_link":true,"device_sessions":true,
-		"local":{"enabled":true,"password_min_length":12,"require_totp":"admin"}}`, body)
+		"local":{"enabled":true,"password_min_length":12,"require_totp":"admin","passkeys":true}}`, body)
 
 	// An admin with no password cannot sign in, so it does not count.
 	e.user(t, "admin", authz.RoleAdmin)
@@ -143,6 +143,7 @@ func TestAuthConfigModes(t *testing.T) {
 		"proxy_addrs": []any{}}, m["header"])
 	require.Equal(t, false, m["first_admin_link"])
 	require.Equal(t, false, m["admins"])
+	require.Equal(t, false, m["local"].(map[string]any)["passkeys"], "no passkeys in header mode")
 	// A header admin counts in header mode.
 	_, _, err := e.st.EnsureHeaderUser(context.Background(), "proxy-admin", authz.RoleAdmin, nil)
 	require.NoError(t, err)
@@ -171,9 +172,27 @@ func TestAuthConfigModes(t *testing.T) {
 	require.Equal(t, "native", m["mode"])
 	require.Equal(t, "10.0.0.5", m["header"].(map[string]any)["proxy_addrs"].([]any)[0])
 	require.Equal(t, true, m["first_admin_link"])
+	require.Equal(t, true, m["local"].(map[string]any)["passkeys"], "local accounts keep passkeys in combined mode")
 	_, _, err = e.st.EnsureHeaderUser(context.Background(), "proxy-admin", authz.RoleAdmin, nil)
 	require.NoError(t, err)
 	require.Equal(t, true, get(t, e)["admins"])
+
+	// Native over plain http on a LAN name (auth.allow_http): the origin is
+	// central's, but plain http is no secure context, so no passkeys.
+	e = newSigninEnv(t, func(sc *config.ServerConfig) {
+		sc.Auth.AllowHTTP = true
+		sc.PublicURL = "http://uptight.lan:8091"
+	})
+	m = get(t, e)
+	require.Equal(t, "plain_http", m["transport"])
+	require.Equal(t, "http://uptight.lan:8091", m["public_origin"])
+	require.Equal(t, false, m["local"].(map[string]any)["passkeys"])
+	// localhost over http is one: the passkey origin is public_origin.
+	e = newSigninEnv(t, func(sc *config.ServerConfig) { sc.PublicURL = "http://LOCALHOST:8091" })
+	m = get(t, e)
+	require.Equal(t, "localhost", m["transport"])
+	require.Equal(t, "http://localhost:8091", m["public_origin"])
+	require.Equal(t, true, m["local"].(map[string]any)["passkeys"])
 
 	// first_admin_link is off with local accounts off, the bootstrap off,
 	// or auth.oidc admins.

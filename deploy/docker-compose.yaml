@@ -59,6 +59,8 @@ services:
       # http://localhost:8091) from central's server.example.yaml: open
       # http://localhost:8091 and use the first admin's setup link from
       #   docker compose -f deploy/docker-compose.yaml logs uptight | grep setup_url
+      # Passkeys work here too: localhost is a secure context, and their
+      # origin is public_url's.
       UPTIGHT_API_URL: ${UPTIGHT_WEB_API_URL:-http://uptight:8090}
       UPTIGHT_WEB_TOKEN: *dev-web-token
       # Public status pages (http://localhost:8092/<page>), the only listener
