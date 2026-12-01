@@ -429,3 +429,19 @@ test('logs only failures', async t => {
   assert.equal(typeof lines[0].ms, 'number');
   assert.ok(!app.logLines.some(l => l.includes('secret')));
 });
+
+test('under the default (native) mode the listener reads pages with the relay token alone', async t => {
+  const relay = 'r'.repeat(40);
+  const api = await startFakeApi({ 'GET /api/v1/status-pages/acme/public': () => [200, pub()] });
+  t.after(() => api.close());
+  // UPTIGHT_WEB_AUTH empty is unset: native, as a new install runs.
+  const app = await startStatusApp(api.url, {
+    UPTIGHT_WEB_AUTH: '', UPTIGHT_API_TOKEN: '', UPTIGHT_WEB_TOKEN: relay, UPTIGHT_WEB_PUBLIC_URL: 'https://uptight.example.com',
+  }, { now: () => T0 });
+  t.after(() => app.close());
+  const { res, body } = await get(`${app.url}/acme`);
+  assert.equal(res.status, 200);
+  assert.ok(body.includes('Acme status'));
+  assert.equal(api.calls[0].headers.authorization, `Bearer ${relay}`);
+  assert.equal(api.calls[0].headers['x-forwarded-user'], undefined, 'no user, not even the fixed one');
+});

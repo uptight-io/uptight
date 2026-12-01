@@ -2,16 +2,19 @@
 set -e
 
 # BEGIN gen_server_yaml (cmd/uptight/packaging_test.go runs this block)
-# gen_server_yaml TEMPLATE API_TOKEN ENROLLMENT_TOKEN MCP_TOKEN RELAY_TOKEN
+# gen_server_yaml TEMPLATE API_TOKEN ENROLLMENT_TOKEN MCP_TOKEN RELAY_TOKEN SECRET_KEY
 # prints server.yaml: the template with api_token, one enrollment token and
 # one MCP token, both named "default", mcp.enabled and secrets_file filled
-# in, and an auth block with uptight-web's relay token, named "web",
-# appended. It fails unless each of those five template lines matched
-# exactly once.
+# in, public_url set to http://localhost:8091 (uptight-web on this host, the
+# one http address native mode accepts without UPTIGHT_WEB_ALLOW_HTTP), and
+# an auth block appended that turns on built-in sign-in: mode native, the
+# secret key and uptight-web's relay token, named "web". It fails unless each
+# of those six template lines matched exactly once.
 gen_server_yaml() {
-	[ -n "$5" ] || return 1
-	API="$2" ENR="$3" MCP="$4" RELAY="$5" awk '
+	[ -n "$5" ] && [ -n "$6" ] || return 1
+	API="$2" ENR="$3" MCP="$4" RELAY="$5" KEY="$6" awk '
 		$0 == "api_token: \"\"" { print "api_token: \"" ENVIRON["API"] "\""; n++; next }
+		$0 == "public_url: https://uptight.example.com" { print "public_url: http://localhost:8091"; n++; next }
 		$0 == "  enrollment_tokens: []" {
 			print "  enrollment_tokens:"
 			print "    - name: default"
@@ -28,11 +31,18 @@ gen_server_yaml() {
 		$0 == "# secrets_file: /etc/uptight/secrets.yaml" { print "secrets_file: /etc/uptight/secrets.yaml"; n++; next }
 		{ print }
 		END {
-			if (n != 5) exit 1
+			if (n != 6) exit 1
 			print ""
-			print "# Added by the package: the relay token of uptight-web. uptight-web sends it"
-			print "# as UPTIGHT_WEB_TOKEN (/etc/uptight/web.env), so it never needs api_token."
+			print "# Added by the package: built-in sign-in, local accounts with two-factor"
+			print "# (README \"Built-in sign-in\"). Create the first admin with:"
+			print "#   sudo uptight users setup-link --admin <your-name>"
+			print "# secret_key seals the two-factor seeds: back it up, and give every HA node"
+			print "# the same one. uptight-web sends the relay token as UPTIGHT_WEB_TOKEN"
+			print "# (/etc/uptight/web.env), so it never needs api_token. For a sign-in proxy"
+			print "# (SSO) instead, set mode: header here and UPTIGHT_WEB_AUTH=header in web.env."
 			print "auth:"
+			print "  mode: native"
+			print "  secret_key: \"" ENVIRON["KEY"] "\""
 			print "  web_tokens:"
 			print "    - name: web"
 			print "      token: \"" ENVIRON["RELAY"] "\""
@@ -133,6 +143,15 @@ rand_hex() {
 	od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'
 }
 
+# BEGIN rand_key (packaging_test.go runs this block)
+# rand_key prints auth.secret_key: base64 of 32 random bytes (coreutils
+# base64, on every supported release). An empty result makes gen_server_yaml
+# fail rather than write a server.yaml native mode refuses.
+rand_key() {
+	head -c 32 /dev/urandom | base64 | tr -d '\n'
+}
+# END rand_key
+
 case "$1" in
 configure)
 	if ! getent group uptight >/dev/null; then
@@ -148,7 +167,7 @@ configure)
 	if [ ! -e /etc/uptight/server.yaml ] && [ ! -L /etc/uptight/server.yaml ]; then
 		tmp=/etc/uptight/server.yaml.dpkg-tmp
 		install -m 0640 -o root -g uptight /dev/null "$tmp"
-		if gen_server_yaml /usr/share/uptight/server.example.yaml "$(rand_hex 32)" "$(rand_hex 16)" "$(rand_hex 16)" "$(rand_hex 32)" > "$tmp"; then
+		if gen_server_yaml /usr/share/uptight/server.example.yaml "$(rand_hex 32)" "$(rand_hex 16)" "$(rand_hex 16)" "$(rand_hex 32)" "$(rand_key)" > "$tmp"; then
 			mv "$tmp" /etc/uptight/server.yaml
 			created=1
 		else
@@ -178,8 +197,16 @@ configure)
 		fi
 	fi
 
+	# A new server.yaml signs people in itself (auth.mode: native), so the
+	# next step after the database is the first admin's account.
 	if [ -n "$created" ]; then
 		echo "uptight: set database_url in /etc/uptight/server.yaml, then: systemctl restart uptight"
+		echo "uptight: then create the first admin: sudo uptight users setup-link --admin <your-name>"
+		echo "uptight: and open the link it prints. uptight-web (package uptight-web) is at http://localhost:8091"
+		echo "uptight: on this host (from another computer: ssh -L 8091:localhost:8091 <this-host>)."
+		echo "uptight: To serve other machines, put https in front of uptight-web and set public_url (server.yaml)"
+		echo "uptight: and UPTIGHT_WEB_PUBLIC_URL (/etc/uptight/web.env) to its address; for plain http on a LAN,"
+		echo "uptight: also set UPTIGHT_WEB_ALLOW_HTTP=1 in /etc/uptight/env and web.env (see web.env's comments)."
 	fi
 	;;
 esac

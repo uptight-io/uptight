@@ -10,7 +10,16 @@
   breakGlass: recent break-glass sign-ins (GET /api/v1/me), shown to user
   managers on the same pages in native mode. The name links to the Users
   list filtered to it (no extra lookup to find the user's id).
+  plainHTTPBanner: native sign-in over plain http on a network address
+  (UPTIGHT_WEB_ALLOW_HTTP=1), shown to user managers on the same pages.
+  authBanner names built-in sign-in first: it is what a new install uses,
+  and it closes the hole without a proxy to run.
 -%>
+<% if (locals.plainHTTPBanner) { -%>
+<div class="uptight-plan-banner warning" role="status" data-plain-http>
+<span>Sign-in runs over plain http (<code>UPTIGHT_WEB_ALLOW_HTTP=1</code>): passwords and session cookies cross the network unencrypted. Put https in front of uptight-web and set <code>UPTIGHT_WEB_PUBLIC_URL</code> and central's <code>public_url</code> to the https address.</span>
+</div>
+<% } -%>
 <% (locals.breakGlass || []).forEach(b => { -%>
 <div class="uptight-plan-banner warning" role="status" data-break-glass>
 <span><a href="/settings?tab=users&amp;q=<%= encodeURIComponent(b.username) %>"><strong><%= b.username %></strong></a> signed in with a break-glass link <span title="<%= b.exact %>"><%= b.when %></span>. If that wasn't planned, check the audit log (<a href="/settings?tab=audit">Settings → Audit</a>) and their sessions.</span>
@@ -18,7 +27,7 @@
 <% }) -%>
 <% if (locals.authBanner) { -%>
 <div class="uptight-plan-banner warning" role="status">
-<span>Anyone who can reach uptight-web acts as <strong><%= locals.authBanner.user %></strong> (<%= locals.authBanner.role %>), and can name any user in X-Forwarded-User. Put uptight-web behind a sign-in proxy and set <code>UPTIGHT_WEB_PROXY_ADDRS</code> to its address, so only the proxy reaches it. Then make another user admin, and lower <%= locals.authBanner.user %>'s role in <a href="/settings?tab=users">Settings → Users</a> as that user, or with <code>sudo uptight users set-role <%= locals.authBanner.user %> viewer</code> on central.</span>
+<span>Anyone who can reach uptight-web acts as <strong><%= locals.authBanner.user %></strong> (<%= locals.authBanner.role %>), and can name any user in X-Forwarded-User. Turn on built-in sign-in: <code>auth.mode: native</code> in server.yaml and <code>UPTIGHT_WEB_AUTH=native</code> in web.env, then create the first admin with <code>sudo uptight users setup-link --admin <em>name</em></code> on central. Or put uptight-web behind a sign-in proxy and set <code>UPTIGHT_WEB_PROXY_ADDRS</code> to its address, so only the proxy reaches it; then make another user admin, and lower <%= locals.authBanner.user %>'s role in <a href="/settings?tab=users">Settings → Users</a> as that user, or with <code>sudo uptight users set-role <%= locals.authBanner.user %> viewer</code> on central.</span>
 </div>
 <% } else if (locals.authOpenNote) { -%>
 <div class="uptight-plan-banner warning" role="status">

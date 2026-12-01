@@ -82,6 +82,136 @@ fill_web_token() {
 }
 # END fill_web_token
 
+# BEGIN central_auth
+# central_auth_mode SERVER_YAML prints central's auth.mode: the mode: line
+# directly under the top-level auth: block, in block style as the packages
+# and `uptight auth init` write it, without quotes or a comment. It prints
+# nothing when there is none, which central reads as header. mawk 1.3.3
+# has no character classes, hence [ \t].
+central_auth_mode() {
+	[ -f "$1" ] || return 0
+	awk -v q="'" '
+		{ sub(/\r$/, "") }
+		/^[^ \t#]/ { a = ($0 ~ /^auth:[ \t]*(#.*)?$/); ind = -1; next }
+		!a { next }
+		/^[ \t]*(#.*)?$/ { next }
+		{
+			match($0, /^[ \t]*/)
+			if (ind < 0) ind = RLENGTH
+			if (RLENGTH != ind || $0 !~ /^[ \t]+mode:([ \t]|$)/) next
+			v = $0
+			sub(/^[ \t]+mode:[ \t]*/, "", v)
+			sub(/^#.*$/, "", v)
+			sub(/[ \t]+#.*$/, "", v)
+			sub(/[ \t]+$/, "", v)
+			if (length(v) >= 2 && ((v ~ /^".*"$/) || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q)))
+				v = substr(v, 2, length(v) - 2)
+			print v
+			exit
+		}' "$1"
+}
+
+# central_native SERVER_YAML returns 0 only when central signs people in
+# itself (auth.mode: native).
+central_native() {
+	m=$(central_auth_mode "$1") || return 1
+	[ "$m" = native ]
+}
+
+# central_public_url SERVER_YAML prints central's top-level public_url,
+# without quotes, a comment or a trailing slash.
+central_public_url() {
+	[ -f "$1" ] || return 0
+	awk -v q="'" '
+		{ sub(/\r$/, "") }
+		/^public_url:([ \t]|$)/ {
+			v = $0
+			sub(/^public_url:[ \t]*/, "", v)
+			sub(/^#.*$/, "", v)
+			sub(/[ \t]+#.*$/, "", v)
+			sub(/[ \t]+$/, "", v)
+			if (length(v) >= 2 && ((v ~ /^".*"$/) || (substr(v, 1, 1) == q && substr(v, length(v), 1) == q)))
+				v = substr(v, 2, length(v) - 2)
+			sub(/\/+$/, "", v)
+			print v
+			exit
+		}' "$1"
+}
+
+# web_public_url WEB_ENV prints UPTIGHT_WEB_PUBLIC_URL from WEB_ENV (the
+# last one, as systemd reads it), without quotes or a trailing slash.
+web_public_url() {
+	[ -f "$1" ] || return 0
+	sed -n 's/^UPTIGHT_WEB_PUBLIC_URL=//p' "$1" | tail -n 1 |
+		sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/" -e 's:/*$::'
+}
+
+# blank_web_api_token WEB_ENV empties every UPTIGHT_API_TOKEN= line: native
+# mode never uses central's api_token, so a new web.env next to a native
+# central does not keep the one fill_web_token put there. Keeps WEB_ENV's
+# owner and mode; a symlink is left alone.
+blank_web_api_token() {
+	[ -f "$1" ] || return 1
+	[ ! -L "$1" ] || return 1
+	cp -p "$1" "$1.dpkg-tmp" || return 1
+	awk '/^UPTIGHT_API_TOKEN=/ { print "UPTIGHT_API_TOKEN="; next } { print }' \
+		"$1" > "$1.dpkg-tmp" || { rm -f "$1.dpkg-tmp"; return 1; }
+	mv "$1.dpkg-tmp" "$1"
+}
+
+# keep_web_auth_header WEB_ENV keeps an upgraded uptight-web in header mode.
+# Before 0.12.1 a web.env that did not set UPTIGHT_WEB_AUTH (or set it
+# empty) meant header; uptight-web now reads that as native. When WEB_ENV's
+# last UPTIGHT_WEB_AUTH= line (the one systemd uses) has no value, or there
+# is none, it appends a comment and UPTIGHT_WEB_AUTH=header and changes
+# nothing else. Keeps WEB_ENV's owner and mode; a symlink is left alone.
+# Returns 0 only when it added the line, so a second run does nothing.
+keep_web_auth_header() {
+	[ -f "$1" ] || return 1
+	[ ! -L "$1" ] || return 1
+	if awk -v q="'" '
+		{ sub(/\r$/, "") }
+		/^[ \t]*(export[ \t]+)?UPTIGHT_WEB_AUTH=/ {
+			v = $0
+			sub(/^[ \t]*(export[ \t]+)?UPTIGHT_WEB_AUTH=[ \t]*/, "", v)
+			sub(/[ \t]+$/, "", v)
+			set = (v != "" && v != "\"\"" && v != q q)
+		}
+		END { exit !set }' "$1"; then
+		return 1
+	fi
+	cp -p "$1" "$1.dpkg-tmp" || return 1
+	awk '
+		{ print }
+		END {
+			print "# Added by the uptight-web package on upgrade to keep header mode (a sign-in proxy), as before; to switch to built-in sign-in set UPTIGHT_WEB_AUTH=native (central needs auth.mode: native)."
+			print "UPTIGHT_WEB_AUTH=header"
+		}' "$1" > "$1.dpkg-tmp" || { rm -f "$1.dpkg-tmp"; return 1; }
+	mv "$1.dpkg-tmp" "$1"
+}
+
+# set_web_auth_header WEB_ENV turns uptight-web's sign-in to header mode:
+# the first UPTIGHT_WEB_AUTH= line becomes UPTIGHT_WEB_AUTH=header, with a
+# comment above it saying why, and later ones go (one is added when there is
+# none). Keeps WEB_ENV's owner and mode; a symlink is left alone.
+set_web_auth_header() {
+	[ -f "$1" ] || return 1
+	[ ! -L "$1" ] || return 1
+	cp -p "$1" "$1.dpkg-tmp" || return 1
+	awk '
+		BEGIN { c = "# Header mode, set by the uptight-web package: central had no auth.mode: native then." }
+		/^[ \t]*UPTIGHT_WEB_AUTH=/ {
+			if (!d) { print c; print "UPTIGHT_WEB_AUTH=header" }
+			d = 1
+			next
+		}
+		{ print }
+		END { if (!d) { print c; print "UPTIGHT_WEB_AUTH=header" } }' \
+		"$1" > "$1.dpkg-tmp" || { rm -f "$1.dpkg-tmp"; return 1; }
+	mv "$1.dpkg-tmp" "$1"
+}
+# END central_auth
+
 case "$1" in
 configure)
 	if ! getent group uptight-web >/dev/null; then
@@ -94,19 +224,76 @@ configure)
 	# Create web.env when missing; an existing one (or a symlink, even
 	# dangling) is never touched, except that when it has no token yet it
 	# gets central's relay token (or, without one, central's api_token) when
-	# this host has it (/etc/uptight/env or server.yaml). Without a token
-	# uptight-web exits 78 and systemd leaves it stopped.
+	# this host has it (/etc/uptight/env or server.yaml), and that an upgrade
+	# from before 0.12.1 adds UPTIGHT_WEB_AUTH=header when it sets no mode.
+	# Without a token uptight-web exits 78 and systemd leaves it stopped.
 	created=
 	if [ ! -e /etc/uptight/web.env ] && [ ! -L /etc/uptight/web.env ]; then
 		install -m 0640 -o root -g uptight-web /usr/share/uptight-web/web.env.example /etc/uptight/web.env
 		created=1
 	fi
+	# Before 0.12.1 an unset UPTIGHT_WEB_AUTH meant header (a sign-in proxy,
+	# or no sign-in); it now means native. An upgraded web.env that names no
+	# mode keeps header. Later upgrades leave it alone: a web.env without the
+	# line by then was made so on purpose.
+	if [ -z "$created" ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt 0.12.1~ &&
+		keep_web_auth_header /etc/uptight/web.env; then
+		echo "uptight-web: added UPTIGHT_WEB_AUTH=header to /etc/uptight/web.env to keep header mode: a web.env that names no mode now means built-in sign-in (native)."
+		echo "uptight-web: Without a sign-in proxy in front of it, anyone who can reach uptight-web acts as the default user, an admin; built-in sign-in needs auth.mode: native on central."
+	fi
+	# A new web.env signs people in with central's accounts (native mode),
+	# which needs central in native mode, the relay token and the same public
+	# URL as central. With central on this host the packages fill the token
+	# and both URLs are already http://localhost:8091; on a separate web host
+	# none of it is known. Next to a native central it stays native even
+	# without a relay token yet (one that is not a literal, say), and keeps no
+	# api_token; next to a central that does not sign people in itself (an
+	# older server.yaml) it gets header mode instead, as central has.
+	filled=
 	if fill_web_token /etc/uptight/web.env /etc/uptight/env /etc/uptight/server.yaml; then
-		:
+		filled=1
+	fi
+	if [ -n "$created" ] && [ -e /etc/uptight/server.yaml ]; then
+		if central_native /etc/uptight/server.yaml; then
+			if grep -q '^UPTIGHT_WEB_TOKEN=.*[^[:space:]]' /etc/uptight/web.env; then
+				pub=$(central_public_url /etc/uptight/server.yaml) || pub=
+				wpub=$(web_public_url /etc/uptight/web.env) || wpub=
+				if [ -n "$pub" ] && [ "$pub" = "$wpub" ]; then
+					echo "uptight-web: at $wpub on this host; UPTIGHT_WEB_PUBLIC_URL in /etc/uptight/web.env must equal public_url in server.yaml"
+				else
+					echo "uptight-web: UPTIGHT_WEB_PUBLIC_URL in /etc/uptight/web.env (${wpub:-not set}) must equal public_url in /etc/uptight/server.yaml (${pub:-not set}):"
+					echo "uptight-web: set both to the address people open, then: systemctl restart uptight uptight-web"
+				fi
+			else
+				if [ -n "$filled" ] && ! blank_web_api_token /etc/uptight/web.env; then
+					echo "uptight-web: could not empty UPTIGHT_API_TOKEN in /etc/uptight/web.env; built-in sign-in never uses it, remove it by hand"
+				fi
+				echo "uptight-web: set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to a relay token from central's server.yaml (auth.web_tokens; sudo uptight auth init adds one), then: systemctl restart uptight-web"
+			fi
+		else
+			if ! set_web_auth_header /etc/uptight/web.env; then
+				echo "uptight-web: could not set UPTIGHT_WEB_AUTH=header in /etc/uptight/web.env; set it by hand"
+			else
+				echo "uptight-web: runs in header mode (UPTIGHT_WEB_AUTH=header in /etc/uptight/web.env) because central does: /etc/uptight/server.yaml has no auth.mode: native."
+				echo "uptight-web: Without a sign-in proxy in front of it, anyone who can reach uptight-web acts as the default user, an admin."
+			fi
+			if [ -z "$filled" ]; then
+				echo "uptight-web: set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to a relay token from central's server.yaml (auth.web_tokens), or UPTIGHT_API_TOKEN to its api_token, then: systemctl restart uptight-web"
+			fi
+			echo "uptight-web: To switch both to built-in sign-in: run sudo uptight auth init, set auth.mode: native and public_url (the address people open)"
+			echo "uptight-web: in /etc/uptight/server.yaml, set UPTIGHT_WEB_AUTH=native and UPTIGHT_WEB_PUBLIC_URL to the same address in /etc/uptight/web.env,"
+			echo "uptight-web: then: systemctl restart uptight uptight-web"
+		fi
+	elif [ -n "$filled" ]; then
+		if [ -n "$created" ]; then
+			echo "uptight-web: UPTIGHT_WEB_PUBLIC_URL in /etc/uptight/web.env must equal public_url in central's server.yaml"
+		fi
 	elif [ -e /usr/share/uptight/server.example.yaml ] && [ ! -e /etc/uptight/server.yaml ]; then
 		: # uptight is unpacked but not configured yet: its postinst fills the token
-	elif [ -n "$created" ]; then
-		echo "uptight-web: set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to a relay token from central's server.yaml (auth.web_tokens; sudo uptight auth init adds one), then: systemctl restart uptight-web"
+	elif [ -n "$created" ] && [ ! -e /etc/uptight/server.yaml ]; then
+		echo "uptight-web: central runs on another host. In /etc/uptight/web.env set UPTIGHT_API_URL to central's address,"
+		echo "uptight-web: UPTIGHT_WEB_TOKEN to a relay token from its server.yaml (auth.web_tokens; sudo uptight auth init adds one),"
+		echo "uptight-web: and UPTIGHT_WEB_PUBLIC_URL to its public_url (the https address people open); then: systemctl restart uptight-web"
 	fi
 	;;
 esac

@@ -62,7 +62,7 @@
 <thead><tr><th>Part</th><th>What it does</th><th>Where it runs</th></tr></thead>
 <tbody>
 <tr><td><b>Central</b> (<code>uptight</code>)</td><td>Runs outside checks, receives agent and data source results, turns them into incidents and sends alerts. Keeps history in PostgreSQL.</td><td>One server (two or more with high availability on the Team plan). Listens on <code>8090</code>.</td></tr>
-<tr><td><b>Web UI</b> (<code>uptight-web</code>)</td><td>The dashboard, checks, incidents, servers and settings. Talks to central's API.</td><td>Usually next to central, behind your SSO or with its <a href="sign-in.html">built-in sign-in</a>. Listens on <code>8091</code>; public status pages on their own listener, such as <code>8092</code>, when you turn them on.</td></tr>
+<tr><td><b>Web UI</b> (<code>uptight-web</code>)</td><td>The dashboard, checks, incidents, servers and settings. Talks to central's API.</td><td>Usually next to central, with its <a href="sign-in.html">built-in sign-in</a> (the default) or behind your SSO. Listens on <code>8091</code>; public status pages on their own listener, such as <code>8092</code>, when you turn them on.</td></tr>
 <tr><td><b>Agent</b> (<code>uptight-agent</code>)</td><td>Discovers what runs on a host, measures CPU, memory, IO and disks, runs local checks and pushes results to central.</td><td>Every server you want inventoried: Linux, macOS, Windows or FreeBSD.</td></tr>
 <tr><td><b>Data sources</b></td><td>Feed host metrics for servers without the agent: a push API, or central polling Prometheus, InfluxDB, SNMP, SSH, Netdata or Glances.</td><td>Configured in central's config; nothing to install on the host.</td></tr>
 </tbody>
@@ -84,7 +84,7 @@
 <thead><tr><th>Port</th><th>Who connects</th><th>For</th></tr></thead>
 <tbody>
 <tr><td><code>8090</code> (central)</td><td>Agents, push data sources, uptight-web, AI assistants</td><td><code>/agent/v1/</code> agent pushes, <code>/ingest/v1/</code> data source pushes, <code>/api/</code> the API, <code>/mcp</code> the read-only <a href="using-uptight.html#mcp">MCP server</a> (404 until MCP is turned on)</td></tr>
-<tr><td><code>8091</code> (uptight-web)</td><td>People, through your SSO proxy or with built-in sign-in</td><td>The web UI</td></tr>
+<tr><td><code>8091</code> (uptight-web)</td><td>People, with built-in sign-in or through your SSO proxy</td><td>The web UI</td></tr>
 <tr><td><code>8092</code> (uptight-web)</td><td>The public</td><td>Status pages only. Off until you set <code>UPTIGHT_WEB_STATUS_LISTEN</code>; <code>make up</code> uses 8092.</td></tr>
 </tbody>
 </table>

@@ -66,8 +66,13 @@ async function startFakeApi(routes = {}) {
   return { url, calls, close: () => closeServer(server) };
 }
 
-// startApp runs uptight-web against apiUrl with token 't0k'. `env` adds or
-// overrides UPTIGHT_* variables; `views` replaces createApp's views
+// HEADER_ENV is the mode most tests were written for: header mode (native
+// is the default) with the API token 't0k'. A test of native mode
+// overrides UPTIGHT_WEB_AUTH.
+const HEADER_ENV = { UPTIGHT_WEB_AUTH: 'header', UPTIGHT_API_TOKEN: API_TOKEN };
+
+// startApp runs uptight-web against apiUrl in header mode with token 't0k'.
+// `env` adds or overrides UPTIGHT_* variables; `views` replaces createApp's views
 // directories. Log lines (raw JSON strings, newline stripped) are captured
 // in logLines instead of going to stdout.
 async function startApp(apiUrl, env = {}, { views } = {}) {
@@ -75,7 +80,7 @@ async function startApp(apiUrl, env = {}, { views } = {}) {
   const { createLogger } = require('../src/logger');
   const { createApp } = require('../src/app');
 
-  const config = loadConfig({ UPTIGHT_API_URL: apiUrl, UPTIGHT_API_TOKEN: API_TOKEN, ...env });
+  const config = loadConfig({ UPTIGHT_API_URL: apiUrl, ...HEADER_ENV, ...env });
   const logLines = [];
   const stdout = { write: s => { logLines.push(...s.split('\n').filter(Boolean)); return true; } };
   const logger = createLogger({ stdout, file: config.logFile });
@@ -91,15 +96,15 @@ async function startApp(apiUrl, env = {}, { views } = {}) {
   };
 }
 
-// startStatusApp runs the public status app against apiUrl with token 't0k'
-// and UPTIGHT_WEB_STATUS_LISTEN 127.0.0.1:8092 (the address is only
+// startStatusApp runs the public status app against apiUrl in header mode
+// with token 't0k' and UPTIGHT_WEB_STATUS_LISTEN 127.0.0.1:8092 (the address is only
 // validated; the app listens on a free port). `now` replaces the cache clock.
 async function startStatusApp(apiUrl, env = {}, { now, fetchImpl } = {}) {
   const { loadConfig } = require('../src/config');
   const { createLogger } = require('../src/logger');
   const { createStatusApp } = require('../src/statusapp');
 
-  const config = loadConfig({ UPTIGHT_API_URL: apiUrl, UPTIGHT_API_TOKEN: API_TOKEN, UPTIGHT_WEB_STATUS_LISTEN: '127.0.0.1:8092', ...env });
+  const config = loadConfig({ UPTIGHT_API_URL: apiUrl, ...HEADER_ENV, UPTIGHT_WEB_STATUS_LISTEN: '127.0.0.1:8092', ...env });
   const logLines = [];
   const stdout = { write: s => { logLines.push(...s.split('\n').filter(Boolean)); return true; } };
   const logger = createLogger({ stdout, file: config.logFile });

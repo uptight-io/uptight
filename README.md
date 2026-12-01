@@ -14,16 +14,26 @@ Design: [docs/superpowers/specs/2026-11-06-uptight-design.md](docs/superpowers/s
 make up        # builds the image, starts Postgres and Uptight with examples/config
 sleep 15
 curl -s localhost:8090/healthz                                              # ok
+docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me   # the first admin: prints http://localhost:8091/auth/setup#…
 curl -s -H 'Authorization: Bearer dev-token' localhost:8090/api/v1/checks   # JSON array of checks
 claude mcp add --transport http uptight-dev http://localhost:8090/mcp --header "Authorization: Bearer dev-mcp-token-0123"   # read-only MCP tools
 make down      # stops and removes containers and volumes
 ```
 
+The stack runs [built-in sign-in](#built-in-sign-in), so `http://localhost:8091` shows a sign-in page. Open the link `setup-link` prints within the hour, choose a password (12 characters or more) and set up two-factor with any authenticator app: admins must have it. Then sign in as `me`.
+
 The compose file mounts `examples/config` (checks, channels and rules), `deploy/server.example.yaml` and `deploy/secrets.example.yaml` (dummy secrets). The example targets are not real, so most checks will report `unknown` or `down`.
+
+The stack is for trying Uptight, not for real use:
+
+- The secret key (`UPTIGHT_AUTH_SECRET_KEY`) and relay token (`UPTIGHT_WEB_TOKEN`) in `deploy/docker-compose.yaml` are fixed, public dev values. Never reuse them; a real install generates its own (the package does, or `sudo uptight auth init`).
+- `dev-token` and the MCP token still work in the curl and `claude mcp add` lines above only because the compose server.yaml sets `auth.api_token_access: admin`. Real installs leave it off and use tokens from Settings → Tokens.
+- Plain http is fine here only because `public_url` and `UPTIGHT_WEB_PUBLIC_URL` are both `http://localhost:8091`.
+- Central logs a WARN at start that a cluster node is reached over plain http on an address it cannot check is private (`http://uptight:8090`). On compose's own network that is expected.
 
 An optional `agent` profile adds a `uptight-agent` built from this checkout and enrolled with the dev token `dev-enrollment-token`: `docker compose -f deploy/docker-compose.yaml --profile agent up --build -d`, then `curl -s -H 'Authorization: Bearer dev-token' localhost:8090/api/v1/agents`. It sees only its own container (no systemd, almost no processes) and talks to central over plain HTTP (`allow_insecure_http: true`), so it shows enrollment and the `<host>:agent` heartbeat; stop it (`docker compose -f deploy/docker-compose.yaml stop agent`) to see the silent-agent alert, and remove everything with `--profile agent down -v`. The full agent lifecycle (discovery, alerts, silence, buffered results, retire) is covered by `go test ./internal/e2e/`.
 
-`make up-ha` adds the `ha` profile: a second node `uptight-b` on the same database, an nginx load balancer in front of both nodes on `:8088`, and a second uptight-web (`web-ha`) that talks to central through the load balancer on `:8093`. `curl -s -H 'Authorization: Bearer dev-token' localhost:8088/api/v1/cluster` shows which node leads (`uptight-a`, the `uptight` service, normally wins). Stop it with `docker compose -f deploy/docker-compose.yaml stop uptight` and the same curl shows `uptight-b` as leader within 15s (if nginx answers 502 while it marks `uptight` down, run the curl again). `make down` removes every profile. The default stack also starts uptight-web's public status listener on `:8092` (see [Status pages](#status-pages)).
+`make up-ha` adds the `ha` profile: a second node `uptight-b` on the same database, an nginx load balancer in front of both nodes on `:8088`, and a second uptight-web (`web-ha`) that talks to central through the load balancer on `:8093`. `curl -s -H 'Authorization: Bearer dev-token' localhost:8088/api/v1/cluster` shows which node leads (`uptight-a`, the `uptight` service, normally wins). Stop it with `docker compose -f deploy/docker-compose.yaml stop uptight` and the same curl shows `uptight-b` as leader within 15s (if nginx answers 502 while it marks `uptight` down, run the curl again). `make down` removes every profile. The default stack also starts uptight-web's public status listener on `:8092` (see [Status pages](#status-pages)). `web-ha` has its own `UPTIGHT_WEB_PUBLIC_URL` (`http://localhost:8093`), so it logs an ERROR at start that central's `public_url` (`:8091`) differs: expected here. Alert and setup links go to `:8091`, and sign-in on `:8093` works all the same. In HA, central's plain-http WARN also names `http://uptight-b:8090`.
 
 Other targets: `make build` (`bin/uptight` and `bin/uptight-agent`), `make build-linux` (amd64 and arm64 binaries of both in `bin/`), `make docker`, `make test`, `make validate-examples`. A systemd unit is in `deploy/uptight.service`.
 
@@ -59,15 +69,15 @@ Each package creates its config files on first install, so you only fill in valu
 
 | File | Package | Owner, mode | Created with |
 |---|---|---|---|
-| `/etc/uptight/server.yaml` | uptight | root:uptight 0640 | a generated `api_token`, one enrollment token and one MCP token named `default`, `mcp.enabled: true`, a relay token for uptight-web named `web` (`auth.web_tokens`, at the end) and `secrets_file` set; `database_url` is empty |
+| `/etc/uptight/server.yaml` | uptight | root:uptight 0640 | a generated `api_token`, one enrollment token and one MCP token named `default`, `mcp.enabled: true`, `public_url: http://localhost:8091`, `secrets_file` set, and at the end an `auth:` block that turns on [built-in sign-in](#built-in-sign-in): `mode: native`, a generated `secret_key` (base64 of 32 random bytes) and a relay token for uptight-web named `web` (`auth.web_tokens`); `database_url` is empty |
 | `/etc/uptight/secrets.yaml` | uptight | root:uptight 0640 | comments only |
 | `/etc/uptight/env` | uptight | root:uptight 0640 | comments only: optional overrides (`UPTIGHT_DATABASE_URL`, `UPTIGHT_API_TOKEN`, `UPTIGHT_SECRET_*`) that win over server.yaml |
 | `/etc/uptight/config/uptight.yaml` | uptight | root:uptight 0640 | a starter config: an http check `uptight-self` of `http://127.0.0.1:8090/healthz` and a commented Slack channel and default rule. Only together with a new server.yaml, and only when `/etc/uptight/config` has no `*.yaml` or `*.yml` file anywhere under it |
 | `/etc/uptight/agent.yaml` | uptight-agent | root:root 0600 | placeholder `central_url` and `enrollment_token` to replace |
 | `/etc/uptight/agent.env` | uptight-agent | root:root 0600 | comments only: optional `UPTIGHT_ENROLLMENT_TOKEN` and `UPTIGHT_SECRET_*` |
-| `/etc/uptight/web.env` | uptight-web | root:uptight-web 0640 | `UPTIGHT_WEB_TOKEN` filled in with central's relay token when it is on this host (or, for a server.yaml without one, `UPTIGHT_API_TOKEN` with the api_token) |
+| `/etc/uptight/web.env` | uptight-web | root:uptight-web 0640 | `UPTIGHT_WEB_AUTH=native` (or `header`, next to a central whose server.yaml is not in native mode), `UPTIGHT_WEB_PUBLIC_URL=http://localhost:8091`, `UPTIGHT_WEB_LISTEN=127.0.0.1:8091`, and `UPTIGHT_WEB_TOKEN` filled in with central's relay token when it is on this host (or, for a server.yaml without one, `UPTIGHT_API_TOKEN` with the api_token) |
 
-The services are enabled and started on install and restarted on upgrade. Until its file is valid, a service exits with status 78 (EX_CONFIG) and one log line naming the file and the key to set. The units set `RestartPreventExitStatus=78`, so systemd leaves the service stopped instead of restarting it every 5 seconds. Database errors exit 1 and are retried. After an edit, run `systemctl restart <service>`. The postinst prints one next-step line when it created server.yaml, agent.yaml or web.env.
+The services are enabled and started on install and restarted on upgrade. Until its file is valid, a service exits with status 78 (EX_CONFIG) and one log line naming the file and the key to set. The units set `RestartPreventExitStatus=78`, so systemd leaves the service stopped instead of restarting it every 5 seconds. Database errors exit 1 and are retried. After an edit, run `systemctl restart <service>`. The postinst prints the next steps when it created server.yaml, agent.yaml or web.env: for server.yaml, `database_url`, the first admin and how to reach uptight-web; for a web.env on a host without central, the three keys to set (`UPTIGHT_API_URL`, `UPTIGHT_WEB_TOKEN` and `UPTIGHT_WEB_PUBLIC_URL`).
 
 `apt purge` deletes these files, as Debian policy says: `apt purge uptight` deletes server.yaml and secrets.yaml even if you wrote or edited them, `apt purge uptight-agent` deletes agent.yaml and `apt purge uptight-web` deletes web.env. It deletes config/uptight.yaml only when it is the starter (its first line is unchanged), so a uptight.yaml you wrote yourself is kept, and `env` and `agent.env` only while every line is still a comment. Back the files up first. `apt remove` keeps them.
 
@@ -78,11 +88,23 @@ apt install postgresql                  # or use a database on another host
 sudo -u postgres createuser -P uptight && sudo -u postgres createdb -O uptight uptight
 apt install uptight
 #   uptight: set database_url in /etc/uptight/server.yaml, then: systemctl restart uptight
+#   uptight: then create the first admin: sudo uptight users setup-link --admin <your-name>
+#   … (and how to reach uptight-web, below)
 editor /etc/uptight/server.yaml          # database_url: postgres://uptight:<password>@localhost:5432/uptight?sslmode=disable
 uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 systemctl restart uptight
 timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # ok (migrations run before it listens)
+apt install uptight-web                  # Ubuntu 22.04 and 24.04 (see Web UI)
+sudo uptight users setup-link --admin <your-name>   # prints http://localhost:8091/auth/setup#…
 ```
+
+A new install signs people in itself ([built-in sign-in](#built-in-sign-in)): local accounts with a password and two-factor, no proxy needed. Open the link `setup-link` prints within the hour, choose a password and set up two-factor. The link names `http://localhost:8091`, so open it on that host, or from your own computer through a tunnel: `ssh -L 8091:localhost:8091 <central-host>`, then open the link there. Use `localhost`, not `127.0.0.1`: the address must be exactly `public_url`.
+
+- **Back up `auth.secret_key`** from server.yaml, apart from the database backup: it seals the two-factor secrets ([The secret key](#the-secret-key)). Every HA node needs the same one.
+- **For other machines,** put a TLS reverse proxy in front of uptight-web and set `public_url` (server.yaml) and `UPTIGHT_WEB_PUBLIC_URL` (/etc/uptight/web.env) to its https address, such as `https://uptight.example.com`; then restart uptight and uptight-web.
+- **Plain http on a LAN** (a homelab without TLS): set `UPTIGHT_WEB_ALLOW_HTTP=1` in both /etc/uptight/env and /etc/uptight/web.env, `UPTIGHT_WEB_LISTEN=0.0.0.0:8091`, and both URLs to the address people open, such as `http://192.168.1.10:8091`. Passwords and session cookies then cross the network unencrypted, and admins see a banner saying so.
+- **The api_token no longer opens `/api/`** on a new install (`auth.api_token_access` is off in native mode). For scripts, make a token on Settings → Tokens or with `sudo uptight tokens create`.
+- **A sign-in proxy (SSO) instead:** set `mode: header` in the `auth:` block the package wrote (edit that block; a second `auth:` key is a YAML error) and `UPTIGHT_WEB_AUTH=header` in web.env. See [Use a sign-in proxy instead](#use-a-sign-in-proxy-instead).
 
 To get Slack alerts, create an incoming webhook in Slack, add it to `/etc/uptight/secrets.yaml` as one line, `slack_alerts_url: https://hooks.slack.com/services/...`, and uncomment the channel and rule in `/etc/uptight/config/uptight.yaml`. More samples are in `/usr/share/uptight/examples/config/`; or use `config.git` in server.yaml. The generated enrollment token for agents is `agents.enrollment_tokens` in server.yaml.
 
@@ -105,11 +127,28 @@ When an agent can't reach central (network, DNS, TLS, proxy or central down), it
 
 Central sees the same outage as the `<host>:agent` heartbeat check going down ("agent silent"), which alerts through the normal rules.
 
+### Upgrading to 0.12.1
+
+0.12.1 makes [built-in sign-in](#built-in-sign-in) the default for new installs: the packages, the Docker quick start and the NixOS modules now set up local accounts with two-factor, so a new uptight-web is never open to everyone.
+
+- **Existing config files are never changed.** An upgrade keeps your server.yaml and web.env as they are. Central's own default is unchanged too: a server.yaml without `auth.mode` still runs in header mode.
+- **uptight-web's default changes. A web.env without `UPTIGHT_WEB_AUTH` now means `native`** (an empty `UPTIGHT_WEB_AUTH=` counts as unset).
+  - **Package installs keep header mode on their own.** Upgrading the uptight-web package from 0.12.0 or earlier appends `UPTIGHT_WEB_AUTH=header`, with a comment, to a /etc/uptight/web.env that names no mode or sets it empty, and says so. Your proxy setup keeps working; nothing to do. Later upgrades never add the line again, and a symlinked web.env is left alone.
+  - **Everything else must add it by hand:** uptight-web run from Docker, Compose, a tarball or any environment you set yourself, behind a sign-in proxy (header mode) or with no sign-in, needs `UPTIGHT_WEB_AUTH=header`, then a restart. Without it uptight-web 0.12.1 starts in native mode, exits 78 and stays stopped; its log line ends with `UPTIGHT_WEB_AUTH is not set, and native is the default; set UPTIGHT_WEB_AUTH=header if a sign-in proxy signs people in`.
+  - Installs already on built-in sign-in have `UPTIGHT_WEB_AUTH=native` and need nothing. To move a header install to built-in sign-in later, see [Switch an install that runs a proxy](#switch-an-install-that-runs-a-proxy).
+- **`UPTIGHT_WEB_DEMO=1`** without `UPTIGHT_WEB_AUTH` still means header mode, so a read-only demo keeps working.
+- **New package installs** write `auth.mode: native`, a generated `auth.secret_key`, the relay token and `public_url: http://localhost:8091` into server.yaml, and `UPTIGHT_WEB_AUTH=native` and `UPTIGHT_WEB_PUBLIC_URL=http://localhost:8091` into web.env ([Packages and deployment](#packages-and-deployment)). The postinst prints the next steps, including the first admin: `sudo uptight users setup-link --admin <your-name>`.
+- **Plain-http banner.** With `UPTIGHT_WEB_ALLOW_HTTP=1` on a LAN address, people who can manage users see a warning on the dashboard and Settings that passwords and session cookies cross the network unencrypted.
+- **Plain http on loopback** is now allowed on the same hosts in central and uptight-web without `UPTIGHT_WEB_ALLOW_HTTP`: `localhost`, any `*.localhost` name (in any case), a 127.x.x.x address written as a full dotted quad, `[::1]`, and an IPv4-mapped 127 address (`[::ffff:127.0.0.1]`). Both now accept `1`, `true`, `yes` or `on` (any case) for `UPTIGHT_WEB_ALLOW_HTTP`.
+- **New uptight-web next to an existing central.** When the uptight-web package creates web.env on a host whose server.yaml is not in native mode, it writes `UPTIGHT_WEB_AUTH=header`, so it matches central, and prints how to switch both to built-in sign-in. Next to a native central it stays native, even when it cannot read a literal relay token; then set `UPTIGHT_WEB_TOKEN` yourself.
+- **NixOS:** `services.uptight-web.auth` now defaults to `"native"`, and the hub follows it. A proxy setup must set `services.uptight-web.auth = "header"` (and `services.uptight.settings.auth.mode = "header"` on a hub without uptight-web). See [Central and web on one host](#central-and-web-on-one-host).
+- **Migrations.** None.
+
 ### Upgrading to 0.12
 
 0.12.0 adds [built-in sign-in](#built-in-sign-in): local accounts with a password and two-factor (TOTP), so uptight-web no longer needs a sign-in proxy in front. Central runs the sign-in and keeps the sessions; uptight-web shows the pages. It is free in every edition. Sign-in with your OIDC provider comes in the next release.
 
-- **Nothing changes on upgrade.** Header mode stays the default. Central and uptight-web work as in 0.11 until you set `auth.mode: native` in server.yaml.
+- **Nothing changes on upgrade.** In 0.12.0 header mode stays the default (0.12.1 changes that for new installs, above). Central and uptight-web work as in 0.11 until you set `auth.mode: native` in server.yaml.
 - **Upgrade every central node and uptight-web to 0.12 before you switch.** uptight-web 0.12 with `UPTIGHT_WEB_AUTH=native` exits 78 while central is older or still in header mode, and uptight-web 0.11 exits 78 with `native`.
 - **To switch,** on central:
 
@@ -121,10 +160,10 @@ Central sees the same outage as the `<host>:agent` heartbeat check going down ("
   systemctl restart uptight uptight-web
   ```
 
-  Then open the link within the hour, choose a password and set up two-factor. In a cluster, give every node the same `auth:` block. Details, and what https needs, are in [Turning it on](#turning-it-on).
+  Then open the link within the hour, choose a password and set up two-factor. In a cluster, give every node the same `auth:` block. Details, and what https needs, are in [Switch an install that runs a proxy](#switch-an-install-that-runs-a-proxy).
 - **The api_token stops opening `/api/` in native mode** (`auth.api_token_access: off`). Move scripts to a service account's token first, or set `auth.api_token_access: admin`.
 - **People your proxy named cannot sign in in native mode.** Header users have no password; give each person a local account. Their old user and its audit history stay.
-- **NixOS:** `services.uptight-web.auth = "native"` and `services.uptight.authSecretKeyFile`, with `settings.auth.mode = "native"` ([Central and web on one host](#central-and-web-on-one-host)).
+- **NixOS:** `services.uptight-web.auth = "native"` and `services.uptight.authSecretKeyFile`, with `settings.auth.mode = "native"`. From 0.12.1 native is the modules' default and the key is generated ([Central and web on one host](#central-and-web-on-one-host)).
 - **Migrations.** None: the tables for sign-in came with 0.11.
 - **ntfy channel** (free in every edition): alerts to an [ntfy](https://ntfy.sh) topic, on ntfy.sh or your own server, with priority by severity and a tap that opens the incident. Nothing to do on upgrade; see [ntfy](#ntfy).
 
@@ -360,47 +399,57 @@ Then `imports = [ inputs.uptight.nixosModules.uptight-agent ];` in the host's co
 
 ### Central and web on one host
 
+The smallest working setup needs no secret manager:
+
 ```nix
 {
   imports = [ inputs.uptight.nixosModules.default ];
   services.uptight = {
     enable = true;
     database.createLocally = true;       # PostgreSQL 16+, peer auth over the Unix socket
-    apiTokenFile = config.sops.secrets.uptight-api-token.path;
-    webTokenFile = config.sops.secrets.uptight-web-token.path;   # uptight-web's relay token, 32+ characters
+  };
+  services.uptight-web.enable = true;
+}
+```
+
+It runs [built-in sign-in](#built-in-sign-in), the default: uptight-web is at `http://localhost:8091` (from your own computer, `ssh -L 8091:localhost:8091 <host>`), and central's `public_url` follows. Create the first admin on that host and open the link it prints:
+
+```sh
+sudo uptight-hub users setup-link --admin <your-name>   # prints http://localhost:8091/auth/setup#…
+```
+
+For a real install, name your secrets, your config and the address people open:
+
+```nix
+{
+  imports = [ inputs.uptight.nixosModules.default ];
+  services.uptight = {
+    enable = true;
+    database.createLocally = true;
     enrollmentTokenFile = config.sops.secrets.uptight-enrollment-token.path;
     configDir = ./uptight-config;         # or settings.config.git = { url = ...; }
   };
   services.uptight-web = {
     enable = true;
-    publicUrl = "https://uptight.example.com";  # also central's public_url (alert links)
+    publicUrl = "https://uptight.example.com";  # behind your TLS proxy; also central's public_url (alert and setup links)
   };
 }
 ```
 
+- **Generated secrets.** In native mode, with no file named, `uptight-keygen.service` generates three files once, before central and uptight-web start: `/var/lib/uptight/api-token`, `/var/lib/uptight/auth-secret-key` (base64 of 32 bytes) and `/var/lib/uptight/web-token` (the relay token). They are owned by `uptight`, mode 0600, and never replaced. Setting `apiTokenFile`, `authSecretKeyFile` or `webTokenFile` (or `settings.auth.secret_key`, `settings.auth.web_tokens`) uses yours instead. `UPTIGHT_API_TOKEN` or `UPTIGHT_AUTH_SECRET_KEY` in `environmentFile` win over the generated files; `UPTIGHT_WEB_TOKEN` there does not, so set `webTokenFile` to use your own relay token.
+- **Back up `/var/lib/uptight/auth-secret-key`** with the database, apart from it: losing it means resetting everyone's two-factor ([The secret key](#the-secret-key)). Hubs of one cluster need the same `apiTokenFile`, `authSecretKeyFile` and `webTokenFile`: name shared files. A uptight-web on another host needs a copy of the hub's relay token as its `webTokenFile`.
+- **`uptight-hub`** runs uptight's `users`, `tokens` and `auth` commands with the hub's server.yaml, environment and secrets, as user `uptight` (which PostgreSQL peer auth needs with `database.createLocally`). Run it with sudo. It reads `services.uptight.environmentFile` the way systemd reads an `EnvironmentFile=`, never as a shell script: values are literal (no `$VAR` or `$(…)` expansion), and one pair of surrounding quotes is stripped. Only `UPTIGHT_*` variables are read; any other line is ignored with a warning. As in the unit, the module's own values (such as `allowHttp`) are set first and the environment file overrides them. `${secret:name}` values in the `auth` block resolve only from `UPTIGHT_SECRET_*` in `environmentFile`, not from `secretsFile`.
+- **`publicUrl`** must be exactly what people type in the browser. It defaults to `http://localhost:<port of listen>` only while `listen` is loopback and `auth` is native; with a non-loopback `listen` set it, or `nixos-rebuild` fails. It must be https, except on a loopback host or with `allowHttp`.
+- **Plain http on a LAN** (a homelab): set `services.uptight-web.allowHttp = true` and `publicUrl = "http://192.168.1.10:8091"` with a matching `listen`. It sets `UPTIGHT_WEB_ALLOW_HTTP=1` for uptight-web, and `services.uptight.allowHttp` follows it for the hub on the same host. Without it, a plain-http `publicUrl` that is not loopback fails `nixos-rebuild`. A hub without uptight-web on the host whose `settings.public_url` is plain http on a non-loopback address needs `services.uptight.allowHttp = true` (or `UPTIGHT_WEB_ALLOW_HTTP=1` in its `environmentFile`); otherwise `nixos-rebuild` fails.
+- **The hub follows uptight-web's mode.** With uptight-web on the same host, central's `settings.auth.mode` defaults to `services.uptight-web.auth`; on a hub without uptight-web it is `"native"`. Your own `settings.auth.mode` always wins. In native mode, `nixos-rebuild` fails without a `public_url`, a secret key or a relay token, instead of central exiting 78.
+- **A sign-in proxy instead:** `services.uptight-web.auth = "header"` switches both (on a hub-only host, `services.uptight.settings.auth.mode = "header"`). uptight-web then has no sign-in of its own (it trusts `identityHeader`): keep its `listen` on 127.0.0.1 behind the sign-in proxy, or set `extraEnvironment.UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address. A non-loopback `listen` warns in header mode. The web unit always sets `UPTIGHT_WEB_AUTH` (`header` here), so uptight-web never falls back to its native default. Header mode needs your own `apiTokenFile` (nothing is generated), and `publicUrl` is optional there: set it to the proxy's address for the Origin check. See [Use a sign-in proxy instead](#use-a-sign-in-proxy-instead).
+- **The api_token** doesn't open `/api/` in native mode unless `settings.auth.api_token_access = "admin"`; use tokens from Settings → Tokens (or `sudo uptight-hub tokens create`). uptight-web never gets the API token in native mode.
 - Central's `settings.public_url` (the base of alert links, `<public_url>/checks/<name>`) defaults to uptight-web's `publicUrl` when uptight-web is enabled on the same host; set it yourself otherwise, as in the deb's server.yaml.
 - Central needs a database: `database.createLocally`, `databaseUrlFile`, `settings.database_url` (no password) or `UPTIGHT_DATABASE_URL` in `environmentFile`. With none, `nixos-rebuild` fails instead of central exiting 78.
-- Ports: central `settings.listen` (127.0.0.1:8090), uptight-web `listen` (127.0.0.1:8091), and `statusListen` (off unless set, e.g. 127.0.0.1:8092).
+- Ports: central `settings.listen` (127.0.0.1:8090), uptight-web `listen` (127.0.0.1:8091), and `statusListen` (off unless set, e.g. 127.0.0.1:8092). Only `statusListen` is meant to be public.
 - `services.uptight.settings` is server.yaml. The config comes from exactly one of `configDir` and `settings.config.git`. A `configDir` given as a Nix path is copied into the store and checked with `uptight validate` at build time (`validateConfig`), so a config error fails `nixos-rebuild` instead of central; a string path (for example `"/etc/uptight/config"`) is used in place. With neither, central gets the deb's starter config.
 - `openFirewall` only makes sense with a non-loopback `listen`.
-- With `auth = "header"` (the default), uptight-web has no sign-in of its own (it trusts `identityHeader`): keep its `listen` on 127.0.0.1 behind the sign-in proxy, which still sits in front, or set `extraEnvironment.UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address. A non-loopback `listen` warns. Only `statusListen` is meant to be public. See [Users and roles](#users-and-roles).
-- `auth = "native"` turns on [built-in sign-in](#built-in-sign-in) (`UPTIGHT_WEB_AUTH=native`) and needs a relay token, an https `publicUrl`, and on central `settings.auth.mode = "native"` and `authSecretKeyFile`:
-
-  ```nix
-  services.uptight = {
-    # … as above, plus:
-    authSecretKeyFile = config.sops.secrets.uptight-auth-key.path;   # base64 of 32 bytes: head -c 32 /dev/urandom | base64
-    settings.auth.mode = "native";
-  };
-  services.uptight-web = {
-    enable = true;
-    auth = "native";
-    publicUrl = "https://uptight.example.com";   # https: the session cookie needs it
-  };
-  ```
-
-  Then create the first admin on that host with `uptight users setup-link --admin you`, with `-c` pointing at the rendered server.yaml (`config.services.uptight.configFile`) and run as a user that can reach the database (with `database.createLocally`, `sudo -u uptight`), and open the link it prints. Back up the secret key ([The secret key](#the-secret-key)).
-- On the same host, uptight-web's `webTokenFile` and `apiUrl` default to central's relay token file and port, so uptight-web never holds the API token. Without a `webTokenFile`, its `apiTokenFile` defaults to central's API token file, as before.
+- On the same host, uptight-web's `webTokenFile` and `apiUrl` default to central's relay token file and port, so uptight-web never holds the API token. In header mode without a `webTokenFile`, its `apiTokenFile` defaults to central's API token file, as before.
 - Central runs as the static user `uptight` (home `/var/lib/uptight`, git workdir `/var/lib/uptight/config`); uptight-web runs with a dynamic user.
 
 ### Secrets
@@ -409,17 +458,18 @@ Every `*File` option takes a runtime path, for example from sops-nix (`config.so
 
 | Option | Variable |
 |---|---|
-| `services.uptight.apiTokenFile` | `UPTIGHT_API_TOKEN` |
+| `services.uptight.apiTokenFile` | `UPTIGHT_API_TOKEN` (in native mode, generated into `/var/lib/uptight/api-token` when unset) |
 | `services.uptight.enrollmentTokenFile` | `UPTIGHT_ENROLLMENT_TOKEN` (an enrollment token named `env`) |
 | `services.uptight.mcpTokenFile` | `UPTIGHT_MCP_TOKEN` |
-| `services.uptight.webTokenFile` | `UPTIGHT_WEB_TOKEN` (a relay token named `env`) |
-| `services.uptight.authSecretKeyFile` | `UPTIGHT_AUTH_SECRET_KEY` (`auth.secret_key`, which encrypts two-factor secrets) |
+| `services.uptight.webTokenFile` | `UPTIGHT_WEB_TOKEN` (a relay token named `env`; in native mode without `settings.auth.web_tokens`, generated into `/var/lib/uptight/web-token` when unset) |
+| `services.uptight.authSecretKeyFile` | `UPTIGHT_AUTH_SECRET_KEY` (`auth.secret_key`, which encrypts two-factor secrets; in native mode without `settings.auth.secret_key`, generated into `/var/lib/uptight/auth-secret-key` when unset) |
 | `services.uptight.databaseUrlFile` | `UPTIGHT_DATABASE_URL` |
 | `services.uptight.deadmanUrlFile` | `UPTIGHT_DEADMAN_URL` |
 | `services.uptight.secretsFile`, `services.uptight-agent.secretsFile` | `secrets_file` |
 | `services.uptight-agent.enrollmentTokenFile` | `UPTIGHT_ENROLLMENT_TOKEN` |
 | `services.uptight-web.webTokenFile` | `UPTIGHT_WEB_TOKEN` |
-| `services.uptight-web.apiTokenFile` | `UPTIGHT_API_TOKEN` (only without a relay token) |
+| `services.uptight-web.apiTokenFile` | `UPTIGHT_API_TOKEN` (header mode only, without a relay token) |
+| `services.uptight-web.allowHttp`, `services.uptight.allowHttp` (not secrets) | `UPTIGHT_WEB_ALLOW_HTTP=1`, for uptight-web and for the hub; the hub's follows uptight-web's on the same host, and is `false` otherwise |
 | `environmentFile` (each module) | anything else, e.g. `UPTIGHT_SECRET_*`, `UPTIGHT_NODE_ID`, `UPTIGHT_ADVERTISE_URL` |
 
 ### Development
@@ -2026,22 +2076,23 @@ A server row is eligible when both switches are on, the server runs a deb instal
 
 ## Web UI (uptight-web)
 
-`uptight-web` (in `web/`) is a Node/Express app with its own stylesheet and no front-end framework. It has no database. In header mode (the default) it has no login of its own: it trusts the identity header set by the sign-in proxy (SSO console) in front of it, and calls central's API with its own relay token (`UPTIGHT_WEB_TOKEN`) naming that user, or, on installs from before 0.11, with the shared `api_token`. With `UPTIGHT_WEB_AUTH=native` it shows central's [built-in sign-in](#built-in-sign-in) pages instead, and sends central the session cookie's token with the relay token. Central decides what each user may do ([Users and roles](#users-and-roles)). Locally, `make up` also starts it at `http://localhost:8091`; `make web` builds it and `make web-test` runs its tests. Building needs Node 20.9+ or 22. Running the package needs only `nodejs (>= 18.19)`.
+`uptight-web` (in `web/`) is a Node/Express app with its own stylesheet and no front-end framework. It has no database. By default (`UPTIGHT_WEB_AUTH=native`, or unset) it shows central's [built-in sign-in](#built-in-sign-in) pages, and sends central the session cookie's token with its own relay token (`UPTIGHT_WEB_TOKEN`). With `UPTIGHT_WEB_AUTH=header` it has no login of its own: it trusts the identity header set by the sign-in proxy (SSO console) in front of it, and calls central's API with the relay token naming that user, or, on installs from before 0.11, with the shared `api_token` ([SSO console in front](#sso-console-in-front)). Central decides what each user may do ([Users and roles](#users-and-roles)). Locally, `make up` also starts it at `http://localhost:8091`, with built-in sign-in; `make web` builds it and `make web-test` runs its tests. Building needs Node 20.9+ or 22. Running the package needs only `nodejs (>= 18.19)`.
 
 ### Install
 
 `apt install uptight-web` on Ubuntu 22.04 or 24.04 only. The package is `Architecture: all` and depends on `nodejs (>= 18.19)`. Ubuntu 24.04 ships a new enough Node; on 22.04 install Node 18.19 or later from NodeSource first (22.04's own `nodejs` is 12). Central hosts on 18.04 or 20.04 are unsupported for uptight-web: run it on a 22.04/24.04 host that can reach central's API (see "uptight-web on another host" below). The package installs the app in `/usr/share/uptight-web/`, creates the `uptight-web` user, installs `uptight-web.service` and creates `/etc/uptight/web.env` (root:uptight-web 0640).
 
-When central runs on the same host, the token is filled in for you. An empty `UPTIGHT_WEB_TOKEN` in web.env gets central's relay token: `UPTIGHT_WEB_TOKEN` in /etc/uptight/env if set, otherwise the relay token named `web` (or the first) in `auth.web_tokens` in server.yaml. A server.yaml without one (from before 0.11) gives `UPTIGHT_API_TOKEN` the api_token instead, as before. Both packages do this, so the install order does not matter. Otherwise uptight-web exits with status 78 and stays stopped until you set one. As root:
+When central runs on the same host, the token is filled in for you. An empty `UPTIGHT_WEB_TOKEN` in web.env gets central's relay token: `UPTIGHT_WEB_TOKEN` in /etc/uptight/env if set, otherwise the relay token named `web` (or the first) in `auth.web_tokens` in server.yaml. A server.yaml without one (from before 0.11) gives `UPTIGHT_API_TOKEN` the api_token instead, as before. Both packages do this, so the install order does not matter. Otherwise uptight-web exits with status 78 and stays stopped until you set one. A new web.env also has `UPTIGHT_WEB_AUTH=native` and `UPTIGHT_WEB_PUBLIC_URL=http://localhost:8091`, which must equal `public_url` in central's server.yaml (uptight-web logs an ERROR when they differ); a new uptight package writes that same `public_url`, and the postinst prints the localhost address only when the two match, and otherwise says to set both. Next to an existing central whose server.yaml is not in native mode, the package writes `UPTIGHT_WEB_AUTH=header` instead, so uptight-web matches central, and prints how to switch both to built-in sign-in. Next to a central in native mode it stays native even when the package cannot read a literal relay token from central (one given as `${secret:…}`, say): set `UPTIGHT_WEB_TOKEN` in web.env yourself and leave `UPTIGHT_API_TOKEN` empty. The switch steps are `sudo uptight auth init`, `auth.mode: native` and `public_url` in server.yaml, `UPTIGHT_WEB_AUTH=native` and `UPTIGHT_WEB_PUBLIC_URL` in web.env, then `systemctl restart uptight uptight-web`. As root:
 
 ```sh
 apt install uptight-web
-#   only on another host: set UPTIGHT_API_URL and UPTIGHT_WEB_TOKEN (a relay token from central's server.yaml) in /etc/uptight/web.env
-#   behind the SSO console: set UPTIGHT_WEB_PUBLIC_URL and UPTIGHT_WEB_PROXY_ADDRS
+#   only on another host: set UPTIGHT_API_URL, UPTIGHT_WEB_TOKEN (a relay token from central's server.yaml)
+#   and UPTIGHT_WEB_PUBLIC_URL (central's public_url) in /etc/uptight/web.env
+#   behind an SSO console instead: UPTIGHT_WEB_AUTH=header, UPTIGHT_WEB_PUBLIC_URL and UPTIGHT_WEB_PROXY_ADDRS
 systemctl restart uptight-web
 timeout 30 sh -c 'until curl -sf localhost:8091/healthz; do sleep 1; done'    # ok (uptight-web is up; does not call central)
-curl -s -o /dev/null -w '%{http_code}\n' localhost:8091/   # 200: the dashboard rendered through the API as the default user web (502 means a wrong UPTIGHT_API_URL or token; see the journal)
-journalctl -u uptight-web | grep -i 'refused UPTIGHT_\|summary unavailable'     # empty when the URL and token are right
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8091/   # 303 to /auth/login with built-in sign-in; 200 in header mode (502 means a wrong UPTIGHT_API_URL or token; see the journal)
+journalctl -u uptight-web | grep -i 'refused UPTIGHT_\|summary unavailable\|not native\|differs'     # empty when the URL, token and mode are right
 ```
 
 At startup uptight-web calls the API once and logs an ERROR naming `UPTIGHT_WEB_TOKEN` (or `UPTIGHT_API_TOKEN`) if central refuses the token; every page then says so too. With a relay token it asks `GET /api/v1/me` naming no user: 200, 403 or 401 `login_required` all mean central knows the token.
@@ -2050,7 +2101,7 @@ At startup uptight-web calls the API once and logs an ERROR naming `UPTIGHT_WEB_
 
 **Upgrade order:** upgrade central before uptight-web. An older central does not list decisions in ignored groups (the Ignored tab then has no Watch again or Un-ignore buttons, and says central may be older). Check pages then show no reason line, and their Stop monitoring button works from the older `discovered` field.
 
-**uptight-web on another host.** The packaged server.yaml listens on `127.0.0.1:8090`, so change `listen` to an address the uptight-web host can reach, and protect that hop: the bearer token travels on it, so use a private network or put TLS in front of central's API. Set `UPTIGHT_WEB_TOKEN` in its web.env to a relay token from central's server.yaml (`sudo uptight auth init` on central adds one). If the SSO console runs on another host, uptight-web must listen off loopback (`UPTIGHT_WEB_LISTEN`); then set `UPTIGHT_WEB_PROXY_ADDRS` to the console's address, or firewall the port, because anyone who can reach uptight-web directly can send any `X-Forwarded-User` and act as any user.
+**uptight-web on another host.** The packaged server.yaml listens on `127.0.0.1:8090`, so change `listen` to an address the uptight-web host can reach, and protect that hop: the bearer token travels on it, so use a private network or put TLS in front of central's API. Set `UPTIGHT_WEB_TOKEN` in its web.env to a relay token from central's server.yaml (`sudo uptight auth init` on central adds one), and `UPTIGHT_WEB_PUBLIC_URL` to central's `public_url`; the postinst says so when it creates web.env on a host without central. In header mode, if the SSO console runs on another host, uptight-web must listen off loopback (`UPTIGHT_WEB_LISTEN`); then set `UPTIGHT_WEB_PROXY_ADDRS` to the console's address, or firewall the port, because anyone who can reach uptight-web directly can send any `X-Forwarded-User` and act as any user.
 
 `/etc/uptight/web.env` keys:
 
@@ -2060,24 +2111,26 @@ At startup uptight-web calls the API once and logs an ERROR naming `UPTIGHT_WEB_
 | `UPTIGHT_WEB_TOKEN` | | uptight-web's own token, the relay token: one of central's `auth.web_tokens` (or `UPTIGHT_WEB_TOKEN` in central's /etc/uptight/env), at least 32 printable characters. On its own it reads only the public status pages; every other call names the user. Set it in place of `UPTIGHT_API_TOKEN`; then uptight-web and its status listener no longer hold the api_token. With both set, uptight-web uses this one and logs a warning. One of the two is required |
 | `UPTIGHT_API_TOKEN` | | For a central older than 0.11, or one without a relay token: central's api_token (`UPTIGHT_API_TOKEN` in central's /etc/uptight/env if set, otherwise `api_token` in server.yaml) |
 | `UPTIGHT_WEB_LISTEN` | `127.0.0.1:8091` | Listen address |
-| `UPTIGHT_WEB_PROXY_ADDRS` | (any) | Addresses and CIDRs allowed to reach uptight-web, for example `127.0.0.1, 10.0.0.0/8`. Every other address gets 403, except `/healthz`. Set it to your sign-in proxy's address so nobody can go around the proxy |
+| `UPTIGHT_WEB_PROXY_ADDRS` | (any) | Addresses and CIDRs allowed to reach uptight-web, for example `127.0.0.1, 10.0.0.0/8`. Every other address gets 403, except `/healthz`. In header mode, set it to your sign-in proxy's address so nobody can go around the proxy |
 | `UPTIGHT_WEB_TRUST_PROXY` | `loopback` | Which proxies' `X-Forwarded-For` uptight-web believes for the client address it passes to central: a hop count, or a comma list of `loopback`, `linklocal`, `uniquelocal`, addresses and CIDRs |
-| `UPTIGHT_WEB_IDENTITY_HEADER` | `X-Forwarded-User` | Request header that carries the SSO user |
-| `UPTIGHT_WEB_DEFAULT_USER` | `web` | User for a request without the identity header (trimmed, control characters removed, capped at 256 bytes; empty means `web`). It is an admin until you lower its role |
+| `UPTIGHT_WEB_IDENTITY_HEADER` | `X-Forwarded-User` | Header mode: request header that carries the SSO user. In native mode it is ignored without `UPTIGHT_WEB_PROXY_ADDRS`; any name but the default then logs a warning |
+| `UPTIGHT_WEB_DEFAULT_USER` | `web` | Header mode: user for a request without the identity header (trimmed, control characters removed, capped at 256 bytes; empty means `web`). It is an admin until you lower its role |
 | `UPTIGHT_WEB_GROUPS_HEADER` | | Your proxy's groups header, for example `X-Forwarded-Groups`, passed to central with the relay token. Central does not use the groups yet: roles from groups (Team) come in a later release |
 | `UPTIGHT_WEB_LOG_FILE` | (stdout only) | Also append log lines here; the packaged unit sets `/var/log/uptight-web/uptight-web.log` |
-| `UPTIGHT_WEB_PUBLIC_URL` | | uptight-web's browser-facing URL, for example `https://uptight.example.com`; enables the Origin check. Required with `UPTIGHT_WEB_AUTH=native`, and https unless the host is localhost or `UPTIGHT_WEB_ALLOW_HTTP=1`. Setup and reset links are shown with it |
-| `UPTIGHT_WEB_AUTH` | `header` | `header`: the sign-in proxy names the user, or everyone is the default user. `native`: [built-in sign-in](#built-in-sign-in); needs `UPTIGHT_WEB_TOKEN`, `UPTIGHT_WEB_PUBLIC_URL` and central 0.12 with `auth.mode: native`, and exits 78 otherwise. `UPTIGHT_API_TOKEN` is never used in native mode |
-| `UPTIGHT_WEB_ALLOW_HTTP` | | `1` lets native mode run on a plain http `UPTIGHT_WEB_PUBLIC_URL` that is not localhost, for a homelab. Passwords and session cookies then cross the network unencrypted. Central needs the same variable in /etc/uptight/env for its `public_url` |
+| `UPTIGHT_WEB_PUBLIC_URL` | required in native mode | uptight-web's address as the browser shows it (scheme, host and port), for example `https://uptight.example.com`; enables the Origin check. It must equal central's `public_url`: uptight-web logs an ERROR when they differ. In native mode it is required, and https unless the host is loopback (`localhost`, any `*.localhost` name (in any case), a 127.x.x.x address written as a full dotted quad, `[::1]`, and an IPv4-mapped 127 address (`[::ffff:127.0.0.1]`)) or `UPTIGHT_WEB_ALLOW_HTTP` is set. New package installs have `http://localhost:8091`. Setup and reset links are shown with it. Optional in header mode |
+| `UPTIGHT_WEB_AUTH` | `native` | `native`: [built-in sign-in](#built-in-sign-in); needs `UPTIGHT_WEB_TOKEN`, `UPTIGHT_WEB_PUBLIC_URL` and central 0.12 or later with `auth.mode: native`, and exits 78 otherwise. When the variable is unset, the exit message ends by saying to set `UPTIGHT_WEB_AUTH=header` if a sign-in proxy signs people in. `UPTIGHT_API_TOKEN` is never used in native mode. `header`: the sign-in proxy names the user, or everyone is the default user ([SSO console in front](#sso-console-in-front)). Unset means `native` from 0.12.1 (`header` before), except with `UPTIGHT_WEB_DEMO=1`, where it means `header` |
+| `UPTIGHT_WEB_ALLOW_HTTP` | | `1`, `true`, `yes` or `on` (any case) lets native mode run on a plain http `UPTIGHT_WEB_PUBLIC_URL` that is not loopback, such as `http://192.168.1.10:8091` for a homelab. Passwords and session cookies then cross the network unencrypted: uptight-web logs a warning at start, and people who can manage users see a banner on the dashboard and Settings. Central needs the same variable in /etc/uptight/env for its `public_url`, and accepts the same values |
 | `UPTIGHT_WEB_STATUS_LISTEN` | (off) | Listen address of the public status pages, for example `127.0.0.1:8092`; must differ from `UPTIGHT_WEB_LISTEN`. The only listener meant for the internet: put a TLS reverse proxy on its own hostname in front of it |
 
 Set `public_url` in central's server.yaml to **uptight-web's** URL (the same browser-facing URL), because alert links point at `<public_url>/checks/<name>`, which is a uptight-web page.
 
 ### SSO console in front
 
-uptight-web must only be reachable through the SSO console, which authenticates the user and sets the identity header (`X-Forwarded-User` unless `UPTIGHT_WEB_IDENTITY_HEADER` names another). uptight-web sends that user to central as `X-Forwarded-User` on its own fresh API requests (it never forwards client headers). Central records each new name as a [header user](#header-users), checks every request against that user's role, and records the user on every action and in the audit log. Keep the default listen address (`127.0.0.1:8091`) and set `UPTIGHT_WEB_PROXY_ADDRS` to the console's address, so nothing bypasses the console.
+Built-in sign-in is the default. To have your SSO console (oauth2-proxy, Pomerium, your load balancer's sign-in) sign people in instead, set `UPTIGHT_WEB_AUTH=header` in /etc/uptight/web.env and `auth.mode: header` in central's server.yaml (on a package install, edit the `auth:` block the package wrote), then restart uptight and uptight-web. Both must say header: uptight-web in native mode exits 78 while central is in header mode, and central in native mode ignores `X-Forwarded-User`. See [Use a sign-in proxy instead](#use-a-sign-in-proxy-instead).
 
-Without the SSO console, everyone acts as `web` (or `UPTIGHT_WEB_DEFAULT_USER`), an admin until you lower its role: see [Without a sign-in proxy, everyone is admin](#without-a-sign-in-proxy-everyone-is-admin). To sign people in without a proxy, use [built-in sign-in](#built-in-sign-in).
+In header mode uptight-web must only be reachable through the SSO console, which authenticates the user and sets the identity header (`X-Forwarded-User` unless `UPTIGHT_WEB_IDENTITY_HEADER` names another). uptight-web sends that user to central as `X-Forwarded-User` on its own fresh API requests (it never forwards client headers). Central records each new name as a [header user](#header-users), checks every request against that user's role, and records the user on every action and in the audit log. Keep the default listen address (`127.0.0.1:8091`) and set `UPTIGHT_WEB_PROXY_ADDRS` to the console's address, so nothing bypasses the console.
+
+In header mode without the SSO console, everyone acts as `web` (or `UPTIGHT_WEB_DEFAULT_USER`), an admin until you lower its role: see [Without a sign-in proxy, everyone is admin](#without-a-sign-in-proxy-everyone-is-admin). To sign people in without a proxy, use [built-in sign-in](#built-in-sign-in), the default.
 
 With the relay token (`UPTIGHT_WEB_TOKEN`), uptight-web also tells central the browser's address (as Express sees it under `UPTIGHT_WEB_TRUST_PROXY`) and User-Agent, and the proxy's groups header when `UPTIGHT_WEB_GROUPS_HEADER` names one. Central accepts these `X-Uptight-*` headers only with the relay token. The public status listener sends the relay token naming no user, so it reads only the public status pages.
 
@@ -2464,7 +2517,7 @@ A tag rule that uses `runs`, left in the UI before downgrading central below thi
 
 ## Users and roles
 
-Central records who acts, gives every user a role and checks every API call against that role. Users, roles, service accounts, API and MCP tokens and built-in sign-in are free in every edition. People sign in one of two ways: through the proxy in front of uptight-web ([header mode](#sso-console-in-front), the default), or with Uptight's own [built-in sign-in](#built-in-sign-in) (`auth.mode: native`, from 0.12): local accounts with a password and two-factor. Sign-in with your OIDC provider comes in the next release.
+Central records who acts, gives every user a role and checks every API call against that role. Users, roles, service accounts, API and MCP tokens and built-in sign-in are free in every edition. People sign in one of two ways: with Uptight's own [built-in sign-in](#built-in-sign-in) (`auth.mode: native`, from 0.12, and what new installs use from 0.12.1): local accounts with a password and two-factor; or through the proxy in front of uptight-web ([header mode](#sso-console-in-front)). Sign-in with your OIDC provider comes in the next release.
 
 ### Roles
 
@@ -2489,7 +2542,7 @@ Other credentials:
 
 ### Header users
 
-In header mode (the default, without `auth.mode`), uptight-web passes on the user your sign-in proxy names. Central records each new name as a user on its first request, with the role in `auth.header.default_role`. That is `admin` when you leave it unset, so an upgraded install works as before. Lower a user's role, or set the default to `viewer`, and central enforces it on the next request.
+In header mode (`auth.mode: header`, or a server.yaml without `auth.mode`, with `UPTIGHT_WEB_AUTH=header` in web.env), uptight-web passes on the user your sign-in proxy names. Central records each new name as a user on its first request, with the role in `auth.header.default_role`. That is `admin` when you leave it unset, so an upgraded install works as before. Lower a user's role, or set the default to `viewer`, and central enforces it on the next request.
 
 - Set `auth.header.default_role: none` so new people wait for an admin. They see a "Waiting for access" page, and Settings → Users lists them first.
 - A request without the identity header acts as the default user `web` (`UPTIGHT_WEB_DEFAULT_USER`). It is a user like any other: an admin until you lower it.
@@ -2498,28 +2551,36 @@ In header mode (the default, without `auth.mode`), uptight-web passes on the use
 
 ### Without a sign-in proxy, everyone is admin
 
-Without a sign-in proxy, everyone who reaches uptight-web acts as the same user, `web` (or `UPTIGHT_WEB_DEFAULT_USER`), which is an admin until you lower its role. Anyone who reaches uptight-web directly can also send any `X-Forwarded-User` and act as that user.
+This applies to header mode only (`UPTIGHT_WEB_AUTH=header`); new installs use built-in sign-in and are not affected. In header mode without a sign-in proxy, everyone who reaches uptight-web acts as the same user, `web` (or `UPTIGHT_WEB_DEFAULT_USER`), which is an admin until you lower its role. Anyone who reaches uptight-web directly can also send any `X-Forwarded-User` and act as that user.
 
 - uptight-web logs a warning at start when neither `UPTIGHT_WEB_PUBLIC_URL` nor `UPTIGHT_WEB_PROXY_ADDRS` is set.
 - Admins see a banner on the dashboard and on Settings when a page was opened without the identity header, and on Settings → Users while `UPTIGHT_WEB_PROXY_ADDRS` is unset.
-- To close it: put uptight-web behind a sign-in proxy, set `UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address, make another user admin, and then lower `web` to `viewer` or `none` (Settings → Users, or `sudo uptight users set-role web viewer`). Or turn on [built-in sign-in](#built-in-sign-in), which needs no proxy.
+- To close it, switch to [built-in sign-in](#built-in-sign-in), which needs no proxy ([Switch an install that runs a proxy](#switch-an-install-that-runs-a-proxy)). Or put uptight-web behind a sign-in proxy, set `UPTIGHT_WEB_PROXY_ADDRS` to the proxy's address, make another user admin, and then lower `web` to `viewer` or `none` (Settings → Users, or `sudo uptight users set-role web viewer`).
 
 ### Built-in sign-in
 
-From 0.12, Uptight can sign people in itself, with local accounts: a username, a password and two-factor (TOTP). Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. You no longer need a sign-in proxy in front of uptight-web. It is free in every edition. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release, and passkeys later.
+From 0.12, Uptight can sign people in itself, with local accounts: a username, a password and two-factor (TOTP). Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. You don't need a sign-in proxy in front of uptight-web. It is free in every edition. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release, and passkeys later.
 
-Header mode stays the default. Nothing changes until you set `auth.mode: native`.
+From 0.12.1 it is the default for new installs: the packages, the Docker quick start and the NixOS modules all set it up. Central's own default, for a server.yaml with no `auth.mode`, is still header mode, and an upgrade never changes your config files.
 
-#### Turning it on
+#### New installs have it
 
-Upgrade every central node and uptight-web to 0.12 first. Built-in sign-in needs uptight-web on https. On central, as root:
+- **Ubuntu packages:** the uptight package writes `auth.mode: native`, a generated `auth.secret_key`, the relay token and `public_url: http://localhost:8091` into server.yaml; uptight-web's web.env gets `UPTIGHT_WEB_AUTH=native` and `UPTIGHT_WEB_PUBLIC_URL=http://localhost:8091`. After setting `database_url`, run `sudo uptight users setup-link --admin <your-name>` on central and open the link (see [Packages and deployment](#packages-and-deployment) for the tunnel, https and plain-http LAN steps).
+- **Docker quick start:** `docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me` ([Quick start](#quick-start)).
+- **NixOS:** `sudo uptight-hub users setup-link --admin <your-name>` ([Central and web on one host](#central-and-web-on-one-host)).
+
+Open the link, choose a password and set up two-factor. The link works once, within 1 hour; if it runs out, run `setup-link` again.
+
+#### Switch an install that runs a proxy
+
+An install from before 0.12.1, or one you set to header mode, keeps its proxy until you switch. Upgrade every central node and uptight-web to 0.12 or later first. On central, as root:
 
 ```sh
 sudo uptight auth init                      # secret key + relay token, fills UPTIGHT_WEB_TOKEN in web.env
 sudo uptight users setup-link --admin you   # prints https://…/auth/setup#…
 ```
 
-In /etc/uptight/server.yaml (`auth init` wrote `secret_key` and `web_tokens` already):
+In /etc/uptight/server.yaml (`auth init` wrote `secret_key` and `web_tokens` already, or kept the ones there):
 
 ```yaml
 public_url: https://uptight.example.com
@@ -2536,13 +2597,22 @@ UPTIGHT_WEB_AUTH=native
 UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com
 ```
 
-Then `systemctl restart uptight uptight-web`, open the link, choose a password and set up two-factor. The link works once, within 1 hour; if it runs out, run `setup-link` again. Pick a name your proxy never sent: a header user cannot get a password. With Docker: `docker compose exec uptight uptight users setup-link --admin me`.
+Then `systemctl restart uptight uptight-web`, open the link, choose a password and set up two-factor. Pick a name your proxy never sent: a header user cannot get a password. On NixOS, set `services.uptight-web.auth = "native"` (or remove `"header"`) and `nixos-rebuild switch`.
 
-- **https.** `public_url` and `UPTIGHT_WEB_PUBLIC_URL` are the same browser-facing address, and both must be https: the session cookie is only safe over https. `http://localhost` and `http://127.0.0.1` are fine. For a homelab on plain http, set `UPTIGHT_WEB_ALLOW_HTTP=1` in both /etc/uptight/env (central) and web.env; passwords and session cookies then cross the network unencrypted, and uptight-web logs a warning.
-- **What refuses to start.** Central in native mode exits 78 without `public_url`, `auth.secret_key` or a relay token (`auth.web_tokens` or `UPTIGHT_WEB_TOKEN`), and names the key. uptight-web with `UPTIGHT_WEB_AUTH=native` exits 78 without `UPTIGHT_WEB_TOKEN` or `UPTIGHT_WEB_PUBLIC_URL`, and when central is older than 0.12 or still in header mode.
+- **https.** `public_url` and `UPTIGHT_WEB_PUBLIC_URL` are the same browser-facing address, and both must be https: the session cookie is only safe over https. Plain http is fine on loopback: `localhost`, any `*.localhost` name (in any case), a 127.x.x.x address written as a full dotted quad, `[::1]`, and an IPv4-mapped 127 address (`[::ffff:127.0.0.1]`). For a homelab on plain http, set `UPTIGHT_WEB_ALLOW_HTTP=1` in both /etc/uptight/env (central) and web.env; passwords and session cookies then cross the network unencrypted, uptight-web logs a warning at start, and people who can manage users see a banner on the dashboard and Settings until you move to https.
+- **What refuses to start.** Central in native mode exits 78 without `public_url`, `auth.secret_key` or a relay token (`auth.web_tokens` or `UPTIGHT_WEB_TOKEN`), and names the key. uptight-web in native mode exits 78 without `UPTIGHT_WEB_TOKEN` or `UPTIGHT_WEB_PUBLIC_URL`, and when central is older than 0.12 or still in header mode. When `UPTIGHT_WEB_AUTH` is unset, its message ends by saying to set `UPTIGHT_WEB_AUTH=header` if a sign-in proxy signs people in.
 - **The api_token stops opening `/api/`** in native mode (`auth.api_token_access: off`, the default). It still links HA nodes. Move scripts to a service account's token (`sudo uptight tokens create --service ci --role responder`) before you switch, or set `auth.api_token_access: admin`.
 - **People your proxy named** (header users) cannot sign in in native mode: central no longer takes `X-Forwarded-User`, and header users have no password. Give each person a local account (below). Their old user, and its audit history, stays.
-- **Going back:** set `auth.mode: header` and `UPTIGHT_WEB_AUTH=header`, and restart. Accounts, passwords and two-factor stay in the database for next time.
+
+#### Use a sign-in proxy instead
+
+To keep, or move to, your SSO proxy, both sides must say header:
+
+- **server.yaml:** `auth.mode: header`. On a package install, change `mode: native` to `mode: header` in the `auth:` block the package wrote at the end; don't uncomment the template's example block, because a second `auth:` key is a YAML error.
+- **/etc/uptight/web.env:** `UPTIGHT_WEB_AUTH=header`, then uncomment and set `UPTIGHT_WEB_IDENTITY_HEADER`, `UPTIGHT_WEB_DEFAULT_USER` and `UPTIGHT_WEB_PROXY_ADDRS` as in [SSO console in front](#sso-console-in-front). `UPTIGHT_WEB_PUBLIC_URL` is optional in header mode: set to the proxy's public URL, it turns on the Origin check.
+- **NixOS:** `services.uptight-web.auth = "header"`; the hub follows. On a hub without uptight-web, `services.uptight.settings.auth.mode = "header"`.
+
+Then restart uptight and uptight-web. Accounts, passwords and two-factor stay in the database if you switch back later. Without a proxy in header mode everyone is admin: see [Without a sign-in proxy, everyone is admin](#without-a-sign-in-proxy-everyone-is-admin).
 
 #### The first admin and new accounts
 
@@ -2650,7 +2720,7 @@ curl -sS -H "Authorization: Bearer upt_api_…" https://uptight-central.internal
 
 ### From the command line
 
-Run these on a central host as root. They read /etc/uptight/server.yaml (`-c` picks another file) and /etc/uptight/env, and open the database directly, so they work while uptight is stopped. Each change is recorded in the audit log as `cli:<your login>`. A user is named by username or id. With Docker: `docker compose exec uptight uptight users list`.
+Run these on a central host as root. They read /etc/uptight/server.yaml (`-c` picks another file) and /etc/uptight/env, and open the database directly, so they work while uptight is stopped. Each change is recorded in the audit log as `cli:<your login>`. A user is named by username or id. With Docker: `docker compose -f deploy/docker-compose.yaml exec uptight uptight users list`. On NixOS, run them through `sudo uptight-hub` (for example `sudo uptight-hub users list`), which supplies the hub's server.yaml, environment and secrets and runs as user `uptight`.
 
 | Command | What it does |
 |---|---|
@@ -2679,7 +2749,7 @@ You cannot disable or demote the last active admin; make another user admin firs
 
 uptight-web can call central with its own token, the relay token, instead of the api_token. On its own the relay token reads only the public status pages; every other call needs the user uptight-web names, with that user's role. So the uptight-web host, and its public status listener, no longer hold a credential with admin rights.
 
-New package installs get one: the uptight package writes a relay token named `web` into server.yaml, and both packages fill `UPTIGHT_WEB_TOKEN` in web.env on the same host. For an existing install, run on central:
+New package installs get one: the uptight package writes a relay token named `web` (and, from 0.12.1, a secret key and `mode: native`) into server.yaml, and both packages fill `UPTIGHT_WEB_TOKEN` in web.env on the same host. On such an install `auth init` keeps the secret key and relay token it finds and changes nothing. For an existing install, run on central:
 
 ```sh
 sudo uptight auth init
@@ -2877,7 +2947,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `listen` | `:8090` | HTTP listen address |
 | `database_url` | required | PostgreSQL URL (override: `UPTIGHT_DATABASE_URL`) |
 | `api_token` | required | Bearer token for `/api/`, with admin rights; HA nodes also use it to trust each other (override: `UPTIGHT_API_TOKEN`) |
-| `public_url` | | uptight-web's browser-facing URL: the base of alert links and of setup, reset and break-glass links. Required in native mode, and https unless the host is localhost or `UPTIGHT_WEB_ALLOW_HTTP=1` is set |
+| `public_url` | | uptight-web's browser-facing URL: the base of alert links and of setup, reset and break-glass links. Required in native mode, and https unless the host is loopback (as for [`UPTIGHT_WEB_PUBLIC_URL`](#web-ui-uptight-web)) or `UPTIGHT_WEB_ALLOW_HTTP` is set |
 | `secrets_file` | | YAML map of secrets |
 | `config.dir` | | Local config directory (exactly one of `dir` or `git`) |
 | `config.git.url` / `branch` / `workdir` | `main`, `/var/lib/uptight/config` | Git repository holding config |
@@ -2896,7 +2966,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `UPTIGHT_MCP_TOKEN` (env) | | Adds one more MCP token, named `env` |
 | `maintenance.tokens` | none | List of `{name, token}` for deploy jobs ([Deploy windows](#deploy-windows-jenkins)); each token at least 32 printable non-space characters, unique, different from `api_token`, every enrollment token and every MCP token. A token may only open, change, end and list maintenance windows |
 | `UPTIGHT_MAINTENANCE_TOKEN` (env) | | Adds one more maintenance token, named `env` |
-| `auth.mode` | `header` | `header`: uptight-web passes on the user your sign-in proxy names ([Users and roles](#users-and-roles)). `native`: [built-in sign-in](#built-in-sign-in), which needs `public_url`, `auth.secret_key` and a relay token. central reads the `auth` block only at start, every HA node needs the same block, and an older central refuses a server.yaml that has one |
+| `auth.mode` | `header` (new package installs, the Docker quick start and NixOS write `native`) | `native`: [built-in sign-in](#built-in-sign-in), which needs `public_url`, `auth.secret_key` and a relay token. `header`: uptight-web passes on the user your sign-in proxy names ([Use a sign-in proxy instead](#use-a-sign-in-proxy-instead)); uptight-web then needs `UPTIGHT_WEB_AUTH=header`. central reads the `auth` block only at start, every HA node needs the same block, and an older central refuses a server.yaml that has one |
 | `auth.web_tokens` | none | List of `{name, token}`: [relay tokens](#uptight-webs-relay-token) uptight-web sends as `UPTIGHT_WEB_TOKEN`. Each token at least 32 printable non-space characters, unique, different from `api_token` and every enrollment, MCP and maintenance token |
 | `UPTIGHT_WEB_TOKEN` (env) | | Adds one more relay token, named `env` |
 | `auth.secret_key` | | Base64 of 32 random bytes (`head -c 32 /dev/urandom \| base64`, or `uptight auth init`). Encrypts two-factor secrets; required in native mode. Back it up apart from the database: losing it means `uptight users totp-reset` for everyone with two-factor (override: `UPTIGHT_AUTH_SECRET_KEY`) |

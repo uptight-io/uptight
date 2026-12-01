@@ -244,13 +244,15 @@ test('native mode: a 401 asking for sign-in redirects to the login page', async 
 test('native mode with UPTIGHT_WEB_PROXY_ADDRS forwards a proxy-named user (combined mode)', async t => {
   const { api, app } = await withNative(t, {}, { UPTIGHT_WEB_PROXY_ADDRS: '127.0.0.1, ::1', UPTIGHT_WEB_GROUPS_HEADER: 'X-Forwarded-Groups' });
   await (await fetch(`${app.url}/nowhere`, { headers: { 'X-Forwarded-User': 'alice', 'X-Forwarded-Groups': 'sre' } })).text();
-  let h = api.calls.filter(c => c.path === '/api/v1/summary').at(-1).headers;
+  const h = api.calls.filter(c => c.path === '/api/v1/summary').at(-1).headers;
   assert.equal(h['x-forwarded-user'], 'alice');
   assert.equal(h['x-uptight-proxy-groups'], 'sre');
-  // Without the header the default user is not sent.
+  // Without the header (and with no session) nobody is signed in: the
+  // default user is not sent, and central is not even asked for the summary.
+  const before = api.calls.length;
   await (await fetch(`${app.url}/nowhere`)).text();
-  h = api.calls.filter(c => c.path === '/api/v1/summary').at(-1).headers;
-  assert.equal(h['x-forwarded-user'], undefined);
+  assert.equal(api.calls.filter(c => c.path === '/api/v1/summary').length, 1);
+  for (const c of api.calls.slice(before)) assert.equal(c.headers['x-forwarded-user'], undefined, c.path);
 });
 
 test('a 403 asking to sign in again redirects to reauth', async t => {

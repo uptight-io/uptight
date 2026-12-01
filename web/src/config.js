@@ -18,10 +18,19 @@ function loadConfig(env = process.env) {
   const apiURL = (env.UPTIGHT_API_URL || '').trim().replace(/\/+$/, '');
   if (!apiURL) throw new Error('UPTIGHT_API_URL is required');
 
-  // auth is how people sign in: 'header' (an SSO proxy names the user, or
-  // everyone is the default user) or 'native' (central's own sign-in).
-  const auth = (env.UPTIGHT_WEB_AUTH || '').trim().toLowerCase() || 'header';
-  if (auth !== 'header' && auth !== 'native') throw new Error('UPTIGHT_WEB_AUTH must be header or native');
+  // auth is how people sign in: 'native' (central's own sign-in, accounts
+  // with passwords and two-factor) or 'header' (an SSO proxy names the user,
+  // or everyone is the default user). Native is the default: a web.env that
+  // says nothing gets sign-in, never an open UI. A proxy setup says header.
+  // A public demo (UPTIGHT_WEB_DEMO=1) has no sign-in by design and native
+  // refuses it, so there an unset UPTIGHT_WEB_AUTH can only mean header.
+  const demo = TRUE_RE.test((env.UPTIGHT_WEB_DEMO || '').trim());
+  const authText = (env.UPTIGHT_WEB_AUTH || '').trim().toLowerCase();
+  const auth = authText || (demo ? 'header' : 'native');
+  if (auth !== 'header' && auth !== 'native') throw new Error('UPTIGHT_WEB_AUTH must be native or header');
+  // nativeHint ends every native-mode error: someone upgrading a proxy
+  // setup whose web.env never named a mode learns the one line to add.
+  const nativeHint = authText ? '' : ' (UPTIGHT_WEB_AUTH is not set, and native is the default; set UPTIGHT_WEB_AUTH=header if a sign-in proxy signs people in)';
 
   // The relay token (UPTIGHT_WEB_TOKEN) is uptight-web's own credential. On
   // its own it opens only the sign-in endpoints and the public status page;
@@ -32,11 +41,14 @@ function loadConfig(env = process.env) {
   }
   const apiToken = (env.UPTIGHT_API_TOKEN || '').trim();
   if (auth === 'native') {
-    if (!relayToken) throw new Error('UPTIGHT_WEB_TOKEN is required when UPTIGHT_WEB_AUTH is native');
+    if (!relayToken) {
+      throw new Error(`UPTIGHT_WEB_TOKEN is required when UPTIGHT_WEB_AUTH is native: set it to one of central's relay tokens (auth.web_tokens in server.yaml)${nativeHint}`);
+    }
     if (apiToken) warnings.push('UPTIGHT_API_TOKEN is set but never used when UPTIGHT_WEB_AUTH is native; remove it from web.env');
   } else if (!relayToken && !apiToken) {
-    // The header-mode message names the token every install has today.
-    throw new Error('UPTIGHT_API_TOKEN is required');
+    // The relay token comes first: it is what packages fill in, and the
+    // API token is the older way.
+    throw new Error('UPTIGHT_WEB_TOKEN (or the older UPTIGHT_API_TOKEN) is required when UPTIGHT_WEB_AUTH is header');
   } else if (relayToken && apiToken) {
     warnings.push('UPTIGHT_WEB_TOKEN and UPTIGHT_API_TOKEN are both set; uptight-web uses UPTIGHT_WEB_TOKEN. Remove UPTIGHT_API_TOKEN from web.env');
   }
@@ -70,13 +82,19 @@ function loadConfig(env = process.env) {
   }
 
   const allowHTTP = TRUE_RE.test((env.UPTIGHT_WEB_ALLOW_HTTP || '').trim());
-  const demo = TRUE_RE.test((env.UPTIGHT_WEB_DEMO || '').trim());
+  // plainHTTP: native sign-in over plain http on a network address, which
+  // UPTIGHT_WEB_ALLOW_HTTP=1 permits for homelabs. Admins see it on the
+  // dashboard and Settings (app.js), not only in a log nobody reads.
+  let plainHTTP = false;
   if (auth === 'native') {
-    if (!publicURL) throw new Error('UPTIGHT_WEB_PUBLIC_URL is required when UPTIGHT_WEB_AUTH is native');
-    if (publicURL.protocol === 'http:' && !isLocalHost(publicURL.hostname)) {
+    if (!publicURL) {
+      throw new Error(`UPTIGHT_WEB_PUBLIC_URL is required when UPTIGHT_WEB_AUTH is native: set it to the address people use in the browser, such as https://uptight.example.com${nativeHint}`);
+    }
+    if (publicURL.protocol === 'http:' && !(isLocalHost(publicURL.hostname) && isLocalHost(rawHostname(publicText)))) {
       if (!allowHTTP) {
-        throw new Error('UPTIGHT_WEB_PUBLIC_URL must be https when UPTIGHT_WEB_AUTH is native (set UPTIGHT_WEB_ALLOW_HTTP=1 to allow plain http)');
+        throw new Error(`UPTIGHT_WEB_PUBLIC_URL must be https when UPTIGHT_WEB_AUTH is native (set UPTIGHT_WEB_ALLOW_HTTP=1 to allow plain http)${nativeHint}`);
       }
+      plainHTTP = true;
       warnings.push('UPTIGHT_WEB_ALLOW_HTTP=1: sign-in runs over plain http, so passwords and session cookies cross the network unencrypted');
     }
     if (demo) throw new Error('UPTIGHT_WEB_DEMO cannot be used when UPTIGHT_WEB_AUTH is native');
@@ -91,12 +109,16 @@ function loadConfig(env = process.env) {
     warnings.push('UPTIGHT_WEB_GROUPS_HEADER is ignored without UPTIGHT_WEB_TOKEN: central accepts groups only with the relay token');
   }
 
-  const identitySet = (env.UPTIGHT_WEB_IDENTITY_HEADER || '').trim() || (env.UPTIGHT_WEB_DEFAULT_USER || '').trim();
+  // Packaged configs name the default identity header (X-Forwarded-User)
+  // whatever the mode; only a setting that changes something is worth a
+  // warning.
+  const identityText = (env.UPTIGHT_WEB_IDENTITY_HEADER || '').trim();
+  const identitySet = (identityText && identityText.toLowerCase() !== 'x-forwarded-user') || (env.UPTIGHT_WEB_DEFAULT_USER || '').trim();
   if (auth === 'native' && identitySet && !proxyAddrs) {
     warnings.push('UPTIGHT_WEB_IDENTITY_HEADER and UPTIGHT_WEB_DEFAULT_USER are ignored when UPTIGHT_WEB_AUTH is native without UPTIGHT_WEB_PROXY_ADDRS');
   }
   if (auth === 'header' && !publicOrigin && !proxyAddrs) {
-    warnings.push('anyone who can reach uptight-web acts as the default user (an admin unless central lowers its role) and can name any user in X-Forwarded-User; put uptight-web behind a sign-in proxy and set UPTIGHT_WEB_PROXY_ADDRS to its address');
+    warnings.push('anyone who can reach uptight-web acts as the default user (an admin unless central lowers its role) and can name any user in X-Forwarded-User; use built-in sign-in (UPTIGHT_WEB_AUTH=native, auth.mode: native at central), or put uptight-web behind a sign-in proxy and set UPTIGHT_WEB_PROXY_ADDRS to its address');
   }
 
   const relay = !!relayToken;
@@ -122,6 +144,7 @@ function loadConfig(env = process.env) {
     logFile: (env.UPTIGHT_WEB_LOG_FILE || '').trim(),
     publicOrigin,
     allowHTTP,
+    plainHTTP,
     sessionCookie: publicURL && publicURL.protocol === 'https:' ? SESSION_COOKIE : PLAIN_SESSION_COOKIE,
     trustProxy,
     // proxyAddrs is a net.BlockList of the addresses allowed to reach the
@@ -136,8 +159,44 @@ function loadConfig(env = process.env) {
   };
 }
 
+// LOOPBACK_BLOCKS holds the loopback addresses as Go's net.IP.IsLoopback
+// sees them: 127.0.0.0/8, ::1, and (since BlockList matches IPv4-mapped
+// IPv6 against IPv4 subnets) ::ffff:127.0.0.0/104.
+const LOOPBACK_BLOCKS = new net.BlockList();
+LOOPBACK_BLOCKS.addSubnet('127.0.0.0', 8, 'ipv4');
+LOOPBACK_BLOCKS.addAddress('::1', 'ipv6');
+
+// isLocalHost reports whether a URL's hostname never leaves the machine:
+// localhost or a *.localhost name in any case, or what Go's net.ParseIP
+// reads as loopback (127.0.0.0/8 dotted-quad, ::1, IPv4-mapped
+// ::ffff:127.x.y.z). It is central's loopbackHost (internal/config/auth.go),
+// so the two accept the same plain http public URL without
+// UPTIGHT_WEB_ALLOW_HTTP; both tests read test/fixtures/loopback.json.
 function isLocalHost(hostname) {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  let h = hostname.toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
+  // net.isIPv4 is strict dotted-quad, as net.ParseIP (no 127.1, no 127.0.0.01)
+  if (net.isIPv4(h)) return LOOPBACK_BLOCKS.check(h, 'ipv4');
+  // Go's ParseIP takes no zone (fe80::1%eth0)
+  if (net.isIPv6(h) && !h.includes('%')) return LOOPBACK_BLOCKS.check(h, 'ipv6');
+  return false;
+}
+
+// rawHostname is the host of an absolute URL as written, before WHATWG URL
+// rewrites it: new URL turns 127.1, 0x7f.1 and 2130706433 into 127.0.0.1,
+// which central's Go url.Parse keeps as written and does not call loopback.
+// Checking both forms keeps the web from accepting what central refuses.
+function rawHostname(text) {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\\]*)/i.exec(text);
+  if (!m) return '';
+  const authority = m[1].slice(m[1].lastIndexOf('@') + 1);
+  if (authority.startsWith('[')) {
+    const end = authority.indexOf(']');
+    return end < 0 ? '' : authority.slice(0, end + 1);
+  }
+  const colon = authority.indexOf(':');
+  return colon < 0 ? authority : authority.slice(0, colon);
 }
 
 // parseTrustProxy turns UPTIGHT_WEB_TRUST_PROXY into Express's `trust proxy`
@@ -207,4 +266,4 @@ function parseListen(listen, name) {
   return { host, port };
 }
 
-module.exports = { loadConfig, allowedPeer, RELAY_MIN };
+module.exports = { loadConfig, allowedPeer, isLocalHost, RELAY_MIN };

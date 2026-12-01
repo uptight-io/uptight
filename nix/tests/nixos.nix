@@ -33,9 +33,13 @@ pkgs.testers.runNixOSTest {
       enrollmentTokenFile = "${enrollFile}";
       # a Nix path, so the build runs `uptight validate` on it
       configDir = ./fixtures/uptight-config;
+      # built-in sign-in is the default, and there the API token opens /api/
+      # only with this; the subtests below read the API with it
+      settings.auth.api_token_access = "admin";
     };
 
-    # the API token and apiUrl come from the hub on the same host
+    # defaults: built-in sign-in at http://localhost:8091, with the relay
+    # token and secret key the hub generates and the hub's apiUrl
     services.uptight-web = {
       enable = true;
       statusListen = "127.0.0.1:8092";
@@ -111,14 +115,29 @@ pkgs.testers.runNixOSTest {
         central.wait_until_succeeds(f"curl -fsS ${auth} ${api}/checks/{host}:pm2:hello", timeout=300)
         central.fail("journalctl -u uptight-agent --no-pager | grep -F 'no pm2 binary found'")
 
-    with subtest("web answers with the identity header; status page listens"):
+    with subtest("generated sign-in key and relay token"):
+        central.succeed("systemctl is-active uptight-keygen.service")
+        for name in ["auth-secret-key", "web-token"]:
+            mode = central.succeed(f"stat -c '%U %a' /var/lib/uptight/{name}").strip()
+            assert mode == "uptight 600", mode
+        central.fail("grep -rF \"$(cat /var/lib/uptight/web-token)\" /etc/systemd/system/uptight-web.service")
+
+    with subtest("web signs people in itself; status page listens"):
         central.wait_for_unit("uptight-web.service")
-        central.wait_until_succeeds(
-            "curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-User: alice' http://127.0.0.1:8091/ | grep -x 200"
-        )
+        central.wait_until_succeeds("curl -fsS http://127.0.0.1:8091/auth/login")
+        # an identity header no longer signs anyone in
+        out = central.succeed(
+            "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'X-Forwarded-User: alice' http://127.0.0.1:8091/"
+        ).strip()
+        assert out.startswith("303 ") and "/auth/login" in out, out
         central.wait_for_open_port(8092)
         dynamic = central.succeed("systemctl show -P DynamicUser uptight-web.service").strip()
         assert dynamic == "yes", dynamic
+
+    with subtest("the first admin's setup link"):
+        central.fail("su - app -c 'uptight-hub users list'")
+        link = central.succeed("uptight-hub users setup-link --admin alice").strip()
+        assert link.startswith("http://localhost:8091/auth/setup#"), link
 
     with subtest("operators' tools"):
         out = central.succeed("uptight-agent version").strip()

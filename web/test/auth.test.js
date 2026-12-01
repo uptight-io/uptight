@@ -872,6 +872,71 @@ test('parseMe keeps break_glass, and header mode never shows it', async t => {
   assert.doesNotMatch(body, /data-break-glass/);
 });
 
+// Plain http (UPTIGHT_WEB_ALLOW_HTTP=1 on a network address): user managers
+// see a warning on the dashboard and Settings, like the break-glass strip.
+
+const PLAIN_HTTP = /<div class="uptight-plan-banner warning" role="status" data-plain-http>\s*<span>Sign-in runs over plain http \(<code>UPTIGHT_WEB_ALLOW_HTTP=1<\/code>\): passwords and session cookies cross the network unencrypted\. Put https in front of uptight-web and set <code>UPTIGHT_WEB_PUBLIC_URL<\/code> and central's <code>public_url<\/code> to the https address\.<\/span>\s*<\/div>/;
+
+const EMPTY_DASHBOARD = {
+  view: 'server', sort: 'problems', page: 1, per_page: 50, total_groups: 0, total_checks: 0, matched_checks: 0,
+  groups: [], waiting_systemd: { count: 0, sample: [] },
+};
+
+// plainHTTPApp runs uptight-web with publicURL and UPTIGHT_WEB_ALLOW_HTTP=1,
+// signed in as answers.me (native) or named by the proxy (header).
+async function plainHTTPApp(t, publicURL, { mode = 'native', answers = { me: me('admin') } } = {}) {
+  const env = await withNative(t, {
+    'GET /api/v1/me': () => [200, answers.me],
+    'GET /api/v1/dashboard': () => [200, EMPTY_DASHBOARD],
+    'GET /api/v1/config/notices': () => [200, { items: [], next_cursor: null }],
+    'GET /api/v1/users': () => [200, { items: [], next_cursor: null, pending: 0 }],
+    'GET /api/v1/users/8': () => {
+      const { has_password: hasPassword, totp, ...u } = adminUser();
+      return [200, { user: u, has_password: hasPassword, totp, identities: [], tokens: [] }];
+    },
+    'GET /api/v1/users/8/sessions': () => [200, { items: [], next_cursor: null }],
+  }, { mode, env: { UPTIGHT_WEB_PUBLIC_URL: publicURL, UPTIGHT_WEB_ALLOW_HTTP: '1' } });
+  const cookie = publicURL.startsWith('https:') ? '__Host-uptight_session' : 'uptight_session';
+  if (mode === 'native') env.browser.jar.set(cookie, SESSION);
+  return env;
+}
+
+test('plain http on a network address warns user managers on the dashboard and Settings', async t => {
+  const answers = { me: me('admin') };
+  const { browser: b } = await plainHTTPApp(t, 'http://192.168.1.10:8091', { answers });
+  for (const p of ['/', '/settings?tab=users', '/settings/users/8']) {
+    const res = await b.get(p);
+    assert.equal(res.status, 200, `${p}: ${res.body}`);
+    assert.match(res.body, PLAIN_HTTP, p);
+    assert.equal(res.body.match(/data-plain-http/g).length, 1, p);
+  }
+
+  // Not on polls, nor on other pages.
+  for (const p of ['/?partial=1', '/settings?tab=users&partial=1', '/nowhere']) {
+    assert.doesNotMatch((await b.get(p)).body, /data-plain-http/, p);
+  }
+
+  // Not for someone who cannot change who signs in, or how.
+  answers.me = me('editor');
+  assert.doesNotMatch((await b.get('/')).body, /data-plain-http/);
+});
+
+test('no plain-http warning on loopback http, on https, or in header mode', async t => {
+  for (const url of ['http://localhost:8091', 'http://127.0.0.1:8091', 'http://[::1]:8091', 'https://uptight.example.com']) {
+    const { browser: b } = await plainHTTPApp(t, url);
+    const res = await b.get('/settings?tab=users');
+    assert.equal(res.status, 200, `${url}: ${res.body}`);
+    assert.doesNotMatch(res.body, /data-plain-http/, url);
+  }
+
+  // Header mode: the proxy signs people in, so the warning is not uptight-web's to give.
+  const { app } = await plainHTTPApp(t, 'http://192.168.1.10:8091', { mode: 'header' });
+  const res = await fetch(`${app.url}/settings?tab=users`, { headers: { 'X-Forwarded-User': 'alice' } });
+  const body = await res.text();
+  assert.equal(res.status, 200, body);
+  assert.doesNotMatch(body, /data-plain-http/);
+});
+
 // Review fixes.
 
 test('enrolment: Start again keeps return_to; an expired code form shows again', async t => {
@@ -975,4 +1040,55 @@ test('users in header mode: no setup links, two-factor or unlock controls', asyn
   assert.equal(res.status, 303);
   assert.match(res.headers.get('location'), /flash=error&subject=Setup%20links%20need%20native%20sign-in/);
   assert.equal(calls(api, 'POST', '/api/v1/users/8/setup-link').length, 0);
+});
+
+// A signed-out visit in native mode (the default for new installs) asks
+// central nothing it can only refuse, and an expired session is no ERROR:
+// both just go to the sign-in page.
+function errorLines(app) {
+  return app.logLines.map(l => JSON.parse(l)).filter(l => l.level === 'ERROR');
+}
+
+test('signed out in native mode: GET / skips the summary, logs no ERROR and goes to sign-in', async t => {
+  const loginRequired = () => [401, { error: 'unauthorized', reason: 'login_required' }];
+  const { api, app, browser: b } = await withNative(t, {
+    'GET /api/v1/summary': loginRequired,
+    'GET /api/v1/me': loginRequired,
+    'GET /api/v1/dashboard': loginRequired,
+  });
+  const res = await b.get('/');
+  assert.equal(res.status, 303, res.body);
+  assert.equal(res.location, '/auth/login?return_to=%2F');
+  assert.deepEqual(calls(api, 'GET', '/api/v1/summary'), [], 'no summary call without a session');
+  assert.deepEqual(errorLines(app), []);
+});
+
+test('an expired session: the summary\'s 401 is no ERROR, and the page goes to sign-in', async t => {
+  for (const reason of ['session_expired', 'login_required']) {
+    const expired = () => [401, { error: 'unauthorized', reason }];
+    const { api, app, browser: b } = await withNative(t, {
+      'GET /api/v1/summary': expired,
+      'GET /api/v1/me': expired,
+      'GET /api/v1/dashboard': expired,
+    });
+    b.jar.set('__Host-uptight_session', SESSION);
+    const res = await b.get('/');
+    assert.equal(res.status, 303, reason);
+    assert.equal(res.location, '/auth/login?return_to=%2F', reason);
+    assert.equal(calls(api, 'GET', '/api/v1/summary').length, 1, `${reason}: the session goes to central`);
+    assert.deepEqual(errorLines(app), [], reason);
+  }
+});
+
+test('any other summary failure is still an ERROR, in native mode too', async t => {
+  const { app, browser: b } = await withNative(t, {
+    'GET /api/v1/summary': () => [500, { error: 'boom' }],
+  });
+  b.jar.set('__Host-uptight_session', SESSION);
+  const res = await b.get('/nowhere');
+  assert.equal(res.status, 404);
+  const errors = errorLines(app);
+  assert.equal(errors.length, 1, JSON.stringify(errors));
+  assert.equal(errors[0].msg, 'summary unavailable');
+  assert.equal(errors[0].status, 500);
 });

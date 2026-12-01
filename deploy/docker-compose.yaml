@@ -19,13 +19,25 @@ services:
         condition: service_healthy
     restart: on-failure
     environment: &uptight-env
+      # The admin API token for curl and scripts (server.example.yaml sets
+      # auth.api_token_access: admin, which only this dev stack should).
       UPTIGHT_API_TOKEN: dev-token
+      # Built-in sign-in. DEV ONLY: these two are fixed, public values so the
+      # stack starts with no setup; a real install generates its own (sudo
+      # uptight auth init). The secret key is base64 of 32 bytes and seals
+      # TOTP seeds; the relay token (named "env" on central) is the one
+      # uptight-web sends, so web and web-ha carry the same value.
+      UPTIGHT_AUTH_SECRET_KEY: dXB0aWdodC1kZXYtb25seS1zZWNyZXQta2V5LTAwMDA=
+      UPTIGHT_WEB_TOKEN: &dev-web-token dev-web-relay-token-0123456789abcdef
       # Lets the optional agent below enroll (named "env" on central).
       UPTIGHT_ENROLLMENT_TOKEN: dev-enrollment-token
       # Read-only MCP server at http://localhost:8090/mcp (named "env").
       UPTIGHT_MCP_TOKEN: dev-mcp-token-0123
       # High availability: each node has its own id and an address the
       # other nodes reach it on. Alone, this node is always the leader.
+      # With sign-in on, central warns at start that this address is plain
+      # http on a host name it cannot check is private: expected here, on
+      # compose's own network.
       UPTIGHT_NODE_ID: uptight-a
       UPTIGHT_ADVERTISE_URL: http://uptight:8090
     ports:
@@ -43,8 +55,13 @@ services:
     restart: on-failure
     environment: &web-env
       UPTIGHT_API_URL: http://uptight:8090
-      UPTIGHT_API_TOKEN: dev-token
-      UPTIGHT_WEB_IDENTITY_HEADER: X-Forwarded-User
+      # Built-in sign-in: open http://localhost:8091 and sign in with the
+      # account from the setup link (server.example.yaml says how). The
+      # public URL must be the address in the browser and match central's
+      # public_url; plain http is allowed because it is localhost.
+      UPTIGHT_WEB_AUTH: native
+      UPTIGHT_WEB_PUBLIC_URL: http://localhost:8091
+      UPTIGHT_WEB_TOKEN: *dev-web-token
       # Public status pages (http://localhost:8092/<page>), the only listener
       # meant for the internet.
       UPTIGHT_WEB_STATUS_LISTEN: 0.0.0.0:8092
@@ -97,6 +114,12 @@ services:
     environment:
       <<: *web-env
       UPTIGHT_API_URL: http://lb:8090
+      # Its own address, which the browser's origin is checked against.
+      # Central's public_url names :8091, so alert and setup links go to
+      # the first web, and this one logs an ERROR at start that the two
+      # differ; sign-in here works all the same. Both share one database,
+      # and localhost cookies ignore the port, so one session serves both.
+      UPTIGHT_WEB_PUBLIC_URL: http://localhost:8093
     ports:
       - "8093:8091"
 
