@@ -3,3 +3,4 @@
 # /uptight/, not /uptight/index.html: Pages redirects .html URLs, and a
 # rewrite to a redirect falls through to the home page.
 /uptight/*  /uptight/  200
+/favicon.ico /favicon.svg 301
