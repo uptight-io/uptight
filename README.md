@@ -6,8 +6,6 @@ Uptight is a monitoring server. It runs outside checks (HTTP, multi-step HTTP fl
 
 Website and docs: [uptight.io](https://uptight.io). Try the read-only [live demo](https://demo.uptight.io).
 
-Design: [docs/superpowers/specs/2026-11-06-uptight-design.md](docs/superpowers/specs/2026-11-06-uptight-design.md)
-
 ## Quick start
 
 Try a release with Docker (Linux or macOS, amd64 or arm64):

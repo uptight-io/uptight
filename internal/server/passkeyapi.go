@@ -21,7 +21,7 @@ import (
 	"uptight.io/uptight/internal/store"
 )
 
-// The passkey routes (docs/drafts/auth-api.md "Passkeys"). uptight-web
+// The passkey routes (docs/auth-api.md "Passkeys"). uptight-web
 // relays the browser's WebAuthn calls: begin returns the options for
 // navigator.credentials, finish takes the credential it returned. The
 // ceremony state is an auth_pending row, taken (deleted) before anything

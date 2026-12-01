@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/uptight-io/uptight/security/advisories/new
+    about: Privately, never in a public issue (or email security@uptight.io).
+  - name: Ask a question
+    url: https://github.com/uptight-io/uptight/discussions/categories/q-a
+    about: Setup and usage questions.
+  - name: Team, Business or Enterprise plans
+    url: https://uptight.io/#pricing
+    about: Pricing, licences and priority support (sales@uptight.io).

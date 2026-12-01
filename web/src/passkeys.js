@@ -3,7 +3,7 @@
 // Passkeys (WebAuthn) in uptight-web: shared by the sign-in and reauth
 // routes (routes/auth.js) and Your account (routes/account.js).
 //
-// Central runs every ceremony (docs/drafts/auth-api.md, "Passkeys"). Its
+// Central runs every ceremony (docs/auth-api.md, "Passkeys"). Its
 // begin answers a pending token and the browser's options; the token goes
 // into the webauthn cookie (HttpOnly, so no script reads it, and only this
 // browser can finish the ceremony), the options go to main.js as JSON. The

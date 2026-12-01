@@ -48,7 +48,7 @@ const (
 	maxProxyGroupLen = 256
 )
 
-// The reasons of the 401 and 400 answers (docs/drafts/auth-api.md).
+// The reasons of the 401 and 400 answers (docs/auth-api.md).
 const (
 	reasonNoCredentials   = "no_credentials"
 	reasonLoginRequired   = "login_required"
