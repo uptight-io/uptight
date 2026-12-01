@@ -214,6 +214,14 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -235,6 +243,14 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
