@@ -1,13 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="<%= locals.theme || 'system' %>">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<%= locals.csrfToken || '' %>">
 <title><%= locals.title ? `${locals.title} · Uptight` : 'Uptight' %></title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=<%= locals.assetVersion || '' %>">
-<link rel="stylesheet" href="/static/uptight.css?v=<%= locals.assetVersion || '' %>" media="(prefers-color-scheme: no-preference), (prefers-color-scheme: light)">
-<link rel="stylesheet" href="/static/uptight.dark.css?v=<%= locals.assetVersion || '' %>" media="(prefers-color-scheme: dark)">
+<%# The theme the user chose (src/theme.js) sets each sheet's media, so the page paints in it from the start; main.js switches them in place. -%>
+<% const themeMedia = locals.themeMedia || { light: '(prefers-color-scheme: no-preference), (prefers-color-scheme: light)', dark: '(prefers-color-scheme: dark)' }; -%>
+<link rel="stylesheet" href="/static/uptight.css?v=<%= locals.assetVersion || '' %>" media="<%= themeMedia.light %>" data-theme-sheet="light">
+<link rel="stylesheet" href="/static/uptight.dark.css?v=<%= locals.assetVersion || '' %>" media="<%= themeMedia.dark %>" data-theme-sheet="dark">
 </head>
 <body>
 <%- include('header') %>
