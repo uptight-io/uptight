@@ -9,7 +9,7 @@ import (
 )
 
 // PlanUsage is the plan_usage row: the leader's last count of monitored
-// hosts against the licence's host limit.
+// hosts against the license's host limit.
 type PlanUsage struct {
 	Hosts    int
 	MaxHosts int
@@ -21,7 +21,7 @@ type PlanUsage struct {
 // RecordPlanUsage stores a count of hosts against maxHosts (above 0) taken
 // at now, and returns the row. OverSince is kept while the count stays over
 // the same limit, set to now when it first goes over, and cleared when it
-// is back within the limit; a different limit (a new licence) starts afresh.
+// is back within the limit; a different limit (a new license) starts afresh.
 func (s *Store) RecordPlanUsage(ctx context.Context, hosts, maxHosts int, now time.Time) (PlanUsage, error) {
 	var u PlanUsage
 	err := s.pool.QueryRow(ctx, `

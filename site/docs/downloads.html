@@ -17,14 +17,10 @@
 <meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=blue">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="docs.css">
 </head>
 <body>
-<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
@@ -95,24 +91,24 @@ grep image: SHA256SUMS</code></pre>
 <table>
 <thead><tr><th>Key</th><th>Signs</th><th>Published at</th></tr></thead>
 <tbody>
-<tr><td>Uptight Archive Signing Key (OpenPGP, Ed25519)<br>Fingerprint: <code id="archive-fpr">published with the first release</code></td><td>The apt repository (<code>InRelease</code>) and <code>SHA256SUMS</code></td><td><code>https://uptight.io/uptight-archive-keyring.gpg</code> (<code>.asc</code> armoured), and <code>dist/keys/</code> in the repository</td></tr>
+<tr><td>Uptight Archive Signing Key (OpenPGP, Ed25519)<br>Fingerprint: <code id="archive-fpr">published with the first release</code></td><td>The apt repository (<code>InRelease</code>) and <code>SHA256SUMS</code></td><td><code>https://uptight.io/uptight-archive-keyring.gpg</code> (<code>.asc</code> armored), and <code>dist/keys/</code> in the repository</td></tr>
 <tr><td>Agent release keys (Ed25519; the current key, then offline spares)</td><td>Agent binaries (<code>.sig</code>); built into every agent for signed self-update</td><td><code>https://uptight.io/release-ed25519.pub</code> and <code>dist/keys/release-ed25519.pub</code></td></tr>
 </tbody>
 </table>
 <p>Both are held offline by the maintainer: not in CI, not on the build servers, not in the repository. A release is signed only after the maintainer has rebuilt every binary, package and image from the release tag and found them identical to CI's (Go builds are reproducible). So a compromised CI can delay a release, but cannot get anything signed: the maintainer's check also requires every file in a central image to be the rebuild's, an Alpine package verified with the base image's own keys, or the digest-pinned base image's, and every signed image digest to be a single-platform image. An agent accepts a release signed with any key in its built-in list, so a lost or compromised key is replaced by a spare without reinstalling agents.</p>
 
 <h2 id="editions">Community and Pro</h2>
-<p>Community is open source (AGPL-3.0-or-later), built reproducibly from the public tag. The paid plans (<span class="pro">Team</span>, <span class="pro">Business</span>, Enterprise) run the Pro build of central and the web UI, published as its own public channel under the <a href="https://uptight.io/#pricing">Uptight commercial licence</a> and unlocked by your licence key. The agent is the same for every plan.</p>
+<p>Community is open source (AGPL-3.0-only), built reproducibly from the public tag. The paid plans (<span class="pro">Team</span>, <span class="pro">Business</span>, Enterprise) run the Pro build of central and the web UI, published as its own public channel under the <a href="../eula">Uptight commercial license</a> and unlocked by your license key. The agent is the same for every plan.</p>
 <table>
 <thead><tr><th></th><th>Community</th><th>Pro</th></tr></thead>
 <tbody>
 <tr><td>apt</td><td><code>stable main</code></td><td><code>stable main pro</code>: the <code>pro</code> component's <code>uptight</code> and <code>uptight-web</code> (<code>&lt;version&gt;-0uptight1+pro1</code>) win over Community's</td></tr>
 <tr><td>Docker</td><td><code>0.13.0</code>, <code>0.13</code>, <code>latest</code></td><td><code>0.13.0-pro</code>, <code>0.13-pro</code>, <code>latest-pro</code> (<code>UPTIGHT_EDITION=-pro</code> in compose, which pins the Pro digests)</td></tr>
 <tr><td>Tarballs</td><td><code>downloads.uptight.io/uptight/&lt;version&gt;/</code>, GitHub releases</td><td><code>downloads.uptight.io/pro/&lt;version&gt;/</code></td></tr>
-<tr><td>Licence</td><td>AGPL-3.0-or-later</td><td>Uptight commercial licence (EULA), in each package and image</td></tr>
+<tr><td>License</td><td>AGPL-3.0-only</td><td>Uptight commercial license (<a href="../eula">EULA</a>), in each package and image</td></tr>
 </tbody>
 </table>
-<p>Switching keeps your data and configuration: the Pro build reads the same server.yaml and database. See <a href="install-central.html#pro">upgrading to a paid plan</a>. Without a valid licence the Pro build runs as Community. Every artefact carries <code>THIRD_PARTY_NOTICES</code>, the licences of the Go and npm modules it contains.</p>
+<p>Switching keeps your data and configuration: the Pro build reads the same server.yaml and database. See <a href="install-central.html#pro">upgrading to a paid plan</a>. Without a valid license the Pro build runs as Community. Every artifact carries <code>THIRD_PARTY_NOTICES</code>, the licenses of the Go and npm modules it contains.</p>
 
 <h2 id="source">Building from source</h2>
 <p>Everything is buildable from the repository: <code>make build</code>, <code>make build-agents</code>, <code>make ubuntu</code> and <code>make ubuntu-web</code> (see the README). The release scripts are <code>scripts/release/</code>; a release is reproducible from its tag with Go 1.27.1, <code>-trimpath</code> and <code>CGO_ENABLED=0</code>. Nix users can build with the flake (Community only).</p>
@@ -121,8 +117,8 @@ grep image: SHA256SUMS</code></pre>
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
-    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="../terms">Terms</a><a href="../privacy">Privacy</a><a href="../eula">EULA</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

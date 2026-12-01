@@ -21,7 +21,7 @@ gitleaks git --log-opts="--all" .                 # in uptight
 (cd ../uptight-pro && gitleaks git --log-opts="--all" .)
 ```
 
-A licence key leaked into history before: fix anything gitleaks finds
+A license key leaked into history before: fix anything gitleaks finds
 before the repository is public (rotate the key; rewriting history alone is
 not enough once it was pushed). Delete the remote branches you do not want
 public (`git ls-remote --heads origin`; origin has feature/local-signin,
@@ -187,7 +187,7 @@ add `/tmp/uptight-deploy.pub` to uptight → Settings → Deploy keys (read
 only), store the private half as uptight-pro's secret `UPTIGHT_DEPLOY_KEY`,
 then delete both files. Delete the deploy key once uptight is public.
 
-The Pro licence: `EULA.md` in uptight-pro is a **draft**. Have a lawyer
+The Pro license: `EULA.md` in uptight-pro is a **draft**. Have a lawyer
 review it, then save the final text as `EULA` (plain text, no draft
 banner) in uptight-pro. `scripts/release-build.sh` ships that file in every
 Pro package, image and tarball, and a release without it fails.
@@ -277,13 +277,13 @@ LICENSE_KEY_FILE=demo.key deploy/fly-demo-pro/deploy.sh   # checks the key, stor
 fly certs add demo.uptight.io --app uptight-demo
 ```
 
-The demo's licence key expires (90 days as the Pro README issues it): put
+The demo's license key expires (90 days as the Pro README issues it): put
 a reminder in the calendar a month before. `deploy.sh` refuses a key with
 fewer than 30 days left.
 
 `deploy/fly-demo/deploy.sh APP-NAME` here deploys the Community edition to
 an app of your own. It needs the app name, and refuses `uptight-demo` and
-any app that holds a licence key, so it cannot replace the Pro demo by
+any app that holds a license key, so it cannot replace the Pro demo by
 accident (`FORCE_PUBLIC_DEMO=1` overrides).
 
 In the Cloudflare dashboard → uptight.io → DNS, add a record:

@@ -26,7 +26,7 @@
 #   docker compose run --rm init                        the first-run setup (up runs it)
 #   docker compose run --rm init set-public-url URL     change the public_url it wrote
 #   docker compose run --rm -T init set-license < license.key
-#                                                       install a Pro licence key
+#                                                       install a Pro license key
 #   docker-init.sh selftest                             the image build's own check
 set -eu
 
@@ -217,7 +217,7 @@ set_public_url() {
 	esac
 }
 
-# set_license installs the Pro licence key read from stdin as
+# set_license installs the Pro license key read from stdin as
 # /etc/uptight/license.key, where the Pro edition looks for it.
 set_license() {
 	[ "$(id -u)" = 0 ] || die "run me as root"
@@ -226,10 +226,10 @@ set_license() {
 	k=$(tr -d ' \t\r\n')
 	case $k in
 	uptight-1.*.*) ;;
-	*) die "that is not a licence key (one line starting uptight-1.)" ;;
+	*) die "that is not a license key (one line starting uptight-1.)" ;;
 	esac
 	case $k in
-	*[!A-Za-z0-9._-]*) die "that is not a licence key (one line starting uptight-1.)" ;;
+	*[!A-Za-z0-9._-]*) die "that is not a license key (one line starting uptight-1.)" ;;
 	esac
 	printf '%s\n' "$k" >"$ETC/license.key.init-tmp"
 	chown "$UPTIGHT_ID" "$ETC/license.key.init-tmp"

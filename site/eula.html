@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pro EULA · Uptight</title>
+<meta name="description" content="The license agreement for Uptight Pro, the paid build of Uptight: what each plan lets you do, restrictions, support, termination and liability.">
+<link rel="canonical" href="https://uptight.io/eula">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Pro EULA · Uptight">
+<meta property="og:description" content="The license agreement for Uptight Pro, the paid build of Uptight: what each plan lets you do, restrictions, support, termination and liability.">
+<meta property="og:url" content="https://uptight.io/eula">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg?v=blue">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="docs/docs.css">
+<style>
+/* Legal pages: the docs layout, with an "On this page" list in place of the docs menu. */
+.legal .side h4:first-child { margin-top: 0; }
+.legal .updated { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+@media (max-width: 900px) { .legal .side { display: none; } }
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="./" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="./#features">Features</a>
+      <a href="./#agent">Agent</a>
+      <a href="./#sources">Data sources</a>
+      <a href="./#pricing">Pricing</a>
+      <a href="docs/">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs legal">
+<aside class="side">
+  <nav aria-label="On this page">
+    <h4>On this page</h4>
+    <ul>
+      <li><a href="#s1">Definitions</a></li>
+      <li><a href="#s2">License grant</a></li>
+      <li><a href="#s3">Restrictions</a></li>
+      <li><a href="#s4">Ownership and open source</a></li>
+      <li><a href="#s5">Fees, renewal, refunds and taxes</a></li>
+      <li><a href="#s6">Support and updates</a></li>
+      <li><a href="#s7">Term and termination</a></li>
+      <li><a href="#s8">Warranty disclaimer</a></li>
+      <li><a href="#s9">Limitation of liability</a></li>
+      <li><a href="#s10">Confidentiality and data</a></li>
+      <li><a href="#s11">General</a></li>
+    </ul>
+    <h4>Legal</h4>
+    <ul>
+      <li><a href="terms">Terms of Service</a></li>
+      <li><a href="privacy">Privacy Policy</a></li>
+      <li><a href="eula" aria-current="page">Pro EULA</a></li>
+    </ul>
+  </nav>
+</aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Uptight</a> / Legal</p>
+<h1>Uptight Pro End User License Agreement</h1>
+<p class="updated">Version 1.0, effective December 1, 2026. Also called the Uptight Commercial License.</p>
+<p class="lead">This agreement covers the Pro build of Uptight, which runs the Team, Business and Enterprise plans. The Community edition and the agent are under the <a href="https://github.com/uptight-io/uptight/blob/main/LICENSE">GNU AGPL, version 3 only</a> (AGPL-3.0-only), not this agreement.</p>
+<p>This license agreement (the “Agreement”) is between Brandon McCarthy (“Licensor”, “we”) and the person or organization that obtains a license key for, downloads, installs or uses Uptight Pro (“Customer”, “you”). If you accept it on behalf of an organization, you confirm that you may bind that organization. By installing or using Uptight Pro you accept this Agreement. If you do not accept it, do not install or use Uptight Pro.</p>
+<p>Buying, paying for, renewing, canceling and refunding a Plan are governed by the Uptight Terms of Service at <a href="terms">uptight.io/terms</a> (the “Terms”). This Agreement governs how you may use the Software. If the two disagree about how you may use the Software, this Agreement applies; for buying, paying, renewing, canceling and refunds, the Terms apply.</p>
+<h2 id="s1">1. Definitions</h2>
+<ul>
+<li><b>“Uptight Pro”</b> or the <b>“Software”</b>: the Pro build of Uptight published by Licensor (the <code>uptight</code> and <code>uptight-web</code> programs of the <code>pro</code> component of apt.uptight.io, the <code>-pro</code> tags of the ghcr.io/uptight-io images, the files under downloads.uptight.io/pro/, and any other Pro build Licensor provides), in object code and, for the web user interface, in the source form in which it is distributed, with its documentation and updates.</li>
+<li><b>“Community Edition”</b>: Uptight as published by Licensor under the GNU Affero General Public License, version 3 only (AGPL-3.0-only, the “AGPL”) at github.com/uptight-io/uptight.</li>
+<li><b>“License Key”</b>: the signed key Licensor issues to you that turns on the paid features of the Software.</li>
+<li><b>“Plan”</b>: the subscription you bought: Team, Business or Enterprise, as described at <a href="./#pricing">uptight.io/#pricing</a> or in an order form signed by both parties (“Order”).</li>
+<li><b>“Host”</b>: a server counted by the Software: each enrolled agent that is not retired or revoked, and each host a data source reports, counted once by host name, as shown by the Software (<code>GET /api/v1/edition</code>).</li>
+<li><b>“Host Limit”</b>: the number of Hosts your Plan covers: 50 for Team, 250 for Business, and the number in the Order for Enterprise (or as stated in the License Key).</li>
+<li><b>“Subscription Term”</b>: the period you paid for, as stated in the Order or your purchase confirmation and encoded in the License Key.</li>
+<li><b>“Third-Party Components”</b>: software by others included in the Software, listed in its <code>THIRD_PARTY_NOTICES</code> file.</li>
+</ul>
+<h2 id="s2">2. License grant</h2>
+<p>2.1 <b>Subscription.</b> Subject to this Agreement and to payment of the fees, Licensor grants you, for the Subscription Term, a non-exclusive, non-transferable, non-sublicensable, worldwide license to install and run the Software, and to use its paid features with your License Key, for your own internal business purposes (including monitoring systems you operate for your own customers), on any number of installations, for up to the Host Limit of your Plan.</p>
+<p>2.2 <b>Plans.</b> The features each Plan turns on are those described for it at <a href="./#pricing">uptight.io/#pricing</a> at the time of purchase, or in the Order. Features marked “planned” are not part of any Plan until Licensor releases them.</p>
+<p>2.3 <b>Host Limit.</b> If you exceed the Host Limit, the Software shows a notice and keeps working. You agree to buy the Plan, or the additional Hosts, that covers your actual use within 30 days of exceeding the Host Limit, or to reduce your Hosts below it. Licensor may verify your Host count once per year on reasonable notice; the Software’s own count (<code>GET /api/v1/edition</code>) is the measure.</p>
+<p>2.4 <b>Business and Enterprise: Community Edition without AGPL obligations.</b> For Business and Enterprise Plans, during the Subscription Term Licensor also licenses the Community Edition to you under the terms of this Agreement, as an alternative to the AGPL. You may therefore use, modify and run the Community Edition, and modified versions of it, for your internal business purposes, including making them available to users over a network, without the obligation to offer the corresponding source code that section 13 of the AGPL would otherwise impose. This section covers only code Licensor owns or may license on these terms, including contributions made under Licensor’s Contributor License Agreement. It does not cover Third-Party Components, which remain under their own licenses, and does not allow you to distribute the Community Edition, or modified versions of it, under any terms other than the AGPL. Team Plans receive no such license: you may use the Community Edition under the AGPL as anyone may.</p>
+<p>2.5 <b>Evaluation.</b> A License Key issued for evaluation or a trial licenses the Software for evaluation only, for the period it states, with no support and no warranty of any kind.</p>
+<p>2.6 <b>Agent.</b> The Uptight agent (<code>uptight-agent</code>) is part of the Community Edition and is licensed under the AGPL, not this Agreement.</p>
+<h2 id="s3">3. Restrictions</h2>
+<p>You will not, and will not allow anyone else to:</p>
+<ol type="a">
+<li><b>circumvent the license check</b>: remove, disable, bypass, alter or work around the License Key verification, the Host count, the feature checks or any other technical limit of the Software, or use paid features without a valid License Key, including by patching or modifying the Software, its binaries or its web user interface, by building the Pro code yourself, or by forging, altering or sharing License Keys;</li>
+<li><b>redistribute</b> the Software or any part of it: sell, rent, lease, lend, sublicense, publish, mirror for others, or otherwise make it available to anyone other than your employees and contractors working for you, except that you may keep internal copies, mirrors and container images for your own installations;</li>
+<li>provide the Software to third parties as a hosted or managed service in which they operate or administer it themselves, unless an Order allows it;</li>
+<li>share one License Key among different organizations, publish it, or use a License Key beyond its Plan, Host Limit or Subscription Term;</li>
+<li>reverse engineer, decompile or disassemble the Software, except to the extent that applicable law expressly permits it despite this limitation;</li>
+<li>remove or alter any copyright, license or proprietary notice in the Software; or</li>
+<li>use the Software in breach of applicable law, including export control and sanctions laws.</li>
+</ol>
+<p>Your contractors may use the Software only on your behalf, and you are responsible for their compliance with this Agreement.</p>
+<h2 id="s4">4. Ownership and open source</h2>
+<p>Licensor and its licensors own the Software and all intellectual property rights in it. The Software is licensed, not sold. No rights are granted other than those expressly stated in this Agreement. “Uptight” and the Uptight logo are Licensor’s; this Agreement does not license them. Third-Party Components are licensed to you under their own licenses, listed in <code>THIRD_PARTY_NOTICES</code>; nothing in this Agreement restricts rights those licenses give you. Parts of the Software that are also published as the Community Edition remain available to you under the AGPL.</p>
+<h2 id="s5">5. Fees, renewal, refunds and taxes</h2>
+<p>5.1 <b>Fees.</b> Fees are as stated at <a href="./#pricing">uptight.io/#pricing</a> at purchase or in the Order, in US dollars, and are payable in advance.</p>
+<p>5.2 <b>Renewal.</b> A Subscription renews automatically at the end of each billing period, monthly or yearly, at the price then in effect, until you cancel. You may cancel at any time; canceling stops the next renewal, and the Software and your License Key keep working to the end of the period you have paid for.</p>
+<p>5.3 <b>Refunds.</b> If you ask within 14 days of your first payment for a Plan, or within 14 days after a yearly renewal is charged, Licensor refunds that payment in full, as set out in the Terms. Monthly renewals and parts of a period are not refunded, except as the Terms or the law require. A refund ends the Subscription Term it paid for and your right to use the paid features: remove the License Key from your installations.</p>
+<p>5.4 <b>Taxes.</b> Fees exclude sales tax and similar taxes, which are added where they apply and which you will pay (other than taxes on Licensor’s income).</p>
+<h2 id="s6">6. Support and updates</h2>
+<p>During the Subscription Term you receive the updates Licensor publishes for the Software, and support at <a href="mailto:support@uptight.io">support@uptight.io</a>:</p>
+<ul>
+<li><b>Team</b>: email support on business days, Monday to Friday, 9:00 to 17:00 US Pacific Time, except US public holidays.</li>
+<li><b>Business</b>: priority email support: Business requests are answered before Team and Community requests, with a target first reply within one business day.</li>
+<li><b>Enterprise</b>: as set out in the Order or a separate support agreement, including any response times it commits to.</li>
+</ul>
+<p>Support covers the current release and the previous minor release, and answering questions about installing, configuring and using the Software. Response targets are goals, not guarantees, and are not a service level agreement, unless an Order says otherwise.</p>
+<h2 id="s7">7. Term and termination</h2>
+<p>7.1 This Agreement runs for the Subscription Term and its renewals.</p>
+<p>7.2 Either party may terminate this Agreement by written notice if the other materially breaches it and does not cure the breach within 14 days of notice. Licensor may terminate at once by notice if you breach section 3 (Restrictions). A termination for your breach carries no refund.</p>
+<p>7.3 When this Agreement ends or the Subscription Term expires without renewal: your rights to use the paid features end; the Software then runs as the Community Edition (after the 14-day grace period it shows), which you may keep using under the AGPL; the license of section 2.4 ends, and the AGPL applies again to any Community Edition code you keep using; and sections 3, 4, 8, 9, 10 and 11 survive. Your data stays yours and in your own database; the Software never sends it to Licensor.</p>
+<h2 id="s8">8. Warranty disclaimer</h2>
+<p>THE SOFTWARE AND SUPPORT ARE PROVIDED “AS IS” AND “AS AVAILABLE”, AND TO THE MAXIMUM EXTENT PERMITTED BY LAW LICENSOR DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. LICENSOR DOES NOT WARRANT THAT THE SOFTWARE WILL DETECT EVERY OUTAGE OR VULNERABILITY, THAT ALERTS WILL BE DELIVERED, OR THAT THE SOFTWARE WILL BE UNINTERRUPTED OR ERROR-FREE. If the Software is not right for you, your remedy is the refund in section 5.3. Monitoring is one safeguard among others; do not use the Software as the only safeguard for anything where a missed alert could cause death, injury or serious harm. You remain responsible for your systems, for applying vulnerability fixes (including any the Software applies at your request), and for your backups.</p>
+<h2 id="s9">9. Limitation of liability</h2>
+<p>TO THE MAXIMUM EXTENT PERMITTED BY LAW: (a) NEITHER PARTY IS LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR PUNITIVE DAMAGES, OR FOR LOST PROFITS, REVENUE, GOODWILL, DATA OR BUSINESS INTERRUPTION, EVEN IF ADVISED OF THEIR POSSIBILITY; AND (b) EACH PARTY’S TOTAL LIABILITY ARISING OUT OF OR RELATING TO THIS AGREEMENT IS LIMITED TO THE AMOUNT YOU PAID LICENSOR IN THE TWELVE (12) MONTHS BEFORE THE EVENT GIVING RISE TO THE CLAIM, OR USD 100 IF YOU PAID NOTHING. These limits do not apply to your payment obligations, to your breach of section 3 (Restrictions), to infringement or misappropriation of the other party’s intellectual property, or to liability that cannot be limited or excluded by law, such as liability for death or personal injury caused by negligence, or for fraud or fraudulent misrepresentation.</p>
+<h2 id="s10">10. Confidentiality and data</h2>
+<p>The Software runs on your infrastructure and does not send your monitoring data to Licensor. License Keys are checked offline. Information you send Licensor for support is used only to provide support. Each party keeps the other’s non-public information it receives under this Agreement confidential. The Uptight Privacy Policy at <a href="privacy">uptight.io/privacy</a> describes the personal data Licensor handles.</p>
+<h2 id="s11">11. General</h2>
+<ul>
+<li><b>Governing law and venue</b>: this Agreement is governed by the laws of the State of California, without regard to its conflict-of-law rules and excluding the UN Convention on Contracts for the International Sale of Goods. The state and federal courts located in California have exclusive jurisdiction over any dispute arising out of it. If you are a consumer, you also keep the protection of the mandatory laws of the country where you live, and may bring a claim in its courts.</li>
+<li><b>Assignment</b>: you may not assign this Agreement without Licensor’s written consent, except to a successor of your whole business that assumes it. Licensor may assign it to a successor of its business, including a company Licensor sets up for it, and will tell you if it does.</li>
+<li><b>Changes</b>: Licensor may publish new versions of this Agreement; a new version applies from your next renewal. An Order signed by both parties prevails over this Agreement where they conflict.</li>
+<li><b>Entire agreement</b>: this Agreement, the Terms and any Order are the entire agreement on their subject and replace any earlier one. If a provision is unenforceable, the rest remains in force. A failure to enforce a provision is not a waiver.</li>
+<li><b>Notices</b>: to Licensor at <a href="mailto:support@uptight.io">support@uptight.io</a>; to you at the email address of your purchase.</li>
+<li><b>Government users</b>: the Software is commercial computer software provided with only the rights in this Agreement.</li>
+</ul>
+<p>Questions about this license: <a href="mailto:sales@uptight.io">sales@uptight.io</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="docs/">Docs</a><a href="./#pricing">Pricing</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="terms">Terms</a><a href="privacy">Privacy</a><a href="eula" aria-current="page">EULA</a></nav>
+  </div>
+</footer>
+</body>
+</html>

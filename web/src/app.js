@@ -368,7 +368,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   // Setup and reset links an admin creates are shown with this origin.
   app.locals.publicOrigin = config.publicOrigin;
   app.locals.nativeAuth = native;
-  // The licence strips of top.ejs, from the summary's edition.
+  // The license strips of top.ejs, from the summary's edition.
   app.locals.planBanners = require('./planbanner').planBanners;
   app.locals.visibleInventoryTabs = visibleTabs;
   // The check and server pages' feature partials (src/viewhooks.js) and the
@@ -407,7 +407,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       return pendingPage(req, res);
     } else if (err instanceof ApiError && err.needsPermission) {
       [status, title, message] = [403, 'Not allowed', err.message];
-    } else if (err instanceof ApiError && err.needsLicence) {
+    } else if (err instanceof ApiError && err.needsLicense) {
       [status, title, message] = [403, 'Not available in this edition', err.message];
     } else if (err instanceof ApiError && err.status === 403 && err.data && err.data.error === 'forbidden') {
       [status, title, message] = [403, 'Access refused', 'Central refused this request for your user. Ask an admin (Settings → Users).'];

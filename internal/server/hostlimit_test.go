@@ -58,7 +58,7 @@ func TestUsageView(t *testing.T) {
 }
 
 // TestHostLimit: hosts are agents that are neither retired nor revoked and
-// the hosts data sources report, one per host name. Over the licence's
+// the hosts data sources report, one per host name. Over the license's
 // limit the count is recorded with when it went over, the edition endpoint
 // and the summary say so, and after 30 days the grace period has ended;
 // nothing else changes.
@@ -149,7 +149,7 @@ func TestHostLimit(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); s.maintainLoop(lctx) }()
 	require.Eventually(t, func() bool {
-		return strings.Contains(logs.String(), "host limit: the installation monitors more hosts than its licence covers")
+		return strings.Contains(logs.String(), "host limit: the installation monitors more hosts than its license covers")
 	}, waitFor, tick)
 	cancel()
 	<-done
@@ -160,7 +160,7 @@ func TestHostLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, v)
 
-	// No limit (Community, or an unlimited licence): no hosts shown, but the
+	// No limit (Community, or an unlimited license): no hosts shown, but the
 	// record is kept.
 	withHostLimit(t, 0)
 	require.NoError(t, s.checkHostLimit(ctx, later.Add(3*time.Hour)))
@@ -173,7 +173,7 @@ func TestHostLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, u)
 
-	// The licence is read again (a restart that missed the key, then one
+	// The license is read again (a restart that missed the key, then one
 	// that read it): the same limit keeps when it went over, so the grace
 	// period does not start again.
 	withHostLimit(t, 2)

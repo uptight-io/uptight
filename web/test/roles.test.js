@@ -1,7 +1,7 @@
 'use strict';
 
 // Role-aware views (plan section 4.9): every page leaves out the controls
-// the user's role may not use, the licence strips show to admins only, and
+// the user's role may not use, the license strips show to admins only, and
 // a forged POST that central refuses renders the needs-permission page.
 // Central decides; these tests check that uptight-web only hides.
 //
@@ -24,7 +24,7 @@ const ROLES = ['viewer', 'responder', 'editor', 'admin'];
 const SUMMARY = {
   up: 1, down: 1, warning: 0, unknown: 0, muted: 0, waiting: 1, agents_total: 1, agents_silent: 0,
   open_incidents: 1, failed_deliveries: 0, retrying_deliveries: 0, config_ok: true,
-  edition: { edition: 'team', plan: 'team', notice: 'the licence expires in 5 days', features: [] },
+  edition: { edition: 'team', plan: 'team', notice: 'the license expires in 5 days', features: [] },
 };
 
 function me(role) {
@@ -450,17 +450,17 @@ test('an editor refused config.secrets keeps the draft and reads why', async t =
 });
 
 test('the edition 403 and the permission 403 are told apart', async t => {
-  // On-call override: the edition's refusal (needs) stays a licence flash.
+  // On-call override: the edition's refusal (needs) stays a license flash.
   const { api, app } = await withApp(t, {
-    'POST /api/v1/oncall/sre-primary/overrides': () => [403, { error: 'escalations need an Uptight Team licence', needs: 'escalations' }],
+    'POST /api/v1/oncall/sre-primary/overrides': () => [403, { error: 'escalations need an Uptight Team license', needs: 'escalations' }],
     'GET /api/v1/audit': req => (req.headers['x-forwarded-user'] === 'admin'
-      ? [403, { error: 'the audit log needs an Uptight Team licence', needs: 'audit_log' }]
+      ? [403, { error: 'the audit log needs an Uptight Team license', needs: 'audit_log' }]
       : [403, { error: 'forbidden', needs_permission: 'audit.read' }]),
   });
   const fields = { channel: 'pushover-bob', starts_at: '2026-12-01T10:00', ends_at: '2026-12-02T10:00' };
-  const licence = await post(app, '/oncall/sre-primary/overrides', 'responder', fields);
-  assert.equal(licence.status, 303);
-  assert.match(licence.location, /flash=needs_licence/);
+  const license = await post(app, '/oncall/sre-primary/overrides', 'responder', fields);
+  assert.equal(license.status, 303);
+  assert.match(license.location, /flash=needs_license/);
 
   // Settings → Audit: the edition's refusal shows in the tab. A role
   // without audit.read has no Audit tab: asking for it opens Alerting and
@@ -475,7 +475,7 @@ test('the edition 403 and the permission 403 are told apart', async t => {
   assert.ok(!api.calls.some(c => c.path === '/api/v1/audit' && c.headers['x-forwarded-user'] === 'viewer'));
 
   // An older central (no /me) shows every tab; its permission refusal
-  // gets the needs-permission page, not the licence text.
+  // gets the needs-permission page, not the license text.
   const { app: old } = await withApp(t, {
     'GET /api/v1/me': () => [404, { error: 'not found' }],
     'GET /api/v1/audit': () => [403, { error: 'forbidden', needs_permission: 'audit.read' }],
@@ -486,12 +486,12 @@ test('the edition 403 and the permission 403 are told apart', async t => {
   assert.doesNotMatch(refused.body, /data-audit-needs/);
 });
 
-test('licence strips show to admins only', async t => {
+test('license strips show to admins only', async t => {
   const { app } = await withApp(t);
   for (const role of ROLES) {
     for (const path of ['/', '/incidents', '/settings?tab=channels']) {
       const res = await get(app, path, role);
-      assert.equal(res.body.includes('Licence: the licence expires in 5 days.'), role === 'admin', `${role} ${path}`);
+      assert.equal(res.body.includes('License: the license expires in 5 days.'), role === 'admin', `${role} ${path}`);
     }
   }
   // An error page asks no /me, so it shows no strip.

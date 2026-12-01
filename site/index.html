@@ -17,16 +17,12 @@
 <meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="favicon.svg?v=blue">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 
-<!-- Payment links: when a Stripe Payment Link exists, replace each data-buy span with <a class="btn btn-primary" href="(the link)" data-buy="team">Buy Team</a> (and business). Replace the data-contact span with a mailto: link once there is a sales address. -->
+<!-- Plan buttons: Team and Business are "Contact sales" mailto: links (data-buy) until Stripe exists. To switch to Stripe Payment Links later, set each data-buy link's href to its Payment Link (https://buy.stripe.com/...) and its text to "Buy Team" / "Buy Business"; turn on "Require customers to accept your terms of service" on each link. Enterprise (data-contact) stays a mailto: link. -->
 
-<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="#top" aria-label="Uptight home">
@@ -50,7 +46,7 @@
 <section class="hero">
   <div class="wrap hero-in">
     <div class="hero-copy">
-      <p class="eyebrow"><span class="dot"></span>Open source · self-hosted · AGPL-3.0</p>
+      <p class="eyebrow"><span class="dot"></span>Open source · self-hosted · AGPL-3.0-only</p>
       <h1>Know what's running.<br><span class="accent">Know when it isn't.</span></h1>
       <p class="lede">Server inventory, monitoring and alerting in one Go binary and one Postgres database. Put the small agent on Linux, macOS, Windows and more and it finds what runs there and starts watching it, or plug in the data you already have. Checks live in git; triage happens in the UI.</p>
       <div class="cta">
@@ -225,7 +221,7 @@
       <article class="source"><h3>InfluxDB</h3><p>Reads Telegraf's cpu, mem, disk and diskio from InfluxDB 1, 2 or 3.</p><span class="ed pro">Team</span></article>
       <article class="source"><h3>SNMP</h3><p>Switches, NAS boxes, printers and appliances through the standard HOST-RESOURCES-MIB (SNMPv2c).</p><span class="ed pro">Team</span></article>
       <article class="source"><h3>SSH</h3><p>Linux hosts with nothing installed: Uptight logs in with a key and reads /proc and df.</p><span class="ed pro">Team</span></article>
-      <article class="source"><h3>Netdata</h3><p>Reads CPU, memory, disk space, inodes and disk utilisation from a Netdata agent's API.</p><span class="ed pro">Team</span></article>
+      <article class="source"><h3>Netdata</h3><p>Reads CPU, memory, disk space, inodes and disk utilization from a Netdata agent's API.</p><span class="ed pro">Team</span></article>
       <article class="source"><h3>Glances</h3><p>Reads a Glances server's REST API, handy for small boxes and home labs.</p><span class="ed pro">Team</span></article>
       <article class="source"><h3>Anything else</h3><p>If it can make an HTTPS request, it can feed Uptight: the push API takes plain JSON.</p><span class="ed">Community</span></article>
     </div>
@@ -317,7 +313,7 @@ docker compose logs uptight | grep setup_url</code></pre>
           <li>Unlimited status pages</li>
           <li>Roles from your identity provider's groups <em>planned</em></li>
         </ul>
-        <span class="btn btn-ghost btn-off" aria-disabled="true" data-buy="team">Buy Team</span>
+        <a class="btn btn-primary" href="mailto:sales@uptight.io?subject=Uptight%20Team" data-buy="team">Contact sales</a>
       </article>
       <article class="plan">
         <h3>Business</h3>
@@ -325,13 +321,13 @@ docker compose logs uptight | grep setup_url</code></pre>
         <p class="plan-for">Up to 250 hosts. For companies with legal and support needs.</p>
         <ul>
           <li>Everything in Team</li>
-          <li>Commercial licence: no AGPL obligations</li>
+          <li>Commercial license: no AGPL obligations</li>
           <li>Priority support</li>
           <li>SCIM provisioning and team-scoped roles <em>planned</em></li>
           <li>SAML on request</li>
           <li>Audit export and access reviews <em>planned</em></li>
         </ul>
-        <span class="btn btn-ghost btn-off" aria-disabled="true" data-buy="business">Buy Business</span>
+        <a class="btn btn-ghost" href="mailto:sales@uptight.io?subject=Uptight%20Business" data-buy="business">Contact sales</a>
       </article>
       <article class="plan">
         <h3>Enterprise</h3>
@@ -343,10 +339,10 @@ docker compose logs uptight | grep setup_url</code></pre>
           <li>Support agreement with response times</li>
           <li>Invoicing and procurement paperwork</li>
         </ul>
-        <span class="btn btn-ghost btn-off" aria-disabled="true" data-contact>Contact us</span>
+        <a class="btn btn-ghost" href="mailto:sales@uptight.io?subject=Uptight%20Enterprise" data-contact>Contact sales</a>
       </article>
     </div>
-    <p class="roadmap"><b>Upgrading is a switch, not a migration:</b> paid plans run the Pro build, published openly next to Community. Add the <code>pro</code> component to the apt source, or use the <code>-pro</code> Docker tags, then add your licence key. Same config, same database, same agents. <a class="accent" href="docs/install-central.html#pro">How</a>.</p>
+    <p class="roadmap"><b>Upgrading is a switch, not a migration:</b> paid plans run the Pro build, published openly next to Community. Add the <code>pro</code> component to the apt source, or use the <code>-pro</code> Docker tags, then add your license key. Same config, same database, same agents. <a class="accent" href="docs/install-central.html#pro">How</a>.</p>
     <p class="roadmap"><b>On the roadmap:</b> Uptight Cloud, a hosted version for teams that would rather not run it.</p>
   </div>
 </section>
@@ -367,8 +363,8 @@ docker compose logs uptight | grep setup_url</code></pre>
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
-    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="docs/">Docs</a><a href="docs/troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="#pricing">Pricing</a></nav>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="docs/">Docs</a><a href="docs/troubleshooting.html">Troubleshooting</a><a href="#pricing">Pricing</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="terms">Terms</a><a href="privacy">Privacy</a><a href="eula">EULA</a></nav>
   </div>
 </footer>
 

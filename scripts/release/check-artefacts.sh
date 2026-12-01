@@ -7,7 +7,7 @@
 # Always, over every file under PATH, and inside every .tar, .tar.gz, .tgz
 # and .deb, recursively: fails on anything that looks like a secret, a file
 # named *.key, an uptight-release private key, a PGP or PEM private key, or
-# a licence key (uptight-1.<payload>.<signature>). Nothing found is printed;
+# a license key (uptight-1.<payload>.<signature>). Nothing found is printed;
 # only where.
 #
 # With --version, for every directory PATH:

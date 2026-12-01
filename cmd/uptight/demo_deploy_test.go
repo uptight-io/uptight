@@ -82,7 +82,7 @@ func TestDemoDeployRefusesPublicDemo(t *testing.T) {
 func TestDemoDeployRefusesLicensedApp(t *testing.T) {
 	calls, stderr, err := runDemoDeploy(t, `[{"Name":"pro-staging"}]`, `[{"Name":"UPTIGHT_LICENSE","Digest":"x"}]`, nil, "pro-staging")
 	require.Error(t, err)
-	require.Contains(t, stderr, "it has a licence key")
+	require.Contains(t, stderr, "it has a license key")
 	require.Empty(t, deployCall(calls))
 }
 
@@ -98,7 +98,7 @@ func TestDemoDeployOtherApp(t *testing.T) {
 	require.Contains(t, d, "UPTIGHT_DEMO_URL=https://my-demo.fly.dev ")
 	require.NotContains(t, d, "GO_TAGS")
 
-	// An existing app without a licence key is redeployed.
+	// An existing app without a license key is redeployed.
 	calls, _, err = runDemoDeploy(t, `[{"Name":"my-demo"}]`, `[]`, nil, "my-demo")
 	require.NoError(t, err)
 	require.NotContains(t, calls, "apps create my-demo")

@@ -13,7 +13,7 @@ const FLASH = Object.freeze({
   rewatched: ['success', 'Watching again'],
   rule_created: ['success', 'Rule created'],
   saved: ['success', 'Saved'],
-  saved_not_running: ['warning', 'Saved, but not running: escalation and on-call need an Uptight Team licence (alert rules still notify their own channels)'],
+  saved_not_running: ['warning', 'Saved, but not running: escalation and on-call need an Uptight Team license (alert rules still notify their own channels)'],
   deleted: ['success', 'Deleted'],
   retired: ['success', 'Agent retired'],
   revoked: ['success', 'Agent revoked'],
@@ -41,7 +41,7 @@ const FLASH = Object.freeze({
   remediation_queued: ['success', 'Fix queued; each server applies it on its next push'],
   remediation_none: ['warning', 'Nothing queued'],
   remediation_canceled: ['success', 'Fix canceled'],
-  needs_licence: ['warning', 'Not available in this edition'],
+  needs_license: ['warning', 'Not available in this edition'],
   error: ['danger', 'Action failed'],
 });
 

@@ -1,14 +1,14 @@
 'use strict';
 
-// The licence strip at the top of every page, read from the summary's
-// edition (GET /api/v1/summary .edition): the host count over the licence's
-// host limit, and the licence notice (a licence in its grace period, one
+// The license strip at the top of every page, read from the summary's
+// edition (GET /api/v1/summary .edition): the host count over the license's
+// host limit, and the license notice (a license in its grace period, one
 // that has expired, or a key a paid build could not use). An older central
 // has no edition and shows nothing. The host limit is soft: the text says
-// monitoring and alerting continue, because they do. An expired licence is
+// monitoring and alerting continue, because they do. An expired license is
 // not: its paid features are off, so its strip is red and stays. Only
 // admins see the strips: they are the ones who retire agents (agent.manage)
-// and install a licence.
+// and install a license.
 
 const TIERS = { team: 'Team', business: 'Business', enterprise: 'Enterprise' };
 
@@ -59,18 +59,18 @@ function planBanners(summary, can) {
   }
   if (typeof ed.notice === 'string' && ed.notice) {
     // Only a paid build sends a notice. A paid edition with one is in its
-    // grace period; a Community one with the licence's dates has expired
+    // grace period; a Community one with the license's dates has expired
     // (its paid features are off); any other Community one has no usable
     // key, so its paid features are off too.
     const paid = typeof ed.edition === 'string' && ed.edition !== 'community';
     const expired = !paid && typeof ed.expires === 'string' && ed.expires !== '';
     if (expired) {
       out.push({
-        level: 'danger', text: `Licence: ${ed.notice}. Paid features are off, escalation and on-call paging included.`,
+        level: 'danger', text: `License: ${ed.notice}. Paid features are off, escalation and on-call paging included.`,
         servers: null, dismissKey: null,
       });
     } else {
-      out.push({ level: 'warning', text: `Licence: ${ed.notice}.`, servers: null, dismissKey: `notice:${ed.notice}` });
+      out.push({ level: 'warning', text: `License: ${ed.notice}.`, servers: null, dismissKey: `notice:${ed.notice}` });
     }
   }
   return out;

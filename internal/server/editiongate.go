@@ -33,7 +33,7 @@ func notRunning(f edition.Feature) string {
 
 // editionWarnings are the config warnings of objects cfg configures that the
 // running edition does not run. They are warnings, never problems: a
-// licence lapse or a downgrade must not stop a config from loading.
+// license lapse or a downgrade must not stop a config from loading.
 func editionWarnings(cfg *config.Config) []string {
 	if edition.Has(edition.Escalations) || (len(cfg.Escalations) == 0 && len(cfg.OnCall) == 0) {
 		return nil
@@ -84,7 +84,7 @@ func (s *Server) logEditionWarnings(cfg *config.Config, rev string) {
 }
 
 // noteEscalationEdition logs, once, a change of the escalations feature
-// since the last load or sweep (a licence that lapsed or arrived at runtime,
+// since the last load or sweep (a license that lapsed or arrived at runtime,
 // without a reload) when cfg configures escalation or on-call.
 func (s *Server) noteEscalationEdition(cfg *config.Config, rev string) {
 	now := escState()

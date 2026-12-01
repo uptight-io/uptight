@@ -17,14 +17,10 @@
 <meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=blue">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="docs.css">
 </head>
 <body>
-<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
@@ -159,7 +155,7 @@ sudo uptight-hub users setup-link --admin &lt;your-name&gt;</code></pre>
 <p>For the agent module, see <a href="agent-linux.html#nixos">the agent on NixOS</a>.</p>
 
 <h2 id="pro">Upgrading to a paid plan</h2>
-<p>Team, Business and Enterprise run the Pro build of central and the web UI: a separate, public build that replaces <code>uptight</code> and <code>uptight-web</code> in place, with the same server.yaml, database and agents. It is published under the Uptight commercial licence and unlocked by your licence key (<a href="downloads.html#editions">the Pro channel</a>).</p>
+<p>Team, Business and Enterprise run the Pro build of central and the web UI: a separate, public build that replaces <code>uptight</code> and <code>uptight-web</code> in place, with the same server.yaml, database and agents. It is published under the <a href="../eula">Uptight commercial license</a> and unlocked by your license key (<a href="downloads.html#editions">the Pro channel</a>).</p>
 <p><b>apt</b>: add the <code>pro</code> component, install, and put the key in place:</p>
 <pre><code>sudo sed -i 's/ stable main$/ stable main pro/' /etc/apt/sources.list.d/uptight.list
 sudo apt update &amp;&amp; sudo apt install uptight uptight-web
@@ -171,15 +167,15 @@ sudo apt update &amp;&amp; sudo apt install --allow-downgrades uptight=&lt;versi
 <p><b>Docker</b>: set <code>UPTIGHT_EDITION=-pro</code> in <code>.env</code> (compose.yaml then runs the Pro images of the same release, also pinned to their signed digests), store the key, and restart:</p>
 <pre><code>docker compose run --rm -T init set-license &lt; license.key
 docker compose up -d</code></pre>
-<p><b>Elsewhere</b>: the Pro tarballs are at <code>https://downloads.uptight.io/pro/&lt;version&gt;/</code>. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
-<p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>, and the web UI shows a notice. An expired licence keeps working for 14 days. The licence is checked again every day, so a renewed key takes effect without a restart (high availability and vulnerability scanning change at the next restart).</p>
+<p><b>Elsewhere</b>: the Pro tarballs are at <code>https://downloads.uptight.io/pro/&lt;version&gt;/</code>. Put the license key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
+<p>A missing, invalid or expired license never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>, and the web UI shows a notice. An expired license keeps working for 14 days. The license is checked again every day, so a renewed key takes effect without a restart (high availability and vulnerability scanning change at the next restart).</p>
 </main>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
-    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="../terms">Terms</a><a href="../privacy">Privacy</a><a href="../eula">EULA</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

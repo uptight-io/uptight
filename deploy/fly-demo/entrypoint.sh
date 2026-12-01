@@ -11,7 +11,7 @@ AS_PG="setpriv --reuid=postgres --regid=postgres --init-groups"
 AS_UPTIGHT="setpriv --reuid=uptight --regid=uptight --init-groups"
 AS_WEB="setpriv --reuid=uptight-web --regid=uptight-web --init-groups"
 
-# The Pro build's licence key, from a Fly secret (fly secrets set
+# The Pro build's license key, from a Fly secret (fly secrets set
 # UPTIGHT_LICENSE=...): written where central reads it, readable by central
 # only, and taken out of the environment so no other process inherits it.
 # Without it, or on the Community build, central runs as Community.

@@ -365,7 +365,7 @@ test('settings edit save uses PUT with version', async t => {
 });
 
 test('settings save says when an escalation or on-call rotation will not run', async t => {
-  const notRunning = 'escalation and on-call need an Uptight Team licence';
+  const notRunning = 'escalation and on-call need an Uptight Team license';
   const { app } = await withApp(t, {}, {
     'POST /api/v1/config/escalations': (req, body) => [201, { kind: 'escalations', name: 'e1', owner: 'ui', version: 1, spec: body.spec,
       warnings: ['escalations: 1 escalation(s) (e1) is accepted but not running: ' + notRunning], not_running: notRunning }],
@@ -381,7 +381,7 @@ test('settings save says when an escalation or on-call rotation will not run', a
   assert.equal(plain.headers.get('location'), '/settings?tab=channels&flash=saved&subject=c2');
 
   const page = await get(app, '/settings?tab=escalations&flash=saved_not_running&subject=e1');
-  assert.ok(page.body.includes('Saved, but not running: escalation and on-call need an Uptight Team licence'), 'the warning shows');
+  assert.ok(page.body.includes('Saved, but not running: escalation and on-call need an Uptight Team license'), 'the warning shows');
 });
 
 test('settings export', async t => {
@@ -1248,7 +1248,7 @@ test('data sources tab', async t => {
     sources: [
       source(),
       source({ name: 'prom', type: 'prometheus', push_path: undefined, interval_s: 60, running: false,
-        not_running: 'a prometheus source needs an Uptight Team licence', last_data_at: null, hosts: 0, checks: 0 }),
+        not_running: 'a prometheus source needs an Uptight Team license', last_data_at: null, hosts: 0, checks: 0 }),
       source({ name: 'broken', last_error: 'host "" is not a usable host name', last_error_at: MIN_AGO,
         conflicts: ['web1:cpu', 'web1:memory'] }),
       source({ name: 'new<b>', last_data_at: null }),
@@ -1264,7 +1264,7 @@ test('data sources tab', async t => {
   assert.match(rows[0], /badge positive">receiving/);
   assert.match(rows[0], /<a href="\/servers">3<\/a>/);
   assert.match(rows[1], /Prometheus<div class="help-text">every 1m/);
-  assert.match(rows[1], /not running<\/span><div class="help-text">a prometheus source needs an Uptight Team licence/);
+  assert.match(rows[1], /not running<\/span><div class="help-text">a prometheus source needs an Uptight Team license/);
   assert.match(rows[2], /badge negative">error/);
   assert.match(rows[2], /host &#34;&#34; is not a usable host name|host &quot;&quot; is not a usable host name/);
   assert.match(rows[2], /data-conflicts>2 check names are already used by an agent and ignored: web1:cpu, web1:memory/);
@@ -1287,15 +1287,15 @@ test('data sources tab', async t => {
   assert.match(old.body, /does not have data sources yet/);
 });
 
-test('audit tab without the licence shows a notice, not an error', async t => {
+test('audit tab without the license shows a notice, not an error', async t => {
   const { app, api } = await withApp(t, {}, {
-    'GET /api/v1/audit': () => [403, { error: 'the audit log needs an Uptight Team licence', needs: 'audit_log' }],
+    'GET /api/v1/audit': () => [403, { error: 'the audit log needs an Uptight Team license', needs: 'audit_log' }],
   });
   const res = await get(app, '/settings?tab=audit');
   assert.equal(res.status, 200);
   assert.ok(lastCall(api, 'GET', '/api/v1/audit'));
   assert.ok(res.body.includes('data-audit-needs'));
-  assert.ok(res.body.includes('The audit log needs an Uptight Team licence. Audit entries are still recorded and appear here when a Team licence is installed.'));
+  assert.ok(res.body.includes('The audit log needs an Uptight Team license. Audit entries are still recorded and appear here when a Team license is installed.'));
   assert.ok(!res.body.includes('No audit entries'), 'no table');
   assert.ok(!res.body.includes('id="f-target-kind"'), 'no filters');
   assert.match(res.body, /href="\/settings\?tab=audit"[^>]*>Audit</, 'the tab stays');

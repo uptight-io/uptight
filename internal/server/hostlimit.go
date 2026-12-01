@@ -11,7 +11,7 @@ import (
 	"uptight.io/uptight/internal/store"
 )
 
-// hostLimitGrace is how long an installation may stay over its licence's
+// hostLimitGrace is how long an installation may stay over its license's
 // host limit before the notice says the grace period has ended. The limit
 // is soft: nothing turns off, before or after.
 const hostLimitGrace = 30 * 24 * time.Hour
@@ -24,7 +24,7 @@ const (
 )
 
 // HostUsage is the leader's last count of the hosts this installation
-// monitors against its licence's host limit (EditionView.Hosts).
+// monitors against its license's host limit (EditionView.Hosts).
 type HostUsage struct {
 	Hosts    int `json:"hosts"`
 	MaxHosts int `json:"max_hosts"`
@@ -44,7 +44,7 @@ type HostUsage struct {
 type EditionView struct {
 	edition.Info
 	// Hosts is absent while the edition has no host limit (Community, an
-	// unlimited licence), and until the leader's first count under it.
+	// unlimited license), and until the leader's first count under it.
 	Hosts *HostUsage `json:"hosts,omitempty"`
 }
 
@@ -98,7 +98,7 @@ func (s *Server) countHosts(ctx context.Context, now time.Time) (int, error) {
 // and records the count, so every node can show it and the grace period
 // survives restarts and failovers. Under no limit it leaves the record as
 // it is: hostUsage shows nothing then, and a later count under the same
-// limit keeps when it went over, so a restart that did not read the licence
+// limit keeps when it went over, so a restart that did not read the license
 // (or an expiry and a renewal on the same plan) does not start a new grace
 // period; a different limit starts afresh (RecordPlanUsage). It logs when
 // the state changes; it never turns anything off. The leader calls it from
@@ -126,13 +126,13 @@ func (s *Server) checkHostLimit(ctx context.Context, now time.Time) error {
 	switch v.State {
 	case hostsOK:
 		if prev != "" {
-			slog.Info("host limit: the installation is back within its licence's host limit", attrs...)
+			slog.Info("host limit: the installation is back within its license's host limit", attrs...)
 		}
 	case hostsOver:
-		slog.Warn("host limit: the installation monitors more hosts than its licence covers; monitoring and alerting continue",
+		slog.Warn("host limit: the installation monitors more hosts than its license covers; monitoring and alerting continue",
 			append(attrs, "grace_ends", v.GraceEnds.Format(time.DateOnly))...)
 	case hostsGraceEnded:
-		slog.Warn("host limit: the installation monitors more hosts than its licence covers and the grace period has ended; monitoring and alerting continue",
+		slog.Warn("host limit: the installation monitors more hosts than its license covers and the grace period has ended; monitoring and alerting continue",
 			append(attrs, "grace_ended", v.GraceEnds.Format(time.DateOnly))...)
 	}
 	return nil
@@ -153,7 +153,7 @@ func usageView(u store.PlanUsage, now time.Time) *HostUsage {
 }
 
 // hostUsage is the recorded host count under the running edition's limit,
-// or nil when there is no limit or no count under it yet (a licence that
+// or nil when there is no limit or no count under it yet (a license that
 // changed since the leader's last count shows nothing until its next).
 func (s *Server) hostUsage(ctx context.Context, now time.Time) (*HostUsage, error) {
 	limit := edition.Current().MaxHosts

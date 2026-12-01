@@ -26,9 +26,9 @@ class ApiError extends Error {
     return this.status === 403 && this.data && typeof this.data.needs_permission === 'string' ? this.data.needs_permission : '';
   }
 
-  // needsLicence is the feature a 403 from central's edition names (the
-  // licence lacks it), or ''. It is not a permission refusal.
-  get needsLicence() {
+  // needsLicense is the feature a 403 from central's edition names (the
+  // license lacks it), or ''. It is not a permission refusal.
+  get needsLicense() {
     return this.status === 403 && this.data && typeof this.data.needs === 'string' ? this.data.needs : '';
   }
 

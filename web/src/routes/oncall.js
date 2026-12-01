@@ -11,7 +11,7 @@ const BACK = '/oncall';
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const ID = /^\d{1,18}$/;
 const OLD_CENTRAL = 'Central does not support on-call yet (upgrade central to 0.5)';
-const NOT_RUNNING = 'On-call rotations are configured but not running: they need an Uptight Team licence. '
+const NOT_RUNNING = 'On-call rotations are configured but not running: they need an Uptight Team license. '
   + "Alerts still go to each rule's channels.";
 
 function field(body, name) {
@@ -108,7 +108,7 @@ async function addOverride(req, res, api, name) {
   } catch (err) {
     // The edition's 403 carries needs; a refused permission
     // (needs_permission) goes on to the needs-permission page.
-    if (err instanceof ApiError && err.needsLicence) return res.redirect(303, flashURL(BACK, 'needs_licence', err.message));
+    if (err instanceof ApiError && err.needsLicense) return res.redirect(303, flashURL(BACK, 'needs_license', err.message));
     if (err instanceof ApiError && [400, 404].includes(err.status)) return res.redirect(303, flashURL(BACK, 'error', err.message));
     throw err;
   }

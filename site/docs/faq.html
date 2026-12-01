@@ -17,14 +17,10 @@
 <meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=blue">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="docs.css">
 </head>
 <body>
-<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
@@ -44,7 +40,7 @@
 <p class="crumbs"><a href="./">Docs</a> / Help</p>
 <h1>Frequently asked questions</h1>
 <h2 id="free">Is Uptight free?</h2>
-<p>The Community edition is free and open source under the GNU AGPL v3, with no limit on hosts or checks. Paid plans add features for teams that run production on it, at a flat price per host band: <b>Team</b> up to 50 hosts, <b>Business</b> up to 250 hosts (adds a commercial licence and priority support), and <b>Enterprise</b> beyond that. See <a href="../#pricing">pricing</a>.</p>
+<p>The Community edition is free and open source under the GNU AGPL v3, with no limit on hosts or checks. Paid plans add features for teams that run production on it, at a flat price per host band: <b>Team</b> up to 50 hosts, <b>Business</b> up to 250 hosts (adds a commercial license and priority support), and <b>Enterprise</b> beyond that. See <a href="../#pricing">pricing</a>.</p>
 <h2 id="hosts">What happens if I go over my plan's hosts?</h2>
 <p>Nothing stops. Uptight shows a notice saying how many hosts it monitors and how many the plan covers, and after 30 days the notice can't be dismissed. Monitoring, alerting and every paid feature keep working. Hosts are servers with an enrolled agent plus hosts a data source reports, each counted once; retired and revoked agents don't count.</p>
 <h2 id="platforms">Which operating systems does the agent support?</h2>
@@ -56,18 +52,19 @@
 <h2 id="changes">Does the agent change my servers?</h2>
 <p>By default the agent only reads: processes, units, disks, packages, Docker containers. Two things can change a host, and they have different defaults.</p>
 <p><b>Agent upgrades</b> are <b>on by default</b> (<code>auto_upgrade: true</code>) on every platform. Central decides when (<em>Upgrade now</em>, or <code>agent_upgrades</code> rings <span class="pro">Team</span>) and sends only a version, never a URL, binary, path or command. A deb install then installs that uptight-agent version, and nothing else, from its own apt sources. From 0.10.0, macOS, Windows, FreeBSD and Linux binary installs of an agent built with a release key download an Ed25519-signed release from <code>upgrade_url</code>, swap it in, and roll back if the new version does not reach central within 10 minutes. Central can only choose a newer signed release. Opt a host out with <code>auto_upgrade: false</code> in agent.yaml on any platform; on deb installs <code>apt-mark hold uptight-agent</code> or <code>systemctl disable --now uptight-agent-upgrade.path</code> also work. Nix and Docker installs are <i>manual</i>: central never upgrades them.</p>
-<p> <span class="pro">Team</span> <b>Vulnerability remediation</b> upgrades vulnerable packages when both central's <code>vulnerability_remediation</code> and the host's <code>remediation.enabled</code> are on: only installed packages, only to newer versions from the host's own signed apt sources, never removing or downgrading anything, honouring <code>apt-mark hold</code> and your allow and deny lists, and never rebooting. It is <b>off unless both switches are on</b>. Central sends package names and versions, never commands. See <a href="agent-linux.html#remediation">how it works</a>.</p>
+<p> <span class="pro">Team</span> <b>Vulnerability remediation</b> upgrades vulnerable packages when both central's <code>vulnerability_remediation</code> and the host's <code>remediation.enabled</code> are on: only installed packages, only to newer versions from the host's own signed apt sources, never removing or downgrading anything, honoring <code>apt-mark hold</code> and your allow and deny lists, and never rebooting. It is <b>off unless both switches are on</b>. Central sends package names and versions, never commands. See <a href="agent-linux.html#remediation">how it works</a>.</p>
 <h2 id="data">What leaves my network?</h2>
-<p>Nothing, unless you configure it. Agents talk to your central; alerts go to the channels you set up. The agent reads cloud instance metadata (<code>aws_metadata</code>) only on the host itself.</p>
+<p>Nothing about your servers, and there is no telemetry: Uptight never reports usage, errors or crashes to us, central and the web UI never check for new versions, and license keys are checked offline. Agents talk only to your central, and alerts go to the channels you set up. The agent reads cloud instance metadata (<code>aws_metadata</code>) only on the host itself. Apart from what you configure, only these connections leave your network:</p>
 <ul>
-<li><b>Agent upgrades</b>: deb agents upgrade from the host's own apt sources. Self-updating agents download <code>&lt;upgrade_url&gt;/x.y.z/uptight-agent-x.y.z-&lt;os&gt;-&lt;arch&gt;</code> and its <code>.sig</code>, over HTTPS (plain http only when agent.yaml sets <code>allow_insecure_http: true</code>). <code>upgrade_url</code> may point at any mirror.</li>
-<li><b>Vulnerability feeds</b> <span class="pro">Team</span>: central's leader connects to <code>osv-vulnerabilities.storage.googleapis.com</code>, <code>www.cisa.gov</code>, <code>epss.empiricalsecurity.com</code>, and <code>nvd.nist.gov</code> only when NixOS servers exist. It honours <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>.</li>
-<li><b>MCP</b>: what an AI assistant reads through the MCP server goes to whatever AI provider the assistant uses.</li>
+<li><b>Agent upgrades</b>, only when central orders one (<em>Upgrade now</em>, or <code>agent_upgrades</code> rings <span class="pro">Team</span>). Official self-updating agent builds (macOS, Windows, FreeBSD and Linux binary installs) download <code>&lt;upgrade_url&gt;/x.y.z/uptight-agent-x.y.z-&lt;os&gt;-&lt;arch&gt;</code> and its <code>.sig</code> from downloads.uptight.io, over HTTPS (plain http only when agent.yaml sets <code>allow_insecure_http: true</code>). Set <code>upgrade_url</code> to use your own mirror instead. Deb agents upgrade from the host's own apt sources.</li>
+<li><b>apt</b>: hosts that use the apt.uptight.io repository fetch its package lists and packages when apt runs, as with any apt repository.</li>
+<li><b>Vulnerability feeds</b> <span class="pro">Team</span>: central's leader downloads public data from <code>osv-vulnerabilities.storage.googleapis.com</code>, <code>www.cisa.gov</code>, <code>epss.empiricalsecurity.com</code>, and <code>nvd.nist.gov</code> only when NixOS servers exist. It sends no inventory, and honors <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>.</li>
 </ul>
+<p>Everything else is yours to configure: alert channels, outside checks, data sources, a dead man's switch, and the MCP server, where what an AI assistant reads goes to whatever AI provider the assistant uses. So uptight.io only ever sees a host's IP address, its version and the file it asks for, when it downloads from apt.uptight.io or downloads.uptight.io. See the <a href="../privacy">privacy policy</a>.</p>
 <h2 id="install">How do I install it?</h2>
 <p>Central and the web UI: <code>curl -fsSLO https://uptight.io/compose.yaml &amp;&amp; docker compose up -d</code> to try it, or the apt repository (<code>apt install uptight uptight-web</code>) for production; see <a href="install-central.html">Install central</a>. An agent: <code>curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- --central https://… --token-file …</code> on Linux, macOS and FreeBSD, and <code>install-agent.ps1</code> on Windows. Every download is signed with keys that never touch CI: see <a href="downloads.html">downloads and verification</a>.</p>
 <h2 id="pro-download">Where do I get the paid version?</h2>
-<p>The Pro build is public: add the <code>pro</code> component to the apt source, or use the <code>-pro</code> Docker tags, and add your licence key. Your data and configuration stay as they are. See <a href="install-central.html#pro">upgrading to a paid plan</a>. It is published under the Uptight commercial licence; Community stays AGPL.</p>
+<p>The Pro build is public: add the <code>pro</code> component to the apt source, or use the <code>-pro</code> Docker tags, and add your license key. Your data and configuration stay as they are. See <a href="install-central.html#pro">upgrading to a paid plan</a>. It is published under the <a href="../eula">Uptight commercial license</a>; Community stays AGPL.</p>
 <h2 id="upgrade">How do I upgrade?</h2>
 <p>Upgrade central first (its restart applies database migrations), then the web UI, then agents. With apt, <code>apt upgrade</code>; with Docker, download the new compose.yaml (it pins the release's signed image digests) and <code>docker compose up -d</code>. Central can upgrade agents for you: deb installs through apt, and macOS, Windows, FreeBSD and Linux binary installs by signed self-update. Use <b>Upgrade now</b> per server, or rings (<code>agent_upgrades</code>) <span class="pro">Team</span>.</p>
 <h2 id="ai">Can an AI assistant read it?</h2>
@@ -96,12 +93,19 @@
 <p><b>Coming:</b> sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) in the next release, free in every edition. Roles from your identity provider's groups come with <span class="pro">Team</span>. SCIM, SAML on request, audit export and roles scoped to a team come with Business.</p>
 <h2 id="quiet">Why did a new check not alert straight away?</h2>
 <p>A check that a config reload adds or changes holds its alerts for <code>config_quiet</code>, 5 minutes by default, so a mistake doesn't page anyone while you fix it. Its page says "Alerts held until …". An incident still open when the quiet ends is announced once.</p>
+<h2 id="feedback">How do I request a feature or report a bug?</h2>
+<ul>
+<li><b>Ideas and feature requests:</b> post in <a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Ideas on GitHub Discussions</a>, where others can vote and add their use case, or open a <a href="https://github.com/uptight-io/uptight/issues/new/choose">feature request</a> issue. The <a href="https://github.com/uptight-io/uptight#roadmap">roadmap</a> shows what is coming.</li>
+<li><b>Bugs:</b> open a <a href="https://github.com/uptight-io/uptight/issues/new/choose">bug report</a> issue with your versions (<code>uptight version</code>, <code>uptight-agent version</code>) and what you saw. The <a href="troubleshooting.html">troubleshooting</a> page may already have the answer.</li>
+<li><b>Security vulnerabilities:</b> report them privately to <a href="mailto:security@uptight.io">security@uptight.io</a> or through GitHub's <a href="https://github.com/uptight-io/uptight/security/advisories/new">Report a vulnerability</a>, never in a public issue or discussion.</li>
+<li><b>Team and Business customers</b> may also email <a href="mailto:support@uptight.io">support@uptight.io</a>.</li>
+</ul>
 <h2 id="demo">What is the live demo?</h2>
 <p><a href="https://demo.uptight.io">demo.uptight.io</a> is a read-only Uptight with made-up data. It runs PostgreSQL, central, uptight-web with <code>UPTIGHT_WEB_DEMO=1</code>, an agent watching the demo machine, and a feeder that pushes six made-up hosts every 30 seconds through a push data source: db-01, web-01, web-02, win-app-01, nas-01 and build-01.</p>
 <ul>
 <li>Nothing can be changed: every request that is not GET or HEAD is refused, so no mute, ack, Test now or channel send reaches central.</li>
 <li>It starts fresh on every restart or deploy, and keeps 48 hours of raw results and 30 days of hourly summaries.</li>
-<li>It runs the Pro build with a demo licence, so the Security page and the other Team features are shown, on an Ubuntu 24.04 server whose own packages are listed and matched against vulnerabilities. Only uptight-web is public: no MCP endpoint or status page listener.</li>
+<li>It runs the Pro build with a demo license, so the Security page and the other Team features are shown, on an Ubuntu 24.04 server whose own packages are listed and matched against vulnerabilities. Only uptight-web is public: no MCP endpoint or status page listener.</li>
 </ul>
 <p>Run the Community edition of it locally (demo.uptight.io itself is built from the private Pro repository, so these commands show no Security page, no audit log viewer, and on-call as not running):</p>
 <pre><code>docker build -f deploy/fly-demo/Dockerfile -t uptight-demo .
@@ -112,8 +116,8 @@ docker run --rm -p 8080:8080 uptight-demo</code></pre>
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
-    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="../terms">Terms</a><a href="../privacy">Privacy</a><a href="../eula">EULA</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

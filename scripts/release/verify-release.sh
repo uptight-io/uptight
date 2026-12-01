@@ -42,7 +42,7 @@
 #   verify-release.sh scan PATH...
 #       reltool scan: fails when a file, or a member of a deb or tarball,
 #       looks like a secret (a release private key, a PGP or PEM private
-#       key, a whole licence key, a *.key file).
+#       key, a whole license key, a *.key file).
 #
 #   verify-release.sh public-names --sums FILE --version V
 #       The names of the release's public files (downloads.uptight.io/

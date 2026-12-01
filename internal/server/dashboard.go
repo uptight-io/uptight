@@ -886,7 +886,7 @@ type SummaryView struct {
 	// ByType is typeProblems of the counted checks: the check types with a
 	// down or warning check, as on the dashboard. Never nil.
 	ByType []TypeProblems `json:"by_type"`
-	// Edition is GET /api/v1/edition: the running edition, its licence
+	// Edition is GET /api/v1/edition: the running edition, its license
 	// notice and, under a host limit, the host count against it.
 	Edition EditionView `json:"edition"`
 }

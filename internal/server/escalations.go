@@ -66,7 +66,7 @@ type IncidentEscalationView struct {
 	// NotRunning says why the incident's chains do not start or advance,
 	// when the running edition lacks escalations and the incident has
 	// chains or names escalations; "" otherwise. A chain's own State is as
-	// stored: a chain left running by a lapsed licence stays "running".
+	// stored: a chain left running by a lapsed license stays "running".
 	NotRunning string `json:"not_running,omitempty"`
 }
 

@@ -63,7 +63,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// A paid edition reads its licence here; the open source build has
+	// A paid edition reads its license here; the open source build has
 	// nothing registered and stays the Community edition.
 	edition.Start(ctx)
 	if e := edition.Current(); e.Notice != "" {

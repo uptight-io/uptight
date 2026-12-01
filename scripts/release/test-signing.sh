@@ -10,7 +10,7 @@
 #   - Release hashes that do not match a Packages file
 #   - an image whose binary differs
 #   - a tampered .sig, and a tampered InRelease
-#   - a Pro bundle holding a licence-shaped string
+#   - a Pro bundle holding a license-shaped string
 # plus a few more (SHA256SUMS, pool path, a Pro deb in main, a changed
 # /sbin/tini or CA bundle in the central image, an image index in IMAGES,
 # a Release field apt-index.sh never writes, files nobody signed in the
@@ -440,7 +440,7 @@ dig=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}'
 sed -i "s|^\($PREFIX/uptight-web pro linux/$ARCH\) .*|\1 $dig|" "$d/IMAGES"
 expect_refused image-extra "/usr/local/bin/node-helper is neither in the base image" "$d"
 
-d=$(copy_draft licence)
+d=$(copy_draft license)
 lic="uptight-1.$(python3 -I -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(30)).decode().rstrip("="))').$(python3 -I -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(60)).decode().rstrip("="))')"
 t=$W/tmp/lic
 rm -rf "$t" "$W/pro-lic"
@@ -460,7 +460,7 @@ with tarfile.open(fileobj=src, mode="r:gz") as tin, tarfile.open(path, "w:gz") a
     tout.addfile(ti, io.BytesIO(text))
 PY
 flat_tar "$d/uptight-pro-bundle-$V.tar" "$t"
-expect_refused licence "a licence key" "$d"
+expect_refused license "a license key" "$d"
 
 d=$(copy_draft ci-signature)
 cp "$OUT/uptight-agent-$V-linux-amd64.sig" "$d/"
