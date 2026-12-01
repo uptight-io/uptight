@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { startFakeApi, startApp, startStatusApp } = require('./helpers');
+const { startFakeApi, startApp, startStatusApp, RELAY: RELAY_DEFAULT } = require('./helpers');
 const { createApi, requestContext } = require('../src/api');
 const { csrfKey, issueToken, sessionCsrf } = require('../src/csrf');
 
@@ -127,14 +127,28 @@ test('a polled partial is background activity', async t => {
   assert.equal(call.headers['x-uptight-activity'], 'background');
 });
 
-test('the groups header is not forwarded with the API token', async t => {
+test('the groups header goes out only when central names one (auth.header.groups_header)', async t => {
   const api = await startFakeApi({ 'GET /api/v1/summary': () => [200, {}] });
-  const app = await startApp(api.url, { UPTIGHT_WEB_GROUPS_HEADER: 'X-Forwarded-Groups' });
+  const app = await startApp(api.url);
   t.after(async () => { await app.close(); await api.close(); });
   await (await fetch(`${app.url}/nowhere`, { headers: { 'X-Forwarded-User': 'alice', 'X-Forwarded-Groups': 'admins' } })).text();
   const call = api.calls.find(c => c.path === '/api/v1/summary');
-  assert.equal(call.headers.authorization, 'Bearer t0k');
-  assert.deepEqual(relayHeadersOf(call), []);
+  assert.equal(call.headers.authorization, `Bearer ${RELAY_DEFAULT}`);
+  assert.equal(call.headers['x-uptight-proxy-groups'], undefined);
+});
+
+test('a 400 that says central changed its auth.mode asks for its settings again', async t => {
+  const api = await startFakeApi({
+    'GET /api/v1/summary': () => [400, { error: 'bad_request', reason: 'header_not_accepted' }],
+    'GET /api/v1/dashboard': () => [400, { error: 'bad_request', reason: 'header_not_accepted' }],
+  });
+  let nudges = 0;
+  const app = await startApp(api.url, {}, { extra: { onModeMismatch: () => { nudges += 1; } } });
+  t.after(async () => { await app.close(); await api.close(); });
+  const res = await fetch(`${app.url}/`, { headers: { 'X-Forwarded-User': 'alice' } });
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /changed how people sign in/);
+  assert.ok(nudges >= 1, 'the supervisor is nudged');
 });
 
 test('the header-mode CSRF key comes from the relay token', async t => {
@@ -147,7 +161,7 @@ test('the header-mode CSRF key comes from the relay token', async t => {
     redirect: 'manual',
   });
   const old = await post(issueToken(csrfKey('t0k'), 'alice', now));
-  assert.equal(old.status, 403, 'a token keyed from the API token is refused');
+  assert.equal(old.status, 403, 'a token keyed from another credential is refused');
   await old.text();
   const ok = await post(issueToken(csrfKey(RELAY), 'alice', now));
   assert.equal(ok.status, 303);

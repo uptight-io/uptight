@@ -34,9 +34,12 @@ ping_privileged: false
 #     aliases: { mypkg: ["vendor:product"] }
 #     ignore: [man-db]
 
-# Built-in sign-in (README "Built-in sign-in"): local accounts with
-# two-factor, served by uptight-web at public_url. The first admin comes
-# from a setup link:
+# Built-in sign-in (README "Built-in sign-in"; native is also what a
+# server.yaml without auth.mode gets): local accounts with two-factor,
+# served by uptight-web at public_url, which uptight-web reads from here.
+# The first admin's one-time setup link (valid 1h) is in central's log:
+#   docker compose -f deploy/docker-compose.yaml logs uptight | grep setup_url
+# or make one:
 #   docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me
 # public_url may be plain http here only because it is localhost.
 auth:
@@ -47,21 +50,28 @@ auth:
   # secret and people use tokens they make in Settings > Tokens.
   api_token_access: admin
 
-# Every auth option (README "Users and roles"). Without an auth block
-# central runs in header mode: uptight-web forwards the user your sign-in
-# proxy names, each new name becomes a user with default_role (admin), and
-# admins can lower roles in Settings > Users. Read at start only; give
-# every HA node the same block, secret key and relay tokens. sudo uptight
-# auth init adds a secret key and a relay token.
+# Every auth option (README "Users and roles"). mode: header trusts a
+# sign-in proxy instead: uptight-web forwards the user the proxy names in
+# header.identity_header, each new name becomes a user with default_role
+# (admin), and admins can lower roles in Settings > Users. uptight-web reads
+# mode, public_url and header.* from central, and needs a relay token in
+# either mode. Read at start only; give every HA node the same block, secret
+# key and relay tokens. sudo uptight auth init adds a secret key and a relay
+# token.
 # auth:
-#   mode: header                       # header (default) | native
+#   mode: header                       # native (default) | header
 #   secret_key: ${secret:auth_key}     # base64 of 32 bytes: head -c 32 /dev/urandom | base64 (UPTIGHT_AUTH_SECRET_KEY)
 #   web_tokens:                        # relay tokens; uptight-web sends one as UPTIGHT_WEB_TOKEN (UPTIGHT_WEB_TOKEN here adds one named "env")
 #     - name: web
 #       token: ${secret:web_token}     # at least 32 characters, unlike every other token
+#   allow_http: false                  # true: built-in sign-in over plain http on a LAN public_url (passwords cross the network unencrypted)
 #   header:
 #     default_role: admin              # role of new header users; native mode with enabled: true allows none or viewer only
 #     tokens: false                    # true lets header users own API and MCP tokens; a token keeps working after the proxy drops them
+#     identity_header: X-Forwarded-User  # the header your sign-in proxy names the user in
+#     groups_header: X-Forwarded-Groups  # optional: the proxy's groups header, passed to central (not used for roles yet)
+#     default_user: web                # user for a request without identity_header
+#     proxy_addrs: [127.0.0.1]         # your sign-in proxy's addresses and CIDRs: uptight-web takes identity_header only from them; required with mode native and enabled: true
 #   api_token_access: admin            # native mode: off (default) | admin
 #   session:
 #     idle_timeout: 8h
@@ -74,6 +84,9 @@ auth:
 #     require_totp: admin              # none | admin | all
 #     password_min_length: 12          # at least 8
 #     passkeys: true                   # sign in with a passkey; needs https (or localhost) and a host name in public_url
+#     bootstrap:                       # with no usable admin, the leader logs a 1h setup link (setup_url) at start
+#       enabled: true
+#       username: admin
 #   tokens:                            # API and MCP tokens made in Settings > Tokens
 #     default_lifetime: 2160h
 #     max_lifetime: 8760h              # at most 8760h; tokens always expire

@@ -11,6 +11,8 @@ let
 
   # works when the uptight-web module is not imported
   webOnHost = config.services.uptight-web.enable or false;
+  webListen = config.services.uptight-web.listen or "127.0.0.1:8091";
+  webPort = toString (uptightLib.listenPort webListen);
 
   # built-in sign-in (settings.auth.mode, defaulted to native below)
   native = (cfg.settings.auth.mode or null) == "native";
@@ -36,12 +38,8 @@ let
   # the units whose LoadCredential= reads the generated files
   keygenBefore = [ "uptight.service" ] ++ lib.optional webOnHost "uptight-web.service";
 
-  # UPTIGHT_WEB_ALLOW_HTTP: central checks public_url like uptight-web does
-  hubEnvironment = lib.optionalAttrs cfg.allowHttp {
-    UPTIGHT_WEB_ALLOW_HTTP = "1";
-  };
-
   publicUrl = cfg.settings.public_url or null;
+  allowHttp = cfg.settings.auth.allow_http or false;
 
   # exported by the start script as the overrides internal/config/server.go reads
   envCredentials = [
@@ -124,7 +122,7 @@ let
     # EnvironmentFile= (literal values, UPTIGHT_* only), never sourced: this
     # runs as root
     + uptightLib.hubEnvText {
-      environment = hubEnvironment;
+      environment = { };
       inherit (cfg) environmentFile;
       credentials = envCredentials;
     }
@@ -147,6 +145,11 @@ in
   key = "uptight/nix/modules/uptight.nix";
   _file = ./uptight.nix;
 
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "uptight" "allowHttp" ]
+      "set services.uptight.settings.auth.allow_http = true instead, or better, an https public_url (uptight-web serves https itself).")
+  ];
+
   options.services.uptight = {
     enable = lib.mkEnableOption "the Uptight monitoring server";
 
@@ -165,9 +168,12 @@ in
         default applies. The file is world-readable in the Nix store: deliver
         api_token, database passwords and tokens with the *File options or
         environmentFile instead. config.dir is set through configDir.
-        auth.mode defaults to "native" (built-in sign-in), or to
-        services.uptight-web.auth when uptight-web runs on this host; native
-        mode needs public_url, which follows uptight-web's publicUrl there.
+        auth.mode defaults to "native" (built-in sign-in); uptight-web reads
+        it, public_url, auth.allow_http and auth.header.* from the hub.
+        Native mode needs public_url: with uptight-web on this host and on
+        a loopback listen address it defaults to http://localhost:<port>;
+        for other machines use https://<host>:<port> (uptight-web serves
+        https itself).
       '';
       type = lib.types.submodule {
         freeformType = settingsFormat.type;
@@ -232,13 +238,16 @@ in
     webTokenFile = (secretFileOption "/run/secrets/uptight-web-token" ''
       uptight-web's relay token, added to auth.web_tokens as a token named
       "env" (UPTIGHT_WEB_TOKEN): at least 32 characters, different from every
-      other token. services.uptight-web on the same host sends it instead of
-      the API token. In native mode with no settings.auth.web_tokens it
-      defaults to ${generatedWebTokenFile}, which uptight-keygen.service
-      generates once; a web host elsewhere needs a copy of it.'') // {
-      default = if native && (cfg.settings.auth.web_tokens or [ ]) == [ ] then generatedWebTokenFile else null;
+      other token. uptight-web needs one in every mode; services.uptight-web
+      on the same host sends this one. With no settings.auth.web_tokens, in
+      native mode or with uptight-web on this host, it defaults to
+      ${generatedWebTokenFile}, which uptight-keygen.service generates once;
+      a web host elsewhere needs a copy of it.'') // {
+      default =
+        if (native || webOnHost) && (cfg.settings.auth.web_tokens or [ ]) == [ ]
+        then generatedWebTokenFile else null;
       defaultText = lib.literalMD
-        "`\"${generatedWebTokenFile}\"` (generated) when `settings.auth.mode` is `\"native\"` and `settings.auth.web_tokens` is empty, else `null`";
+        "`\"${generatedWebTokenFile}\"` (generated) when `settings.auth.mode` is `\"native\"` or uptight-web runs on this host, and `settings.auth.web_tokens` is empty, else `null`";
     };
     authSecretKeyFile = (secretFileOption "/run/secrets/uptight-auth-key" ''
       auth.secret_key (UPTIGHT_AUTH_SECRET_KEY): base64 of 32 random bytes
@@ -272,21 +281,6 @@ in
         UPTIGHT_SECRET_<NAME>, UPTIGHT_NODE_ID or UPTIGHT_ADVERTISE_URL. Unlike
         the .deb's optional /etc/uptight/env, the file must exist: the unit
         fails and retries until it does.
-      '';
-    };
-
-    allowHttp = lib.mkOption {
-      type = lib.types.bool;
-      default = webOnHost && (config.services.uptight-web.allowHttp or false);
-      defaultText = lib.literalExpression
-        "config.services.uptight-web.enable && config.services.uptight-web.allowHttp";
-      description = ''
-        Allow built-in sign-in links over plain http on a non-loopback
-        settings.public_url, such as http://192.168.1.10:8091 on a home
-        network (UPTIGHT_WEB_ALLOW_HTTP=1 for the hub, which checks public_url
-        as uptight-web does). Follows services.uptight-web.allowHttp when
-        uptight-web runs on this host. Passwords and session cookies then
-        cross the network unencrypted: prefer https.
       '';
     };
 
@@ -362,14 +356,13 @@ in
         }
         {
           assertion = !native || (cfg.settings.public_url or null) != null;
-          message = "services.uptight.settings.public_url must be set in native mode (settings.auth.mode = \"native\", the default): uptight-web's address in the browser, such as https://uptight.example.com. It follows services.uptight-web.publicUrl when uptight-web runs on this host";
+          message = "services.uptight.settings.public_url must be set in native mode (settings.auth.mode = \"native\", the default): uptight-web's address in the browser, such as https://<this host's name or address>:${webPort}, where uptight-web serves https itself (services.uptight-web.listen = \"0.0.0.0:${webPort}\"). It defaults to http://localhost:${webPort} only while uptight-web runs on this host on a loopback address";
         }
         {
-          # the hub exits 78 on such a public_url without UPTIGHT_WEB_ALLOW_HTTP=1,
-          # which environmentFile may set
-          assertion = !native || cfg.allowHttp || cfg.environmentFile != null
+          # the hub exits 78 on such a public_url without auth.allow_http
+          assertion = !native || allowHttp
             || !builtins.isString publicUrl || !uptightLib.plainHttpOffHost publicUrl;
-          message = "services.uptight.settings.public_url (${toString publicUrl}) is plain http on a host other than localhost: built-in sign-in needs https, because session cookies are only safe over https. On a trusted home network set services.uptight.allowHttp = true (it follows services.uptight-web.allowHttp when uptight-web runs on this host)";
+          message = "services.uptight.settings.public_url (${toString publicUrl}) is plain http on a host other than localhost: built-in sign-in needs https, because session cookies are only safe over https. Use https://<host>:${webPort} (uptight-web serves https itself), or on a trusted home network set services.uptight.settings.auth.allow_http = true";
         }
         {
           assertion = !native || cfg.authSecretKeyFile != null || ((cfg.settings.auth or { }) ? secret_key) || cfg.environmentFile != null;
@@ -395,18 +388,18 @@ in
     services.uptight.settings.database_url =
       lib.mkIf cfg.database.createLocally (lib.mkDefault "postgres:///uptight?host=/run/postgresql&user=uptight");
 
-    # Built-in sign-in is the default. With uptight-web on this host the hub
-    # follows its auth option, so services.uptight-web.auth = "header" switches
-    # both; a user's own settings.auth.mode wins.
-    services.uptight.settings.auth.mode = lib.mkDefault
-      (if webOnHost then config.services.uptight-web.auth else "native");
+    # Built-in sign-in is the default, as for a server.yaml without
+    # auth.mode; uptight-web follows the hub's mode. A user's own
+    # settings.auth.mode wins.
+    services.uptight.settings.auth.mode = lib.mkDefault "native";
 
-    # alert links point at uptight-web (<public_url>/checks/<name>), as the .deb's
-    # server.example.yaml; a user's own settings.public_url wins. Works when the
-    # uptight-web module is not imported.
+    # alert and sign-in links point at uptight-web (<public_url>/checks/<name>):
+    # http://localhost:<port> while it runs on this host on a loopback
+    # address, as the .deb's server.yaml; a user's own settings.public_url
+    # wins. Works when the uptight-web module is not imported.
     services.uptight.settings.public_url =
-      lib.mkIf ((config.services.uptight-web.enable or false) && (config.services.uptight-web.publicUrl or null) != null)
-        (lib.mkDefault config.services.uptight-web.publicUrl);
+      lib.mkIf (webOnHost && uptightLib.isLoopback webListen)
+        (lib.mkDefault "http://localhost:${webPort}");
 
     services.postgresql = lib.mkIf cfg.database.createLocally {
       enable = true;
@@ -460,8 +453,6 @@ in
 
       # config.git runs git, which uses ssh for git@ URLs
       path = [ pkgs.git pkgs.openssh ];
-
-      environment = hubEnvironment;
 
       serviceConfig = {
         # logs go to the journal only (no -log-file, no LogsDirectory)

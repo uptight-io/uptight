@@ -53,6 +53,13 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		slog.Error("server config error: "+err.Error()+"; fix "+*path+", then restart uptight", "file", *path)
 		return exitConfig
 	}
+	// The auth block's warnings (UPTIGHT_WEB_ALLOW_HTTP no longer read,
+	// header mode without a relay token, ...) are sc.Auth.Warnings(), which
+	// Run logs at start.
+	if sc.AuthModeImplicit() {
+		slog.Info("server.yaml has no auth.mode, so built-in sign-in (native) is on; "+
+			"set auth.mode: header if a sign-in proxy signs people in", "file", *path)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

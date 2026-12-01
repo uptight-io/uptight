@@ -24,7 +24,9 @@ import (
 // database clock. The library's own expiry is off.
 const passkeyTTL = 5 * time.Minute
 
-// newRelyingParty builds central's WebAuthn relying party from public_url.
+// newRelyingParty builds central's WebAuthn relying party from public_url:
+// its origin is sc.PublicOrigin() and its RP ID that origin's host
+// (config.PasskeyRP).
 // rpID is set whenever public_url gives one, so the views can tell which
 // passkeys still work; rp is nil when passkeys are not available, and
 // reason then says why.

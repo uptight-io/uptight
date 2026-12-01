@@ -271,9 +271,10 @@ func (s *Server) promote(ctx context.Context, f store.Fence, trigger string) err
 }
 
 // startLeaderLoops starts the dispatcher, the sweep, the maintain loop,
-// when deadman.url is set the dead-man heartbeat, and when vulnerability
-// detection is on its service, for the leadership term of f, on a fresh
-// context and WaitGroup. The caller holds leadMu.
+// when deadman.url is set the dead-man heartbeat, when vulnerability
+// detection is on its service, and the first admin's setup link, for the
+// leadership term of f, on a fresh context and WaitGroup. The caller holds
+// leadMu.
 func (s *Server) startLeaderLoops(f store.Fence) {
 	lctx, cancel := context.WithCancel(context.Background())
 	wg := &sync.WaitGroup{}
@@ -312,6 +313,9 @@ func (s *Server) startLeaderLoops(f store.Fence) {
 		if !s.vulns.noLoop {
 			wg.Go(func() { s.vulns.run(lctx) })
 		}
+	}
+	if !noBootstrap {
+		wg.Go(func() { s.bootstrapAdmin(lctx) })
 	}
 	slog.Debug("leader loops started", "epoch", f.Epoch)
 }

@@ -177,7 +177,17 @@ test('the login page says how to create the first admin, and hides what central 
   const res = await b.get('/auth/login');
   assert.match(res.body, /data-no-admins/);
   assert.match(res.body, /sudo uptight users setup-link --admin &lt;name&gt;/);
+  assert.doesNotMatch(res.body, /data-first-admin-link/);
   assert.doesNotMatch(res.body, /data-device-option/);
+});
+
+test('the login page points at central\'s log when central logs a first-admin setup link', async t => {
+  const { browser: b } = await withNative(t, {
+    'GET /api/v1/auth/config': () => [200, authConfig({ admins: false, first_admin_link: true })],
+  });
+  const res = await b.get('/auth/login');
+  assert.match(res.body, /data-first-admin-link/);
+  assert.match(res.body, /Open the one-time setup link in the Uptight server&#39;s log \(grep setup_url\) or run sudo uptight users setup-link --admin &lt;name&gt; on the central host\./);
 });
 
 test('login: a session sets the __Host- cookie and goes to return_to; a session cookie sent along is ignored', async t => {
@@ -892,17 +902,18 @@ test('parseMe keeps break_glass, and header mode never shows it', async t => {
   assert.doesNotMatch(body, /data-break-glass/);
 });
 
-// Plain http (UPTIGHT_WEB_ALLOW_HTTP=1 on a network address): user managers
+// Plain http (auth.allow_http, on a network address): user managers
 // see a warning on the dashboard and Settings, like the break-glass strip.
 
-const PLAIN_HTTP = /<div class="uptight-plan-banner warning" role="status" data-plain-http>\s*<span>Sign-in runs over plain http \(<code>UPTIGHT_WEB_ALLOW_HTTP=1<\/code>\): passwords and session cookies cross the network unencrypted\. Put https in front of uptight-web and set <code>UPTIGHT_WEB_PUBLIC_URL<\/code> and central's <code>public_url<\/code> to the https address\.<\/span>\s*<\/div>/;
+const PLAIN_HTTP = /<div class="uptight-plan-banner warning" role="status" data-plain-http>\s*<span>Sign-in runs over plain http \(<code>auth\.allow_http<\/code>\): passwords and session cookies cross the network unencrypted\. Set central's <code>public_url<\/code> to an https address \(uptight-web serves https itself, such as <code>https:\/\/<em>host<\/em>:8091<\/code>\) and remove <code>allow_http<\/code> from server\.yaml\.<\/span>\s*<\/div>/;
 
 const EMPTY_DASHBOARD = {
   view: 'server', sort: 'problems', page: 1, per_page: 50, total_groups: 0, total_checks: 0, matched_checks: 0,
   groups: [], waiting_systemd: { count: 0, sample: [] },
 };
 
-// plainHTTPApp runs uptight-web with publicURL and UPTIGHT_WEB_ALLOW_HTTP=1,
+// plainHTTPApp runs uptight-web against a central whose public_url is
+// publicURL (transport plain_http on a network address),
 // signed in as answers.me (native) or named by the proxy (header).
 async function plainHTTPApp(t, publicURL, { mode = 'native', answers = { me: me('admin') } } = {}) {
   const env = await withNative(t, {
@@ -915,7 +926,7 @@ async function plainHTTPApp(t, publicURL, { mode = 'native', answers = { me: me(
       return [200, { user: u, has_password: hasPassword, totp, identities: [], tokens: [] }];
     },
     'GET /api/v1/users/8/sessions': () => [200, { items: [], next_cursor: null }],
-  }, { mode, env: { UPTIGHT_WEB_PUBLIC_URL: publicURL, UPTIGHT_WEB_ALLOW_HTTP: '1' } });
+  }, { mode, env: { UPTIGHT_WEB_PUBLIC_URL: publicURL } });
   const cookie = publicURL.startsWith('https:') ? '__Host-uptight_session' : 'uptight_session';
   if (mode === 'native') env.browser.jar.set(cookie, SESSION);
   return env;

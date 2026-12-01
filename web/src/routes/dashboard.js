@@ -153,7 +153,9 @@ function chipHref(f, type) {
 }
 
 function register(app, { api, config }) {
-  const secure = String((config && config.publicOrigin) || '').startsWith('https:');
+  // The hidden-groups cookie is Secure when people use https (central's
+  // transport), as the sign-in cookies are.
+  const secure = !!config && config.transport === 'https';
 
   app.get('/', async (req, res) => {
     const f = filters(req.query);

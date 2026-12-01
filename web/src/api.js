@@ -60,13 +60,15 @@ const requestContext = new AsyncLocalStorage();
 // headers: the token, the actor and Accept. Client headers are never
 // forwarded as such.
 //
-// relay says token is the relay token (UPTIGHT_WEB_TOKEN). Only then are
-// the relay-only headers sent (X-Uptight-Client-IP, -Client-UA,
-// -Proxy-Groups, -Session, -CSRF, -Activity): central answers 400 to any of
-// them on another credential. forwardActor false sends no X-Forwarded-User
-// (the status listener and the startup check, which act as no person).
-// useContext false ignores requestContext.
-function createApi({ baseURL, token, relay = false, forwardActor = true, useContext = true, timeoutMs = 45000, fetchImpl = fetch }) {
+// relay says token is the relay token (UPTIGHT_WEB_TOKEN), as it always is
+// in uptight-web now. Only then are the relay-only headers sent
+// (X-Uptight-Client-IP, -Client-UA, -Proxy-Groups, -Session, -CSRF,
+// -Activity): central answers 400 to any of them on another credential.
+// forwardActor false sends no X-Forwarded-User (the status listener and the
+// auth config reads, which act as no person). useContext false ignores
+// requestContext. onError sees every ApiError an answer from central
+// raises, before it is thrown (app.js watches for a changed auth.mode).
+function createApi({ baseURL, token, relay = false, forwardActor = true, useContext = true, timeoutMs = 45000, fetchImpl = fetch, onError }) {
   const base = String(baseURL).replace(/\/+$/, '');
 
   async function request(method, path, { actor, query, json, accept, expect = [200], context } = {}) {
@@ -108,7 +110,9 @@ function createApi({ baseURL, token, relay = false, forwardActor = true, useCont
     }
     if (!expect.includes(res.status)) {
       const body = data && typeof data === 'object' ? data : { error: `unexpected Uptight API status ${res.status}` };
-      throw new ApiError(res.status, body);
+      const err = new ApiError(res.status, body);
+      if (onError) onError(err);
+      throw err;
     }
     return { status: res.status, data, text, headers: res.headers };
   }

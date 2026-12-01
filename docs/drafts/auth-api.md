@@ -279,9 +279,13 @@ names (not rate-limited); each admin write that adds pairs is audited as
 
 ### How uptight-web calls central (W1)
 
-uptight-web sends `Authorization: Bearer <UPTIGHT_WEB_TOKEN>` when the relay
-token is set. Otherwise, in header mode only, it sends
-`Bearer <UPTIGHT_API_TOKEN>`.
+uptight-web always sends `Authorization: Bearer <UPTIGHT_WEB_TOKEN>`, the
+relay token; it no longer has an api_token path. Its web.env needs only
+`UPTIGHT_API_URL` and `UPTIGHT_WEB_TOKEN`: the sign-in mode, public_url and
+the header settings come from central's server.yaml through
+`GET /api/v1/auth/config`. A header-mode central therefore needs a relay
+token too (`auth.web_tokens` or `UPTIGHT_WEB_TOKEN`); central logs a WARN
+without one.
 
 With the relay token it also sends:
 - `X-Uptight-Client-IP`: the browser's address, as Express sees it under
@@ -289,7 +293,7 @@ With the relay token it also sends:
 - `X-Uptight-Client-UA`: the browser's User-Agent, at most 512 bytes,
   control characters removed.
 - `X-Uptight-Proxy-Groups`: the proxy's groups header
-  (`UPTIGHT_WEB_GROUPS_HEADER`), at most 4096 bytes. It is sent only
+  (`auth.header.groups_header`), at most 4096 bytes. It is sent only
   together with `X-Forwarded-User`.
 - `X-Uptight-Session`: the session cookie's token. Native mode only.
 - `X-Uptight-CSRF`: `base64url(HMAC-SHA256(key = the session token string,
@@ -298,10 +302,11 @@ With the relay token it also sends:
 - `X-Uptight-Activity: background`: sent on polled page fragments, which
   must not extend the idle timer.
 
-With the API token, none of these is ever sent. The status listener sends
-the relay token alone, with no user. At startup in header mode, uptight-web
-checks its relay token with `GET /api/v1/me`, naming no user; 200, 403, or
-401 `login_required` mean central knows the token.
+The status listener sends the relay token alone, with no user. At start,
+and every 60s after, uptight-web reads `GET /api/v1/auth/config` with the
+relay token alone; until that succeeds it serves a 503 holding page. It
+reads it again at once when central answers 400 with reason `header_off`,
+`relay_header` or `api_token_no_user`, which mean the mode changed.
 
 ### Local sign-in (M1b)
 
@@ -339,22 +344,94 @@ factor; the enrol-only state reaches nothing but `POST /auth/totp`.
 
 #### `GET /api/v1/auth/config` (`auth.flow`)
 
+What uptight-web runs by. Central decides; the web follows.
+
 ```json
-{"mode": "native", "public_url": "https://uptight.example.com",
- "local": {"enabled": true, "password_min_length": 12, "require_totp": "admin", "passkeys": true},
- "device_sessions": true, "providers": [], "admins": true}
+{"mode": "native", "public_url": "https://192.168.1.10:8091",
+ "public_origin": "https://192.168.1.10:8091", "transport": "https", "header": null,
+ "local": {"enabled": true, "password_min_length": 12, "require_totp": "admin",
+           "passkeys": false},
+ "device_sessions": true, "providers": [], "admins": false, "first_admin_link": true}
 ```
 
-`local.passkeys` is true only when passkeys work at `public_url`: native
-mode, `auth.local.enabled` and `auth.local.passkeys` on, and a public URL
-with a host name (not an IP address) over https, or `localhost` /
-`*.localhost` over http. The login page shows "Sign in with a passkey"
-only then.
+- `mode`: `native` or `header`. A server.yaml without `auth.mode` is
+  `native`, which needs public_url, `auth.secret_key` and a relay token;
+  central refuses to start without them and lists every missing item.
+- `public_url` as written, and `public_origin`: its origin as a browser
+  writes it (scheme and host in lower case, IPv6 shortened, no default
+  port). The web checks that `new URL(public_url).origin` equals it.
+  Both are `""` when public_url is unset (header mode only).
+- `transport`: `https`; `localhost` for plain http on a loopback host;
+  `plain_http` for plain http elsewhere, which native mode allows only
+  with `auth.allow_http: true`; `""` without public_url. Session cookies
+  follow it (`__Host-` over https).
+- `header`: present only while header users are accepted (header mode, or
+  native with `auth.header.enabled`, combined mode), else `null`:
+  `{"identity_header": "X-Forwarded-User", "groups_header": "",
+  "default_user": "web", "proxy_addrs": ["10.0.0.5"]}`. These are
+  `auth.header.*` in server.yaml. Combined mode requires `proxy_addrs`.
+- `local.passkeys` is true only when passkeys work at public_url:
+  native mode, `auth.local.enabled` and `auth.local.passkeys` on, and
+  public_url's origin (`public_origin`, the passkeys' origin; its host is
+  the RP ID) with a host name, not an IP address, and `transport` `https`
+  or `localhost`. `plain_http` (`auth.allow_http`) is not a secure
+  context, so passkeys are off there. In the example it is false because
+  the host is an IP address. The login page shows "Sign in with a passkey"
+  only when it is true.
+- `admins`: whether an admin exists that someone can sign in as: an
+  active person with a password or an IdP identity, or a header admin
+  while header users are accepted. An admin without a password (such as
+  the bootstrap `admin` before setup) does not count.
+- `first_admin_link`: native mode with local accounts and
+  `auth.local.bootstrap` on and no `auth.oidc[].admins`. While `admins` is
+  false, the login page then says to open the one-time setup link in the
+  Uptight server's log (`grep setup_url`) or to run
+  `sudo uptight users setup-link --admin <name>` on the central host.
+- `providers` lists OIDC providers (M1c).
 
-`admins` is false while no active admin exists: the login page then
-says to run `sudo uptight users setup-link --admin <name>`. `providers`
-lists OIDC providers (M1c). In header mode it answers too, with
-`mode: "header"`; the web started with `UPTIGHT_WEB_AUTH=native` exits.
+No secrets are in it; header names and `proxy_addrs` are visible to relay
+token holders. An HA follower forwards `/api/` to the leader.
+
+public_url is checked in every mode when set: `http` or `https`, a host,
+an optional port, and an empty or `/` path; no user info, query or
+fragment. The host is a name of labels `[A-Za-z0-9_-]` joined by dots
+(no trailing dot, last label not a number), a dotted-quad IPv4 address,
+or an IPv6 address in brackets (no zone, not IPv4-mapped). `%` and
+non-ASCII hosts are refused. These rules leave out every form Go and a
+browser read differently; `web/test/fixtures/public_urls.json` is the
+table both sides test.
+
+#### The first admin's setup link
+
+In native mode with local accounts on, the leader checks at the start of
+each term whether a usable admin exists (as `admins` above). If not, it
+creates the native admin `auth.local.bootstrap.username` (default
+`admin`), or reuses it when it is an active native admin with no password,
+and logs at WARN:
+
+```
+no administrator yet: open this one-time setup link within 1h to set the first admin's password
+  setup_url=<public_url>/auth/setup#<code> username=admin expires_at=…
+```
+
+The link is an ordinary setup link (`created_by: system:bootstrap`, 1h,
+single use, replacing the user's earlier unused setup links); creating it
+writes `user.create` (first time) and `auth.setup_link_created` (detail
+`{"purpose":"setup","bootstrap":true,"node":…}`) with actor
+`system:bootstrap`, auth `system`. Each new term logs a fresh link while
+no usable admin exists; nothing is re-issued within a term. A database
+error is retried every 30s within the term. Nothing is logged in header
+mode, on a follower, with local accounts off, with
+`auth.local.bootstrap.enabled: false`, or with `auth.oidc[].admins` (INFO
+"first admin comes from auth.oidc admins"). When the username belongs to
+a user that cannot be the first admin (a header user, disabled, not an
+admin, a service account, or with a password), central logs a WARN naming
+`sudo uptight users setup-link --admin <name>` and changes nothing.
+
+The link is a credential in the log: anyone who can read central's log
+(journal readers, `/var/log/uptight/uptight.log`, `docker logs`) can use
+it within the hour. Do not ship logs off the host before setup, or turn
+the bootstrap off and use the CLI.
 
 #### `POST /api/v1/auth/password` (`auth.flow`)
 
@@ -399,7 +476,11 @@ fragment into a form field; the code never reaches a URL. 400
 - `{"code": "…", "peek": true}`: 200 `{"username": "alice",
   "purpose": "setup"|"reset", "expires_at": "…", "password_min_length": 12}`
   without using the link; 404 `{"error":"link_invalid"}` when it is unknown,
-  used or expired.
+  used or expired. A bootstrap link (`created_by: system:bootstrap`) is
+  also `link_invalid` once a usable admin other than its user exists,
+  however that admin was made (another setup link, OIDC, the CLI); central
+  logs INFO "bootstrap link retired: an admin exists". This is checked on
+  peek and again just before the link is used.
 - `{"code": "…", "password": "…", "device": false}`: sets the password and
   uses the link. 400 `{"error":"weak_password","reason":"too_short",
   "message":"…"}` leaves the link unused. Then, as after a password: a
@@ -479,10 +560,10 @@ Refusals here use the users API shape: `{"error":"<sentence>","reason":"<code>"}
 
 - `POST /api/v1/users/{id}/setup-link`: 200 `{"path": "/auth/setup",
   "code": "…", "purpose": "setup"|"reset", "expires_at": "…"}`. The web
-  shows `<UPTIGHT_WEB_PUBLIC_URL><path>#<code>` once. `setup` when the user
-  has no password, `reset` otherwise (the old password works until the
-  link is used). 24h, or 1h for an admin. 400 for header and service
-  users.
+  shows `<public_url><path>#<code>` once (public_url as
+  `GET /api/v1/auth/config` gives it). `setup` when the user has no
+  password, `reset` otherwise (the old password works until the link is
+  used). 24h, or 1h for an admin. 400 for header and service users.
 - `GET /api/v1/users/{id}` also answers `has_password` and `totp` (a
   confirmed enrolment) next to `user`.
 - `DELETE /api/v1/users/{id}/totp`: removes their TOTP and recovery codes.

@@ -5,7 +5,8 @@
 
 // The session cookie of native sign-in. The __Host- prefix makes the browser
 // refuse it unless it is Secure, host-only and Path=/. Plain http (allowed
-// only on localhost or with UPTIGHT_WEB_ALLOW_HTTP=1) uses the plain name.
+// only on localhost, or with auth.allow_http in central's server.yaml) uses
+// the plain name.
 const SESSION_COOKIE = '__Host-uptight_session';
 const PLAIN_SESSION_COOKIE = 'uptight_session';
 

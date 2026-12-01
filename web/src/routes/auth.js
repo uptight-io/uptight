@@ -1,6 +1,6 @@
 'use strict';
 
-// Native sign-in (UPTIGHT_WEB_AUTH=native; sso-rbac-plan 3.4, 3.7, 3.8):
+// Native sign-in (auth.mode: native at central; sso-rbac-plan 3.4, 3.7, 3.8):
 // the login, two-factor, enrolment, setup and reset link, break-glass link,
 // reauth and sign-out pages. Central runs every check (docs/drafts/
 // auth-api.md, "Local sign-in"); these pages carry forms to it and keep
@@ -137,6 +137,9 @@ function parseAuthConfig(d) {
     passwordMinLength: min,
     deviceSessions: c.device_sessions === true,
     admins: c.admins !== false,
+    // firstAdminLink: central logs a one-time setup link for the first
+    // admin (auth.local.bootstrap), so the login page points at its log.
+    firstAdminLink: c.first_admin_link === true,
     // Central offers passkeys only when it can (https or localhost, a host
     // name in public_url, auth.local.passkeys on).
     passkeys: local.passkeys === true,

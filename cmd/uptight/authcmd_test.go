@@ -37,15 +37,17 @@ func sampleServerYAML(t *testing.T, dir string) string {
 	return s
 }
 
-// sampleWebEnv is deploy/web.env.example with the api_token filled in, as
-// the packages fill it.
+// sampleWebEnv is deploy/web.env.example holding the api_token, as a
+// web.env from before the relay token does.
 func sampleWebEnv(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile("../../deploy/web.env.example")
 	require.NoError(t, err)
 	s := string(b)
-	require.Equal(t, 1, strings.Count(s, "\nUPTIGHT_API_TOKEN=\n"))
-	return strings.Replace(s, "\nUPTIGHT_API_TOKEN=\n", "\nUPTIGHT_API_TOKEN="+testAPIToken+"\n", 1)
+	if strings.Contains(s, "\nUPTIGHT_API_TOKEN=\n") {
+		return strings.Replace(s, "\nUPTIGHT_API_TOKEN=\n", "\nUPTIGHT_API_TOKEN="+testAPIToken+"\n", 1)
+	}
+	return s + "UPTIGHT_API_TOKEN=" + testAPIToken + "\n"
 }
 
 func TestAuthInitOnSampleServerYAML(t *testing.T) {
@@ -57,7 +59,8 @@ func TestAuthInitOnSampleServerYAML(t *testing.T) {
 	webEnv := writeFile(t, dir, "web.env", sampleWebEnv(t))
 	require.NoError(t, os.Chmod(webEnv, 0o640))
 	_, err := config.LoadServerConfig(path)
-	require.NoError(t, err, "the sample loads before the edit")
+	require.ErrorContains(t, err, "server.yaml has no auth.mode, and built-in sign-in (native, the default) needs: auth.secret_key",
+		"the sample has no auth block, so it needs auth init")
 
 	r := runCLI(runAuth, path, "init", "--web-env", webEnv)
 	require.Equal(t, 0, r.code, r.stderr)
@@ -72,7 +75,8 @@ func TestAuthInitOnSampleServerYAML(t *testing.T) {
 	require.True(t, strings.HasPrefix(string(after), orig), "server.yaml is only appended to; every comment stays")
 	sc, err := config.LoadServerConfig(path)
 	require.NoError(t, err)
-	require.Equal(t, config.AuthModeHeader, sc.Auth.Mode, "the mode stays header")
+	require.Equal(t, config.AuthModeNative, sc.Auth.Mode, "no auth.mode is native")
+	require.True(t, sc.AuthModeImplicit(), "auth init writes no mode")
 	key, err := auth.DecodeKey(sc.Auth.SecretKey)
 	require.NoError(t, err)
 	require.Len(t, key, auth.KeySize)
@@ -141,8 +145,15 @@ func TestAuthInitExistingAuthBlocks(t *testing.T) {
 			webEnv := writeFile(t, dir, "web.env", "UPTIGHT_API_URL=http://127.0.0.1:8090\nUPTIGHT_API_TOKEN="+testAPIToken+"\n")
 			r := runCLI(runAuth, path, "init", "--web-env", webEnv)
 			require.Equal(t, 0, r.code, r.stderr)
-			sc, err := config.LoadServerConfig(path)
+			sc, err := config.LoadServerConfigWith(path, authInitLoad)
 			require.NoError(t, err)
+			if sc.Auth.Native() {
+				require.Contains(t, r.stderr, "Set public_url in "+path, "native without public_url: say what is left")
+				_, err = config.LoadServerConfig(path)
+				require.ErrorContains(t, err, "public_url", "central needs it")
+			} else {
+				require.NotContains(t, r.stderr, "Set public_url")
+			}
 			_, err = auth.DecodeKey(sc.Auth.SecretKey)
 			require.NoError(t, err)
 			if tc.keepKey != "" {
@@ -206,15 +217,19 @@ func TestAuthInitRefusals(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, other, string(got))
 
-	// --keep-api-token, and an empty UPTIGHT_WEB_TOKEN line that is filled.
+	// --keep-api-token is gone: uptight-web no longer reads UPTIGHT_API_TOKEN.
 	webEnv = writeFile(t, dir, "keep.env", "UPTIGHT_API_TOKEN=abc\nUPTIGHT_WEB_TOKEN=\n")
 	r = runCLI(runAuth, path, "init", "--web-env", webEnv, "--keep-api-token")
+	require.Equal(t, 2, r.code, r.stderr)
+	// An empty UPTIGHT_WEB_TOKEN line is filled and UPTIGHT_API_TOKEN goes.
+	r = runCLI(runAuth, path, "init", "--web-env", webEnv)
 	require.Equal(t, 0, r.code, r.stderr)
-	sc, err := config.LoadServerConfig(path)
+	require.Contains(t, r.stderr, "Removed UPTIGHT_API_TOKEN")
+	sc, err := config.LoadServerConfigWith(path, authInitLoad)
 	require.NoError(t, err)
 	got, err = os.ReadFile(webEnv)
 	require.NoError(t, err)
-	require.Equal(t, "UPTIGHT_API_TOKEN=abc\nUPTIGHT_WEB_TOKEN="+sc.Auth.WebTokens[0].Token+"\n", string(got))
+	require.Equal(t, "UPTIGHT_WEB_TOKEN="+sc.Auth.WebTokens[0].Token+"\n", string(got))
 
 	// A symlinked web.env is left alone.
 	link := filepath.Join(dir, "link.env")
@@ -241,6 +256,41 @@ func TestAuthInitRespectsEnvOverrides(t *testing.T) {
 	env, err := os.ReadFile(webEnv)
 	require.NoError(t, err)
 	require.Contains(t, string(env), "UPTIGHT_WEB_TOKEN="+envRelay+"\n")
+}
+
+// TestAuthInitBeforePublicURL: on a server.yaml with no auth block and no
+// public_url (native by default), auth init adds the secret key and the
+// relay token and says public_url is still needed; once it is set, central
+// loads.
+func TestAuthInitBeforePublicURL(t *testing.T) {
+	cliEnvClean(t)
+	dir := t.TempDir()
+	base := "database_url: postgres://u@127.0.0.1:1/x\napi_token: \"" + testAPIToken + "\"\nconfig:\n  dir: " + dir + "\n"
+	path := writeFile(t, dir, "server.yaml", base)
+	_, err := config.LoadServerConfig(path)
+	require.ErrorContains(t, err, "Set public_url (the address people open, such as https://<host>:8091), then run `sudo uptight auth init`")
+
+	r := runCLI(runAuth, path, "init", "--web-env", filepath.Join(dir, "none.env"))
+	require.Equal(t, 0, r.code, r.stderr)
+	require.Contains(t, r.stderr, "Added auth.secret_key")
+	require.Contains(t, r.stderr, "Set public_url in "+path+" to the address people open, such as https://<host>:8091")
+	require.Contains(t, r.stderr, "native, the default without auth.mode")
+	_, err = config.LoadServerConfig(path)
+	require.ErrorContains(t, err, "needs: public_url")
+
+	writeFile(t, dir, "server.yaml", mustRead(t, path)+"public_url: https://192.168.1.10:8091\n")
+	sc, err := config.LoadServerConfig(path)
+	require.NoError(t, err)
+	require.True(t, sc.Auth.Native())
+	r = runCLI(runAuth, path, "init", "--web-env", filepath.Join(dir, "none.env"))
+	require.Equal(t, 0, r.code, r.stderr)
+	require.NotContains(t, r.stderr, "Set public_url")
+
+	// A public_url of the wrong form is still refused.
+	writeFile(t, dir, "server.yaml", base+"public_url: https://uptight.example.com/sub\n")
+	r = runCLI(runAuth, path, "init", "--web-env", filepath.Join(dir, "none.env"))
+	require.Equal(t, 78, r.code, r.stderr)
+	require.Contains(t, r.stderr, "must have no path")
 }
 
 func TestAuthReseal(t *testing.T) {
@@ -310,7 +360,7 @@ func TestAuthReseal(t *testing.T) {
 
 	// Without a secret key there is nothing to reseal.
 	writeFile(t, filepath.Dir(path), "server.yaml", strings.Replace(mustRead(t, path),
-		"  secret_key: "+newKey+"\n  previous_secret_keys: ["+oldKey+"]\n", "  mode: header\n", 1))
+		"  secret_key: "+newKey+"\n  previous_secret_keys: ["+oldKey+"]\n", "", 1))
 	r = runCLI(runAuth, path, "reseal")
 	require.Equal(t, 78, r.code, r.stderr)
 	require.Contains(t, r.stderr, "auth.secret_key is not set")

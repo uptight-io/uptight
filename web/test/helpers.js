@@ -4,8 +4,6 @@
 
 const http = require('node:http');
 
-const API_TOKEN = 't0k';
-
 function listen(server) {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -66,21 +64,94 @@ async function startFakeApi(routes = {}) {
   return { url, calls, close: () => closeServer(server) };
 }
 
-// HEADER_ENV is the mode most tests were written for: header mode (native
-// is the default) with the API token 't0k'. A test of native mode
-// overrides UPTIGHT_WEB_AUTH.
-const HEADER_ENV = { UPTIGHT_WEB_AUTH: 'header', UPTIGHT_API_TOKEN: API_TOKEN };
+// RELAY is the relay token (UPTIGHT_WEB_TOKEN) startApp's uptight-web
+// sends unless a test sets its own.
+const RELAY = 'test-relay-token-0123456789abcdefghijklmn';
 
-// startApp runs uptight-web against apiUrl in header mode with token 't0k'.
-// `env` adds or overrides UPTIGHT_* variables; `views` replaces createApp's views
-// directories. Log lines (raw JSON strings, newline stripped) are captured
-// in logLines instead of going to stdout.
-async function startApp(apiUrl, env = {}, { views } = {}) {
-  const { loadConfig } = require('../src/config');
+// LOCAL_ENV are the web.env settings uptight-web still reads itself
+// (config.js loadLocal). Every other UPTIGHT_WEB_* a test sets describes
+// central's settings (centralOf).
+const LOCAL_ENV = new Set([
+  'UPTIGHT_API_URL', 'UPTIGHT_WEB_TOKEN', 'UPTIGHT_WEB_LISTEN', 'UPTIGHT_WEB_STATUS_LISTEN', 'UPTIGHT_WEB_TRUST_PROXY',
+  'UPTIGHT_WEB_LOG_FILE', 'UPTIGHT_WEB_DEMO', 'UPTIGHT_WEB_TLS', 'UPTIGHT_WEB_TLS_CERT', 'UPTIGHT_WEB_TLS_KEY', 'UPTIGHT_WEB_STATE_DIR',
+]);
+
+// loopbackHost is central's loopbackHost for the hosts tests use: an http
+// public URL there is transport localhost, elsewhere plain_http.
+function loopbackHost(hostname) {
+  const h = hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1');
+  return h === 'localhost' || h.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(h) || h === '::1';
+}
+
+// centralOf is the GET /api/v1/auth/config answer of a central set up as
+// the legacy web.env variables of env say (the mode most tests were
+// written for is header): UPTIGHT_WEB_AUTH is auth.mode (native when
+// blank, header for a demo), UPTIGHT_WEB_PUBLIC_URL is public_url, and
+// UPTIGHT_WEB_PROXY_ADDRS, _IDENTITY_HEADER, _GROUPS_HEADER and
+// _DEFAULT_USER are auth.header.*. The header object is there in header
+// mode, and in native mode with proxy addresses (combined mode).
+function centralOf(env) {
+  const t = k => (env[k] || '').trim();
+  const demo = /^(1|true|yes|on)$/i.test(t('UPTIGHT_WEB_DEMO'));
+  const mode = t('UPTIGHT_WEB_AUTH').toLowerCase() || (demo ? 'header' : 'native');
+  const publicURL = t('UPTIGHT_WEB_PUBLIC_URL');
+  let origin = '';
+  let transport = '';
+  if (publicURL) {
+    const u = new URL(publicURL);
+    origin = u.origin;
+    transport = u.protocol === 'https:' ? 'https' : (loopbackHost(u.hostname) ? 'localhost' : 'plain_http');
+  }
+  const proxy = t('UPTIGHT_WEB_PROXY_ADDRS').split(',').map(s => s.trim()).filter(Boolean);
+  const header = mode === 'header' || proxy.length ? {
+    identity_header: t('UPTIGHT_WEB_IDENTITY_HEADER') || 'X-Forwarded-User',
+    groups_header: t('UPTIGHT_WEB_GROUPS_HEADER'),
+    default_user: env.UPTIGHT_WEB_DEFAULT_USER || '',
+    proxy_addrs: proxy,
+  } : null;
+  return {
+    mode,
+    public_url: publicURL,
+    public_origin: origin,
+    transport,
+    header,
+    local: { enabled: true, password_min_length: 12, require_totp: 'admin' },
+    device_sessions: false,
+    providers: [],
+    admins: true,
+    first_admin_link: false,
+  };
+}
+
+// configFor is the resolved config (centralconfig.js resolveConfig) of
+// uptight-web against apiUrl: env's web.env settings, with the relay token
+// RELAY unless env sets UPTIGHT_WEB_TOKEN, and central's answer `central`
+// (default: centralOf(env)). extra overrides resolved fields (tlsActive,
+// onModeMismatch, …).
+function configFor(apiUrl, env = {}, { central, extra } = {}) {
+  const { loadLocal } = require('../src/config');
+  const { validate, resolveConfig } = require('../src/centralconfig');
+  const all = { UPTIGHT_WEB_AUTH: 'header', ...env };
+  const localEnv = { UPTIGHT_API_URL: apiUrl, UPTIGHT_WEB_TOKEN: RELAY };
+  for (const [k, v] of Object.entries(all)) {
+    if (LOCAL_ENV.has(k) && !(k === 'UPTIGHT_WEB_TOKEN' && !String(v || '').trim())) localEnv[k] = v;
+  }
+  const local = loadLocal(localEnv);
+  const answer = central || centralOf(all);
+  return { ...resolveConfig(local, validate(answer, local)), ...(extra || {}) };
+}
+
+// startApp runs uptight-web against apiUrl, in header mode with the relay
+// token RELAY unless env says otherwise. `env` adds or overrides UPTIGHT_*
+// variables (configFor); `views` replaces createApp's views directories;
+// `central` is central's auth config answer instead of the one env
+// describes. Log lines (raw JSON strings, newline stripped) are captured in
+// logLines instead of going to stdout.
+async function startApp(apiUrl, env = {}, { views, central, extra } = {}) {
   const { createLogger } = require('../src/logger');
   const { createApp } = require('../src/app');
 
-  const config = loadConfig({ UPTIGHT_API_URL: apiUrl, ...HEADER_ENV, ...env });
+  const config = configFor(apiUrl, env, { central, extra });
   const logLines = [];
   const stdout = { write: s => { logLines.push(...s.split('\n').filter(Boolean)); return true; } };
   const logger = createLogger({ stdout, file: config.logFile });
@@ -89,6 +160,7 @@ async function startApp(apiUrl, env = {}, { views } = {}) {
   return {
     url,
     logLines,
+    config,
     close: async () => {
       await closeServer(server);
       logger.close();
@@ -96,15 +168,15 @@ async function startApp(apiUrl, env = {}, { views } = {}) {
   };
 }
 
-// startStatusApp runs the public status app against apiUrl in header mode
-// with token 't0k' and UPTIGHT_WEB_STATUS_LISTEN 127.0.0.1:8092 (the address is only
-// validated; the app listens on a free port). `now` replaces the cache clock.
+// startStatusApp runs the public status app against apiUrl with the relay
+// token RELAY and UPTIGHT_WEB_STATUS_LISTEN 127.0.0.1:8092 (the address is
+// only validated; the app listens on a free port). `now` replaces the cache
+// clock.
 async function startStatusApp(apiUrl, env = {}, { now, fetchImpl } = {}) {
-  const { loadConfig } = require('../src/config');
   const { createLogger } = require('../src/logger');
   const { createStatusApp } = require('../src/statusapp');
 
-  const config = loadConfig({ UPTIGHT_API_URL: apiUrl, ...HEADER_ENV, UPTIGHT_WEB_STATUS_LISTEN: '127.0.0.1:8092', ...env });
+  const config = configFor(apiUrl, { UPTIGHT_WEB_STATUS_LISTEN: '127.0.0.1:8092', ...env });
   const logLines = [];
   const stdout = { write: s => { logLines.push(...s.split('\n').filter(Boolean)); return true; } };
   const logger = createLogger({ stdout, file: config.logFile });
@@ -122,10 +194,11 @@ async function startStatusApp(apiUrl, env = {}, { now, fetchImpl } = {}) {
   };
 }
 
-// tokenFor returns a CSRF token that startApp's app accepts for actor.
+// tokenFor returns a CSRF token that startApp's app accepts for actor
+// (header mode, the relay token RELAY).
 function tokenFor(actor) {
   const { csrfKey, issueToken } = require('../src/csrf');
-  return issueToken(csrfKey(API_TOKEN), actor, Math.floor(Date.now() / 1000));
+  return issueToken(csrfKey(RELAY), actor, Math.floor(Date.now() / 1000));
 }
 
-module.exports = { startFakeApi, startApp, startStatusApp, tokenFor };
+module.exports = { startFakeApi, startApp, startStatusApp, tokenFor, configFor, centralOf, listen, closeServer, RELAY };

@@ -257,7 +257,7 @@
 <pre id="start-cmd"><code>git clone https://github.com/uptight-io/uptight
 cd uptight
 make up</code></pre>
-      <p class="code-note">Opens the web UI on <code>localhost:8091</code> with example checks and built-in sign-in: create your admin with <code>docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me</code> and open the link. <code>make down</code> removes it. Or look around the <a class="accent" href="https://demo.uptight.io" data-demo>live demo</a> first: it is read-only, with made-up hosts.</p>
+      <p class="code-note">Opens the web UI on <code>localhost:8091</code> with example checks and built-in sign-in: the first admin's one-time setup link is in central's log (<code>docker compose -f deploy/docker-compose.yaml logs uptight | grep setup_url</code>); open it. <code>make down</code> removes it. Or look around the <a class="accent" href="https://demo.uptight.io" data-demo>live demo</a> first: it is read-only, with made-up hosts.</p>
       <div class="code-head second"><span>A check, in git</span></div>
 <pre><code><span class="k">checks</span>:
   - <span class="k">name</span>: www
@@ -290,7 +290,7 @@ make up</code></pre>
           <li>Audit history recorded <em>viewable on Team</em></li>
           <li>MCP server for AI assistants</li>
           <li>Users and roles: viewer, responder, editor, admin; API and MCP tokens</li>
-          <li>Built-in sign-in: local accounts with two-factor</li>
+          <li>Built-in sign-in: local accounts with two-factor, and built-in https on your LAN</li>
           <li>Sign-in with your OIDC provider <em>planned</em></li>
           <li>Community support on GitHub</li>
         </ul>

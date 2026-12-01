@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 
-const { startFakeApi, startApp, tokenFor } = require('./helpers');
+const { startFakeApi, startApp, tokenFor, RELAY } = require('./helpers');
 
 const WEB = path.join(__dirname, '..');
 
@@ -67,44 +67,39 @@ test('uptight-web depends on express and ejs only', () => {
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['ejs', 'express']);
 });
 
-test('loadConfig defaults and errors', () => {
-  const { loadConfig } = require('../src/config');
-  const base = { UPTIGHT_API_URL: 'http://127.0.0.1:8090', UPTIGHT_WEB_AUTH: 'header', UPTIGHT_API_TOKEN: 'tok' };
-  const c = loadConfig(base);
+test('loadLocal defaults and errors', () => {
+  const { loadLocal } = require('../src/config');
+  const base = { UPTIGHT_API_URL: 'http://127.0.0.1:8090', UPTIGHT_WEB_TOKEN: 'r'.repeat(40) };
+  const c = loadLocal(base);
   assert.equal(c.host, '127.0.0.1');
   assert.equal(c.port, 8091);
   assert.equal(c.apiURL, 'http://127.0.0.1:8090');
-  assert.equal(c.apiToken, 'tok');
-  assert.equal(c.identityHeader, 'X-Forwarded-User');
+  assert.equal(c.token, 'r'.repeat(40));
+  assert.equal(c.relay, true);
   assert.equal(c.logFile, '');
-  assert.equal(c.publicOrigin, '');
-  assert.equal(c.defaultUser, 'web');
 
-  assert.throws(() => loadConfig({ UPTIGHT_API_TOKEN: 'tok' }), /UPTIGHT_API_URL is required/);
-  assert.throws(() => loadConfig({ UPTIGHT_API_URL: 'http://x', UPTIGHT_WEB_AUTH: 'header' }), /UPTIGHT_WEB_TOKEN \(or the older UPTIGHT_API_TOKEN\) is required when UPTIGHT_WEB_AUTH is header/);
-  assert.throws(() => loadConfig({ ...base, UPTIGHT_WEB_LISTEN: 'nope' }), /UPTIGHT_WEB_LISTEN must be host:port/);
+  assert.throws(() => loadLocal({ UPTIGHT_WEB_TOKEN: 'r'.repeat(40) }), /^Error: UPTIGHT_API_URL is required$/);
+  assert.throws(() => loadLocal({ UPTIGHT_API_URL: 'http://x' }), /UPTIGHT_WEB_TOKEN is required/);
+  assert.throws(() => loadLocal({ ...base, UPTIGHT_WEB_LISTEN: 'nope' }), /UPTIGHT_WEB_LISTEN must be host:port/);
 
-  const listen = loadConfig({ ...base, UPTIGHT_WEB_LISTEN: '0.0.0.0:9000' });
+  const listen = loadLocal({ ...base, UPTIGHT_WEB_LISTEN: '0.0.0.0:9000' });
   assert.equal(listen.host, '0.0.0.0');
   assert.equal(listen.port, 9000);
 
-  assert.equal(loadConfig({ ...base, UPTIGHT_WEB_PUBLIC_URL: 'https://uptight.company/x' }).publicOrigin, 'https://uptight.company');
-  assert.throws(() => loadConfig({ ...base, UPTIGHT_WEB_PUBLIC_URL: 'ftp://x' }), /UPTIGHT_WEB_PUBLIC_URL/);
-
   assert.equal(c.statusHost, null);
   assert.equal(c.statusPort, null);
-  const status = loadConfig({ ...base, UPTIGHT_WEB_STATUS_LISTEN: '0.0.0.0:8092' });
+  const status = loadLocal({ ...base, UPTIGHT_WEB_STATUS_LISTEN: '0.0.0.0:8092' });
   assert.equal(status.statusHost, '0.0.0.0');
   assert.equal(status.statusPort, 8092);
-  assert.throws(() => loadConfig({ ...base, UPTIGHT_WEB_STATUS_LISTEN: 'nope' }), /UPTIGHT_WEB_STATUS_LISTEN must be host:port/);
-  assert.throws(() => loadConfig({ ...base, UPTIGHT_WEB_LISTEN: '0.0.0.0:9000', UPTIGHT_WEB_STATUS_LISTEN: '0.0.0.0:9000' }),
+  assert.throws(() => loadLocal({ ...base, UPTIGHT_WEB_STATUS_LISTEN: 'nope' }), /UPTIGHT_WEB_STATUS_LISTEN must be host:port/);
+  assert.throws(() => loadLocal({ ...base, UPTIGHT_WEB_LISTEN: '0.0.0.0:9000', UPTIGHT_WEB_STATUS_LISTEN: '0.0.0.0:9000' }),
     /UPTIGHT_WEB_STATUS_LISTEN must differ from UPTIGHT_WEB_LISTEN/);
-  assert.throws(() => loadConfig({ ...base, UPTIGHT_WEB_STATUS_LISTEN: '127.0.0.1:8091' }), /must differ/);
+  assert.throws(() => loadLocal({ ...base, UPTIGHT_WEB_STATUS_LISTEN: '127.0.0.1:8091' }), /must differ/);
 });
 
-test('UPTIGHT_WEB_DEFAULT_USER is cleaned like an identity; empty means web', () => {
-  const { loadConfig } = require('../src/config');
-  const user = v => loadConfig({ UPTIGHT_API_URL: 'http://x', UPTIGHT_WEB_AUTH: 'header', UPTIGHT_API_TOKEN: 'tok', UPTIGHT_WEB_DEFAULT_USER: v }).defaultUser;
+test('central\'s auth.header.default_user is cleaned like an identity; empty means web', () => {
+  const { configFor, centralOf } = require('./helpers');
+  const user = v => configFor('http://x', {}, { central: { ...centralOf({ UPTIGHT_WEB_AUTH: 'header' }), header: { identity_header: 'X-Forwarded-User', default_user: v } } }).defaultUser;
   assert.equal(user('  ops-console '), 'ops-console');
   assert.equal(user(''), 'web');
   assert.equal(user('   '), 'web');
@@ -125,7 +120,7 @@ test('identity falls back to the default user', () => {
   assert.equal(identity(req(' alice '), 'X-Forwarded-User', 'ops'), 'alice');
 });
 
-test('a request without the identity header acts as web, or UPTIGHT_WEB_DEFAULT_USER', async t => {
+test('a request without the identity header acts as web, or central\'s auth.header.default_user', async t => {
   for (const [env, want] of [[{}, 'web'], [{ UPTIGHT_WEB_DEFAULT_USER: ' kiosk ' }, 'kiosk'], [{ UPTIGHT_WEB_DEFAULT_USER: ' ' }, 'web']]) {
     const { api, app } = await withApp(t, { env });
     for (const headers of [{}, { 'X-Forwarded-User': '  ' }]) {
@@ -168,7 +163,7 @@ test('api client sends fresh identity and token', async t => {
   assert.equal(res.status, 404);
   const call = api.calls.find(c => c.path === '/api/v1/summary');
   assert.ok(call, 'summary was requested');
-  assert.equal(call.headers.authorization, 'Bearer t0k');
+  assert.equal(call.headers.authorization, `Bearer ${RELAY}`);
   assert.equal(call.headers['x-forwarded-user'], 'alice');
   assert.equal(call.headers['x-auth-user'], undefined);
 });
@@ -274,7 +269,7 @@ test('header shows a UTF-8 SSO name decoded; the API gets the bytes', async t =>
   assert.equal(Buffer.from(sent.headers['x-forwarded-user'], 'latin1').toString('utf8'), 'josé@example.com');
 });
 
-test('a refused API token names UPTIGHT_API_TOKEN; a 409 is not a 500', async t => {
+test('a refused relay token names UPTIGHT_WEB_TOKEN; a 409 is not a 500', async t => {
   const { app } = await withApp(t, {
     routes: {
       'GET /api/v1/summary': () => [401, { error: 'unauthorized' }],
@@ -285,7 +280,8 @@ test('a refused API token names UPTIGHT_API_TOKEN; a 409 is not a 500', async t 
   const res = await fetch(`${app.url}/`, { headers: { 'X-Forwarded-User': 'alice' } });
   const body = await res.text();
   assert.equal(res.status, 502);
-  assert.ok(body.includes('UPTIGHT_API_TOKEN'));
+  assert.ok(body.includes('UPTIGHT_WEB_TOKEN'));
+  assert.ok(!body.includes('UPTIGHT_API_TOKEN'));
   assert.ok(!body.includes('Something went wrong'));
 
   const conflict = await fetch(`${app.url}/incidents`, { headers: { 'X-Forwarded-User': 'alice' } });
@@ -550,12 +546,12 @@ test('security headers', async t => {
 test('server.js exits 78 (EX_CONFIG) on a config error', () => {
   const { spawnSync } = require('node:child_process');
   const r = spawnSync(process.execPath, [path.join(WEB, 'server.js')], {
-    env: { PATH: process.env.PATH, UPTIGHT_API_URL: 'http://127.0.0.1:9', UPTIGHT_WEB_AUTH: 'header' },
+    env: { PATH: process.env.PATH, UPTIGHT_API_URL: 'http://127.0.0.1:9' },
     encoding: 'utf8',
     timeout: 10000,
   });
   assert.equal(r.status, 78, r.stderr);
-  assert.match(r.stderr, /^uptight-web: config error: UPTIGHT_WEB_TOKEN \(or the older UPTIGHT_API_TOKEN\) is required when UPTIGHT_WEB_AUTH is header; set it in \/etc\/uptight\/web\.env/);
+  assert.match(r.stderr, /^uptight-web: config error: UPTIGHT_WEB_TOKEN is required: .*; set it in \/etc\/uptight\/web\.env/);
   assert.equal(r.stderr.trim().split('\n').length, 1);
 });
 

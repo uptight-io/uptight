@@ -1,5 +1,6 @@
 # checks.<linux system>.nixos: hub (with a local PostgreSQL), web and agent on
-# one VM, and an agent with no enrollment token on another. Needs KVM:
+# one VM, a hub and web serving the LAN over built-in https on a second, and
+# an agent with no enrollment token on a third. Needs KVM:
 #   nix build -L .#checks.x86_64-linux.nixos
 { self, pkgs, version }:
 let
@@ -38,8 +39,9 @@ pkgs.testers.runNixOSTest {
       settings.auth.api_token_access = "admin";
     };
 
-    # defaults: built-in sign-in at http://localhost:8091, with the relay
-    # token and secret key the hub generates and the hub's apiUrl
+    # defaults: built-in sign-in at http://localhost:8091 (the hub's
+    # public_url default for a loopback uptight-web), with the relay token
+    # and secret key the hub generates and the hub's apiUrl
     services.uptight-web = {
       enable = true;
       statusListen = "127.0.0.1:8092";
@@ -55,6 +57,28 @@ pkgs.testers.runNixOSTest {
         # keeps the pm2 step fast without KVM
         discovery_interval = "15s";
       };
+    };
+  };
+
+  # the LAN recipe: an https public_url and uptight-web on every address,
+  # which then serves https itself with a self-signed certificate
+  nodes.lan = { pkgs, ... }: {
+    imports = [ self.nixosModules.default ];
+    networking.hostName = "lan";
+    environment.systemPackages = [ pkgs.curl pkgs.jq ];
+    virtualisation.memorySize = 1536;
+
+    services.uptight = {
+      enable = true;
+      database.createLocally = true;
+      apiTokenFile = "${apiTokenFile}";
+      settings.public_url = "https://lan:8091";
+    };
+
+    services.uptight-web = {
+      enable = true;
+      listen = "0.0.0.0:8091";
+      openFirewall = true;
     };
   };
 
@@ -134,10 +158,44 @@ pkgs.testers.runNixOSTest {
         dynamic = central.succeed("systemctl show -P DynamicUser uptight-web.service").strip()
         assert dynamic == "yes", dynamic
 
-    with subtest("the first admin's setup link"):
+    with subtest("the hub logs the first admin's setup link, which opens"):
+        # JSON lines: the WARN carries setup_url, username and expires_at
+        central.wait_until_succeeds(
+            "journalctl -u uptight -o cat | grep -F setup_url", timeout=120
+        )
+        line = central.succeed(
+            "journalctl -u uptight -o cat | grep -F setup_url | tail -n 1"
+        ).strip()
+        logged = json.loads(line)
+        url = logged["setup_url"]
+        assert url.startswith("http://localhost:8091/auth/setup#"), url
+        assert logged["username"] == "admin", logged
+        page = url.split("#", 1)[0]
+        central.succeed(f"curl -fsS -o /dev/null '{page}'")
+
+    with subtest("the first admin's setup link from the CLI"):
         central.fail("su - app -c 'uptight-hub users list'")
         link = central.succeed("uptight-hub users setup-link --admin alice").strip()
         assert link.startswith("http://localhost:8091/auth/setup#"), link
+
+    with subtest("LAN https: uptight-web serves https on its own port"):
+        lan.wait_for_unit("uptight.service")
+        lan.wait_for_unit("uptight-web.service")
+        lan.wait_until_succeeds(
+            "journalctl -u uptight-web -o cat | grep -F 'tls certificate' | grep -F sha256", timeout=120
+        )
+        lan.succeed("test -s /var/lib/uptight-web/tls/self-signed-cert.pem")
+        lan.wait_until_succeeds("journalctl -u uptight -o cat | grep -F setup_url", timeout=120)
+        line = lan.succeed("journalctl -u uptight -o cat | grep -F setup_url | tail -n 1").strip()
+        url = json.loads(line)["setup_url"]
+        assert url.startswith("https://lan:8091/auth/setup#"), url
+        central.wait_until_succeeds("curl -kfsS -o /dev/null https://lan:8091/auth/login", timeout=120)
+        # plain http on the same port goes to public_url
+        out = central.succeed(
+            "curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://lan:8091/auth/login"
+        ).strip()
+        assert out == "308 https://lan:8091/auth/login", out
+        central.succeed("curl -kfsS -o /dev/null '" + url.split("#", 1)[0] + "'")
 
     with subtest("operators' tools"):
         out = central.succeed("uptight-agent version").strip()

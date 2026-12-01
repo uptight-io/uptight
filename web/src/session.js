@@ -14,8 +14,10 @@ const { requestContext } = require('./api');
 const { sessionCsrf } = require('./csrf');
 
 // The __Host- prefix makes the browser refuse a cookie unless it is Secure,
-// host-only and Path=/; plain http (localhost, or UPTIGHT_WEB_ALLOW_HTTP=1)
-// cannot set Secure cookies, so it uses the plain names.
+// host-only and Path=/; plain http (central's transport localhost, or
+// plain_http with auth.allow_http) cannot set Secure cookies, so it uses the
+// plain names. The names follow central's transport, not the socket: with
+// UPTIGHT_WEB_TLS=on and an http public_url they stay plain.
 const MFA_COOKIE = '__Host-uptight_mfa';
 const PLAIN_MFA_COOKIE = 'uptight_mfa';
 const PRE_COOKIE = '__Host-uptight_pre';
@@ -42,7 +44,8 @@ const PRE_LOGIN_POSTS = new Set([
 ]);
 
 // cookieNames are the cookie names and the Secure flag for config: the
-// __Host- names over https, the plain names over http.
+// __Host- names when central's transport is https, the plain names
+// otherwise.
 function cookieNames(config) {
   const secure = config.sessionCookie === SESSION_COOKIE;
   return {

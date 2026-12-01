@@ -8,13 +8,14 @@ const assert = require('node:assert/strict');
 
 const sess = require('../src/session');
 const { csrfKey } = require('../src/csrf');
-const { loadConfig } = require('../src/config');
+const { configFor } = require('./helpers');
 const { createAuthConfig, parseAuthConfig, enrolmentOf, groupSecret, recoveryCodes, minutes } = require('../src/routes/auth');
 
 const RELAY = 'r'.repeat(40);
 const TOKEN = 'T'.repeat(43);
-const HTTPS = loadConfig({ UPTIGHT_API_URL: 'http://127.0.0.1:9', UPTIGHT_WEB_AUTH: 'native', UPTIGHT_WEB_TOKEN: RELAY, UPTIGHT_WEB_PUBLIC_URL: 'https://uptight.example.com' });
-const HTTP = loadConfig({ UPTIGHT_API_URL: 'http://127.0.0.1:9', UPTIGHT_WEB_AUTH: 'native', UPTIGHT_WEB_TOKEN: RELAY, UPTIGHT_WEB_PUBLIC_URL: 'http://localhost:8091' });
+// The cookie names follow central's transport: https, or localhost.
+const HTTPS = configFor('http://127.0.0.1:9', { UPTIGHT_WEB_AUTH: 'native', UPTIGHT_WEB_TOKEN: RELAY, UPTIGHT_WEB_PUBLIC_URL: 'https://uptight.example.com' });
+const HTTP = configFor('http://127.0.0.1:9', { UPTIGHT_WEB_AUTH: 'native', UPTIGHT_WEB_TOKEN: RELAY, UPTIGHT_WEB_PUBLIC_URL: 'http://localhost:8091' });
 
 // fakeRes records Set-Cookie values.
 function fakeRes() {
@@ -97,13 +98,13 @@ test('pre-login CSRF: the form token matches only its own cookie', () => {
 test('the auth config is cached for a minute; failures keep the last answer', async () => {
   let clock = 0;
   let calls = 0;
-  let answer = () => ({ data: { mode: 'native', local: { enabled: true, password_min_length: 14 }, device_sessions: true, admins: false } });
+  let answer = () => ({ data: { mode: 'native', local: { enabled: true, password_min_length: 14 }, device_sessions: true, admins: false, first_admin_link: true } });
   const api = { request: async () => { calls += 1; return answer(); } };
   const errors = [];
   const get = createAuthConfig(api, { error: (msg, f) => errors.push([msg, f]) }, { now: () => clock });
   const [a, b] = await Promise.all([get(), get()]);
   assert.equal(calls, 1, 'concurrent renders share one request');
-  assert.deepEqual(a, { mode: 'native', localEnabled: true, passwordMinLength: 14, deviceSessions: true, admins: false, passkeys: false });
+  assert.deepEqual(a, { mode: 'native', localEnabled: true, passwordMinLength: 14, deviceSessions: true, admins: false, firstAdminLink: true, passkeys: false });
   assert.equal(b, a);
   clock = 59999;
   await get();
@@ -117,7 +118,9 @@ test('the auth config is cached for a minute; failures keep the last answer', as
 });
 
 test('auth config defaults, enrolment and recovery code parsing', () => {
-  assert.deepEqual(parseAuthConfig(null), { mode: '', localEnabled: true, passwordMinLength: 12, deviceSessions: false, admins: true, passkeys: false });
+  assert.deepEqual(parseAuthConfig(null), { mode: '', localEnabled: true, passwordMinLength: 12, deviceSessions: false, admins: true, firstAdminLink: false, passkeys: false });
+  assert.equal(parseAuthConfig({ first_admin_link: true }).firstAdminLink, true);
+  assert.equal(parseAuthConfig({ first_admin_link: 'yes' }).firstAdminLink, false);
   // Passkeys only when central says so, in so many words.
   assert.equal(parseAuthConfig({ local: { passkeys: true } }).passkeys, true);
   for (const v of [false, 'true', 1, null]) assert.equal(parseAuthConfig({ local: { passkeys: v } }).passkeys, false, String(v));

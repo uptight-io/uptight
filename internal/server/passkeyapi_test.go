@@ -913,7 +913,7 @@ func TestPasskeyOtherAddress(t *testing.T) {
 	buf.Reset()
 	e.s.sc.PublicURL = "https://10.0.0.5"
 	e.s.logAuthWarnings(context.Background())
-	require.Contains(t, buf.String(), "passkeys are off: host is an IP address")
+	require.Contains(t, buf.String(), "passkeys are off: public_url's host is an IP address")
 
 	buf.Reset()
 	e.s.sc.Auth.Mode = config.AuthModeHeader

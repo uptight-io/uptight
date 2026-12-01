@@ -75,7 +75,7 @@
 <p class="help-text">
 <% if (setupLink.expiresAt) { %>It expires <%= view.fmtTime(setupLink.expiresAt) %>. <% } %>
 <%= setupLink.purpose === 'reset' ? 'Their old password works until they use it.' : 'They choose their password when they open it.' %>
-<% if (setupLink.relative) { %> Put this site's address in front of it (set UPTIGHT_WEB_PUBLIC_URL and uptight-web adds it).<% } %>
+<% if (setupLink.relative) { %> Put this site's address in front of it (set public_url in server.yaml and uptight-web adds it).<% } %>
 </p>
 </section>
 <% } -%>

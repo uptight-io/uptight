@@ -14,10 +14,10 @@ function clean(v, max = MAX_BYTES) {
     .trim();
 }
 
-// defaultUser is the actor of a request with no identity header: the
-// UPTIGHT_WEB_DEFAULT_USER value, cleaned like an identity, or 'web' when
-// empty. The env value is a UTF-8 string; it is turned into its bytes (as
-// latin1) first, so it is forwarded and displayed like a header value.
+// defaultUser is the actor of a request with no identity header: central's
+// auth.header.default_user, cleaned like an identity, or 'web' when empty.
+// The value is a UTF-8 string; it is turned into its bytes (as latin1)
+// first, so it is forwarded and displayed like a header value.
 function defaultUser(value) {
   return clean(Buffer.from(String(value || ''), 'utf8').toString('latin1')) || DEFAULT_USER;
 }

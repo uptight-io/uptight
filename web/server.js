@@ -1,152 +1,158 @@
 'use strict';
 
-const { loadConfig } = require('./src/config');
+const { loadLocal } = require('./src/config');
 const { createLogger } = require('./src/logger');
 const { createApp } = require('./src/app');
 const { createStatusApp } = require('./src/statusapp');
-const { createApi, ApiError } = require('./src/api');
+const { createHoldingApp } = require('./src/holding');
+const { createSupervisor, createFetchConfig } = require('./src/centralconfig');
+const { createListener } = require('./src/listener');
+const { TLSManager, tlsPlan } = require('./src/tls');
 
 // EX_CONFIG from sysexits.h. The units set RestartPreventExitStatus=78, so
-// systemd does not restart uptight-web until its settings are fixed.
+// systemd does not restart uptight-web until its settings are fixed. Only
+// web.env errors (and unreadable TLS files) exit with it: central's
+// settings are waited for, never fatal.
 const EXIT_CONFIG = 78;
 
-// startupClient is the API client of the startup checks: uptight-web's own
-// credential and no user, so the checks never create one at central.
-function startupClient(config) {
-  return createApi({
-    baseURL: config.apiURL, token: config.token, relay: !!config.relay, forwardActor: false, useContext: false, timeoutMs: 10000,
-  });
-}
-
-// retry runs check again in 5s, for about a minute: central may still be
-// starting (boot, compose, migrations).
-function retry(check, config, logger, opts, attempt, err) {
-  if (attempt < 12) {
-    setTimeout(() => check(config, logger, { ...opts, attempt: attempt + 1 }), opts.delayMs === undefined ? 5000 : opts.delayMs).unref();
-    return 'retry';
-  }
-  logger.error('Uptight API check failed', { api: config.apiURL, status: err.status || 0, error: err.message });
-  return 'failed';
-}
-
-// checkApi asks the API at startup (header mode), so a wrong token or URL is
-// named in the log instead of only as failed pages. Unreachable and 5xx
-// answers are retried; a refused token is reported at once. It resolves to
-// 'ok', 'refused', 'retry' or 'failed' (for tests).
-//
-// The relay token alone may not read pages, so it is checked on
-// GET /api/v1/me: a 2xx, a 403 or a 401 asking for a user means central
-// knows the token; any other 401 means it does not.
-async function checkApi(config, logger, { attempt = 1, delayMs } = {}) {
-  const api = startupClient(config);
-  const opts = { delayMs };
+// hostOf is the host of a public URL as a certificate names it: no
+// brackets around IPv6, '' when there is none.
+function hostOf(url) {
+  if (!url) return '';
   try {
-    if (config.relay) {
-      await api.request('GET', '/api/v1/me', { expect: [200, 403] });
-    } else {
-      await api.request('GET', '/api/v1/summary');
-    }
-  } catch (err) {
-    const knowsRelay = config.relay && err instanceof ApiError && err.status === 401 && err.reason === 'login_required';
-    if (!knowsRelay) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        if (config.relay) {
-          logger.error('Uptight API refused UPTIGHT_WEB_TOKEN; check that it is one of central\'s auth.web_tokens and that central runs 0.11 or later', { api: config.apiURL, status: err.status });
-        } else {
-          logger.error('Uptight API refused UPTIGHT_API_TOKEN; check that it matches central\'s API token', { api: config.apiURL, status: err.status });
-        }
-        return 'refused';
-      }
-      return retry(checkApi, config, logger, opts, attempt, err);
-    }
-  }
-  if (attempt > 1) logger.info('Uptight API reachable', { api: config.apiURL });
-  return 'ok';
-}
-
-// checkAuthConfig is the startup check of native mode: GET
-// /api/v1/auth/config with the relay token. A 404 means central offers no
-// sign-in (an older central, or one without native sign-in yet), and a mode
-// other than native means central refuses sessions: either way uptight-web
-// exits 78 instead of serving pages nobody can sign in to. It resolves like
-// checkApi, or to 'exit' after calling exit.
-async function checkAuthConfig(config, logger, { attempt = 1, delayMs, exit = process.exit } = {}) {
-  const api = startupClient(config);
-  const opts = { delayMs, exit };
-  let data;
-  try {
-    ({ data } = await api.request('GET', '/api/v1/auth/config'));
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 404) {
-      logger.error('central does not offer sign-in (GET /api/v1/auth/config answered 404); upgrade central first, or set UPTIGHT_WEB_AUTH=header', { api: config.apiURL });
-      logger.close();
-      exit(EXIT_CONFIG);
-      return 'exit';
-    }
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      logger.error('Uptight API refused UPTIGHT_WEB_TOKEN; check that it is one of central\'s auth.web_tokens and that central\'s auth.mode is native', { api: config.apiURL, status: err.status });
-      return 'refused';
-    }
-    return retry(checkAuthConfig, config, logger, opts, attempt, err);
-  }
-  const d = data && typeof data === 'object' ? data : {};
-  if (d.mode !== undefined && d.mode !== 'native') {
-    // Central in header mode refuses sessions: every sign-in would fail.
-    // Exit like a config error rather than serve a login nobody can pass.
-    logger.error('central\'s auth.mode is not native, so nobody can sign in; set auth.mode: native in server.yaml, or UPTIGHT_WEB_AUTH=header', { api: config.apiURL, mode: String(d.mode) });
-    logger.close();
-    exit(EXIT_CONFIG);
-    return 'exit';
-  }
-  if (typeof d.public_url === 'string' && d.public_url && originOf(d.public_url) !== config.publicOrigin) {
-    logger.error('central\'s public_url differs from UPTIGHT_WEB_PUBLIC_URL; sign-in redirects fail until they match', { central: originOf(d.public_url), web: config.publicOrigin });
-  }
-  if (attempt > 1) logger.info('Uptight API reachable', { api: config.apiURL });
-  return 'ok';
-}
-
-function originOf(url) {
-  try {
-    return new URL(url).origin;
+    return new URL(url).hostname.replace(/^\[(.*)\]$/, '$1');
   } catch {
     return '';
   }
 }
 
-function main() {
-  let config;
+function listenAddr(host, port) {
+  return `${host.includes(':') ? `[${host}]` : host}:${port}`;
+}
+
+// startWeb runs uptight-web's main listener for local (config.js
+// loadLocal): the holding page at once, then central's settings through the
+// supervisor (centralconfig.js), with the app swapped in place whenever
+// they change. It resolves once the listener listens, or rejects with the
+// listen error. A user certificate that cannot be read rejects with
+// err.exitCode 78. fetchImpl and supervisor options are for tests.
+async function startWeb({ local, logger, fetchImpl, supervisorOptions = {} }) {
+  const tls = new TLSManager({ stateDir: local.stateDir, logger });
+  let preloaded;
   try {
-    config = loadConfig();
+    // User files, or the self-signed pair saved by an earlier start, so
+    // https visitors see the holding page instead of a reset connection.
+    // UPTIGHT_WEB_TLS=off serves plain http from the start, even when an
+    // earlier start left a self-signed pair in the state directory.
+    preloaded = local.tls.mode === 'off' ? null
+      : await tls.preload({ certFile: local.tls.certFile, keyFile: local.tls.keyFile });
+  } catch (err) {
+    const e = new Error(`cannot load UPTIGHT_WEB_TLS_CERT / UPTIGHT_WEB_TLS_KEY: ${err.message}`);
+    e.exitCode = EXIT_CONFIG;
+    throw e;
+  }
+
+  const listener = createListener({ logger });
+  if (preloaded) listener.setTLS(preloaded);
+  listener.setHandler(createHoldingApp());
+
+  // plan is the TLS the current app runs with; a renewal installs its new
+  // certificate only while TLS is on.
+  let plan = 'off';
+  let renewing = false;
+
+  async function build(config) {
+    const next = tlsPlan({ tls: local.tls, listenHost: local.host, mode: config.auth, transport: config.transport });
+    const ctx = await tls.prepare({ plan: next, publicHost: hostOf(config.publicURL), listenHost: local.host });
+    const tlsActive = ctx ? next : 'off';
+    const app = createApp({ config: { ...config, tlsActive }, logger });
+    listener.setTLS(ctx || null);
+    listener.setHandler(app);
+    plan = tlsActive;
+    if (ctx && !renewing) {
+      renewing = true;
+      tls.startRenewal(renewed => {
+        if (plan !== 'off' && renewed) listener.setTLS(renewed);
+      });
+    }
+    return { tls: tlsActive };
+  }
+
+  const supervisor = createSupervisor({
+    local, logger, fetchConfig: createFetchConfig(local, { fetchImpl }), build, ...supervisorOptions,
+  });
+
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const onError = err => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    // A callback that takes an argument gets the listen error.
+    listener.listen(local.port, local.host, err => {
+      if (err) return onError(err);
+      if (settled) return undefined;
+      settled = true;
+      return resolve();
+    });
+  });
+  logger.info('uptight-web listening', {
+    addr: listenAddr(local.host, local.port), api: local.apiURL, tls: preloaded ? preloaded.source || 'on' : 'off',
+  });
+  supervisor.start();
+
+  // reloadTLS re-reads the user certificate files (SIGHUP). A failure keeps
+  // the old certificate (tls.js logs it).
+  async function reloadTLS() {
+    try {
+      const ctx = await tls.reload();
+      if (ctx && plan !== 'off') listener.setTLS(ctx);
+    } catch (err) {
+      logger.error('uptight-web cannot reload its TLS certificate; it keeps the current one', { error: err.message });
+    }
+  }
+
+  function close(cb) {
+    supervisor.stop();
+    tls.stop();
+    listener.close(cb);
+    listener.closeIdleConnections();
+  }
+
+  return { listener, supervisor, tls, reloadTLS, close };
+}
+
+function main() {
+  let local;
+  try {
+    local = loadLocal();
   } catch (err) {
     process.stderr.write(`uptight-web: config error: ${err.message}; set it in /etc/uptight/web.env (or the environment), then restart uptight-web\n`);
     process.exit(EXIT_CONFIG);
   }
 
-  const logger = createLogger({ file: config.logFile });
-  for (const w of config.warnings) logger.warn(w);
-  const server = createApp({ config, logger }).listen(config.port, config.host);
+  const logger = createLogger({ file: local.logFile });
+  for (const w of local.warnings) logger.warn(w);
 
-  server.on('listening', () => {
-    logger.info('uptight-web listening', { addr: `${config.host}:${config.port}`, api: config.apiURL, auth: config.auth });
-    if (config.auth === 'native') checkAuthConfig(config, logger);
-    else checkApi(config, logger);
-  });
-  server.on('error', err => {
-    logger.error('uptight-web cannot listen', { addr: `${config.host}:${config.port}`, error: err.message });
-    logger.close();
-    process.exit(1);
+  // Node's default for SIGHUP is to exit: the handler is in place before
+  // anything listens.
+  let web = null;
+  process.on('SIGHUP', () => {
+    if (web) web.reloadTLS();
   });
 
   // The public status listener, only when UPTIGHT_WEB_STATUS_LISTEN is set. It
-  // is a separate app: nothing of the internal UI is reachable through it.
+  // is a separate app: nothing of the internal UI is reachable through it,
+  // and it needs nothing from central's auth config, so it starts at once.
   let statusServer = null;
-  if (config.statusPort) {
-    statusServer = createStatusApp({ config, logger }).listen(config.statusPort, config.statusHost);
+  if (local.statusPort) {
+    statusServer = createStatusApp({ config: local, logger }).listen(local.statusPort, local.statusHost);
     statusServer.on('listening', () => {
-      logger.info('uptight-web status listening', { listener: 'status', addr: `${config.statusHost}:${config.statusPort}` });
+      logger.info('uptight-web status listening', { listener: 'status', addr: listenAddr(local.statusHost, local.statusPort) });
     });
     statusServer.on('error', err => {
-      logger.error('uptight-web cannot listen', { listener: 'status', addr: `${config.statusHost}:${config.statusPort}`, error: err.message });
+      logger.error('uptight-web cannot listen', { listener: 'status', addr: listenAddr(local.statusHost, local.statusPort), error: err.message });
       logger.close();
       process.exit(1);
     });
@@ -155,15 +161,15 @@ function main() {
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.on(sig, () => {
       logger.info('uptight-web stopping', { signal: sig });
-      let open = statusServer ? 2 : 1;
+      let open = (web ? 1 : 0) + (statusServer ? 1 : 0);
       const closed = () => {
         open -= 1;
         if (open > 0) return;
         logger.close();
         process.exit(0);
       };
-      server.close(closed);
-      server.closeIdleConnections();
+      if (!open) closed();
+      if (web) web.close(closed);
       if (statusServer) {
         statusServer.close(closed);
         statusServer.closeIdleConnections();
@@ -171,8 +177,22 @@ function main() {
       setTimeout(() => process.exit(0), 5000).unref();
     });
   }
+
+  startWeb({ local, logger }).then(w => {
+    web = w;
+  }, err => {
+    if (err.exitCode === EXIT_CONFIG) {
+      logger.error('uptight-web config error', { error: err.message });
+      process.stderr.write(`uptight-web: config error: ${err.message}; fix it in /etc/uptight/web.env, then restart uptight-web\n`);
+      logger.close();
+      process.exit(EXIT_CONFIG);
+    }
+    logger.error('uptight-web cannot listen', { addr: listenAddr(local.host, local.port), error: err.message });
+    logger.close();
+    process.exit(1);
+  });
 }
 
 if (require.main === module) main();
 
-module.exports = { checkApi, checkAuthConfig, EXIT_CONFIG };
+module.exports = { startWeb, EXIT_CONFIG };

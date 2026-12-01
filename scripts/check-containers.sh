@@ -174,6 +174,10 @@ vulnerabilities:
 agents:
   push_interval: 5s
   silent_after: 30s
+# No uptight-web here: the API token reads the API (header mode; a
+# server.yaml without auth.mode is built-in sign-in, which needs more).
+auth:
+  mode: header
 EOF
 cat >"$work/central/config/agents.yaml" <<'EOF'
 defaults:

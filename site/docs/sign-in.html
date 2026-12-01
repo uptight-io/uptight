@@ -43,23 +43,29 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
 <h1>Built-in sign-in</h1>
-<p class="lead">Uptight signs people in itself, with local accounts: a username, a password and two-factor, or a passkey. Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. No sign-in proxy needed. Free in every edition, from 0.12.0, and the default for new installs from 0.12.1.</p>
-<div class="note"><p>New installs have it: the Ubuntu packages, the Docker quick start and the NixOS modules all set it up. An upgrade never changes your config files, so an install that runs a proxy keeps it. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release.</p></div>
+<p class="lead">Uptight signs people in itself, with local accounts: a username, a password and two-factor, or a passkey. Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. No sign-in proxy needed. Free in every edition, from 0.12.0, and the default from 0.13: a server.yaml without <code>auth.mode</code> means built-in sign-in.</p>
+<div class="note"><p>New installs have it: the Ubuntu packages, the Docker quick start and the NixOS modules all set it up. Central's server.yaml decides how people sign in, and uptight-web follows it. An upgrade never changes your config files; an install that runs a proxy must say <code>auth.mode: header</code> (see <a href="#proxy">below</a>). Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release.</p></div>
 
 <h2 id="first-admin">On a new install</h2>
-<p>There is one step: create the first admin on central and open the link it prints.</p>
+<p>There is one step: open the first admin's setup link. While no admin can sign in, central logs a one-time link for the user <code>admin</code>, valid 1 hour:</p>
+<pre><code>sudo journalctl -u uptight -o cat | grep setup_url              # Ubuntu packages (or /var/log/uptight/uptight.log)
+docker compose -f deploy/docker-compose.yaml logs uptight | grep setup_url   # Docker quick start
+journalctl -u uptight -o cat | grep setup_url                   # NixOS</code></pre>
+<p>Or make a link for the name you want, which also works once the logged one has run out:</p>
 <pre><code>sudo uptight users setup-link --admin &lt;your-name&gt;   # Ubuntu packages: prints http://localhost:8091/auth/setup#…
 docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me   # Docker quick start
 sudo uptight-hub users setup-link --admin &lt;your-name&gt;   # NixOS</code></pre>
-<p>Open the link, choose a password (at least 12 characters) and set up two-factor: admins must have it. The link works once, within 1 hour; if it runs out, run <code>setup-link</code> again.</p>
+<p>Open the link, choose a password (at least 12 characters) and set up two-factor: admins must have it. A link works once, within 1 hour; if it runs out, restart uptight for a new logged one, or run <code>setup-link</code>.</p>
 <ul>
-<li><b>The address.</b> A new install uses <code>http://localhost:8091</code> for both <code>public_url</code> in server.yaml and <code>UPTIGHT_WEB_PUBLIC_URL</code> in <code>/etc/uptight/web.env</code>. Open it on that host, or from your own computer through a tunnel: <code>ssh -L 8091:localhost:8091 &lt;central-host&gt;</code>. Use <code>localhost</code>, not <code>127.0.0.1</code>: the address must be exactly the public URL.</li>
-<li><b>For other machines,</b> put a TLS reverse proxy in front of uptight-web and set both <code>public_url</code> and <code>UPTIGHT_WEB_PUBLIC_URL</code> to its https address, then restart uptight and uptight-web.</li>
+<li><b>The address.</b> A new install's <code>public_url</code> in server.yaml is <code>http://localhost:8091</code>; uptight-web reads it from central. Open it on that host, or from your own computer through a tunnel: <code>ssh -L 8091:localhost:8091 &lt;central-host&gt;</code>. Use <code>localhost</code>, not <code>127.0.0.1</code>: the address must be exactly <code>public_url</code>.</li>
+<li><b>For the other machines on your LAN,</b> set <code>public_url: https://&lt;this host's address&gt;:8091</code> in server.yaml and <code>UPTIGHT_WEB_LISTEN=0.0.0.0:8091</code> in <code>/etc/uptight/web.env</code>, then <code>systemctl restart uptight uptight-web</code>. uptight-web serves https itself with a self-signed certificate: see <a href="#https">Built-in https</a>.</li>
+<li><b>Behind your own TLS reverse proxy,</b> set <code>public_url</code> to its https address and restart uptight; uptight-web follows. A proxy that speaks plain http to a uptight-web on a non-loopback address must send <code>X-Forwarded-Proto: https</code>, or set <code>UPTIGHT_WEB_TLS=off</code>.</li>
+<li><b>The logged link is a credential</b> until it is used or expires: whoever can read central's log (root, the <code>adm</code> and <code>systemd-journal</code> groups, container log readers) can use it. It stops working once another admin can sign in. Turn it off with <code>auth.local.bootstrap.enabled: false</code>, for example when logs leave the host before setup.</li>
 <li><b>Back up the secret key</b> the package generated (<code>auth.secret_key</code> in server.yaml; <code>/var/lib/uptight/auth-secret-key</code> on NixOS). See <a href="#secret-key">below</a>.</li>
 </ul>
 
 <h2 id="turn-on">Switch an install that runs a proxy</h2>
-<p>Upgrade every central node and uptight-web to 0.12 or later first. uptight-web must be on https. On central, as root:</p>
+<p>Upgrade every central node and uptight-web to 0.13 first. On central, as root:</p>
 <pre><code>sudo uptight auth init                      # secret key + relay token, fills UPTIGHT_WEB_TOKEN in web.env
 sudo uptight users setup-link --admin you   # prints https://…/auth/setup#…</code></pre>
 <p>In <code>/etc/uptight/server.yaml</code> (<code>auth init</code> wrote <code>secret_key</code> and <code>web_tokens</code> already, or kept the ones there):</p>
@@ -68,32 +74,46 @@ auth:
   mode: native
   secret_key: …
   web_tokens: …</code></pre>
-<p>In <code>/etc/uptight/web.env</code>:</p>
-<pre><code>UPTIGHT_WEB_AUTH=native
-UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com</code></pre>
-<p>Then restart both:</p>
-<pre><code>systemctl restart uptight uptight-web</code></pre>
-<p>Open the link, choose a password and set up two-factor. Pick a name your proxy never sent: a user the proxy named cannot get a password. On NixOS: <code>services.uptight-web.auth = "native"</code> (the default), and the hub follows (see <a href="install-central.html#nixos">NixOS</a>).</p>
+<p>Then restart central; uptight-web follows within a minute:</p>
+<pre><code>systemctl restart uptight</code></pre>
+<p>Open the link, choose a password and set up two-factor. Pick a name your proxy never sent: a user the proxy named cannot get a password. On NixOS: <code>services.uptight.settings.auth.mode = "native"</code> (the default; see <a href="install-central.html#nixos">NixOS</a>).</p>
 <ul>
-<li><b>https.</b> <code>public_url</code> and <code>UPTIGHT_WEB_PUBLIC_URL</code> are the same browser-facing address, and both must be https, because the session cookie is only safe over https. Plain http is fine on loopback: <code>localhost</code>, any <code>*.localhost</code> name, a 127.x.x.x address written in full, <code>[::1]</code>, or an IPv4-mapped 127 address.</li>
-<li><b>Plain http on a home network.</b> Set <code>UPTIGHT_WEB_ALLOW_HTTP=1</code> (or <code>true</code>, <code>yes</code>, <code>on</code>) in both <code>/etc/uptight/env</code> (central) and <code>web.env</code>, <code>UPTIGHT_WEB_LISTEN=0.0.0.0:8091</code>, and both URLs to the address people open, such as <code>http://192.168.1.10:8091</code>. On NixOS, <code>services.uptight-web.allowHttp = true</code> (the hub on the same host follows; a hub on its own needs <code>services.uptight.allowHttp = true</code>). Passwords and session cookies then cross the network unencrypted, and people who can manage users see a banner saying so on the dashboard and Settings.</li>
-<li><b>What refuses to start.</b> Central in native mode exits 78 without <code>public_url</code>, <code>auth.secret_key</code> or a relay token, and names the key. uptight-web exits 78 without <code>UPTIGHT_WEB_TOKEN</code> or <code>UPTIGHT_WEB_PUBLIC_URL</code>, and while central is older than 0.12 or still in header mode.</li>
+<li><b>https.</b> <code>public_url</code> is the browser-facing address and must be https, because the session cookie is only safe over https. Plain http is fine on loopback: <code>localhost</code>, any <code>*.localhost</code> name, a 127.x.x.x address written in full, or <code>[::1]</code>.</li>
+<li><b>Plain http on a home network</b> (last resort; built-in https is better). Set <code>auth.allow_http: true</code> in server.yaml, <code>public_url</code> to the address people open, such as <code>http://192.168.1.10:8091</code>, and <code>UPTIGHT_WEB_LISTEN=0.0.0.0:8091</code> in web.env. On NixOS, <code>services.uptight.settings.auth.allow_http = true</code>. Passwords and session cookies then cross the network unencrypted, and people who can manage users see a banner saying so on the dashboard and Settings.</li>
+<li><b>What refuses to start.</b> Central in native mode exits 78 without <code>public_url</code>, <code>auth.secret_key</code> or a relay token, and lists every missing item. uptight-web exits 78 without <code>UPTIGHT_WEB_TOKEN</code>; while central does not answer, or is older than 0.13, it shows a "starting" page and its log says why.</li>
 <li><b>The api_token stops working for the API</b> in native mode. It still links the nodes of a cluster. Move scripts to a service account's token before you switch (<code>sudo uptight tokens create --service ci --role responder</code>), or set <code>auth.api_token_access: admin</code>.</li>
 <li><b>People your proxy named</b> cannot sign in in native mode: they have no password. Give each person a local account (below). Their old user and its audit history stay.</li>
 </ul>
 
 <h2 id="proxy">Use a sign-in proxy instead</h2>
-<p>To have your SSO proxy (oauth2-proxy, Pomerium, your load balancer's sign-in) sign people in, both sides must say header, then restart uptight and uptight-web:</p>
+<p>To have your SSO proxy (oauth2-proxy, Pomerium, your load balancer's sign-in) sign people in, set it in central's server.yaml and restart uptight; uptight-web follows:</p>
+<pre><code>public_url: https://uptight.example.com   # the proxy's address: turns on the Origin check
+auth:
+  mode: header
+  web_tokens: …                           # uptight-web's relay token, needed in header mode too
+  header:
+    identity_header: X-Forwarded-User     # the default
+    default_user: web                     # the default
+    proxy_addrs: [127.0.0.1]              # the proxy's addresses: uptight-web takes the header only from them</code></pre>
 <ul>
-<li><b>server.yaml:</b> <code>auth.mode: header</code>. On a package install, change <code>mode: native</code> in the <code>auth:</code> block the package wrote; a second <code>auth:</code> key is a YAML error.</li>
-<li><b>web.env:</b> <code>UPTIGHT_WEB_AUTH=header</code>, and <code>UPTIGHT_WEB_PROXY_ADDRS</code> set to the proxy's address (see <a href="install-central.html#web">The web UI</a>).</li>
-<li><b>NixOS:</b> <code>services.uptight-web.auth = "header"</code>; the hub follows.</li>
+<li>On a package install, change <code>mode: native</code> in the <code>auth:</code> block the package wrote; a second <code>auth:</code> key is a YAML error.</li>
+<li><b>NixOS:</b> <code>services.uptight.settings.auth.mode = "header"</code>, and <code>settings.auth.header.*</code>.</li>
 </ul>
 <p>Accounts, passwords and two-factor stay in the database if you switch back later.</p>
-<div class="warn-box"><p><b>Upgrading to 0.12.1 with a proxy?</b> A <code>web.env</code> without <code>UPTIGHT_WEB_AUTH</code> now means native. The uptight-web package handles it: upgrading from 0.12.0 or earlier appends <code>UPTIGHT_WEB_AUTH=header</code>, with a comment, to a <code>web.env</code> that names no mode, so your proxy setup keeps working. If you run uptight-web any other way (Docker, Compose, your own environment), add <code>UPTIGHT_WEB_AUTH=header</code> yourself and restart it, or it exits 78 and stays stopped.</p></div>
+<div class="warn-box"><p><b>Upgrading to 0.13 with a proxy?</b> A server.yaml without <code>auth.mode</code> now means built-in sign-in, and central refuses to start without its settings. Add <code>mode: header</code> to the <code>auth:</code> block first. The sign-in settings in web.env moved to server.yaml: <code>UPTIGHT_WEB_IDENTITY_HEADER</code>, <code>UPTIGHT_WEB_DEFAULT_USER</code>, <code>UPTIGHT_WEB_GROUPS_HEADER</code> and <code>UPTIGHT_WEB_PROXY_ADDRS</code> are now <code>auth.header.identity_header</code>, <code>default_user</code>, <code>groups_header</code> and <code>proxy_addrs</code>, and uptight-web needs a relay token (<code>sudo uptight auth init</code>). uptight-web refuses to start while <code>UPTIGHT_WEB_PROXY_ADDRS</code> is still in web.env.</p></div>
+
+<h2 id="https">Built-in https</h2>
+<p>With built-in sign-in, an https <code>public_url</code> and uptight-web listening on an address other machines reach (<code>UPTIGHT_WEB_LISTEN=0.0.0.0:8091</code>), uptight-web serves https itself on that port, so a LAN install needs no reverse proxy.</p>
+<ul>
+<li><b>The certificate</b> is self-signed, valid 825 days, for <code>public_url</code>'s host, <code>localhost</code>, 127.0.0.1 and ::1. uptight-web keeps it in <code>/var/lib/uptight-web/tls/</code> and renews it when less than 30 days are left or the host changes.</li>
+<li><b>Fingerprint.</b> uptight-web logs it at start: <code>journalctl -u uptight-web -o cat | grep sha256</code>. Browsers warn once about a self-signed certificate; compare the fingerprint the browser shows before you accept it.</li>
+<li><b>Plain http</b> on the same port redirects to <code>public_url</code>.</li>
+<li><b>Passkeys</b> need a host name in <code>public_url</code>, not an IP address, and a certificate the browser trusts; see <a href="#passkeys">Passkeys</a>.</li>
+<li><b>Your own certificate:</b> <code>UPTIGHT_WEB_TLS_CERT</code> and <code>UPTIGHT_WEB_TLS_KEY</code> in web.env (PEM files); <code>systemctl reload uptight-web</code> reads them again after a renewal. <code>UPTIGHT_WEB_TLS=off</code> turns built-in https off, <code>on</code> forces it.</li>
+</ul>
 
 <h2 id="accounts">The first admin and new accounts</h2>
-<p>There is no first-run page and no "first visitor becomes admin". <code>sudo uptight users setup-link --admin &lt;name&gt;</code> on a central host creates the user as an admin if needed and prints a one-time link to set a password. While there is no admin, the sign-in page says to run it. The code in a link comes after <code>#</code>, so it never reaches a proxy's access log.</p>
+<p>There is no first-run page and no "first visitor becomes admin". While no admin can sign in, the leader logs a one-time setup link for the user <code>admin</code> each time it starts (<code>setup_url</code>; <code>auth.local.bootstrap.username</code> picks another name, <code>auth.local.bootstrap.enabled: false</code> turns it off), and <code>sudo uptight users setup-link --admin &lt;name&gt;</code> on a central host creates the user as an admin if needed and prints a one-time link to set a password. While there is no admin, the sign-in page says where to find the link. The code in a link comes after <code>#</code>, so it never reaches a proxy's access log.</p>
 <p>To add someone, create the user on <b>Settings → Users</b>, then <b>Create setup link</b> on their page, or run <code>sudo uptight users create alice --role editor</code>, which prints the link. Send it to them. A setup link works once, within 24 hours (1 hour for an admin), and Uptight shows it once.</p>
 
 <h2 id="two-factor">Two-factor</h2>
@@ -119,7 +139,7 @@ UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com</code></pre>
 <li><b>Lockout.</b> A passkey sign-in ignores the password lockout, and a failed one does not count toward it. It counts toward the 30 attempts per address like any sign-in.</li>
 <li><b>Removing a passkey</b> signs out the sessions that signed in with it, but not the one you are using.</li>
 </ul>
-<div class="note"><p><b>Where passkeys work.</b> A passkey belongs to the address in <code>public_url</code>. Browsers allow passkeys on a host name over https, or on <code>localhost</code> over plain http, so the default <code>http://localhost:8091</code> (and an <code>ssh -L</code> tunnel to it) works. They do not work on <code>http://127.0.0.1</code>, an IP address, or plain http on a home network name. Where they cannot work, Uptight hides them, and central says why in its log at start.</p></div>
+<div class="note"><p><b>Where passkeys work.</b> A passkey belongs to the address in <code>public_url</code>. Browsers allow passkeys on a host name over https, or on <code>localhost</code> over plain http, so the default <code>http://localhost:8091</code> (and an <code>ssh -L</code> tunnel to it) works. They do not work on <code>http://127.0.0.1</code>, an IP address (<code>https://192.168.1.10:8091</code> included), or plain http on a home network name, even with <code>auth.allow_http: true</code>. With <a href="#https">built-in https</a>, set <code>public_url</code> to a name your network resolves, such as <code>https://uptight.lan:8091</code>; Chrome and Edge refuse passkeys on a page whose certificate they warned about, so trust uptight-web's self-signed certificate on each computer (check its fingerprint first) or use your own. Where they cannot work, Uptight hides them, and central says why in its log at start.</p></div>
 <div class="warn-box"><p><b>After a suspected compromise, remove the passkeys too.</b> A password change or a reset link does not remove them. The user removes them on Your account; an admin removes them on the user's page in Settings → Users, or all at once with <code>sudo uptight users passkey-reset alice</code>. Your password can still be phished; passkeys do not change that yet.</p></div>
 <pre><code>auth:
   local:

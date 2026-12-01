@@ -27,9 +27,12 @@ import (
 	"uptight.io/uptight/internal/testutil"
 )
 
-// TestMain silences the server's logs so test output stays readable.
+// TestMain silences the server's logs so test output stays readable, and
+// turns off the first admin's setup link, so its user does not appear in
+// unrelated tests (bootstrap_test turns it on).
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.DiscardHandler))
+	noBootstrap = true
 	os.Exit(m.Run())
 }
 

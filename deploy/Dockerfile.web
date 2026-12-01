@@ -14,8 +14,12 @@ COPY --from=build /app/src ./src
 COPY --from=build /app/views ./views
 COPY --from=build /app/public ./public
 COPY --from=build /app/node_modules ./node_modules
+# uptight-web's state: the self-signed certificate it makes when it serves
+# https itself. Mount a volume here to keep it (and its fingerprint) across
+# re-created containers; a new named volume takes this owner and mode.
+RUN mkdir -p /var/lib/uptight-web && chown node:node /var/lib/uptight-web && chmod 0700 /var/lib/uptight-web
 USER node
-ENV UPTIGHT_WEB_LISTEN=0.0.0.0:8091 NODE_ENV=production
+ENV UPTIGHT_WEB_LISTEN=0.0.0.0:8091 UPTIGHT_WEB_STATE_DIR=/var/lib/uptight-web NODE_ENV=production
 # 8092: the public status listener, off unless UPTIGHT_WEB_STATUS_LISTEN is set
 # (for example UPTIGHT_WEB_STATUS_LISTEN=0.0.0.0:8092).
 EXPOSE 8091 8092
