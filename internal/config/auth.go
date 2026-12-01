@@ -701,8 +701,8 @@ func validateAuth(c *ServerConfig) error {
 }
 
 // checkPublicURL checks public_url in native mode: an https URL, or http
-// on a loopback host or with UPTIGHT_WEB_ALLOW_HTTP=1 (the same escape
-// hatch uptight-web has).
+// on a loopback host or with UPTIGHT_WEB_ALLOW_HTTP set (the same escape
+// hatch, parsed the same way, as uptight-web).
 func checkPublicURL(s string) error {
 	if s == "" {
 		return errors.New("public_url is required in native mode: set it to uptight-web's address in the browser, such as https://uptight.example.com")
@@ -712,15 +712,33 @@ func checkPublicURL(s string) error {
 		(u.Scheme != "https" && u.Scheme != "http") {
 		return errors.New("public_url must be an https URL with no query, such as https://uptight.example.com")
 	}
-	if u.Scheme == "http" && !loopbackHost(u.Hostname()) && os.Getenv("UPTIGHT_WEB_ALLOW_HTTP") != "1" {
+	if u.Scheme == "http" && !loopbackHost(u.Hostname()) && !envTrue("UPTIGHT_WEB_ALLOW_HTTP") {
 		return errors.New("public_url must be https in native mode, because session cookies are only safe over https " +
 			"(set UPTIGHT_WEB_ALLOW_HTTP=1 to allow http anyway)")
 	}
 	return nil
 }
 
-// loopbackHost reports whether host is localhost or a loopback address.
+// envTrue reports whether the environment variable name is set to 1, true,
+// yes or on (any case, surrounding spaces ignored), as uptight-web's TRUE_RE
+// (web/src/config.js) reads its boolean variables.
+func envTrue(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// loopbackHost reports whether host (a URL's Hostname, as written) is
+// localhost, a *.localhost name, or what net.ParseIP reads as a loopback
+// address: 127.0.0.0/8 in dotted-quad form, ::1, or an IPv4-mapped
+// 127.0.0.0/8 address such as ::ffff:127.0.0.1. Short or odd IPv4 forms
+// (127.1, 0x7f.1, 127.0.0.01) are not loopback. uptight-web's isLocalHost
+// (web/src/config.js) applies the same rule; both tests read the table in
+// web/test/fixtures/loopback.json.
 func loopbackHost(host string) bool {
+	host = strings.ToLower(host)
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}

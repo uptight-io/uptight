@@ -266,6 +266,8 @@ test('the everyone-is-admin banner names a way out that works', async t => {
   // role, and it is often the last admin. The banner says to close the
   // listener first, then lower web as another admin or on central.
   assert.match(settings.body, /can name any user in X-Forwarded-User/);
+  // Built-in sign-in comes first: it needs no proxy to run.
+  assert.match(settings.body, /Turn on built-in sign-in: <code>auth\.mode: native<\/code> in server\.yaml and <code>UPTIGHT_WEB_AUTH=native<\/code> in web\.env, then create the first admin with <code>sudo uptight users setup-link --admin <em>name<\/em><\/code> on central\. Or put uptight-web behind a sign-in proxy/);
   assert.match(settings.body, /set <code>UPTIGHT_WEB_PROXY_ADDRS<\/code> to its address/);
   assert.match(settings.body, /make another user admin/);
   assert.match(settings.body, /<code>sudo uptight users set-role web viewer<\/code> on central/);

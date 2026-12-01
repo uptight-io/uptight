@@ -1,5 +1,7 @@
-# Example server.yaml for the docker-compose setup.
-# api_token is supplied by the UPTIGHT_API_TOKEN environment variable.
+# Example server.yaml for the docker-compose setup (make up), a dev stack
+# only. api_token is supplied by the UPTIGHT_API_TOKEN environment variable;
+# the auth secret key and the relay token by UPTIGHT_AUTH_SECRET_KEY and
+# UPTIGHT_WEB_TOKEN, fixed dev values in docker-compose.yaml.
 database_url: postgres://postgres:postgres@db:5432/uptight?sslmode=disable
 config:
   dir: /etc/uptight/config
@@ -32,13 +34,25 @@ ping_privileged: false
 #     aliases: { mypkg: ["vendor:product"] }
 #     ignore: [man-db]
 
-# Users and roles (README "Users and roles"). Without this block central
-# runs in header mode: uptight-web forwards the user your sign-in proxy
-# names, each new name becomes a user with default_role (admin, as before),
-# and admins can lower roles in Settings > Users. mode: native turns on
-# Uptight's own sign-in (local accounts with two-factor; README "Built-in
-# sign-in"). Read at start only; give every HA node the same block, secret
-# key and relay tokens. sudo uptight auth init adds a secret key and a relay token.
+# Built-in sign-in (README "Built-in sign-in"): local accounts with
+# two-factor, served by uptight-web at public_url. The first admin comes
+# from a setup link:
+#   docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me
+# public_url may be plain http here only because it is localhost.
+auth:
+  mode: native
+  # Dev stack only: lets the api_token (dev-token) keep opening /api/ as an
+  # admin, so the quick start's curl and scripts work without a user token.
+  # Real installs leave it off: there the api_token is only the HA cluster
+  # secret and people use tokens they make in Settings > Tokens.
+  api_token_access: admin
+
+# Every auth option (README "Users and roles"). Without an auth block
+# central runs in header mode: uptight-web forwards the user your sign-in
+# proxy names, each new name becomes a user with default_role (admin), and
+# admins can lower roles in Settings > Users. Read at start only; give
+# every HA node the same block, secret key and relay tokens. sudo uptight
+# auth init adds a secret key and a relay token.
 # auth:
 #   mode: header                       # header (default) | native
 #   secret_key: ${secret:auth_key}     # base64 of 32 bytes: head -c 32 /dev/urandom | base64 (UPTIGHT_AUTH_SECRET_KEY)

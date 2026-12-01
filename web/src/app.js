@@ -84,8 +84,9 @@ function loginURL(returnTo) {
   return `/auth/login?return_to=${encodeURIComponent(safeReturn(returnTo))}`;
 }
 
-// bannerPage reports whether the "everyone is admin" banner belongs on the
-// page: the dashboard and Settings, not their polls.
+// bannerPage reports whether the access warnings (everyone is admin,
+// break-glass sign-ins, plain http) belong on the page: the dashboard and
+// Settings, not their polls.
 function bannerPage(req) {
   return req.method === 'GET' && req.query.partial !== '1' && (req.path === '/' || req.path === '/settings' || req.path.startsWith('/settings/'));
 }
@@ -218,6 +219,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     res.locals.role = '';
     res.locals.authBanner = null;
     res.locals.breakGlass = [];
+    res.locals.plainHTTPBanner = false;
     // What every API call of this request forwards besides the actor
     // (api.js). The relay-only headers go out only with the relay token.
     const ctx = {
@@ -236,11 +238,17 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   // failure is logged and the page renders without it.
   app.use(async (req, res, next) => {
     if (!needsSummary(req)) return next();
+    // Native mode with no session and no proxy-named user: central can only
+    // answer 401, and the page's own API call sends the browser to sign in.
+    if (native && !res.locals.signedIn && !res.locals.actor) return next();
     try {
       const { data } = await api.request('GET', '/api/v1/summary', { actor: res.locals.actor });
       res.locals.summary = data;
     } catch (err) {
-      logger.error('summary unavailable', { path: req.path, status: err.status || 0, error: err.message });
+      // A session that expired (or was revoked) since the cookie was set:
+      // the page's own call redirects to sign-in, so it is no error here.
+      const signIn = native && err instanceof ApiError && err.status === 401 && LOGIN_REASONS.has(err.reason);
+      if (!signIn) logger.error('summary unavailable', { path: req.path, status: err.status || 0, error: err.message });
     }
     return next();
   });
@@ -291,6 +299,13 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
         when: ago(b.at, Date.now()),
         exact: fmtTime(b.at),
       }));
+    }
+    // UPTIGHT_WEB_ALLOW_HTTP=1 on a network address: passwords and session
+    // cookies cross the network in the clear. It is allowed for homelabs,
+    // but the people who can fix it should not forget it (config.js logs a
+    // WARN too, which few read).
+    if (native && config.plainHTTP && me && me.perms.has('user.manage') && bannerPage(req)) {
+      res.locals.plainHTTPBanner = true;
     }
     // A request without the identity header acts as the default user. When
     // that user is an admin, anyone who can reach uptight-web is one.

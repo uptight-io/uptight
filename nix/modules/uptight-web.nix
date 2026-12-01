@@ -16,6 +16,8 @@ let
     { env = "UPTIGHT_API_TOKEN"; id = "api-token"; file = cfg.apiTokenFile; }
   ];
 
+  native = cfg.auth == "native";
+
   # web/src/config.js's variables; unset (null) options are left out
   webEnvironment =
     {
@@ -23,8 +25,10 @@ let
       UPTIGHT_API_URL = cfg.apiUrl;
       UPTIGHT_WEB_LISTEN = cfg.listen;
       UPTIGHT_WEB_IDENTITY_HEADER = cfg.identityHeader;
+      # always set: uptight-web treats an unset UPTIGHT_WEB_AUTH as native
+      UPTIGHT_WEB_AUTH = cfg.auth;
     }
-    // lib.optionalAttrs (cfg.auth == "native") { UPTIGHT_WEB_AUTH = "native"; }
+    // lib.optionalAttrs cfg.allowHttp { UPTIGHT_WEB_ALLOW_HTTP = "1"; }
     // lib.optionalAttrs (cfg.publicUrl != null) { UPTIGHT_WEB_PUBLIC_URL = cfg.publicUrl; }
     // lib.optionalAttrs (cfg.defaultUser != null) { UPTIGHT_WEB_DEFAULT_USER = cfg.defaultUser; }
     // lib.optionalAttrs (cfg.statusListen != null) { UPTIGHT_WEB_STATUS_LISTEN = cfg.statusListen; }
@@ -50,9 +54,11 @@ in
       type = lib.types.str;
       default = "127.0.0.1:8091";
       description = ''
-        Address of the UI (UPTIGHT_WEB_LISTEN, host:port). uptight-web has no
-        sign-in of its own: keep it on loopback behind the sign-in proxy
-        that sets identityHeader.
+        Address of the UI (UPTIGHT_WEB_LISTEN, host:port). With auth =
+        "native" people sign in to uptight-web itself; a non-loopback address
+        needs publicUrl. With auth = "header" uptight-web has no sign-in of
+        its own: keep it on loopback behind the sign-in proxy that sets
+        identityHeader.
       '';
     };
 
@@ -86,43 +92,77 @@ in
         characters. With it uptight-web never holds the hub's API token.
         Passed with systemd LoadCredential=; it never enters the Nix store,
         so this is a string, not a path. Defaults to the hub's webTokenFile
-        when the hub runs on this host.
+        when the hub runs on this host: in native mode, the relay token the
+        hub generates (/var/lib/uptight/web-token).
       '';
     };
 
     apiTokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = if hubEnabled && cfg.webTokenFile == null then config.services.uptight.apiTokenFile else null;
+      # never in native mode: uptight-web refuses to start on the API token there
+      default =
+        if hubEnabled && cfg.webTokenFile == null && !native
+        then config.services.uptight.apiTokenFile
+        else null;
       defaultText = lib.literalExpression
-        "if config.services.uptight.enable && webTokenFile == null then config.services.uptight.apiTokenFile else null";
+        "if config.services.uptight.enable && webTokenFile == null && auth == \"header\" then config.services.uptight.apiTokenFile else null";
       example = "/run/secrets/uptight-api-token";
       description = ''
         Absolute path of a file holding the hub's API token (UPTIGHT_API_TOKEN),
         for example a sops-nix or agenix secret: for a hub older than 0.11, or
-        one without a relay token. Prefer webTokenFile. Passed with systemd
-        LoadCredential=; it never enters the Nix store, so this is a string,
-        not a path. Defaults to the hub's token file when the hub runs on this
-        host and no webTokenFile is set (the .deb's postinst does the same).
+        one without a relay token, in header mode only. Prefer webTokenFile.
+        Passed with systemd LoadCredential=; it never enters the Nix store, so
+        this is a string, not a path. In header mode, defaults to the hub's
+        token file when the hub runs on this host and no webTokenFile is set.
       '';
     };
 
     auth = lib.mkOption {
       type = lib.types.enum [ "header" "native" ];
-      default = "header";
+      default = "native";
       description = ''
-        How people sign in (UPTIGHT_WEB_AUTH). "header" trusts the sign-in
-        proxy's identityHeader. "native" shows Uptight's own sign-in pages
-        (local accounts with two-factor) and needs webTokenFile, an https
-        publicUrl, and settings.auth.mode = "native" plus authSecretKeyFile
-        on the hub.
+        How people sign in (UPTIGHT_WEB_AUTH). "native" (the default) shows
+        Uptight's own sign-in pages (local accounts with two-factor); it needs
+        a relay token (webTokenFile) and publicUrl. A hub on this host
+        (services.uptight) follows this setting: its settings.auth.mode
+        defaults to it, and in native mode it generates the relay token and
+        secret key unless you name files. Create the first admin with
+        `sudo uptight-hub users setup-link --admin <name>` and open the link it
+        prints. "header" trusts the sign-in proxy's identityHeader instead.
       '';
     };
 
     publicUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = null;
+      default =
+        if native && uptightLib.isLoopback cfg.listen
+        then "http://localhost:${toString (uptightLib.listenPort cfg.listen)}"
+        else null;
+      defaultText = lib.literalExpression ''
+        if auth == "native" && listen is loopback
+        then "http://localhost:<port of listen>"
+        else null
+      '';
       example = "https://uptight.example.com";
-      description = "uptight-web's browser-facing URL behind the SSO console (UPTIGHT_WEB_PUBLIC_URL); enables the Origin check on POSTs.";
+      description = ''
+        uptight-web's address in the browser (UPTIGHT_WEB_PUBLIC_URL), exactly
+        as people type it; enables the Origin check on POSTs, and a hub on this
+        host uses it as settings.public_url (alert and setup links). Native
+        mode needs it: https, or plain http on localhost (the default, for an
+        SSH tunnel) or with allowHttp.
+      '';
+    };
+
+    allowHttp = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Allow built-in sign-in over plain http on a non-loopback publicUrl,
+        such as http://192.168.1.10:8091 on a home network
+        (UPTIGHT_WEB_ALLOW_HTTP=1, also set for a hub on this host, which
+        checks its public_url the same way). Passwords and session cookies
+        then cross the network unencrypted: prefer https.
+      '';
     };
 
     identityHeader = lib.mkOption {
@@ -188,8 +228,19 @@ in
       }
       ++ [
         {
-          assertion = cfg.webTokenFile != null || cfg.apiTokenFile != null || cfg.environmentFile != null;
-          message = "services.uptight-web.webTokenFile must be set (or apiTokenFile, or UPTIGHT_WEB_TOKEN in services.uptight-web.environmentFile): uptight-web refuses to start without a token for the hub";
+          assertion = cfg.webTokenFile != null || cfg.environmentFile != null || (!native && cfg.apiTokenFile != null);
+          message =
+            if native
+            then "services.uptight-web.webTokenFile must be set (or UPTIGHT_WEB_TOKEN in services.uptight-web.environmentFile): built-in sign-in (auth = \"native\") needs the hub's relay token; a hub on this host in native mode provides one"
+            else "services.uptight-web.webTokenFile must be set (or apiTokenFile, or UPTIGHT_WEB_TOKEN in services.uptight-web.environmentFile): uptight-web refuses to start without a token for the hub";
+        }
+        {
+          assertion = !native || cfg.publicUrl != null;
+          message = "services.uptight-web.publicUrl must be set when auth is \"native\" (it defaults to http://localhost:<port> only while listen is loopback): the address people open in the browser, such as https://uptight.example.com";
+        }
+        {
+          assertion = !native || cfg.publicUrl == null || cfg.allowHttp || !uptightLib.plainHttpOffHost cfg.publicUrl;
+          message = "services.uptight-web.publicUrl (${toString cfg.publicUrl}) is plain http on a host other than localhost: built-in sign-in needs https, because session cookies are only safe over https. On a trusted home network set services.uptight-web.allowHttp = true";
         }
         {
           assertion = cfg.statusListen == null || cfg.statusListen != cfg.listen;
@@ -205,7 +256,8 @@ in
         }
       ];
 
-    warnings = lib.optional (!uptightLib.isLoopback cfg.listen)
+    # header mode only: native mode signs people in itself
+    warnings = lib.optional (!native && !uptightLib.isLoopback cfg.listen)
       "services.uptight-web.listen (${cfg.listen}) is not loopback: uptight-web has no sign-in of its own and trusts ${cfg.identityHeader}; anyone who can reach it can act as any user. Keep it on 127.0.0.1 behind the sign-in proxy, or set UPTIGHT_WEB_PROXY_ADDRS (extraEnvironment) to the proxy's address; only statusListen is meant to be public.";
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall (

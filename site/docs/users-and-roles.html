@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Users and roles · Uptight docs</title>
-<meta name="description" content="How Uptight's five roles work behind your sign-in proxy: who can do what, managing users and tokens, service accounts, and uptight-web's own token.">
+<meta name="description" content="How Uptight's five roles work, with built-in sign-in or behind your sign-in proxy: who can do what, managing users and tokens, service accounts, and uptight-web's own token.">
 <link rel="canonical" href="https://uptight.io/docs/users-and-roles">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Uptight">
 <meta property="og:title" content="Users and roles · Uptight docs">
-<meta property="og:description" content="How Uptight's five roles work behind your sign-in proxy: who can do what, managing users and tokens, service accounts, and uptight-web's own token.">
+<meta property="og:description" content="How Uptight's five roles work, with built-in sign-in or behind your sign-in proxy: who can do what, managing users and tokens, service accounts, and uptight-web's own token.">
 <meta property="og:url" content="https://uptight.io/docs/users-and-roles">
 <meta property="og:image" content="https://uptight.io/og.png">
 <meta property="og:image:width" content="1200">
@@ -44,7 +44,7 @@
 <p class="crumbs"><a href="./">Docs</a> / Using Uptight</p>
 <h1>Users and roles</h1>
 <p class="lead">Central records who acts, gives every user one of five roles, and checks every API call against that role. Scripts and AI assistants get tokens with a role and an expiry. Free in every edition, from 0.11.0.</p>
-<div class="note"><p>People sign in through the proxy in front of uptight-web, such as oauth2-proxy or Pomerium, or, from 0.12, with Uptight's own <a href="sign-in.html">built-in sign-in</a>: local accounts with a password and two-factor. Roles and tokens work the same either way. Sign-in with your OIDC provider comes in the next release.</p></div>
+<div class="note"><p>People sign in with Uptight's own <a href="sign-in.html">built-in sign-in</a> (local accounts with a password and two-factor, the default for new installs from 0.12.1), or through a proxy in front of uptight-web, such as oauth2-proxy or Pomerium. Roles and tokens work the same either way. Sign-in with your OIDC provider comes in the next release.</p></div>
 
 <h2 id="roles">Roles</h2>
 <p>Every user has one role. Each role can do everything the role before it can.</p>
@@ -79,13 +79,13 @@
     default_role: viewer   # none | viewer | responder | editor | admin (default)</code></pre>
 
 <h2 id="everyone-admin">Without a sign-in proxy, everyone is admin</h2>
-<p>Without a proxy, everyone who reaches uptight-web acts as <code>web</code>, an admin until you lower it, and can send any <code>X-Forwarded-User</code> to act as anyone. uptight-web logs a warning at start when neither <code>UPTIGHT_WEB_PUBLIC_URL</code> nor <code>UPTIGHT_WEB_PROXY_ADDRS</code> is set, and admins see a banner on the dashboard and on Settings. To close it:</p>
+<p>This applies only to header mode (<code>UPTIGHT_WEB_AUTH=header</code>); built-in sign-in, the default, is not affected. In header mode without a proxy, everyone who reaches uptight-web acts as <code>web</code>, an admin until you lower it, and can send any <code>X-Forwarded-User</code> to act as anyone. uptight-web logs a warning at start when neither <code>UPTIGHT_WEB_PUBLIC_URL</code> nor <code>UPTIGHT_WEB_PROXY_ADDRS</code> is set, and admins see a banner on the dashboard and on Settings. To close it:</p>
 <ol>
 <li>Put uptight-web behind a sign-in proxy.</li>
 <li>Set <code>UPTIGHT_WEB_PROXY_ADDRS</code> in <code>/etc/uptight/web.env</code> to the proxy's address, so nothing reaches uptight-web around it.</li>
 <li>Make another user admin, then lower <code>web</code>: Settings → Users, or <code>sudo uptight users set-role web viewer</code>.</li>
 </ol>
-<p>Or skip the proxy and turn on <a href="sign-in.html">built-in sign-in</a>.</p>
+<p>Or skip the proxy and switch to <a href="sign-in.html#turn-on">built-in sign-in</a>.</p>
 
 <h2 id="web-ui">In the web UI</h2>
 <p>Admins manage people on <b>Settings → Users</b>:</p>

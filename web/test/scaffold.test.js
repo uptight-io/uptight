@@ -69,7 +69,7 @@ test('uptight-web depends on express and ejs only', () => {
 
 test('loadConfig defaults and errors', () => {
   const { loadConfig } = require('../src/config');
-  const base = { UPTIGHT_API_URL: 'http://127.0.0.1:8090', UPTIGHT_API_TOKEN: 'tok' };
+  const base = { UPTIGHT_API_URL: 'http://127.0.0.1:8090', UPTIGHT_WEB_AUTH: 'header', UPTIGHT_API_TOKEN: 'tok' };
   const c = loadConfig(base);
   assert.equal(c.host, '127.0.0.1');
   assert.equal(c.port, 8091);
@@ -81,7 +81,7 @@ test('loadConfig defaults and errors', () => {
   assert.equal(c.defaultUser, 'web');
 
   assert.throws(() => loadConfig({ UPTIGHT_API_TOKEN: 'tok' }), /UPTIGHT_API_URL is required/);
-  assert.throws(() => loadConfig({ UPTIGHT_API_URL: 'http://x' }), /UPTIGHT_API_TOKEN is required/);
+  assert.throws(() => loadConfig({ UPTIGHT_API_URL: 'http://x', UPTIGHT_WEB_AUTH: 'header' }), /UPTIGHT_WEB_TOKEN \(or the older UPTIGHT_API_TOKEN\) is required when UPTIGHT_WEB_AUTH is header/);
   assert.throws(() => loadConfig({ ...base, UPTIGHT_WEB_LISTEN: 'nope' }), /UPTIGHT_WEB_LISTEN must be host:port/);
 
   const listen = loadConfig({ ...base, UPTIGHT_WEB_LISTEN: '0.0.0.0:9000' });
@@ -104,7 +104,7 @@ test('loadConfig defaults and errors', () => {
 
 test('UPTIGHT_WEB_DEFAULT_USER is cleaned like an identity; empty means web', () => {
   const { loadConfig } = require('../src/config');
-  const user = v => loadConfig({ UPTIGHT_API_URL: 'http://x', UPTIGHT_API_TOKEN: 'tok', UPTIGHT_WEB_DEFAULT_USER: v }).defaultUser;
+  const user = v => loadConfig({ UPTIGHT_API_URL: 'http://x', UPTIGHT_WEB_AUTH: 'header', UPTIGHT_API_TOKEN: 'tok', UPTIGHT_WEB_DEFAULT_USER: v }).defaultUser;
   assert.equal(user('  ops-console '), 'ops-console');
   assert.equal(user(''), 'web');
   assert.equal(user('   '), 'web');
@@ -550,12 +550,12 @@ test('security headers', async t => {
 test('server.js exits 78 (EX_CONFIG) on a config error', () => {
   const { spawnSync } = require('node:child_process');
   const r = spawnSync(process.execPath, [path.join(WEB, 'server.js')], {
-    env: { PATH: process.env.PATH, UPTIGHT_API_URL: 'http://127.0.0.1:9' },
+    env: { PATH: process.env.PATH, UPTIGHT_API_URL: 'http://127.0.0.1:9', UPTIGHT_WEB_AUTH: 'header' },
     encoding: 'utf8',
     timeout: 10000,
   });
   assert.equal(r.status, 78, r.stderr);
-  assert.match(r.stderr, /^uptight-web: config error: UPTIGHT_API_TOKEN is required; set it in \/etc\/uptight\/web\.env/);
+  assert.match(r.stderr, /^uptight-web: config error: UPTIGHT_WEB_TOKEN \(or the older UPTIGHT_API_TOKEN\) is required when UPTIGHT_WEB_AUTH is header; set it in \/etc\/uptight\/web\.env/);
   assert.equal(r.stderr.trim().split('\n').length, 1);
 });
 
