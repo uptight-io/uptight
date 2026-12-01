@@ -26,7 +26,7 @@
         (lib.splitString "\n" (builtins.readFile ./Makefile)));
       # no vendor directory, so the module hash is pinned (shared by uptight and uptight-agent)
       # refresh with: make nix-hashes
-      vendorHash = "sha256-YT+G6ddzPYoh4qCrVYSGtMyDWTQei7CI53iPo6m140E=";
+      vendorHash = "sha256-yIyGoP9kVXBdsCZRSgBRCskUJg0IdsIOHQNFv6mMPUA=";
       # web/package-lock.json's dependencies; refresh with: make nix-hashes
       npmDepsHash = "sha256-YJuszqNFCUAf7BnNCUu8LDsFx5MZbNQaUnOAxl4rbRg=";
     in

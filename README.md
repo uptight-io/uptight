@@ -156,8 +156,9 @@ Central sees the same outage as the `<host>:agent` heartbeat check going down ("
 - **Packages.** A new web.env has the two keys. The uptight-web postinst only fills an empty `UPTIGHT_WEB_TOKEN` with central's relay token; it no longer writes `UPTIGHT_WEB_AUTH`, never fills `UPTIGHT_API_TOKEN`, and says so when web.env has no relay token. `apt purge uptight-web` also removes `/var/lib/uptight-web`.
 - **Docker.** The compose `web` service drops `UPTIGHT_WEB_AUTH` and `UPTIGHT_WEB_PUBLIC_URL` and keeps its state in the `web-state` volume; `web-ha` is gone (`make up-ha` points `web` at the load balancer). The image has `/var/lib/uptight-web` and `UPTIGHT_WEB_STATE_DIR`.
 - **NixOS.** `services.uptight-web.auth`, `publicUrl`, `allowHttp`, `apiTokenFile`, `identityHeader` and `defaultUser`, and `services.uptight.allowHttp`, are removed; evaluation names the replacement in `services.uptight.settings` (`auth.mode`, `public_url`, `auth.allow_http`, `auth.header.*`). New: `services.uptight-web.tls`, `tlsCertFile` and `tlsKeyFile`. The hub's `public_url` defaults to `http://localhost:<port>` only while uptight-web on the same host listens on loopback; with uptight-web on the same host the hub also generates the relay token in header mode.
+- **Passkeys.** People can add passkeys on Your account and sign in with one; a passkey satisfies `auth.local.require_totp`. They need `public_url` on https (or `http://localhost`) with a host name, not an IP address; central logs why when they are off. `auth.local.passkeys: false` turns them off. See [Built-in sign-in](#built-in-sign-in).
 - **Order.** Upgrade central first. A new uptight-web against an older central stays on its starting page and logs that central is too old.
-- **Migrations.** None.
+- **Migrations.** 00019_passkeys adds the `user_passkeys` table and `sessions.passkey_id` (new objects only; no rewrite of existing tables).
 
 ### Upgrading to 0.12.1
 
