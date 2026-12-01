@@ -15,7 +15,8 @@ export const MESSAGES = Object.freeze({
   network: 'Uptight did not answer. Check the connection and try again.',
   cancelled: 'No passkey was used.',
   exists: 'This passkey is already registered here.',
-  security: 'This address cannot use passkeys. Open Uptight at its public address.',
+  security: 'This address cannot use passkeys. Open Uptight at its public address; if the browser warned about its certificate, trust the certificate first.',
+  certificate: 'The browser refused the passkey because it warned about this site\'s certificate. Trust the certificate on this computer first.',
   unsupported: 'This browser cannot use a passkey here.',
 });
 
@@ -203,10 +204,15 @@ export function readReply(status, contentType, text) {
 
 // ceremonyError is the message for an error navigator.credentials threw
 // (a DOMException, by name). Cancelling, or no matching passkey, is quiet.
+// Chrome and Edge show the button on an https page whose certificate warning
+// was clicked through (isSecureContext is still true), then refuse the
+// ceremony with a NotAllowedError whose message names the certificate.
 export function ceremonyError(err, creating = false) {
   const name = err && typeof err.name === 'string' ? err.name : '';
+  const message = err && typeof err.message === 'string' ? err.message : '';
   switch (name) {
     case 'NotAllowedError':
+      return /certificate/i.test(message) ? MESSAGES.certificate : MESSAGES.cancelled;
     case 'AbortError':
       return MESSAGES.cancelled;
     case 'InvalidStateError':

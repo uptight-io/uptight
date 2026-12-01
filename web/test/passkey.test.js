@@ -179,6 +179,12 @@ test('ceremony errors and browser support', async () => {
   assert.equal(ceremonyError({ name: 'InvalidStateError' }, true), MESSAGES.exists);
   assert.equal(ceremonyError({ name: 'InvalidStateError' }), MESSAGES.failed);
   assert.equal(ceremonyError({ name: 'SecurityError' }), MESSAGES.security);
+  assert.match(MESSAGES.security, /certificate/, 'a security error may come from an untrusted certificate');
+  // Chromium on a page whose certificate warning was clicked through
+  const certErr = { name: 'NotAllowedError', message: 'WebAuthn is not supported on sites with TLS certificate errors.' };
+  assert.equal(ceremonyError(certErr), MESSAGES.certificate);
+  assert.equal(ceremonyError(certErr, true), MESSAGES.certificate);
+  assert.equal(ceremonyError({ name: 'NotAllowedError', message: 'The operation either timed out or was not allowed.' }), MESSAGES.cancelled);
   assert.equal(ceremonyError(new TypeError('x')), MESSAGES.failed);
   assert.equal(ceremonyError(undefined), MESSAGES.failed);
 
