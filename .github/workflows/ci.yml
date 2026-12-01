@@ -245,6 +245,8 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: scripts/check-compose.sh
+        env:
+          PULL: "1"  # a fresh runner has no base images
 
   installer:
     needs: changes
