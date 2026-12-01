@@ -1,0 +1,42 @@
+Public trust anchors of Uptight releases. Only public keys live here; every
+private key stays offline with the owner (an encrypted volume and USB
+sticks), never in CI and never in this repository.
+
+These files do not exist until the owner creates the keys (deploy/GO-LIVE.md).
+Until then a release build fails, and test builds pass their own keys:
+RELEASE_PUBKEY=<list> for scripts/release/build-binaries.sh and
+ARCHIVE_KEYRING=<file> for scripts/release/build-debs.sh.
+
+release-ed25519.pub
+    The agents' self-update release keys: one line, one to three base64
+    Ed25519 public keys separated by commas, no spaces (the current key
+    first, then the offline spares). It is compiled into every agent as
+    selfupdate.ReleaseKey, and an agent accepts a release signed with any
+    of them. Make each key with
+        go run ./cmd/uptight-release keygen -out /Volumes/<offline>/release-N.key
+    which prints the public key. The list exists for a lost or compromised
+    key: the next release is signed with a spare and its list drops the bad
+    key. A planned rotation needs no spare: release N, signed with the old
+    key, carries a list with the new one.
+
+uptight-archive-keyring.gpg
+    The apt repository's OpenPGP public key, binary (gpg --export <FPR>).
+    It is the signed-by keyring of apt.uptight.io, packaged as
+    uptight-archive-keyring (dist/keyring/) and served at
+    https://uptight.io/uptight-archive-keyring.gpg.
+
+uptight-archive-keyring.asc
+    The same key, ASCII-armoured (gpg --armor --export <FPR>).
+
+When the apt key changes (its signing subkey's expiry is extended, a subkey
+is added, or the key is replaced), in one commit:
+  1. export the new uptight-archive-keyring.gpg and .asc here;
+  2. add an entry on top of dist/keyring/debian/changelog with a new version,
+     the date as YYYY.MM.DD.
+scripts/release/build-debs.sh gives the release's uptight, uptight-agent
+and uptight-web "Depends: uptight-archive-keyring (>= <that version>)" (in
+its staged copy of debian/control: dist/*/debian/control stays without it,
+so `make ubuntu` packages install from repositories that do not carry the
+keyring package). Every host then installs the new keyring with its next
+uptight-agent, uptight or uptight-web upgrade, before the old key stops
+working. Extend an expiring subkey at least a year ahead.

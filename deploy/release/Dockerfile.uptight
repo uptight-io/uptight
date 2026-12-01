@@ -1,0 +1,93 @@
+# The released central image, ghcr.io/uptight-io/uptight (tags <v>, <minor>,
+# latest; the Pro edition <v>-pro, <minor>-pro, latest-pro). It compiles
+# nothing: it copies the release's verified binary, so the binary in each
+# image is byte-equal to the one in the signed tarballs and the owner's
+# rebuild (docs/release-pipeline-plan.md, P2). deploy/Dockerfile, which
+# compiles from source, stays the dev image of `make up`.
+#
+# Build from the repo root (the tag's checkout), with the release files as
+# the named context "release":
+#   docker buildx build -f deploy/release/Dockerfile.uptight \
+#     --build-context release=DIR --platform linux/amd64,linux/arm64 \
+#     --build-arg VERSION=0.13.0 --build-arg REVISION=$(git rev-parse HEAD) \
+#     [--build-arg EDITION=pro] .
+# DIR holds:
+#   uptight-linux-amd64, uptight-linux-arm64   central (the Pro build for EDITION=pro)
+#   doc/LICENSE                                the AGPL text, or the Pro EULA for EDITION=pro
+#   doc/*                                      anything else for /usr/share/doc/uptight
+#                                              (THIRD_PARTY_NOTICES)
+# From the repo root it takes dist/templates, examples/config,
+# deploy/release/docker-init.sh and the gen_server_yaml, fill_web_token,
+# has_config_yaml and rand_key blocks of dist/ubuntu-18.04/debian/
+# uptight.postinst, so compose.yaml's first start writes the same
+# server.yaml as the deb. Only `apk add` and the init selftest run under
+# emulation for the other architecture.
+#
+# deploy/release/compose.yaml runs it; on its own:
+#   docker run -v /path/to/etc:/etc/uptight ghcr.io/uptight-io/uptight:0.13
+# runs `uptight server -c /etc/uptight/server.yaml` as uid 10001.
+
+ARG EDITION=community
+
+# The release context. Building without --build-context release=DIR fails
+# at the first COPY from it, instead of looking for an image named release.
+FROM scratch AS release
+
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS base
+ARG TARGETARCH
+# git: config.git sources. tini: reaps the git and ssh processes central
+# starts, as PID 1. The CA bundle is the base image's ca-certificates-bundle
+# (/etc/ssl/certs/ca-certificates.crt, which Go and git's libcurl read); the
+# ca-certificates package is not added, because its trigger would rewrite
+# that bundle with files no package holds. The owner's check (verify-release
+# images) requires every file this step writes to be the file of an Alpine
+# package it verified with this base image's keys, and the uptight account
+# lines below exactly; anything else in the image fails the release.
+RUN apk add --no-cache git tini \
+    && addgroup -S -g 10001 uptight \
+    && adduser -S -D -H -u 10001 -G uptight -h /var/lib/uptight -s /sbin/nologin uptight \
+    && install -d -o 10001 -g 10001 -m 0755 /etc/uptight \
+    && install -d -o 10001 -g 10001 -m 0750 /var/lib/uptight
+COPY --from=release --chmod=0755 uptight-linux-${TARGETARCH} /usr/local/bin/uptight
+COPY --from=release doc/ /usr/share/doc/uptight/
+COPY dist/templates/ /usr/share/uptight/
+COPY examples/config/ /usr/share/uptight/examples/config/
+COPY --chmod=0755 deploy/release/docker-init.sh /usr/local/bin/docker-init.sh
+COPY dist/ubuntu-18.04/debian/uptight.postinst /tmp/uptight.postinst
+RUN set -e; \
+    test -s /usr/share/doc/uptight/LICENSE; \
+    for b in gen_server_yaml fill_web_token has_config_yaml rand_key; do \
+      awk -v b="$b" '$0 ~ "^# BEGIN " b "( |$)" { on = 1 } on { print } $0 == "# END " b { on = 0; n++ } END { exit n != 1 }' \
+        /tmp/uptight.postinst >> /usr/share/uptight/postinst-blocks.sh \
+        || { echo "uptight.postinst has no block $b" >&2; exit 1; }; \
+    done; \
+    rm /tmp/uptight.postinst; \
+    docker-init.sh selftest
+USER 10001:10001
+WORKDIR /var/lib/uptight
+EXPOSE 8090
+# central's /healthz answers 200 once it reaches the database. The first
+# start runs the migrations, hence the long start period.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --start-interval=2s --retries=4 \
+    CMD wget -q -T 4 -O /dev/null http://127.0.0.1:8090/healthz || exit 1
+ENTRYPOINT ["/sbin/tini", "--", "uptight"]
+CMD ["server", "-c", "/etc/uptight/server.yaml"]
+
+FROM base AS edition-community
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.title="Uptight central"
+
+FROM base AS edition-pro
+LABEL org.opencontainers.image.licenses="LicenseRef-Uptight-Commercial" \
+      org.opencontainers.image.title="Uptight central (Pro)"
+
+FROM edition-${EDITION}
+ARG VERSION=dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/uptight-io/uptight" \
+      org.opencontainers.image.url="https://uptight.io" \
+      org.opencontainers.image.documentation="https://uptight.io/docs/" \
+      org.opencontainers.image.vendor="Uptight" \
+      org.opencontainers.image.description="Uptight central: checks, agents, alerts and the API" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"

@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+# Built by scripts/release/build-debs.sh, which puts dist/keys/uptight-archive-keyring.gpg
+# next to debian/. The version is this directory's changelog, not the release's: the
+# package is rebuilt byte for byte by every release until the key changes.
+
+%:
+	dh $@
+
+# zst is not supported in aptly on Ubuntu 18.04
+override_dh_builddeb:
+	dh_builddeb -- -Zgzip

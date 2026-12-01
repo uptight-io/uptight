@@ -228,6 +228,94 @@ func TestSignAndVerify(t *testing.T) {
 	})
 }
 
+// TestKeyList: agents built with a list of release keys (the current key
+// and a spare) are signed with either key; -pub takes the list.
+func TestKeyList(t *testing.T) {
+	_, sharedKey, sharedPub, sharedBin := sharedBuild(t)
+	dir := t.TempDir()
+	key1, pub1 := keygenIn(t, dir, "release-1.key")
+	key2, pub2 := keygenIn(t, dir, "release-2.key")
+	key3, _ := keygenIn(t, dir, "release-3.key")
+	list := pub1 + "," + pub2
+	bin := buildAgent(t, dir, "0.0.2", list)
+
+	// The spare key signs alone: the current one is lost.
+	code, out, errOut := runCmd("sign", "-key", key2, "-pub", list+"\n", "-version", "0.0.2", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "signed "+filepath.Base(bin))
+	for _, pub := range []string{list, pub2, pub2 + "," + pub1} {
+		code, out, errOut = runCmd("verify", "-pub", pub, bin)
+		require.Equal(t, 0, code, errOut)
+		require.Contains(t, out, "OK "+filepath.Base(bin))
+	}
+	code, _, errOut = runCmd("verify", "-pub", pub1, bin)
+	require.Equal(t, 1, code)
+	require.Contains(t, errOut, "does not verify with this build's release key")
+
+	// The current key signs too.
+	code, _, errOut = runCmd("sign", "-key", key1, "-pub", list, "-version", "0.0.2", bin)
+	require.Equal(t, 0, code, errOut)
+	code, _, errOut = runCmd("verify", "-pub", list, bin)
+	require.Equal(t, 0, code, errOut)
+
+	t.Run("a key outside the list", func(t *testing.T) {
+		code, _, errOut := runCmd("sign", "-key", key3, "-pub", list, "-version", "0.0.2", bin)
+		require.Equal(t, 1, code)
+		require.Contains(t, errOut, "-key is none of the 2 keys in -pub")
+	})
+	t.Run("a binary built with another list", func(t *testing.T) {
+		// sharedBin has sharedPub alone; the list naming it and pub2 is
+		// not what it was built with, so it could not use the spare key.
+		cp := filepath.Join(t.TempDir(), filepath.Base(sharedBin))
+		data, err := os.ReadFile(sharedBin)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(cp, data, 0o755))
+		code, _, errOut := runCmd("sign", "-key", sharedKey, "-pub", sharedPub+","+pub2, "-version", "0.0.2", cp)
+		require.Equal(t, 1, code)
+		require.Contains(t, errOut, "was not built with this release key list")
+		require.NoFileExists(t, cp+".sig")
+		// One key of the list is not the list.
+		code, _, errOut = runCmd("sign", "-key", key2, "-pub", pub2, "-version", "0.0.2", bin)
+		require.Equal(t, 1, code)
+		require.Contains(t, errOut, "was not built with this release key list")
+		code, _, errOut = runCmd("sign", "-key", key1, "-pub", pub1, "-version", "0.0.2", bin)
+		require.Equal(t, 1, code)
+		require.Contains(t, errOut, "was not built with this release key list")
+		// The list in another order is another string.
+		code, _, errOut = runCmd("sign", "-key", key1, "-pub", pub2+","+pub1, "-version", "0.0.2", bin)
+		require.Equal(t, 1, code)
+		require.Contains(t, errOut, "was not built with this release key list")
+	})
+	t.Run("malformed lists", func(t *testing.T) {
+		for _, bad := range []string{list + ",", list + "," + pub1, pub1 + ", " + pub2, list + "," + sharedPub + "," + pub2} {
+			code, _, errOut := runCmd("sign", "-key", key1, "-pub", bad, "-version", "0.0.2", bin)
+			require.Equal(t, 1, code, bad)
+			require.Contains(t, errOut, "-pub: ", bad)
+			code, _, errOut = runCmd("verify", "-pub", bad, bin)
+			require.Equal(t, 1, code, bad)
+			require.Contains(t, errOut, "-pub: ", bad)
+		}
+	})
+}
+
+func TestContainsList(t *testing.T) {
+	for _, tc := range []struct {
+		data, list string
+		want       bool
+	}{
+		{"xxA,Byy", "A,B", true},
+		{"A,B", "A,B", true},
+		{"xxA,Byy", "B", false},
+		{"xxA,Byy", "A", false},
+		{"xxA,B,Cyy", "A,B", false},
+		{"xxB,Cyy..A,Byy", "A,B", true},
+		{"A,B..xxBzz", "B", true},
+		{"", "A", false},
+	} {
+		require.Equal(t, tc.want, containsList([]byte(tc.data), tc.list), "%q in %q", tc.list, tc.data)
+	}
+}
+
 func TestLdflagVersion(t *testing.T) {
 	for in, want := range map[string]string{
 		"-s -w -X main.Version=0.10.0 -X x.ReleaseKey=k": "0.10.0",

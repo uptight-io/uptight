@@ -21,6 +21,9 @@ func testKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return pub, priv
 }
 
+// keyList is a key list.
+func keyList(k ...ed25519.PublicKey) []ed25519.PublicKey { return k }
+
 func sumHex(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
@@ -49,27 +52,27 @@ func TestSignatureVerify(t *testing.T) {
 	want := rel
 	want.SHA256 = sumHex(bin)
 	require.Equal(t, want, sig.Release)
-	require.NoError(t, sig.Check(pub, want), "good")
+	require.NoError(t, sig.Check(keyList(pub), want), "good")
 
 	t.Run("tampered binary", func(t *testing.T) {
 		w := want
 		w.SHA256 = sumHex([]byte("the agent binary!"))
-		require.ErrorContains(t, sig.Check(pub, w), "does not match the signed")
+		require.ErrorContains(t, sig.Check(keyList(pub), w), "does not match the signed")
 	})
 	t.Run("wrong version", func(t *testing.T) {
 		w := want
 		w.Version = "1.2.4"
-		require.ErrorContains(t, sig.Check(pub, w), "the signature is for version 1.2.3, not 1.2.4")
+		require.ErrorContains(t, sig.Check(keyList(pub), w), "the signature is for version 1.2.3, not 1.2.4")
 	})
 	t.Run("wrong os", func(t *testing.T) {
 		w := want
 		w.GOOS = "darwin"
-		require.ErrorContains(t, sig.Check(pub, w), "the signature is for linux/amd64, not darwin/amd64")
+		require.ErrorContains(t, sig.Check(keyList(pub), w), "the signature is for linux/amd64, not darwin/amd64")
 	})
 	t.Run("wrong arch", func(t *testing.T) {
 		w := want
 		w.GOARCH = "arm64"
-		require.ErrorContains(t, sig.Check(pub, w), "not linux/arm64")
+		require.ErrorContains(t, sig.Check(keyList(pub), w), "not linux/arm64")
 	})
 	t.Run("fields edited after signing", func(t *testing.T) {
 		// Relabelling a linux release as darwin breaks the signature.
@@ -78,13 +81,23 @@ func TestSignatureVerify(t *testing.T) {
 		require.NoError(t, err)
 		w := want
 		w.GOOS = "darwin"
-		require.ErrorContains(t, s.Check(pub, w), "does not verify")
+		require.ErrorContains(t, s.Check(keyList(pub), w), "does not verify")
 	})
 	t.Run("another key", func(t *testing.T) {
 		other, _, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
-		require.ErrorContains(t, sig.Check(other, want), "does not verify")
-		require.ErrorContains(t, sig.Check(nil, want), "not an Ed25519 public key")
+		require.ErrorContains(t, sig.Check(keyList(other), want), "does not verify with this build's release key")
+		require.ErrorContains(t, sig.Check(keyList(other, other[:31]), want), "not an Ed25519 public key")
+		require.ErrorContains(t, sig.Check(nil, want), "this build has no release key")
+	})
+	t.Run("any key of the list", func(t *testing.T) {
+		a, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		b, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		require.NoError(t, sig.Check(keyList(a, pub), want), "the signing key second")
+		require.NoError(t, sig.Check(keyList(a, b, pub), want), "the signing key last of three")
+		require.ErrorContains(t, sig.Check(keyList(a, b), want), "does not verify with any of this build's 2 release keys")
 	})
 }
 
@@ -134,6 +147,41 @@ func TestParsePublicKey(t *testing.T) {
 	for _, bad := range []string{"", "abc", base64.StdEncoding.EncodeToString(pub[:31]), base64.URLEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 32))} {
 		_, err := ParsePublicKey(bad)
 		require.Error(t, err, bad)
+	}
+}
+
+func TestParsePublicKeys(t *testing.T) {
+	var ks []ed25519.PublicKey
+	var b64 []string
+	for i := range 4 {
+		pub, _, err := ed25519.GenerateKey(bytes.NewReader(bytes.Repeat([]byte{byte(i + 1)}, 64)))
+		require.NoError(t, err)
+		ks = append(ks, pub)
+		b64 = append(b64, base64.StdEncoding.EncodeToString(pub))
+	}
+	for _, n := range []int{1, 2, 3} {
+		list := strings.Join(b64[:n], ",")
+		got, err := ParsePublicKeys(list + "\n")
+		require.NoError(t, err, list)
+		require.Len(t, got, n)
+		for i := range n {
+			require.True(t, ks[i].Equal(got[i]))
+		}
+		require.Equal(t, list, FormatPublicKeys(got), "round trip")
+	}
+	for in, want := range map[string]string{
+		"":                                   "no release key",
+		" \n":                                "no release key",
+		strings.Join(b64, ","):               "4 release keys, at most 3",
+		b64[0] + ",":                         "release key 2 of 2 is empty",
+		"," + b64[0]:                         "release key 1 of 2 is empty",
+		b64[0] + ", " + b64[1]:               "release key 2 of 2 is empty or has spaces",
+		b64[0] + ",abc":                      "release key 2 of 2: not a base64 Ed25519 public key",
+		b64[0] + "," + b64[1] + "," + b64[0]: "release key 3 of 3 is listed twice",
+		b64[0] + ";" + b64[1]:                "not a base64 Ed25519 public key",
+	} {
+		_, err := ParsePublicKeys(in)
+		require.ErrorContains(t, err, want, in)
 	}
 }
 

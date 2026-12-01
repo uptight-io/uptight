@@ -45,15 +45,24 @@
 <h1>Install the agent on FreeBSD</h1>
 <p class="lead">An rc.d script runs the agent under <code>daemon(8)</code>, which restarts it if it exits. Builds: <code>freebsd-amd64</code> and <code>freebsd-arm64</code>.</p>
 
-<h2 id="install">Install</h2>
-<p>Binaries are named <code>uptight-agent-&lt;version&gt;-freebsd-&lt;arch&gt;</code>. <code>make build-agents</code> builds every platform into <code>bin/agents/</code>; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>.</p>
-<pre><code>install -m 0755 uptight-agent-&lt;version&gt;-freebsd-amd64 /usr/local/bin/uptight-agent
+<h2 id="one-line">One-line install</h2>
+<p>As root, with central's enrollment token in a file only root can read:</p>
+<pre><code>fetch -o - https://uptight.io/install-agent.sh | sh -s -- \
+  --central https://uptight.example.com --token-file /root/uptight-enroll.token</code></pre>
+<p>It downloads the agent, refuses it unless its SHA-256 is the release's, installs it with the rc.d script, writes <code>/usr/local/etc/uptight/agent.yaml</code> (mode 0600), enables it with <code>sysrc</code> and starts it. The options are the same as on <a href="agent-linux.html#one-line">Linux</a>.</p>
+
+<h2 id="install">By hand</h2>
+<p>Download <code>uptight-agent-&lt;version&gt;-freebsd-&lt;arch&gt;</code> and the rc.d script, and <a href="downloads.html#verify">check them</a>:</p>
+<pre><code>V=0.13.0
+fetch https://downloads.uptight.io/uptight-agent/$V/uptight-agent-$V-freebsd-amd64
+fetch https://downloads.uptight.io/uptight/$V/uptight_agent
+install -m 0755 uptight-agent-$V-freebsd-amd64 /usr/local/bin/uptight-agent
 install -m 0555 uptight_agent /usr/local/etc/rc.d/uptight_agent
 mkdir -p /usr/local/etc/uptight &amp;&amp; chmod 0700 /usr/local/etc/uptight</code></pre>
 <p>Create <code>/usr/local/etc/uptight/agent.yaml</code> with <code>central_url</code> and <code>enrollment_token</code>, then:</p>
 <pre><code>sysrc uptight_agent_enable=YES
 service uptight_agent start</code></pre>
-<p><code>uptight_agent</code> is in the repository's <code>deploy/freebsd/</code> folder. <code>uptight_agent_config</code> and <code>uptight_agent_logfile</code> in rc.conf change its paths.</p>
+<p><code>uptight_agent_config</code> and <code>uptight_agent_logfile</code> in rc.conf change its paths. Release binaries <a href="#upgrades">update themselves</a>; one you build yourself does so only when built with your own release key (<code>make release-agents</code>).</p>
 
 <h2 id="files">Files</h2>
 <table>

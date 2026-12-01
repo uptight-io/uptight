@@ -1,0 +1,17 @@
+Source: uptight-archive-keyring
+Maintainer: Brandon McCarthy <brandonmc21@users.noreply.github.com>
+Section: misc
+Priority: optional
+Standards-Version: 3.9.2
+Build-Depends: debhelper (>= 9)
+Homepage: https://uptight.io
+
+Package: uptight-archive-keyring
+Architecture: all
+Depends: ${misc:Depends}
+Description: OpenPGP key of the Uptight apt repository
+ The public key that signs https://apt.uptight.io, installed as
+ /usr/share/keyrings/uptight-archive-keyring.gpg for the signed-by option of
+ /etc/apt/sources.list.d/uptight.list. The uptight, uptight-agent and
+ uptight-web packages depend on it, so an upgrade brings a key whose expiry
+ was extended, or a new key, before the old one stops working.

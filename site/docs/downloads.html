@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downloads and verification · Uptight docs</title>
+<meta name="description" content="Where Uptight releases are published (apt, Docker images, binaries), how to check their signatures, the signing keys, and the Community and Pro channels.">
+<link rel="canonical" href="https://uptight.io/docs/downloads">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Downloads and verification · Uptight docs">
+<meta property="og:description" content="Where Uptight releases are published (apt, Docker images, binaries), how to check their signatures, the signing keys, and the Community and Pro channels.">
+<meta property="og:url" content="https://uptight.io/docs/downloads">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg?v=blue">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="../#features">Features</a>
+      <a href="../#agent">Agent</a>
+      <a href="../#sources">Data sources</a>
+      <a href="../#pricing">Pricing</a>
+      <a href="./" aria-current="page">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs">
+<aside class="side"></aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Docs</a> / Getting started</p>
+<h1>Downloads and verification</h1>
+<p class="lead">Every release is published as apt packages, Docker images and plain binaries. All of it is built by GitHub Actions from a release tag, rebuilt from the same tag on an offline machine, compared byte for byte, and only then signed, with keys that never touch CI.</p>
+
+<h2 id="where">Where releases are</h2>
+<table>
+<thead><tr><th>What</th><th>Where</th></tr></thead>
+<tbody>
+<tr><td>apt repository (Ubuntu 18.04 and later, Debian 12 and later)</td><td><code>https://apt.uptight.io stable main</code>: <code>uptight</code>, <code>uptight-web</code>, <code>uptight-agent</code> and <code>uptight-archive-keyring</code>, for amd64, arm64 and armhf (the agent) and all (the web UI). One universal package per architecture serves every release of Ubuntu and Debian.</td></tr>
+<tr><td>Docker images</td><td><code>ghcr.io/uptight-io/uptight</code> and <code>ghcr.io/uptight-io/uptight-web</code>, linux/amd64 and linux/arm64. Tags <code>0.13.0</code>, <code>0.13</code> (follows patch releases) and <code>latest</code>, but a tag can be moved: pin the digest (below). The <a href="install-central.html#docker">compose file</a> at <code>https://uptight.io/compose.yaml</code> pins both editions to the digests the release signed.</td></tr>
+<tr><td>Agent binaries</td><td><code>https://downloads.uptight.io/uptight-agent/&lt;version&gt;/uptight-agent-&lt;version&gt;-&lt;os&gt;-&lt;arch&gt;</code> (<code>.exe</code> on Windows), each with a <code>.sig</code>. This is also where agents download <a href="agent-linux.html#upgrades">signed self-updates</a> from.</td></tr>
+<tr><td>Central and web tarballs, service files</td><td><code>https://downloads.uptight.io/uptight/&lt;version&gt;/</code>: <code>uptight-&lt;version&gt;-linux-{amd64,arm64}.tar.gz</code>, <code>uptight-web-&lt;version&gt;.tar.gz</code>, the agent's unit, launchd plist, rc.d script, <code>install.ps1</code> and <code>agent.example.yaml</code>, <code>THIRD_PARTY_NOTICES</code>, and <code>SHA256SUMS</code> with its signature <code>SHA256SUMS.asc</code>.</td></tr>
+<tr><td>GitHub releases</td><td><a href="https://github.com/uptight-io/uptight/releases">github.com/uptight-io/uptight/releases</a>: the same Community files and signatures. Tags are bare versions (<code>0.13.0</code>), so a release's download URL works as an agent <code>upgrade_url</code> mirror.</td></tr>
+<tr><td>One-line installers</td><td><code>https://uptight.io/install-agent.sh</code> (Linux, macOS, FreeBSD) and <code>https://uptight.io/install-agent.ps1</code> (Windows). Each embeds the SHA-256 of every agent build of the current release, taken from the signed <code>SHA256SUMS</code>.</td></tr>
+</tbody>
+</table>
+<p>Old versions stay published: agent upgrade rings install exact versions, and <code>apt install uptight-agent=&lt;version&gt;-0uptight1</code> goes back to any of them.</p>
+<p>Agent builds: <code>linux-amd64</code>, <code>linux-arm64</code>, <code>linux-arm</code> (ARMv7), <code>linux-386</code>, <code>darwin-amd64</code>, <code>darwin-arm64</code>, <code>windows-amd64</code>, <code>windows-arm64</code>, <code>freebsd-amd64</code> and <code>freebsd-arm64</code>. All are static binaries with no dependencies.</p>
+
+<h2 id="apt">The apt repository</h2>
+<pre><code>sudo install -d -m 0755 /usr/share/keyrings
+curl -fsSL https://uptight.io/uptight-archive-keyring.gpg | sudo tee /usr/share/keyrings/uptight-archive-keyring.gpg &gt;/dev/null
+echo "deb [signed-by=/usr/share/keyrings/uptight-archive-keyring.gpg] https://apt.uptight.io stable main" | sudo tee /etc/apt/sources.list.d/uptight.list
+sudo apt update</code></pre>
+<p>Then <code>sudo apt install uptight-agent</code> on a monitored host, or <code>sudo apt install uptight uptight-web</code> for central (<a href="install-central.html#ubuntu">details</a>). Every package depends on <code>uptight-archive-keyring</code>, which keeps the key file current: when the signing key's expiry is extended, hosts get the new key with their next Uptight upgrade, before the old one stops working.</p>
+
+<h2 id="verify">Check a download</h2>
+<p><code>SHA256SUMS</code> lists every file of a release, and the digests of the Docker images. It is signed with the same OpenPGP key as the apt repository:</p>
+<pre><code>V=0.13.0
+curl -fsSLO https://uptight.io/uptight-archive-keyring.gpg
+curl -fsSLO https://downloads.uptight.io/uptight/$V/SHA256SUMS
+curl -fsSLO https://downloads.uptight.io/uptight/$V/SHA256SUMS.asc
+gpgv --keyring ./uptight-archive-keyring.gpg SHA256SUMS.asc SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS</code></pre>
+<p>Agent binaries are also signed with the agent release key: <code>uptight-release verify</code> makes the same check a self-updating agent does. It is in the repository (<code>cmd/uptight-release</code>):</p>
+<pre><code>curl -fsSLO https://downloads.uptight.io/uptight-agent/$V/uptight-agent-$V-linux-amd64
+curl -fsSLO https://downloads.uptight.io/uptight-agent/$V/uptight-agent-$V-linux-amd64.sig
+git clone --depth 1 --branch $V https://github.com/uptight-io/uptight
+(cd uptight &amp;&amp; go run ./cmd/uptight-release verify -pub "$(cat dist/keys/release-ed25519.pub)" ../uptight-agent-$V-linux-amd64)</code></pre>
+<p>Docker images: compare the digests with the <code>image:</code> lines of <code>SHA256SUMS</code>, and pin them (<code>ghcr.io/uptight-io/uptight@sha256:…</code>):</p>
+<pre><code>docker buildx imagetools inspect ghcr.io/uptight-io/uptight:$V
+grep image: SHA256SUMS</code></pre>
+<p>Every platform digest the tag lists must be one of the <code>image:</code> lines, and nothing else. Image tags are not a trust anchor (any workflow of the repository can move them), so pin what you run by digest, as the published compose.yaml does; to upgrade, take the new release's digests (or download the new compose.yaml) instead of pulling a tag again.</p>
+<p>The images are also signed with Sigstore (cosign, keyless) by the publishing workflow:</p>
+<pre><code>cosign verify ghcr.io/uptight-io/uptight:$V \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/uptight-io/uptight/\.github/workflows/publish\.yml@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$'</code></pre>
+<p>The identity must end in a release tag: only the maintainer can create those, and publish.yml at a release tag tags and signs only digests the maintainer signed. A signature from publish.yml on a branch proves nothing.</p>
+<p>The one-line installers check for you: <code>install-agent.sh</code> and <code>install-agent.ps1</code> refuse a binary whose SHA-256 is not the release's, and apt checks every package against the repository's signed index.</p>
+
+<h2 id="keys">Signing keys</h2>
+<table>
+<thead><tr><th>Key</th><th>Signs</th><th>Published at</th></tr></thead>
+<tbody>
+<tr><td>Uptight Archive Signing Key (OpenPGP, Ed25519)<br>Fingerprint: <code id="archive-fpr">published with the first release</code></td><td>The apt repository (<code>InRelease</code>) and <code>SHA256SUMS</code></td><td><code>https://uptight.io/uptight-archive-keyring.gpg</code> (<code>.asc</code> armoured), and <code>dist/keys/</code> in the repository</td></tr>
+<tr><td>Agent release keys (Ed25519; the current key, then offline spares)</td><td>Agent binaries (<code>.sig</code>); built into every agent for signed self-update</td><td><code>https://uptight.io/release-ed25519.pub</code> and <code>dist/keys/release-ed25519.pub</code></td></tr>
+</tbody>
+</table>
+<p>Both are held offline by the maintainer: not in CI, not on the build servers, not in the repository. A release is signed only after the maintainer has rebuilt every binary, package and image from the release tag and found them identical to CI's (Go builds are reproducible). So a compromised CI can delay a release, but cannot get anything signed: the maintainer's check also requires every file in a central image to be the rebuild's, an Alpine package verified with the base image's own keys, or the digest-pinned base image's, and every signed image digest to be a single-platform image. An agent accepts a release signed with any key in its built-in list, so a lost or compromised key is replaced by a spare without reinstalling agents.</p>
+
+<h2 id="editions">Community and Pro</h2>
+<p>Community is open source (AGPL-3.0-or-later), built reproducibly from the public tag. The paid plans (<span class="pro">Team</span>, <span class="pro">Business</span>, Enterprise) run the Pro build of central and the web UI, published as its own public channel under the <a href="https://uptight.io/#pricing">Uptight commercial licence</a> and unlocked by your licence key. The agent is the same for every plan.</p>
+<table>
+<thead><tr><th></th><th>Community</th><th>Pro</th></tr></thead>
+<tbody>
+<tr><td>apt</td><td><code>stable main</code></td><td><code>stable main pro</code>: the <code>pro</code> component's <code>uptight</code> and <code>uptight-web</code> (<code>&lt;version&gt;-0uptight1+pro1</code>) win over Community's</td></tr>
+<tr><td>Docker</td><td><code>0.13.0</code>, <code>0.13</code>, <code>latest</code></td><td><code>0.13.0-pro</code>, <code>0.13-pro</code>, <code>latest-pro</code> (<code>UPTIGHT_EDITION=-pro</code> in compose, which pins the Pro digests)</td></tr>
+<tr><td>Tarballs</td><td><code>downloads.uptight.io/uptight/&lt;version&gt;/</code>, GitHub releases</td><td><code>downloads.uptight.io/pro/&lt;version&gt;/</code></td></tr>
+<tr><td>Licence</td><td>AGPL-3.0-or-later</td><td>Uptight commercial licence (EULA), in each package and image</td></tr>
+</tbody>
+</table>
+<p>Switching keeps your data and configuration: the Pro build reads the same server.yaml and database. See <a href="install-central.html#pro">upgrading to a paid plan</a>. Without a valid licence the Pro build runs as Community. Every artefact carries <code>THIRD_PARTY_NOTICES</code>, the licences of the Go and npm modules it contains.</p>
+
+<h2 id="source">Building from source</h2>
+<p>Everything is buildable from the repository: <code>make build</code>, <code>make build-agents</code>, <code>make ubuntu</code> and <code>make ubuntu-web</code> (see the README). The release scripts are <code>scripts/release/</code>; a release is reproducible from its tag with Go 1.27.1, <code>-trimpath</code> and <code>CGO_ENABLED=0</code>. Nix users can build with the flake (Community only).</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+  </div>
+</footer>
+<script src="docs.js"></script>
+</body>
+</html>

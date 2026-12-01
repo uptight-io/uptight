@@ -44,6 +44,7 @@
 <p class="crumbs"><a href="./">Docs</a> / Agent</p>
 <h1>Agent configuration</h1>
 <p class="lead">One YAML file, the same on every platform. Unknown keys are errors, and durations use Go syntax (<code>10s</code>, <code>1m</code>, <code>5m</code>).</p>
+<p>The one-line installers write it for you: <code>--central</code> is <code>central_url</code>, <code>--token-file</code> <code>enrollment_token</code>, <code>--tags</code> <code>tags</code>, <code>--ca-file</code> <code>ca_file</code>, <code>--insecure-http</code> <code>allow_insecure_http</code> and <code>--upgrade-url</code> <code>upgrade_url</code> (on Windows <code>-CentralUrl</code>, <code>-TokenFile</code> and so on). They never replace an existing file without <code>--force</code>; edit it, then restart the agent.</p>
 
 <h2 id="paths">Where the files are</h2>
 <table>

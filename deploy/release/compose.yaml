@@ -1,0 +1,188 @@
+# Uptight with Docker Compose: central, uptight-web and PostgreSQL.
+# Published as https://uptight.io/compose.yaml. Try it in five minutes:
+#
+#   mkdir uptight && cd uptight && curl -fsSLO https://uptight.io/compose.yaml
+#   docker compose up -d
+#   docker compose logs uptight | grep setup_url
+#
+# then open the setup_url (http://localhost:8091/auth/setup#...) to make the
+# first admin, with a password and two-factor. The link is valid for an
+# hour; a new one: docker compose exec uptight uptight users setup-link --admin <your-name>
+# From another machine: ssh -L 8091:localhost:8091 <this host>.
+#
+# The first start (the init service) writes the configuration and every
+# secret into the "etc" volume: central's server.yaml (built-in sign-in, new
+# tokens and secret key), uptight-web's web.env, Postgres's password and a
+# starter config. Later starts never change them. Back up that volume and the
+# database:
+#   docker compose exec db pg_dump -U uptight uptight > backup.sql
+#
+# Settings go in a .env file next to this one (see .env.example in the
+# Uptight repo, deploy/release/.env.example):
+#   UPTIGHT_VERSION   the image tag, for this file as it is in the repository
+#                     (tests, mirrors). The copy published at
+#                     https://uptight.io/compose.yaml has no tag to follow:
+#                     its images are pinned to the digests the maintainer
+#                     signed for one release (deploy/cloudflare-pages/
+#                     deploy.sh checks them against SHA256SUMS; a tag on
+#                     ghcr.io could be moved). Upgrade by downloading the new
+#                     one: curl -fsSLO https://uptight.io/compose.yaml &&
+#                     docker compose up -d
+#   UPTIGHT_EDITION   -pro for the Pro edition (the published file pins the
+#                     Pro digests too), with a licence key:
+#                     docker compose run --rm -T init set-license < license.key
+#   UPTIGHT_PUBLIC_URL, UPTIGHT_WEB_BIND   for a LAN trial, before the first up:
+#                     UPTIGHT_PUBLIC_URL=https://<this host's address>:8091 and
+#                     UPTIGHT_WEB_BIND=0.0.0.0; uptight-web then serves https
+#                     itself, with a self-signed certificate whose sha256
+#                     fingerprint it logs. Later: docker compose run --rm init
+#                     set-public-url <url>, then docker compose restart uptight
+#   COMPOSE_PROFILES=https, UPTIGHT_DOMAIN   production: Caddy in front, with
+#                     a Let's Encrypt certificate for the domain, for people
+#                     and for agents (https://<domain>)
+#
+# Agents enroll with central's enrollment token (docker compose exec uptight
+# grep -A3 enrollment_tokens /etc/uptight/server.yaml). Port 8090 is plain
+# http, so agents that use it directly need --insecure-http (central_url
+# http://<this host>:8090); with the https profile they use https://<domain>.
+#
+# Needs Docker Compose 2.23.1 or later. scripts/check-compose.sh in the
+# Uptight repo tests this file end to end.
+
+name: uptight
+
+x-uptight-image: &uptight-image ${UPTIGHT_REGISTRY:-ghcr.io/uptight-io}/uptight:${UPTIGHT_VERSION:-0.13}${UPTIGHT_EDITION:-}
+x-web-image: &web-image ${UPTIGHT_REGISTRY:-ghcr.io/uptight-io}/uptight-web:${UPTIGHT_VERSION:-0.13}${UPTIGHT_EDITION:-}
+
+services:
+  # First-run setup (deploy/release/docker-init.sh in the uptight image), as
+  # root because a new volume is root's: it writes what is missing in
+  # /etc/uptight, owned by each service's own user, then exits.
+  init:
+    image: *uptight-image
+    entrypoint: ["docker-init.sh"]
+    command: ["setup"]
+    user: "0:0"
+    network_mode: none
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      UPTIGHT_PUBLIC_URL: ${UPTIGHT_PUBLIC_URL:-http://localhost:${UPTIGHT_WEB_PORT:-8091}}
+    volumes:
+      - etc:/etc/uptight
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: uptight
+      POSTGRES_DB: uptight
+      # Written by init, 0400 and owned by 70 (postgres in this image), which
+      # the entrypoint reads it as after dropping root. Read only when the
+      # database is first created.
+      POSTGRES_PASSWORD_FILE: /run/uptight/db_password
+    volumes:
+      - etc:/run/uptight:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uptight -d uptight -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  uptight:
+    image: *uptight-image
+    restart: unless-stopped
+    # A fixed host name is central's node id (ha.node_id) across re-created
+    # containers.
+    hostname: uptight
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    environment:
+      # Pro: the licence key, if not in /etc/uptight/license.key (set-license).
+      UPTIGHT_LICENSE: ${UPTIGHT_LICENSE:-}
+    volumes:
+      - etc:/etc/uptight
+      - state:/var/lib/uptight
+    # Agents (/agent/v1/), the API and MCP, plain http.
+    ports:
+      - "${UPTIGHT_AGENT_BIND:-0.0.0.0}:${UPTIGHT_AGENT_PORT:-8090}:8090"
+
+  web:
+    image: *web-image
+    restart: unless-stopped
+    depends_on:
+      uptight:
+        condition: service_healthy
+    # web.env (written by init) holds central's address and the relay token.
+    command: ["sh", "-c", "set -a && . /etc/uptight/web.env && set +a && exec node server.js"]
+    environment:
+      # auto: https on its own port when public_url is https and other
+      # machines can reach it (README "uptight-web"); off: plain http.
+      UPTIGHT_WEB_TLS: ${UPTIGHT_WEB_TLS:-auto}
+      # Whose X-Forwarded-For to believe for the client address: with the
+      # https profile, uniquelocal (Caddy, on this compose network).
+      UPTIGHT_WEB_TRUST_PROXY: ${UPTIGHT_WEB_TRUST_PROXY:-loopback}
+    volumes:
+      - etc:/etc/uptight:ro
+      - web-state:/var/lib/uptight-web
+    ports:
+      - "${UPTIGHT_WEB_BIND:-127.0.0.1}:${UPTIGHT_WEB_PORT:-8091}:8091"
+
+  # Production: COMPOSE_PROFILES=https, UPTIGHT_DOMAIN=uptight.example.com and
+  # UPTIGHT_PUBLIC_URL=https://uptight.example.com in .env before the first
+  # up. Ports 80 and 443 must reach this host for Let's Encrypt.
+  caddy:
+    profiles: [https]
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      UPTIGHT_DOMAIN: ${UPTIGHT_DOMAIN:-}
+    command:
+      - sh
+      - -c
+      - '[ -n "$$UPTIGHT_DOMAIN" ] || { echo "caddy: set UPTIGHT_DOMAIN in .env for the https profile" >&2; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "${UPTIGHT_HTTP_PORT:-80}:80"
+      - "${UPTIGHT_HTTPS_PORT:-443}:443"
+      - "${UPTIGHT_HTTPS_PORT:-443}:443/udp"
+
+configs:
+  # Agents, pushed sources and MCP go to central; everything else to
+  # uptight-web, which reads X-Forwarded-Proto: https from Caddy.
+  caddyfile:
+    content: |
+      {$$UPTIGHT_DOMAIN} {
+      	@central path /agent/v1/* /ingest/v1/* /mcp /mcp/*
+      	handle @central {
+      		reverse_proxy uptight:8090
+      	}
+      	handle {
+      		reverse_proxy web:8091
+      	}
+      }
+
+volumes:
+  etc:
+  pgdata:
+  state:
+  web-state:
+  caddy-data:
+  caddy-config:

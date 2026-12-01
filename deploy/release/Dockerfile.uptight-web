@@ -1,0 +1,69 @@
+# The released web UI image, ghcr.io/uptight-io/uptight-web (tags <v>,
+# <minor>, latest; the Pro edition <v>-pro, <minor>-pro, latest-pro). It
+# builds nothing: it copies the release's verified web tree (built once with
+# npm ci --ignore-scripts, npm run build and npm prune --omit=dev), so the
+# tree in each image equals the one in uptight-web-<v>.tar.gz and the
+# owner's rebuild. It has no native modules, so one tree serves every
+# architecture. deploy/Dockerfile.web stays the dev image of `make up`.
+#
+# Build from the repo root, with the release files as the named context
+# "release":
+#   docker buildx build -f deploy/release/Dockerfile.uptight-web \
+#     --build-context release=DIR --platform linux/amd64,linux/arm64 \
+#     --build-arg VERSION=0.13.0 --build-arg REVISION=$(git rev-parse HEAD) \
+#     [--build-arg EDITION=pro] .
+# DIR holds:
+#   web/          the built tree: server.js, package.json, src/, views/,
+#                 public/, node_modules/ (the Pro tree for EDITION=pro)
+#   doc/LICENSE   the AGPL text, or the Pro EULA for EDITION=pro
+#   doc/*         anything else for /usr/share/doc/uptight-web (THIRD_PARTY_NOTICES)
+#
+# It runs as node (uid 1000) and reads its settings from the environment
+# (deploy/web.env.example); compose.yaml loads /etc/uptight/web.env, which
+# docker-init.sh wrote, into it.
+
+ARG EDITION=community
+
+# The release context; see Dockerfile.uptight.
+FROM scratch AS release
+
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS base
+WORKDIR /app
+# Owned by root: the running user reads the tree but cannot change it.
+COPY --from=release --chown=0:0 web/ /app/
+COPY --from=release --chown=0:0 doc/ /usr/share/doc/uptight-web/
+# uptight-web's state: the self-signed certificate it makes when it serves
+# https itself. compose.yaml mounts a volume here; a new named volume takes
+# this owner and mode.
+RUN set -e; \
+    test -s /app/server.js; test -d /app/node_modules/express; \
+    test -s /usr/share/doc/uptight-web/LICENSE; \
+    install -d -o node -g node -m 0700 /var/lib/uptight-web
+USER 1000:1000
+ENV UPTIGHT_WEB_LISTEN=0.0.0.0:8091 UPTIGHT_WEB_STATE_DIR=/var/lib/uptight-web NODE_ENV=production
+# 8092: the public status listener, off unless UPTIGHT_WEB_STATUS_LISTEN is set.
+EXPOSE 8091 8092
+# /healthz answers 200 once uptight-web has central's settings (503 while
+# it waits for central), over plain http even when the port serves https.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --start-interval=2s --retries=4 \
+    CMD wget -q -T 4 -O /dev/null http://127.0.0.1:8091/healthz || exit 1
+CMD ["node", "server.js"]
+
+FROM base AS edition-community
+LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.title="Uptight web"
+
+FROM base AS edition-pro
+LABEL org.opencontainers.image.licenses="LicenseRef-Uptight-Commercial" \
+      org.opencontainers.image.title="Uptight web (Pro)"
+
+FROM edition-${EDITION}
+ARG VERSION=dev
+ARG REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/uptight-io/uptight" \
+      org.opencontainers.image.url="https://uptight.io" \
+      org.opencontainers.image.documentation="https://uptight.io/docs/" \
+      org.opencontainers.image.vendor="Uptight" \
+      org.opencontainers.image.description="Uptight web UI" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
