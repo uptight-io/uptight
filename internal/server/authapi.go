@@ -18,6 +18,7 @@ import (
 	"uptight.io/uptight/internal/auth/password"
 	"uptight.io/uptight/internal/auth/totp"
 	"uptight.io/uptight/internal/authz"
+	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -373,13 +374,29 @@ func (s *Server) afterFirstFactor(w http.ResponseWriter, r *http.Request, u stor
 
 // ---- GET /api/v1/auth/config ----
 
+// authConfigOut is what uptight-web runs by: central decides the mode,
+// public_url and the header settings (web/src/centralconfig.js).
 type authConfigOut struct {
-	Mode           string         `json:"mode"`
-	PublicURL      string         `json:"public_url"`
-	Local          localConfigOut `json:"local"`
-	DeviceSessions bool           `json:"device_sessions"`
-	Providers      []string       `json:"providers"`
-	Admins         bool           `json:"admins"`
+	Mode           string           `json:"mode"`
+	PublicURL      string           `json:"public_url"`
+	PublicOrigin   string           `json:"public_origin"`
+	Transport      string           `json:"transport"`
+	Header         *headerConfigOut `json:"header"`
+	Local          localConfigOut   `json:"local"`
+	DeviceSessions bool             `json:"device_sessions"`
+	Providers      []string         `json:"providers"`
+	Admins         bool             `json:"admins"`
+	FirstAdminLink bool             `json:"first_admin_link"`
+}
+
+// headerConfigOut is auth.header's settings for uptight-web. It is present
+// only while header users are accepted: header mode, or native mode with
+// auth.header.enabled (combined mode).
+type headerConfigOut struct {
+	IdentityHeader string   `json:"identity_header"`
+	GroupsHeader   string   `json:"groups_header"`
+	DefaultUser    string   `json:"default_user"`
+	ProxyAddrs     []string `json:"proxy_addrs"`
 }
 
 type localConfigOut struct {
@@ -394,15 +411,27 @@ func (s *Server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "header"
 	}
-	n, err := s.st.CountActiveAdmins(r.Context())
+	admins, err := s.st.HasUsableAdmin(r.Context(), a.HeaderAllowed())
 	if err != nil {
 		writeUserError(w, r, err)
 		return
 	}
-	out := authConfigOut{Mode: mode, PublicURL: s.sc.PublicURL, Providers: []string{}, Admins: n > 0,
+	out := authConfigOut{Mode: mode, PublicURL: s.sc.PublicURL, PublicOrigin: s.sc.PublicOrigin(),
+		Transport: s.sc.PublicTransport(), Providers: []string{}, Admins: admins, FirstAdminLink: firstAdminLink(a),
 		DeviceSessions: a.Session.DeviceSessions() && s.signin().sealer != nil,
 		Local: localConfigOut{Enabled: a.Local.On(), PasswordMinLength: s.passwordPolicy().Min(),
 			RequireTOTP: a.Local.RequireTOTP}}
+	if a.HeaderAllowed() {
+		h := a.Header
+		out.Header = &headerConfigOut{IdentityHeader: h.IdentityHeader, GroupsHeader: h.GroupsHeader,
+			DefaultUser: h.DefaultUser, ProxyAddrs: append([]string{}, h.ProxyAddrs...)}
+		if out.Header.IdentityHeader == "" { // a config built in Go
+			out.Header.IdentityHeader = config.DefaultIdentityHeader
+		}
+		if out.Header.DefaultUser == "" {
+			out.Header.DefaultUser = "web"
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -876,6 +905,14 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		writeUserError(w, r, err)
 		return
 	}
+	if retired, err := s.bootstrapLinkRetired(ctx, l); err != nil || retired {
+		if err != nil {
+			writeUserError(w, r, err)
+		} else {
+			linkInvalid(w)
+		}
+		return
+	}
 	if req.Peek {
 		writeJSON(w, http.StatusOK, map[string]any{"username": u.Username, "purpose": l.Purpose,
 			"expires_at": l.ExpiresAt.UTC(), "password_min_length": s.passwordPolicy().Min()})
@@ -894,6 +931,15 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeUserError(w, r, err)
+		return
+	}
+	// Check again: an admin may have appeared while the password hashed.
+	if retired, err := s.bootstrapLinkRetired(ctx, l); err != nil || retired {
+		if err != nil {
+			writeUserError(w, r, err)
+		} else {
+			linkInvalid(w)
+		}
 		return
 	}
 	// Use the link before setting the password: of two concurrent uses

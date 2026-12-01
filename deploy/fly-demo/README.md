@@ -13,6 +13,14 @@ reports the machine's own packages (dpkg) like any Ubuntu server.
 The database is inside the machine, so a restart or a deploy starts the
 demo fresh. Visitors cannot change anything: every write is refused.
 
+There is no sign-in: central's server.yaml (written by `entrypoint.sh`)
+sets `auth.mode: header` with `auth.header.default_user: demo` and no
+proxy in front, so every visitor is the user `demo`. uptight-web reads
+that, and `public_url` (`UPTIGHT_DEMO_URL`, which `deploy.sh` sets to the
+app's address) for its Origin check, from central, and reaches central
+with a relay token made at each boot (`auth.web_tokens`), never the API
+token.
+
 This directory builds the Community edition. demo.uptight.io runs the Pro
 build, deployed from the private Pro repository's `deploy/fly-demo-pro`
 with this Dockerfile and runtime (`GO_TAGS=pro`, and the licence key in the

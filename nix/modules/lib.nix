@@ -6,8 +6,9 @@ rec {
   # exported as the UPTIGHT_* variable the binary already reads ("$(< …)" strips
   # the trailing newline, so a file written by echo works), then the binary is
   # exec'd, so it keeps the unit's PID and signals.
-  # credentials: [ { env; id; file; ifUnset ? false; } ], file null means not
-  # configured.
+  # credentials: [ { env; id; file; ifUnset ? false; path ? false; } ], file
+  # null means not configured. A path credential exports the credential's
+  # file name instead of its contents (UPTIGHT_WEB_TLS_CERT names a file).
   startScriptText = { exec, credentials }:
     exportText (c: "\"$CREDENTIALS_DIRECTORY/${c.id}\"") credentials
     + ''
@@ -22,7 +23,11 @@ rec {
   exportText = from: credentials:
     lib.concatMapStrings
       (c:
-        let line = "export ${c.env}=\"$(< ${from c})\"";
+        let
+          line =
+            if c.path or false
+            then "export ${c.env}=${from c}"
+            else "export ${c.env}=\"$(< ${from c})\"";
         in
         if c.ifUnset or false
         then ''
@@ -190,11 +195,11 @@ rec {
       left ++ lib.replicate gap 0 ++ right
     else null;
 
-  # central's loopbackHost (internal/config/auth.go) and web/src/config.js
-  # isLocalHost, checked against web/test/fixtures/loopback.json by
+  # central's loopbackHost (internal/config/auth.go), checked against the
+  # transport column of web/test/fixtures/public_urls.json by
   # nix/tests/eval.nix: localhost or *.localhost in any case, 127.0.0.0/8 as a
-  # strict dotted quad, ::1 in any spelling, or ::ffff:127.x.y.z. host has no
-  # brackets.
+  # strict dotted quad, ::1 in any spelling, or ::ffff:127.x.y.z (which
+  # central refuses in public_url anyway). host has no brackets.
   loopbackHost = host:
     let
       h = lib.toLower host;
@@ -206,8 +211,8 @@ rec {
     || (v6 != null && (v6 == [ 0 0 0 0 0 0 0 1 ]
       || (lib.take 6 v6 == [ 0 0 0 0 0 65535 ] && builtins.div (lib.elemAt v6 6) 256 == 127)));
 
-  # A plain http URL that built-in sign-in refuses without
-  # UPTIGHT_WEB_ALLOW_HTTP=1: a host that is not loopbackHost.
+  # A plain http URL that built-in sign-in refuses without auth.allow_http:
+  # a host that is not loopbackHost (central's transport plain_http).
   plainHttpOffHost = url:
     lib.hasPrefix "http://" (lib.toLower url) && !(loopbackHost (urlHost url));
 

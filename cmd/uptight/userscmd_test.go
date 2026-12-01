@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"uptight.io/uptight/internal/auth"
 	"uptight.io/uptight/internal/authz"
+	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -46,9 +48,30 @@ func cliDB(t *testing.T, extra string) (string, *store.Store) {
 	t.Cleanup(st.Close)
 	require.NoError(t, st.Migrate(ctx))
 	dir := t.TempDir()
-	p := writeFile(t, dir, "server.yaml", "database_url: "+url+"\napi_token: \""+testAPIToken+"\"\n"+
-		"public_url: https://uptight.example.com/\nconfig:\n  dir: "+dir+"\n"+extra)
+	p := writeFile(t, dir, "server.yaml", headerMode("database_url: "+url+"\napi_token: \""+testAPIToken+"\"\n"+
+		"public_url: https://uptight.example.com/\nconfig:\n  dir: "+dir+"\n"+extra))
 	return p, st
+}
+
+var (
+	topAuthRe = regexp.MustCompile(`(?m)^auth:`)
+	modeRe    = regexp.MustCompile(`(?m)^  mode:`)
+)
+
+// headerMode gives a server.yaml body without auth.mode the header mode
+// these tests were written for (a server.yaml without auth.mode runs
+// native, which needs a secret key, a relay token and public_url).
+func headerMode(body string) string {
+	switch {
+	case !topAuthRe.MatchString(body):
+		if body != "" && !strings.HasSuffix(body, "\n") {
+			body += "\n"
+		}
+		return body + "auth:\n  mode: header\n"
+	case modeRe.MatchString(body):
+		return body
+	}
+	return topAuthRe.ReplaceAllLiteralString(body, "auth:\n  mode: header")
 }
 
 type cliRun struct {
@@ -472,10 +495,19 @@ func TestParseArgsAndCLIFlags(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	}
-	for _, bad := range []string{"", "-x", "a b", "ålice", "Ａlice", strings.Repeat("a", 65)} {
+	for _, bad := range []string{"", "-x", "a b", "ålice", "Ａlice", strings.Repeat("a", 65), "Web", "system"} {
 		_, err := normalizeUsername(bad)
 		require.Error(t, err, bad)
+		var ee *exitError
+		require.ErrorAs(t, err, &ee)
+		require.Equal(t, 2, ee.code, "a usage error")
 	}
+	_, err = normalizeUsername("-x")
+	require.EqualError(t, err, `username "-x": use 1-64 characters of a-z, 0-9, '.', '_', '@' or '-', starting with a letter or digit`)
+	_, err = normalizeUsername("API")
+	require.EqualError(t, err, `username "api" is reserved: the audit log uses it for something that is not a person`)
+	// config keeps its own copy of the reserved names (store imports config).
+	require.Equal(t, store.ReservedUsernames, config.ReservedUsernames)
 }
 
 func TestLoadEnvFile(t *testing.T) {

@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { startFakeApi, startApp } = require('./helpers');
+const { startFakeApi, startApp, RELAY } = require('./helpers');
 const tabs = require('../src/inventorytabs');
 const { createViewHooks, listPartials } = require('../src/viewhooks');
 const checkKinds = require('../src/checkkinds');
@@ -173,7 +173,7 @@ test('central advertising containers shows the Containers tab after Packages, as
   assert.equal(clusterCalls(api), 1, 'cached between pages');
   const call = api.calls.find(c => c.path === '/api/v1/cluster');
   assert.equal(call.headers['x-forwarded-user'], 'alice');
-  assert.equal(call.headers.authorization, 'Bearer t0k');
+  assert.equal(call.headers.authorization, `Bearer ${RELAY}`);
 
   // Pages without the tab row do not ask.
   await get(app, '/checks');

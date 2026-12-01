@@ -50,21 +50,31 @@ func (s *Store) CreateAuthLink(ctx context.Context, l AuthLink, ttl time.Duratio
 		if u.Status == StatusDisabled {
 			return ErrUserDisabled
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM auth_links WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
-			l.UserID, l.Purpose); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO auth_links AS l (token_hash, user_id, purpose, created_by, created_at, expires_at)
-			VALUES ($1, $2, $3, $4, now(), now() + $5 * interval '1 millisecond')
-			RETURNING `+linkCols, l.TokenHash, l.UserID, l.Purpose, l.CreatedBy, ttl.Milliseconds()).
-			Scan(linkDests(&out)...); err != nil {
+		if out, err = insertLink(ctx, tx, l, ttl); err != nil {
 			return err
 		}
 		return auditIn(ctx, tx, audit, "user", u.Username, map[string]any{"purpose": l.Purpose})
 	})
 	if err != nil {
 		return AuthLink{}, fmt.Errorf("create link: %w", err)
+	}
+	return out, nil
+}
+
+// insertLink deletes l.UserID's unused links of l.Purpose and stores l,
+// expiring ttl from now, inside tx. The caller has locked the user row.
+func insertLink(ctx context.Context, tx pgx.Tx, l AuthLink, ttl time.Duration) (AuthLink, error) {
+	var out AuthLink
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_links WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL`,
+		l.UserID, l.Purpose); err != nil {
+		return AuthLink{}, err
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO auth_links AS l (token_hash, user_id, purpose, created_by, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, now(), now() + $5 * interval '1 millisecond')
+		RETURNING `+linkCols, l.TokenHash, l.UserID, l.Purpose, l.CreatedBy, ttl.Milliseconds()).
+		Scan(linkDests(&out)...); err != nil {
+		return AuthLink{}, err
 	}
 	return out, nil
 }

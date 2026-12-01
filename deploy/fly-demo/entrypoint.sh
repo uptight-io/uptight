@@ -29,6 +29,8 @@ hostname demo-server 2>/dev/null || true
 
 hex() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 API_TOKEN=$(hex 24)
+# uptight-web's relay token (48 hex characters; central wants at least 32).
+WEB_TOKEN=$(hex 24)
 ENROLL_TOKEN=$(hex 16)
 PUSH_TOKEN=$(hex 16)
 
@@ -75,6 +77,16 @@ agents:
 # and fetches only the feeds this fleet needs (no NVD without NixOS hosts).
 vulnerabilities:
   enabled: true
+# No sign-in: header mode with no proxy in front, so every visitor is the
+# user "demo" (uptight-web's demo mode refuses every write). uptight-web
+# reads this, and public_url for its Origin check, from central.
+auth:
+  mode: header
+  header:
+    default_user: demo
+  web_tokens:
+    - name: web
+      token: $WEB_TOKEN
 YAML
 chown -R uptight:uptight /etc/uptight
 chmod 0600 /etc/uptight/server.yaml /etc/uptight/secrets.yaml
@@ -84,8 +96,8 @@ until curl -sf http://127.0.0.1:8090/healthz >/dev/null 2>&1; do sleep 1; done
 
 # The web UI, read-only, the only public listener.
 cd /opt/uptight-web
-UPTIGHT_API_URL=http://127.0.0.1:8090 UPTIGHT_API_TOKEN=$API_TOKEN UPTIGHT_WEB_LISTEN=0.0.0.0:8080 \
-  UPTIGHT_WEB_DEMO=1 UPTIGHT_WEB_DEFAULT_USER=demo NODE_ENV=production \
+UPTIGHT_API_URL=http://127.0.0.1:8090 UPTIGHT_WEB_TOKEN=$WEB_TOKEN UPTIGHT_WEB_LISTEN=0.0.0.0:8080 \
+  UPTIGHT_WEB_DEMO=1 NODE_ENV=production \
   $AS_WEB node server.js &
 PIDS="$PIDS $!"
 

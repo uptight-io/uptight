@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,10 +51,6 @@ const (
 	setupPath = "/auth/setup" // setup and reset links: the person sets a password
 	linkPath  = "/auth/link"  // break-glass: a one-time sign-in
 )
-
-// usernameRe is the rule for local and service usernames. Header usernames
-// keep the proxy's value and are never checked against it.
-var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._@-]{0,63}$`)
 
 // cli is one run of a users, tokens or auth command.
 type cli struct {
@@ -266,7 +261,7 @@ func (c *cli) createLink(ctx context.Context, u store.User, purpose string, ttl 
 		fmt.Fprintln(c.stderr, "public_url is not set in "+c.path+": put uptight-web's address in front of the link.")
 	}
 	if !c.sc.Auth.Native() {
-		fmt.Fprintln(c.stderr, "The link works once auth.mode is native and uptight-web runs with UPTIGHT_WEB_AUTH=native.")
+		fmt.Fprintln(c.stderr, "The link works once auth.mode is native.")
 	}
 	return url, nil
 }
@@ -297,15 +292,11 @@ func plural(n int, unit string) string {
 	return strconv.Itoa(n) + " " + unit + "s"
 }
 
-// normalizeUsername lower-cases a new local or service username and checks
-// it. Only ASCII is accepted, so no two names can look alike.
+// normalizeUsername is config.NormalizeUsername as a usage error.
 func normalizeUsername(s string) (string, error) {
-	n := strings.ToLower(strings.TrimSpace(s))
-	if !usernameRe.MatchString(n) {
-		return "", usageErr("username %q: use 1-64 characters of a-z, 0-9, '.', '_', '@' or '-', starting with a letter or digit", s)
-	}
-	if slices.Contains(store.ReservedUsernames, n) {
-		return "", usageErr("username %q is reserved: the audit log uses it for something that is not a person", n)
+	n, err := config.NormalizeUsername(s)
+	if err != nil {
+		return "", usageErr("%s", err.Error())
 	}
 	return n, nil
 }

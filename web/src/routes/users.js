@@ -85,10 +85,10 @@ const LINK_PATH_RE = /^\/auth\/[a-z-]{1,32}$/;
 const LINK_CODE_RE = /^[A-Za-z0-9_-]{16,256}$/;
 
 // setupLinkOf turns central's setup-link answer into what the page shows:
-// the link (UPTIGHT_WEB_PUBLIC_URL, the path, # and the code; the code is
-// in the fragment, so it reaches no server log), its purpose and expiry.
-// origin is '' when UPTIGHT_WEB_PUBLIC_URL is unset: the link then starts
-// with the path and the page says to add this site's address.
+// the link (central's public_url, the path, # and the code; the code is in
+// the fragment, so it reaches no server log), its purpose and expiry.
+// origin is '' when public_url is unset in central's server.yaml: the link
+// then starts with the path and the page says to add this site's address.
 function setupLinkOf(data, origin) {
   const d = data && typeof data === 'object' ? data : {};
   if (typeof d.path !== 'string' || !LINK_PATH_RE.test(d.path) || typeof d.code !== 'string' || !LINK_CODE_RE.test(d.code)) return null;
@@ -249,7 +249,7 @@ function register(app, { api, renderPage }) {
   // its hash.
   app.post('/settings/users/:id/setup-link', idRoute(async (req, res, id) => {
     // The link opens /auth/setup, which only native sign-in serves.
-    if (req.app.locals.nativeAuth !== true) return res.redirect(303, flashURL(userURL(id), 'error', 'Setup links need native sign-in (UPTIGHT_WEB_AUTH=native)'));
+    if (req.app.locals.nativeAuth !== true) return res.redirect(303, flashURL(userURL(id), 'error', 'Setup links need native sign-in (auth.mode: native in central\'s server.yaml)'));
     let data;
     try {
       ({ data } = await api.request('POST', apiPath('users', id, 'setup-link'), { actor: res.locals.actor }));

@@ -8,9 +8,8 @@ const MAX_AGE_SEC = 43200; // 12h
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // csrfKey derives the stateless CSRF key of header mode from uptight-web's
-// credential: the relay token (UPTIGHT_WEB_TOKEN) when set, otherwise the
-// API token. Every uptight-web instance shares that credential, so they
-// share the key too.
+// credential, the relay token (UPTIGHT_WEB_TOKEN). Every uptight-web
+// instance shares that credential, so they share the key too.
 function csrfKey(token) {
   return crypto.createHash('sha256').update('uptight-web csrf' + token).digest();
 }
@@ -59,8 +58,9 @@ function refuse(res, message) {
 }
 
 // csrfProtect checks every unsafe request. The HMAC token (form field _csrf
-// or header X-CSRF-Token) is the control. When publicOrigin is set, an
-// Origin header from another origin is refused too. Host is never consulted:
+// or header X-CSRF-Token) is the control. When publicOrigin is set
+// (central's public_url, which header mode now passes on too), an Origin
+// header from another origin is refused as well. Host is never consulted:
 // behind the SSO console it is 127.0.0.1 while the browser sends the public
 // origin. defaultUser is the actor of a request without the identity
 // header, as the token was issued for it.

@@ -1,0 +1,1272 @@
+{
+  "_comment": "How central reads public_url (internal/config ParsePublicURL) and the origin a browser (WHATWG URL) gives the same text. internal/config/publicurl_test.go (TestPublicURLSharedTable) and uptight-web's centralconfig test both read it, so the two cannot drift. Each row: input is public_url as written in server.yaml; allow_http is auth.allow_http (header mode reads every URL with allow_http true); ok says whether central accepts it; origin and transport are what central reports in GET /api/v1/auth/config, and for every ok row new URL(input).origin equals origin. transport is https, localhost (plain http on a loopback host) or plain_http. The host grammar is strict on purpose: no trailing dot, no %, no short or hex IPv4 forms, no last label that is a number, no IPv4-mapped IPv6, no zone; '_' and single-label names (compose service names) are allowed. It lives under web/ because the nix uptight-web check builds from ./web alone.",
+  "cases": [
+    {
+      "input": "https://uptight.example.com",
+      "ok": true,
+      "origin": "https://uptight.example.com",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com/",
+      "ok": true,
+      "origin": "https://uptight.example.com",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:443/",
+      "ok": true,
+      "origin": "https://uptight.example.com",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:8443",
+      "ok": true,
+      "origin": "https://uptight.example.com:8443",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "HTTPS://Uptight.Example.COM:8091/",
+      "ok": true,
+      "origin": "https://uptight.example.com:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://192.168.1.10:8091",
+      "ok": true,
+      "origin": "https://192.168.1.10:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://10.0.0.5",
+      "ok": true,
+      "origin": "https://10.0.0.5",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://0.0.0.0:8091",
+      "ok": true,
+      "origin": "https://0.0.0.0:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://[2001:db8::10]:8091",
+      "ok": true,
+      "origin": "https://[2001:db8::10]:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://[2001:0DB8:0000:0000:0000:0000:0000:0010]:8091",
+      "ok": true,
+      "origin": "https://[2001:db8::10]:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://[1:0:0:2:0:0:3:4]",
+      "ok": true,
+      "origin": "https://[1::2:0:0:3:4]",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://[1:0:0:2:0:0:0:3]",
+      "ok": true,
+      "origin": "https://[1:0:0:2::3]",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://[fe80::1]",
+      "ok": true,
+      "origin": "https://[fe80::1]",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://[::127.0.0.1]:8091",
+      "ok": true,
+      "origin": "https://[::7f00:1]:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight",
+      "ok": true,
+      "origin": "https://uptight",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://web_1:8091",
+      "ok": true,
+      "origin": "https://web_1:8091",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://my_host.example.com",
+      "ok": true,
+      "origin": "https://my_host.example.com",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://xn--bcher-kva.example",
+      "ok": true,
+      "origin": "https://xn--bcher-kva.example",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://1.2.3.example",
+      "ok": true,
+      "origin": "https://1.2.3.example",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://a-b.c-d.example:65535",
+      "ok": true,
+      "origin": "https://a-b.c-d.example:65535",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:1",
+      "ok": true,
+      "origin": "https://uptight.example.com:1",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.lan:80",
+      "ok": true,
+      "origin": "https://uptight.lan:80",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "http://localhost:8091",
+      "ok": true,
+      "origin": "http://localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://localhost:8091/",
+      "ok": true,
+      "origin": "http://localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://LOCALHOST:8091",
+      "ok": true,
+      "origin": "http://localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://LocalHost",
+      "ok": true,
+      "origin": "http://localhost",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://localhost:80",
+      "ok": true,
+      "origin": "http://localhost",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://uptight.localhost:8091",
+      "ok": true,
+      "origin": "http://uptight.localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://UPTIGHT.LOCALHOST:8091",
+      "ok": true,
+      "origin": "http://uptight.localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://a.b.localhost:8091",
+      "ok": true,
+      "origin": "http://a.b.localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://127.0.0.1:8091",
+      "ok": true,
+      "origin": "http://127.0.0.1:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://127.1.2.3:8091",
+      "ok": true,
+      "origin": "http://127.1.2.3:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://127.255.255.255:8091",
+      "ok": true,
+      "origin": "http://127.255.255.255:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://[::1]:8091",
+      "ok": true,
+      "origin": "http://[::1]:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://[0:0:0:0:0:0:0:1]:8091",
+      "ok": true,
+      "origin": "http://[::1]:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://[0::1]:8091",
+      "ok": true,
+      "origin": "http://[::1]:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "HTTP://localhost:8091",
+      "ok": true,
+      "origin": "http://localhost:8091",
+      "transport": "localhost",
+      "allow_http": false
+    },
+    {
+      "input": "http://uptight.lan:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://uptight.lan:8091",
+      "ok": true,
+      "origin": "http://uptight.lan:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://192.168.1.10:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://192.168.1.10:8091",
+      "ok": true,
+      "origin": "http://192.168.1.10:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://128.0.0.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://128.0.0.1:8091",
+      "ok": true,
+      "origin": "http://128.0.0.1:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://126.255.255.255:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://126.255.255.255:8091",
+      "ok": true,
+      "origin": "http://126.255.255.255:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://0.0.0.0:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://0.0.0.0:8091",
+      "ok": true,
+      "origin": "http://0.0.0.0:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://localhost.example.com:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://localhost.example.com:8091",
+      "ok": true,
+      "origin": "http://localhost.example.com:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://notlocalhost:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://notlocalhost:8091",
+      "ok": true,
+      "origin": "http://notlocalhost:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://[::2]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://[::2]:8091",
+      "ok": true,
+      "origin": "http://[::2]:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://[::]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://[::]:8091",
+      "ok": true,
+      "origin": "http://[::]:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://[fe80::1]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://[fe80::1]:8091",
+      "ok": true,
+      "origin": "http://[fe80::1]:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://[::127.0.0.1]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://[::127.0.0.1]:8091",
+      "ok": true,
+      "origin": "http://[::7f00:1]:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://uptight:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://uptight:8091",
+      "ok": true,
+      "origin": "http://uptight:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://web_1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://web_1:8091",
+      "ok": true,
+      "origin": "http://web_1:8091",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://uptight.lan",
+      "ok": true,
+      "origin": "http://uptight.lan",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "http://uptight.lan:80/",
+      "ok": true,
+      "origin": "http://uptight.lan",
+      "transport": "plain_http",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.lan",
+      "ok": true,
+      "origin": "https://uptight.lan",
+      "transport": "https",
+      "allow_http": true
+    },
+    {
+      "input": "http://localhost:8091",
+      "ok": true,
+      "origin": "http://localhost:8091",
+      "transport": "localhost",
+      "allow_http": true
+    },
+    {
+      "input": "",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "//uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "ftp://uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "ws://uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https:uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https:/uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com/uptight",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com//",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com/?",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com?a=b",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com/#",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com#x",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://user@uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://user:s3cret@uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://@uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com.",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com.:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://localhost.:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://upt%69ght.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[fe80::1%25eth0]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://b\u00fccher.example",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:08091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:0",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:65536",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:+80",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com:8o91",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[::ffff:127.0.0.1]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[::FFFF:127.0.0.1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[::ffff:7f00:1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[0:0:0:0:0:ffff:127.0.0.1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[::ffff:192.168.1.10]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://127.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://127.0.0.01:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://0x7f.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://0x7f000001:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://2130706433:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "http://0177.0.0.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://example.123",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://example.0x1f",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://1.2.3",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://192.168.1.256",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[2001:db8::1",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[2001:db8::1]x",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://[192.168.1.1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://upt ight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": " https://uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight.example.com\\x",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://upt*ight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://uptight..example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://.uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "https://2001:db8::1",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": false
+    },
+    {
+      "input": "",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "//uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "ftp://uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "ws://uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https:uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https:/uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com/uptight",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com//",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com/?",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com?a=b",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com/#",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com#x",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://user@uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://user:s3cret@uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://@uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com.",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com.:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://localhost.:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://upt%69ght.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[fe80::1%25eth0]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://b\u00fccher.example",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com:",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com:08091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com:0",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com:65536",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com:+80",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com:8o91",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[::ffff:127.0.0.1]:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[::FFFF:127.0.0.1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[::ffff:7f00:1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[0:0:0:0:0:ffff:127.0.0.1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[::ffff:192.168.1.10]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://127.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://127.0.0.01:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://0x7f.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://0x7f000001:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://2130706433:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "http://0177.0.0.1:8091",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://example.123",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://example.0x1f",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://1.2.3",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://192.168.1.256",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[2001:db8::1",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[2001:db8::1]x",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://[192.168.1.1]",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://upt ight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": " https://uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight.example.com\\x",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://upt*ight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://uptight..example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://.uptight.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://2001:db8::1",
+      "ok": false,
+      "origin": "",
+      "transport": "",
+      "allow_http": true
+    },
+    {
+      "input": "https://xn--a.example",
+      "ok": false,
+      "allow_http": false,
+      "origin": "",
+      "transport": ""
+    },
+    {
+      "input": "https://a.xn--",
+      "ok": false,
+      "allow_http": false,
+      "origin": "",
+      "transport": ""
+    },
+    {
+      "input": "https://xn--bcher-kva.example",
+      "ok": true,
+      "origin": "https://xn--bcher-kva.example",
+      "transport": "https",
+      "allow_http": false
+    },
+    {
+      "input": "https://XN--BCHER-KVA.example",
+      "ok": true,
+      "origin": "https://xn--bcher-kva.example",
+      "transport": "https",
+      "allow_http": false
+    }
+  ]
+}

@@ -30,10 +30,51 @@ type ServerConfig struct {
 	// Vulnerabilities configures vulnerability detection (README
 	// "Vulnerabilities").
 	Vulnerabilities VulnConfig `yaml:"vulnerabilities"`
-	// Auth is sign-in and roles (README "Users and roles"). Without the
-	// block, central runs in header mode as before.
+	// Auth is sign-in and roles (README "Users and roles"). Without
+	// auth.mode, central runs built-in sign-in (native), which needs
+	// public_url, a secret key and a relay token; a sign-in proxy setup
+	// says auth.mode: header. uptight-web reads the mode, public_url and
+	// the header settings from GET /api/v1/auth/config.
 	Auth AuthConfig `yaml:"auth"`
+
+	// authModeImplicit is set when server.yaml has no auth.mode and
+	// loadAuth made it native.
+	authModeImplicit bool
 }
+
+// LoadOptions changes what LoadServerConfigWith requires.
+type LoadOptions struct {
+	// SkipPublicURLRequired loads a native config without public_url (its
+	// form is still checked when set). Only uptight auth init uses it, so
+	// it can run before public_url is set.
+	SkipPublicURLRequired bool
+}
+
+// AuthModeImplicit reports whether server.yaml has no auth.mode, so the
+// mode is native by default.
+func (c *ServerConfig) AuthModeImplicit() bool { return c.authModeImplicit }
+
+// publicURL is ParsePublicURL of public_url as the mode allows it, or the
+// zero value when public_url is unset or does not parse.
+func (c *ServerConfig) publicURL() PublicURL {
+	if c.PublicURL == "" {
+		return PublicURL{}
+	}
+	p, err := ParsePublicURL(c.PublicURL, c.Auth.AllowHTTP || !c.Auth.Native())
+	if err != nil {
+		return PublicURL{}
+	}
+	return p
+}
+
+// PublicOrigin is public_url's origin (scheme://host[:port], as a browser
+// writes it), or "" when public_url is unset. LoadServerConfig has checked
+// it; a config built in Go gets "" for a public_url that does not parse.
+func (c *ServerConfig) PublicOrigin() string { return c.publicURL().Origin }
+
+// PublicTransport is how the browser reaches uptight-web: TransportHTTPS,
+// TransportLocalhost, TransportPlainHTTP, or "" when public_url is unset.
+func (c *ServerConfig) PublicTransport() string { return c.publicURL().Transport }
 
 // The official vulnerability feeds (verified 2026-11-13), the defaults of
 // vulnerabilities.feeds.
@@ -242,8 +283,14 @@ type RetentionConfig struct {
 // UPTIGHT_MCP_TOKEN, UPTIGHT_MAINTENANCE_TOKEN and UPTIGHT_WEB_TOKEN tokens
 // (each named "env"), applies UPTIGHT_AUTH_SECRET_KEY and
 // UPTIGHT_OIDC_<NAME>_CLIENT_SECRET, resolves the auth block's
-// ${secret:name} references, and validates it.
+// ${secret:name} references, and validates it. A server.yaml with no
+// auth.mode runs native.
 func LoadServerConfig(path string) (*ServerConfig, error) {
+	return LoadServerConfigWith(path, LoadOptions{})
+}
+
+// LoadServerConfigWith is LoadServerConfig with opts.
+func LoadServerConfigWith(path string, opts LoadOptions) (*ServerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -392,7 +439,7 @@ func LoadServerConfig(path string) (*ServerConfig, error) {
 	if err := validateMaintenanceTokens(&c, envMaintenanceToken); err != nil {
 		return nil, err
 	}
-	if err := loadAuth(&c, envWebToken); err != nil {
+	if err := loadAuth(&c, envWebToken, opts); err != nil {
 		return nil, err
 	}
 	if !nodeIDRe.MatchString(c.HA.NodeID) {

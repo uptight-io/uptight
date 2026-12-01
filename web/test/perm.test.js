@@ -178,7 +178,7 @@ test('a disabled user, a header conflict and an edition refusal get their own pa
     [[401, { error: 'unauthorized', reason: 'user_disabled' }], 403, /Account disabled/, /Your Uptight account is disabled\. Ask an admin to enable it/],
     [[403, { error: 'forbidden' }], 403, /Access refused/, /Ask an admin \(Settings → Users\)/],
     [[403, { error: 'audit log needs an Uptight Team licence', needs: 'audit_log' }], 403, /Not available in this edition/, /needs an Uptight Team licence/],
-    [[400, { error: 'bad_request', reason: 'api_token_cannot_name_user' }], 502, /Uptight API refused uptight-web/, /auth\.mode: native.*UPTIGHT_WEB_TOKEN/s],
+    [[400, { error: 'bad_request', reason: 'header_not_accepted' }], 503, /Sign-in is changing/, /changed how people sign in/],
   ];
   for (const [answer, status, title, text] of cases) {
     const api = await startFakeApi({ 'GET /api/v1/summary': () => [200, SUMMARY], 'GET /api/v1/me': () => answer, 'GET /api/v1/incidents': () => answer });
@@ -192,7 +192,7 @@ test('a disabled user, a header conflict and an edition refusal get their own pa
   }
 });
 
-test('a 401 without a reason names the token in use and central\'s mode', async t => {
+test('a 401 without a reason names UPTIGHT_WEB_TOKEN', async t => {
   const relay = 'r'.repeat(40);
   const api = await startFakeApi({ 'GET /api/v1/summary': () => [401, { error: 'unauthorized' }], 'GET /api/v1/incidents': () => [401, { error: 'unauthorized', reason: 'no_credentials' }] });
   const app = await startApp(api.url, { UPTIGHT_WEB_TOKEN: relay, UPTIGHT_API_TOKEN: '' });
@@ -200,7 +200,7 @@ test('a 401 without a reason names the token in use and central\'s mode', async 
   const page = await getPage(app, '/incidents');
   assert.equal(page.status, 502);
   assert.match(page.body, /UPTIGHT_WEB_TOKEN in \/etc\/uptight\/web\.env is one of central&#39;s relay tokens/);
-  assert.match(page.body, /UPTIGHT_WEB_AUTH=header; central&#39;s auth\.mode must be header too/);
+  assert.doesNotMatch(page.body, /UPTIGHT_WEB_AUTH|UPTIGHT_API_TOKEN/);
   assert.ok(!page.body.includes(relay));
 });
 
@@ -267,8 +267,9 @@ test('the everyone-is-admin banner names a way out that works', async t => {
   // listener first, then lower web as another admin or on central.
   assert.match(settings.body, /can name any user in X-Forwarded-User/);
   // Built-in sign-in comes first: it needs no proxy to run.
-  assert.match(settings.body, /Turn on built-in sign-in: <code>auth\.mode: native<\/code> in server\.yaml and <code>UPTIGHT_WEB_AUTH=native<\/code> in web\.env, then create the first admin with <code>sudo uptight users setup-link --admin <em>name<\/em><\/code> on central\. Or put uptight-web behind a sign-in proxy/);
-  assert.match(settings.body, /set <code>UPTIGHT_WEB_PROXY_ADDRS<\/code> to its address/);
+  assert.match(settings.body, /Turn on built-in sign-in: <code>auth\.mode: native<\/code> and <code>public_url<\/code> in central's server\.yaml, then create the first admin with <code>sudo uptight users setup-link --admin <em>name<\/em><\/code> on central\. Or put uptight-web behind a sign-in proxy/);
+  assert.match(settings.body, /set <code>auth\.header\.proxy_addrs<\/code> in server\.yaml to its address/);
+  assert.doesNotMatch(settings.body, /UPTIGHT_WEB_AUTH|UPTIGHT_WEB_PROXY_ADDRS/);
   assert.match(settings.body, /make another user admin/);
   assert.match(settings.body, /<code>sudo uptight users set-role web viewer<\/code> on central/);
   assert.doesNotMatch(settings.body, /lower that user&#39;s role|lower that user's role/);
@@ -281,12 +282,12 @@ test('admins see on Settings → Users that header names are trusted from any ad
   const page = await getPage(app, '/settings?tab=users', { 'X-Forwarded-User': 'alice' });
   assert.equal(page.status, 200, page.body);
   assert.match(page.body, note);
-  assert.match(page.body, /UPTIGHT_WEB_PROXY_ADDRS/);
+  assert.match(page.body, /auth\.header\.proxy_addrs/);
   // Not on other tabs, not in a poll.
   assert.doesNotMatch((await getPage(app, SETTINGS, { 'X-Forwarded-User': 'alice' })).body, note);
   assert.doesNotMatch((await getPage(app, '/settings?tab=users&partial=1', { 'X-Forwarded-User': 'alice' })).body, note);
 
-  // With UPTIGHT_WEB_PROXY_ADDRS only the proxy reaches uptight-web.
+  // With auth.header.proxy_addrs only the proxy reaches uptight-web.
   const { app: closed } = await withProbe(t, () => [200, me('admin')], { UPTIGHT_WEB_PROXY_ADDRS: '127.0.0.1, ::1' }, users);
   const ok = await getPage(closed, '/settings?tab=users', { 'X-Forwarded-User': 'alice' });
   assert.equal(ok.status, 200, ok.body);

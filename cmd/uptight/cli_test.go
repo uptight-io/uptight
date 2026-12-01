@@ -147,10 +147,12 @@ func TestServerConfigErrorsExit78(t *testing.T) {
 	t.Setenv("UPTIGHT_API_TOKEN", "")
 	t.Setenv("UPTIGHT_ENROLLMENT_TOKEN", "")
 	dir := t.TempDir()
-	base := "api_token: \"" + strings.Repeat("a", 64) + "\"\nconfig:\n  dir: " + dir + "\n"
+	base := "api_token: \"" + strings.Repeat("a", 64) + "\"\nconfig:\n  dir: " + dir + "\nauth:\n  mode: header\n"
 	for _, tc := range []struct{ name, yaml, want string }{
 		{"no database_url", "database_url: \"\"\n" + base, "database_url is required"},
 		{"missing secrets_file", "database_url: postgres://x@127.0.0.1:1/x\nsecrets_file: " + filepath.Join(dir, "nope.yaml") + "\n" + base, "secrets_file"},
+		{"no auth.mode and nothing for native", "database_url: postgres://x@127.0.0.1:1/x\n" + strings.Replace(base, "auth:\n  mode: header\n", "", 1),
+			"server.yaml has no auth.mode, and built-in sign-in (native, the default) needs: auth.secret_key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := writeFile(t, dir, "server.yaml", tc.yaml)

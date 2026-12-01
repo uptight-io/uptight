@@ -13,6 +13,13 @@ Environment=NODE_ENV=production UPTIGHT_WEB_LOG_FILE=/var/log/uptight-web/uptigh
 UnsetEnvironment=NEW_RELIC_LICENSE SFL_USE_SYSLOG
 ExecStart=/usr/bin/node /usr/share/uptight-web/server.js
 LogsDirectory=uptight-web
+# /var/lib/uptight-web keeps the self-signed https certificate uptight-web
+# makes when it serves https itself (UPTIGHT_WEB_TLS, README "Built-in sign-in").
+StateDirectory=uptight-web
+StateDirectoryMode=0700
+# SIGHUP re-reads UPTIGHT_WEB_TLS_CERT and UPTIGHT_WEB_TLS_KEY (a renewed
+# certificate) without a restart.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 # Exit 78 (EX_CONFIG) means web.env needs editing (the log names the

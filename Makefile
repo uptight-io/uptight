@@ -150,10 +150,10 @@ docker:
 up:
 	docker compose -f deploy/docker-compose.yaml up --build -d
 
-# Two central nodes (uptight, uptight-b) behind an nginx lb on :8088, and a
-# second uptight-web (web-ha, :8093) that talks to central through the lb.
+# Two central nodes (uptight, uptight-b) behind an nginx lb on :8088, with
+# uptight-web talking to central through the lb.
 up-ha:
-	docker compose -f deploy/docker-compose.yaml --profile ha up --build -d
+	UPTIGHT_WEB_API_URL=http://lb:8090 docker compose -f deploy/docker-compose.yaml --profile ha up --build -d
 
 down:
 	docker compose -f deploy/docker-compose.yaml --profile agent --profile ha down -v

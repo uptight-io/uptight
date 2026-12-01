@@ -30,7 +30,8 @@ func clearAuthEnv(t *testing.T) {
 	}
 }
 
-// authBase is a valid server.yaml without an auth block.
+// authBase is a valid server.yaml without an auth block. writeServerYAML
+// gives it auth.mode: header.
 func authBase() string {
 	return "database_url: d\napi_token: " + testAPIToken + "\nconfig:\n  dir: /x\npublic_url: https://uptight.example.com\n"
 }
@@ -54,10 +55,11 @@ func loadAuthYAML(t *testing.T, body string) (*ServerConfig, error) {
 	return LoadServerConfig(writeServerYAML(t, body))
 }
 
-func TestAuthAbsentIsHeaderModeAsBefore(t *testing.T) {
+func TestAuthHeaderModeDefaults(t *testing.T) {
 	clearAuthEnv(t)
 	c, err := loadAuthYAML(t, authBase())
 	require.NoError(t, err)
+	require.False(t, c.AuthModeImplicit())
 	a := c.Auth
 	require.Equal(t, AuthModeHeader, a.Mode)
 	require.False(t, a.Native())
@@ -78,13 +80,70 @@ func TestAuthAbsentIsHeaderModeAsBefore(t *testing.T) {
 	require.Equal(t, LockoutConfig{Attempts: 10, Window: Duration{15 * time.Minute}, Duration: Duration{15 * time.Minute}}, a.Local.Lockout)
 	require.Equal(t, 2160*time.Hour, a.Tokens.DefaultLifetime.Duration)
 	require.Equal(t, 8760*time.Hour, a.Tokens.MaxLifetime.Duration)
-	require.Empty(t, a.Warnings())
+	require.Equal(t, "X-Forwarded-User", a.Header.IdentityHeader)
+	require.Equal(t, "web", a.Header.DefaultUser)
+	require.Empty(t, a.Header.GroupsHeader)
+	require.Empty(t, a.Header.ProxyAddrs)
+	require.True(t, a.Local.Bootstrap.On())
+	require.Equal(t, "admin", a.Local.Bootstrap.Username)
+	require.False(t, a.AllowHTTP)
+	require.Equal(t, []string{"uptight-web needs a relay token: auth.web_tokens or UPTIGHT_WEB_TOKEN; run sudo uptight auth init"},
+		a.Warnings(), "public_url is set, so the open-UI warning stays quiet")
 	require.False(t, a.UsesRoleMapping())
 
 	// A header-mode block needs nothing else, not even a secret key.
 	c, err = loadAuthYAML(t, authBase()+"auth:\n  mode: header\n  header:\n    default_role: viewer\n")
 	require.NoError(t, err)
 	require.Equal(t, authz.RoleViewer, c.Auth.Header.DefaultRole)
+}
+
+// TestAuthModeDefaultsToNative: a server.yaml without auth.mode runs
+// built-in sign-in, and one error lists everything it is missing.
+func TestAuthModeDefaultsToNative(t *testing.T) {
+	clearAuthEnv(t)
+	noURL := strings.Replace(authBase(), "public_url: https://uptight.example.com\n", "", 1)
+	for name, body := range map[string]string{"no auth block": noURL, "an auth block without mode": noURL + "auth:\n  session:\n    idle_timeout: 4h\n"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadServerConfig(writeRawServerYAML(t, body))
+			require.EqualError(t, err, "server.yaml has no auth.mode, and built-in sign-in (native, the default) needs: "+
+				"auth.secret_key (or UPTIGHT_AUTH_SECRET_KEY), which seals two-factor seeds; "+
+				"a relay token in auth.web_tokens (or UPTIGHT_WEB_TOKEN), which uptight-web sends as UPTIGHT_WEB_TOKEN; public_url. "+
+				"Set public_url (the address people open, such as https://<host>:8091), then run `sudo uptight auth init`. "+
+				"Or set auth.mode: header if a sign-in proxy signs people in; header mode also needs a relay token for uptight-web")
+		})
+	}
+
+	// A bad public_url is listed too.
+	_, err := LoadServerConfig(writeRawServerYAML(t, noURL+"public_url: http://192.168.1.10:8091\n"))
+	require.ErrorContains(t, err, "server.yaml has no auth.mode")
+	require.ErrorContains(t, err, "a valid public_url (public_url is plain http on 192.168.1.10")
+
+	// With everything set, it loads as native.
+	c, err := LoadServerConfig(writeRawServerYAML(t, authBase()+"auth:\n  secret_key: "+testKey+
+		"\n  web_tokens:\n    - name: web\n      token: "+testWebToken+"\n"))
+	require.NoError(t, err)
+	require.True(t, c.Auth.Native())
+	require.True(t, c.AuthModeImplicit())
+	require.Equal(t, "https://uptight.example.com", c.PublicOrigin())
+	require.Equal(t, TransportHTTPS, c.PublicTransport())
+	explicit, err := loadAuthYAML(t, nativeAuth(""))
+	require.NoError(t, err)
+	require.False(t, explicit.AuthModeImplicit())
+	require.Equal(t, explicit.Auth.CanonicalHash(), c.Auth.CanonicalHash(), "no mode and mode: native are the same block")
+
+	// An explicit native mode names what is missing in its own words.
+	_, err = loadAuthYAML(t, noURL+"auth:\n  mode: native\n")
+	require.ErrorContains(t, err, "auth.mode native (built-in sign-in) needs: auth.secret_key")
+	require.ErrorContains(t, err, "; public_url. `sudo uptight auth init` adds the secret key and a relay token; "+
+		"public_url is the address people open")
+
+	// A config built in Go without a mode is header mode, as before.
+	built := AuthConfig{}
+	ApplyAuthDefaults(&built)
+	require.Equal(t, AuthModeHeader, built.Mode)
+	header, err := loadAuthYAML(t, authBase()+"auth:\n  mode: header\n")
+	require.NoError(t, err)
+	require.Equal(t, header.Auth.CanonicalHash(), AuthConfig{}.CanonicalHash())
 }
 
 func TestAuthNativeDefaults(t *testing.T) {
@@ -121,17 +180,20 @@ func TestAuthRefusals(t *testing.T) {
 		"unknown key":  {nativeAuth("  bogus: 1\n"), "bogus"},
 		"native without a way in": {nativeAuth("  local:\n    enabled: false\n"),
 			"auth.mode native needs a way to sign in"},
-		"native without public_url":   {noURL, "public_url is required in native mode"},
-		"native with http public_url": {httpURL, "public_url must be https in native mode"},
+		"native without public_url":   {noURL, "auth.mode native (built-in sign-in) needs: public_url."},
+		"native with http public_url": {httpURL, "use https://uptight.example.com:8091 (uptight-web serves https itself) or auth.allow_http: true"},
 		"native with a public_url query": {strings.Replace(nativeAuth(""), "https://uptight.example.com", "https://uptight.example.com/?a=b", 1),
-			"public_url must be an https URL"},
-		"native without secret_key": {noKey + "  local:\n    require_totp: none\n", "auth.secret_key is required in native mode"},
+			"public_url must have no query or fragment"},
+		"native without secret_key": {noKey + "  local:\n    require_totp: none\n", "needs: auth.secret_key (or UPTIGHT_AUTH_SECRET_KEY)"},
 		"require_totp without secret_key": {noKey,
-			"auth.local.require_totp: admin needs auth.secret_key"},
+			"needs: auth.secret_key (or UPTIGHT_AUTH_SECRET_KEY), which seals two-factor seeds."},
 		"short secret_key": {strings.Replace(nativeAuth(""), testKey, base64.StdEncoding.EncodeToString([]byte("short")), 1),
 			"auth.secret_key must be base64 of 32 bytes, not 5 bytes"},
 		"secret_key not base64":    {strings.Replace(nativeAuth(""), testKey, "not base64!!", 1), "auth.secret_key must be base64 of 32 bytes"},
-		"native without web token": {noWeb, "auth.web_tokens needs at least one relay token in native mode"},
+		"native without web token": {noWeb, "needs: a relay token in auth.web_tokens (or UPTIGHT_WEB_TOKEN)"},
+		"native without anything": {strings.Replace(strings.Replace(noWeb, "  secret_key: "+testKey+"\n", "", 1), "https://uptight.example.com", "ftp://x", 1),
+			"needs: auth.secret_key (or UPTIGHT_AUTH_SECRET_KEY), which seals two-factor seeds; a relay token in auth.web_tokens " +
+				"(or UPTIGHT_WEB_TOKEN), which uptight-web sends as UPTIGHT_WEB_TOKEN; a valid public_url (public_url must start with https://"},
 		"previous key without key": {authBase() + "auth:\n  previous_secret_keys: [" + testKey + "]\n",
 			"auth.previous_secret_keys needs auth.secret_key"},
 		"previous key equal to key": {nativeAuth("  previous_secret_keys: [" + testKey + "]\n"),
@@ -152,7 +214,7 @@ func TestAuthRefusals(t *testing.T) {
 		"token default over max": {nativeAuth("  tokens:\n    default_lifetime: 100h\n    max_lifetime: 50h\n"),
 			"auth.tokens.default_lifetime must be <= auth.tokens.max_lifetime"},
 		"unknown api_token_access": {nativeAuth("  api_token_access: read\n"), `auth.api_token_access "read" is unknown`},
-		"api_token_access in header mode": {authBase() + "auth:\n  api_token_access: \"off\"\n",
+		"api_token_access in header mode": {authBase() + "auth:\n  mode: header\n  api_token_access: \"off\"\n",
 			"auth.api_token_access applies to native mode only"},
 		"unknown header default role": {authBase() + "auth:\n  header:\n    default_role: owner\n",
 			`auth.header.default_role "owner" is unknown: use none, viewer, responder, editor or admin`},
@@ -164,6 +226,41 @@ func TestAuthRefusals(t *testing.T) {
 			`auth.header.role_mapping[0].role "root" is unknown`},
 		"header mapping without group": {authBase() + "auth:\n  header:\n    role_mapping:\n      - {role: admin}\n",
 			"auth.header.role_mapping[0].group is required"},
+
+		// Header settings, checked in every mode.
+		"identity header not a token": {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: \"X User\"\n",
+			`auth.header.identity_header "X User" must be an HTTP header name`},
+		"identity header too long": {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: " + strings.Repeat("x", 65) + "\n",
+			"must be an HTTP header name"},
+		"identity header Authorization": {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: authorization\n",
+			"auth.header.identity_header cannot be authorization"},
+		"identity header Cookie": {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: Cookie\n", "cannot be Cookie"},
+		"identity header Host":   {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: HOST\n", "cannot be HOST"},
+		"identity header X-Uptight": {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: X-Uptight-Session\n",
+			"cannot be X-Uptight-Session"},
+		"identity header XFF": {authBase() + "auth:\n  mode: header\n  header:\n    identity_header: X-Forwarded-For\n", "cannot be"},
+		"groups header XFP":   {authBase() + "auth:\n  mode: header\n  header:\n    groups_header: x-forwarded-proto\n", "auth.header.groups_header cannot be"},
+		"groups header XFH":   {nativeAuth("  header:\n    groups_header: X-Forwarded-Host\n"), "auth.header.groups_header cannot be"},
+		"groups equals identity": {authBase() + "auth:\n  mode: header\n  header:\n    groups_header: x-forwarded-user\n",
+			"auth.header.groups_header must differ from auth.header.identity_header"},
+		"default user too long": {authBase() + "auth:\n  mode: header\n  header:\n    default_user: " + strings.Repeat("u", 257) + "\n",
+			"auth.header.default_user must be at most 256 bytes"},
+		"default user control": {authBase() + "auth:\n  mode: header\n  header:\n    default_user: \"a\\tb\"\n",
+			"auth.header.default_user must not contain control characters"},
+		"default user DEL": {authBase() + "auth:\n  mode: header\n  header:\n    default_user: \"a\\x7fb\"\n",
+			"auth.header.default_user must not contain control characters"},
+		"proxy addr bad": {authBase() + "auth:\n  mode: header\n  header:\n    proxy_addrs: [10.0.0.1, proxy.lan]\n",
+			`auth.header.proxy_addrs[1] "proxy.lan" is not an address or CIDR`},
+		"proxy addr bad prefix": {authBase() + "auth:\n  mode: header\n  header:\n    proxy_addrs: [10.0.0.0/33]\n",
+			"auth.header.proxy_addrs[0]"},
+		"proxy addr zone": {authBase() + "auth:\n  mode: header\n  header:\n    proxy_addrs: [\"fe80::1%eth0\"]\n",
+			"auth.header.proxy_addrs[0]"},
+		"combined without proxy_addrs": {nativeAuth("  header:\n    enabled: true\n"),
+			"auth.header.enabled in native mode needs auth.header.proxy_addrs"},
+		"bootstrap username bad": {nativeAuth("  local:\n    bootstrap:\n      username: \"-root\"\n"),
+			`auth.local.bootstrap.username "-root": use 1-64 characters`},
+		"bootstrap username reserved": {nativeAuth("  local:\n    bootstrap:\n      username: System\n"),
+			`auth.local.bootstrap.username "system" is reserved`},
 
 		// Relay tokens.
 		"short web token": {strings.Replace(nativeAuth(""), testWebToken, strings.Repeat("w", 31), 1),
@@ -248,9 +345,13 @@ func TestAuthRefusals(t *testing.T) {
 func TestAuthAccepts(t *testing.T) {
 	clearAuthEnv(t)
 	cases := map[string]string{
-		"oidc only":           nativeAuth("  local:\n    enabled: false\n" + oktaProvider("")),
-		"combined as viewer":  nativeAuth("  header:\n    enabled: true\n    default_role: viewer\n"),
-		"combined as none":    nativeAuth("  header:\n    enabled: true\n"),
+		"oidc only":          nativeAuth("  local:\n    enabled: false\n" + oktaProvider("")),
+		"combined as viewer": nativeAuth("  header:\n    enabled: true\n    default_role: viewer\n    proxy_addrs: [10.0.0.5]\n"),
+		"combined as none":   nativeAuth("  header:\n    enabled: true\n    proxy_addrs: [10.0.0.0/24, \"::1\", 2001:db8::/32]\n"),
+		"header settings": authBase() + "auth:\n  mode: header\n  header:\n    identity_header: Remote-User\n" +
+			"    groups_header: Remote-Groups\n    default_user: \"nobody 🙂\"\n    proxy_addrs: [172.18.0.0/16]\n",
+		"bootstrap off":       nativeAuth("  local:\n    bootstrap:\n      enabled: false\n"),
+		"allow_http on a LAN": strings.Replace(nativeAuth("  allow_http: true\n"), "https://uptight.example.com", "http://192.168.1.10:8091", 1),
 		"api_token as admin":  nativeAuth("  api_token_access: admin\n"),
 		"localhost over http": strings.Replace(nativeAuth(""), "https://uptight.example.com", "http://localhost:8091", 1),
 		"127.0.0.1 over http": strings.Replace(nativeAuth(""), "https://uptight.example.com", "http://127.0.0.1:8091", 1),
@@ -280,10 +381,26 @@ func TestAuthAccepts(t *testing.T) {
 		})
 	}
 
-	t.Run("http with UPTIGHT_WEB_ALLOW_HTTP", func(t *testing.T) {
-		t.Setenv("UPTIGHT_WEB_ALLOW_HTTP", "1")
-		_, err := loadAuthYAML(t, strings.Replace(nativeAuth(""), "https://uptight.example.com", "http://uptight.lan", 1))
+	t.Run("header settings read", func(t *testing.T) {
+		c, err := loadAuthYAML(t, cases["header settings"])
 		require.NoError(t, err)
+		h := c.Auth.Header
+		require.Equal(t, "Remote-User", h.IdentityHeader)
+		require.Equal(t, "Remote-Groups", h.GroupsHeader)
+		require.Equal(t, "nobody 🙂", h.DefaultUser)
+		require.Equal(t, []string{"172.18.0.0/16"}, h.ProxyAddrs)
+		require.Equal(t, []string{"uptight-web needs a relay token: auth.web_tokens or UPTIGHT_WEB_TOKEN; run sudo uptight auth init"},
+			c.Auth.Warnings(), "proxy_addrs is set, so no open-UI warning")
+	})
+	t.Run("default user not UTF-8", func(t *testing.T) {
+		a := AuthConfig{Header: HeaderAuthConfig{IdentityHeader: DefaultIdentityHeader, DefaultUser: "a\xffb"}}
+		require.EqualError(t, validateHeaderSettings(&a), "auth.header.default_user must be valid UTF-8")
+	})
+	t.Run("bootstrap username normalised", func(t *testing.T) {
+		c, err := loadAuthYAML(t, nativeAuth("  local:\n    bootstrap:\n      username: \" Root.Admin \"\n"))
+		require.NoError(t, err)
+		require.Equal(t, "root.admin", c.Auth.Local.Bootstrap.Username)
+		require.False(t, AuthConfig{Local: LocalAuthConfig{Bootstrap: BootstrapConfig{Enabled: new(bool)}}}.Local.Bootstrap.On())
 	})
 }
 
@@ -474,14 +591,33 @@ func TestAuthCanonicalHash(t *testing.T) {
 		strings.Repeat("v", 40) + "\n    - name: web\n      token: " + testWebToken + "\n"
 	require.Equal(t, load(two).AuthHMAC(testAPIToken), load(swapped).AuthHMAC(testAPIToken))
 
-	// No auth block and an empty header block are the same.
+	// writeServerYAML's header block and an explicit one are the same.
 	require.Equal(t, load(authBase()).CanonicalHash(), load(authBase()+"auth:\n  mode: header\n").CanonicalHash())
 	require.NotEqual(t, load(authBase()).CanonicalHash(), h)
+
+	// Every new key changes the hash; writing its default changes nothing.
+	header := load(authBase() + "auth:\n  mode: header\n").CanonicalHash()
+	require.Equal(t, header, load(authBase()+"auth:\n  mode: header\n  allow_http: false\n  header:\n    identity_header: X-Forwarded-User\n"+
+		"    default_user: web\n  local:\n    bootstrap:\n      enabled: true\n      username: admin\n").CanonicalHash())
+	seen := map[string]string{header: "header"}
+	for name, extra := range map[string]string{
+		"allow_http":         "  allow_http: true\n",
+		"identity_header":    "  header:\n    identity_header: Remote-User\n",
+		"groups_header":      "  header:\n    groups_header: Remote-Groups\n",
+		"default_user":       "  header:\n    default_user: guest\n",
+		"proxy_addrs":        "  header:\n    proxy_addrs: [10.0.0.5]\n",
+		"bootstrap.enabled":  "  local:\n    bootstrap:\n      enabled: false\n",
+		"bootstrap.username": "  local:\n    bootstrap:\n      username: root\n",
+	} {
+		got := load(authBase() + "auth:\n  mode: header\n" + extra).CanonicalHash()
+		require.NotContains(t, seen, got, "%s hashes like %s", name, seen[got])
+		seen[got] = name
+	}
 }
 
 func TestAuthWarnings(t *testing.T) {
 	clearAuthEnv(t)
-	c, err := loadAuthYAML(t, nativeAuth("  header:\n    enabled: true\n"+oktaProvider("      link_existing: header_by_username\n")+
+	c, err := loadAuthYAML(t, nativeAuth("  header:\n    enabled: true\n    proxy_addrs: [10.0.0.5]\n"+oktaProvider("      link_existing: header_by_username\n")+
 		"    - name: dex\n      issuer: http://dex:5556/dex\n      insecure_http: true\n      client_id: c\n      client_secret: s\n"+
 		"      role_mapping:\n        - {group: g, role: viewer}\n"))
 	require.NoError(t, err, "header_by_username warns and never refuses")
@@ -493,10 +629,40 @@ func TestAuthWarnings(t *testing.T) {
 	require.True(t, c.Auth.Combined())
 	require.True(t, c.Auth.HeaderAllowed())
 
-	c, err = loadAuthYAML(t, authBase()+"auth:\n"+oktaProvider("")+"  header:\n    role_mapping:\n      - {group: sre, role: responder}\n")
+	require.NotContains(t, w, "ignored unless auth.header.enabled", "combined mode uses the header keys")
+
+	c, err = loadAuthYAML(t, authBase()+"auth:\n  mode: header\n"+oktaProvider("")+"  header:\n    role_mapping:\n      - {group: sre, role: responder}\n")
 	require.NoError(t, err)
 	require.Contains(t, c.Auth.Warnings(), "auth.oidc is ignored in header mode; set auth.mode: native to turn on sign-in")
 	require.True(t, c.Auth.UsesRoleMapping())
+
+	// Header keys in pure native mode do nothing.
+	c, err = loadAuthYAML(t, nativeAuth("  header:\n    identity_header: Remote-User\n    proxy_addrs: [10.0.0.5]\n"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"auth.header.identity_header, auth.header.proxy_addrs are ignored unless auth.header.enabled: " +
+		"native mode takes no identity header"}, c.Auth.Warnings())
+	c, err = loadAuthYAML(t, nativeAuth("  header:\n    default_user: x\n"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"auth.header.default_user is ignored unless auth.header.enabled: native mode takes no identity header"},
+		c.Auth.Warnings())
+	c, err = loadAuthYAML(t, nativeAuth("  header:\n    default_role: none\n"))
+	require.NoError(t, err)
+	require.Empty(t, c.Auth.Warnings(), "default_role is not a header key the web reads")
+
+	// Header mode with neither proxy_addrs nor public_url is an open UI.
+	noURL := strings.Replace(authBase(), "public_url: https://uptight.example.com\n", "", 1)
+	c, err = loadAuthYAML(t, noURL+"auth:\n  mode: header\n  web_tokens:\n    - name: web\n      token: "+testWebToken+"\n")
+	require.NoError(t, err)
+	require.Equal(t, []string{`anyone who can reach uptight-web acts as the default user "web" (an admin unless central lowers its role) ` +
+		"and can name any user in X-Forwarded-User; use built-in sign-in (auth.mode: native), or put uptight-web behind a " +
+		"sign-in proxy and set auth.header.proxy_addrs to its address"}, c.Auth.Warnings())
+	c, err = loadAuthYAML(t, noURL+"auth:\n  mode: header\n  header:\n    proxy_addrs: [10.0.0.5]\n  web_tokens:\n    - name: web\n      token: "+
+		testWebToken+"\n")
+	require.NoError(t, err)
+	require.Empty(t, c.Auth.Warnings())
+
+	// A config built in Go has none of the load-time warnings.
+	require.Empty(t, AuthConfig{Mode: AuthModeHeader}.Warnings())
 }
 
 func TestAuthKeys(t *testing.T) {

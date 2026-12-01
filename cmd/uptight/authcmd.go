@@ -20,7 +20,8 @@ const authUsage = `usage: uptight auth <command> [flags]
 
 commands:
   init      add a secret key and a relay token to server.yaml's auth block, and
-            set UPTIGHT_WEB_TOKEN in this host's web.env. Safe to run again
+            set UPTIGHT_WEB_TOKEN in this host's web.env. Safe to run again;
+            it works before public_url is set
   reseal    seal every stored secret again with auth.secret_key, after a key
             rotation (the old key stays in auth.previous_secret_keys until then)
 
@@ -49,16 +50,17 @@ func runAuth(args []string, stdout, stderr io.Writer) int {
 }
 
 // authInit implements `uptight auth init`: section 7 of the plan, step one
-// for every install. It keeps auth.mode as it is.
+// for every install. It keeps auth.mode as it is (none means native). It
+// loads server.yaml without requiring public_url, so it can run first, and
+// says so when public_url is still missing.
 func authInit(args []string, stdout, stderr io.Writer) error {
 	path, envFile, rest, err := splitCLIFlags(args)
 	if err != nil {
 		return err
 	}
 	c := &cli{path: path, stdout: stdout, stderr: stderr}
-	fs := newFlags(c, "auth init", "auth init [-c server.yaml] [--web-env web.env] [--keep-api-token]")
+	fs := newFlags(c, "auth init", "auth init [-c server.yaml] [--web-env web.env]")
 	webEnv := fs.String("web-env", defaultWebEnv, "uptight-web's environment file on this host (skipped when missing)")
-	keepAPIToken := fs.Bool("keep-api-token", false, "leave UPTIGHT_API_TOKEN in web.env (for an uptight-web older than 0.11)")
 	pos, err := parseArgs(fs, rest)
 	if err != nil {
 		return err
@@ -94,7 +96,7 @@ func authInit(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	sc, err := config.LoadServerConfig(real)
+	sc, err := config.LoadServerConfigWith(real, authInitLoad)
 	if err != nil {
 		return configErr("server config error: %v; fix %s first", err, path)
 	}
@@ -118,7 +120,7 @@ func authInit(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "Kept the auth.web_tokens in "+path+".")
 	}
 
-	envChanged, err := fillWebEnv(*webEnv, token, !*keepAPIToken, stderr)
+	envChanged, err := fillWebEnv(*webEnv, token, stderr)
 	if errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(stderr, "No %s on this host. On the uptight-web host, set UPTIGHT_WEB_TOKEN in web.env "+
 			"to the relay token in %s (auth.web_tokens), then restart uptight-web.\n", *webEnv, path)
@@ -127,12 +129,25 @@ func authInit(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if sc.Auth.Native() && sc.PublicURL == "" {
+		mode := "auth.mode native"
+		if sc.AuthModeImplicit() {
+			mode = "native, the default without auth.mode"
+		}
+		fmt.Fprintln(stderr, "Set public_url in "+path+" to the address people open, such as https://<host>:8091 "+
+			"(uptight-web serves https itself), or http://localhost:8091 when only this machine opens it. "+
+			"Built-in sign-in ("+mode+") does not start without it.")
+	}
 	if changed || envChanged {
 		fmt.Fprintln(stderr, "Next: systemctl restart uptight, then systemctl restart uptight-web. "+
 			"Give every HA node the same auth block.")
 	}
 	return nil
 }
+
+// authInitLoad is how auth init loads server.yaml: public_url may still be
+// missing (its form is checked when set).
+var authInitLoad = config.LoadOptions{SkipPublicURLRequired: true}
 
 // pickWebToken is the relay token web.env should send: the one named web,
 // else the first.
@@ -322,13 +337,14 @@ func isEmptyNode(n *yaml.Node) bool {
 func pad(n int) string { return strings.Repeat(" ", n) }
 
 // writeValidated replaces real (shown to the user as path) with data when
-// data loads as a server.yaml, keeping the file's owner and mode.
+// data loads as a server.yaml (public_url may be missing), keeping the
+// file's owner and mode.
 func writeValidated(real, path string, data []byte) error {
 	tmp := filepath.Join(filepath.Dir(real), "."+filepath.Base(real)+".uptight-tmp")
 	if err := writeLike(real, tmp, data); err != nil {
 		return fail("write %s: %v", path, err)
 	}
-	if _, err := config.LoadServerConfig(tmp); err != nil {
+	if _, err := config.LoadServerConfigWith(tmp, authInitLoad); err != nil {
 		_ = os.Remove(tmp)
 		return configErr("server config error after the edit, so %s is unchanged: %s",
 			path, strings.ReplaceAll(err.Error(), tmp, path))
@@ -370,11 +386,11 @@ func writeLike(like, tmp string, data []byte) error {
 	return err
 }
 
-// fillWebEnv sets UPTIGHT_WEB_TOKEN in uptight-web's env file and, with
-// dropAPIToken, removes UPTIGHT_API_TOKEN, so the web host no longer holds
-// the api_token. A missing file is os.ErrNotExist; a symlink, or a
-// different UPTIGHT_WEB_TOKEN already set, is left alone.
-func fillWebEnv(path, token string, dropAPIToken bool, stderr io.Writer) (bool, error) {
+// fillWebEnv sets UPTIGHT_WEB_TOKEN in uptight-web's env file and removes
+// UPTIGHT_API_TOKEN (uptight-web no longer reads it), so the web host no
+// longer holds the api_token. A missing file is os.ErrNotExist; a symlink,
+// or a different UPTIGHT_WEB_TOKEN already set, is left alone.
+func fillWebEnv(path, token string, stderr io.Writer) (bool, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return false, err
@@ -409,7 +425,7 @@ func fillWebEnv(path, token string, dropAPIToken bool, stderr io.Writer) (bool, 
 	case webAt >= 0 && current == "":
 		lines[webAt] = setLine
 		changed = true
-	case webAt < 0 && apiAt >= 0 && dropAPIToken:
+	case webAt < 0 && apiAt >= 0:
 		lines[apiAt] = "# uptight-web's relay token: a token from auth.web_tokens in server.yaml. It replaces UPTIGHT_API_TOKEN.\n" + setLine
 		apiAt = -1
 		changed, dropped = true, true
@@ -423,7 +439,7 @@ func fillWebEnv(path, token string, dropAPIToken bool, stderr io.Writer) (bool, 
 		}
 		changed = true
 	}
-	if dropAPIToken && apiAt >= 0 {
+	if apiAt >= 0 {
 		lines = append(lines[:apiAt], lines[apiAt+1:]...)
 		changed, dropped = true, true
 	}

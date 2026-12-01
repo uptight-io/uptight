@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// topLevelAuthRe finds a top-level auth: key.
+var topLevelAuthRe = regexp.MustCompile(`(?m)^auth:`)
+
+// writeServerYAML writes body as a server.yaml. A body without a top-level
+// auth block gets auth.mode: header, so tests about other settings need no
+// sign-in settings (a server.yaml without auth.mode runs native).
 func writeServerYAML(t *testing.T, body string) string {
+	t.Helper()
+	if !topLevelAuthRe.MatchString(body) {
+		if body != "" && !strings.HasSuffix(body, "\n") {
+			body += "\n"
+		}
+		body += "auth:\n  mode: header\n"
+	}
+	return writeRawServerYAML(t, body)
+}
+
+// writeRawServerYAML writes body as a server.yaml, as it is.
+func writeRawServerYAML(t *testing.T, body string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "server.yaml")
 	require.NoError(t, os.WriteFile(p, []byte(body), 0o600))

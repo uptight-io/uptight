@@ -3,9 +3,9 @@
 // The public status app: the only part of Uptight meant for the internet. It
 // is a separate Express app on its own listener (UPTIGHT_WEB_STATUS_LISTEN)
 // with GET/HEAD only, no identity, CSRF, summary or internal routes, its own
-// minimal pages, no user (the relay token) or the fixed API actor
-// 'status-page' (the legacy API token), and one API path,
+// minimal pages, no user (the relay token alone), and one API path,
 // GET /api/v1/status-pages/<name>/public, behind a 30s single-flight cache.
+// It needs nothing from central's auth config, so it serves from the start.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -18,7 +18,6 @@ const view = require('./view');
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'public', 'dist');
 
-const ACTOR = 'status-page';
 // NAME_RE is the Go config name rule.
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const FRESH_MS = 30 * 1000;
@@ -92,12 +91,11 @@ function fileVersion(file) {
 // createStatusApp builds the public status Express app. now and fetchImpl
 // are for tests.
 function createStatusApp({ config, logger, now = Date.now, fetchImpl }) {
-  // With the relay token (UPTIGHT_WEB_TOKEN) the listener sends no user at
+  // The listener sends the relay token (UPTIGHT_WEB_TOKEN) and no user at
   // all: the relay token alone may read public status pages and nothing
-  // else. The legacy API token still names the fixed actor. No browser
-  // header, cookie or address is ever forwarded.
+  // else. No browser header, cookie or address is ever forwarded.
   const api = createApi({
-    baseURL: config.apiURL, token: config.token, relay: !!config.relay, forwardActor: !config.relay, useContext: false,
+    baseURL: config.apiURL, token: config.token, relay: true, forwardActor: false, useContext: false,
     timeoutMs: 5000, fetchImpl,
   });
   const app = express();
@@ -136,7 +134,7 @@ function createStatusApp({ config, logger, now = Date.now, fetchImpl }) {
   // serves the stale page or a 503 for 30s, so a failing API is not hammered.
   async function refresh(name, entry) {
     try {
-      const { data } = await api.request('GET', apiPath('status-pages', name, 'public'), { actor: ACTOR });
+      const { data } = await api.request('GET', apiPath('status-pages', name, 'public'));
       if (!data || typeof data !== 'object') throw new ApiError(502, { error: 'invalid status page data' });
       const html = await renderPage(data, '');
       const t = now();

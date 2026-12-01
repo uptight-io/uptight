@@ -52,10 +52,19 @@ let
     { env = "A"; id = "a"; file = "/s/a"; }
     { env = "B"; id = "b"; file = null; }
     { env = "C"; id = "c"; file = "/s/c"; ifUnset = true; }
+    { env = "D"; id = "d"; file = "/s/d"; path = true; }
   ];
-  # the loopback table web/src/config.js and central's loopbackHost are tested
-  # against; plainHttpOffHost must agree with every case
-  loopbackFixture = builtins.fromJSON (builtins.readFile ../../web/test/fixtures/loopback.json);
+  # the public_url table central (ParsePublicURL) and uptight-web are tested
+  # against; plainHttpOffHost must agree with its transport column
+  publicUrlFixture = builtins.fromJSON (builtins.readFile ../../web/test/fixtures/public_urls.json);
+  publicUrlRows =
+    if builtins.isList publicUrlFixture then publicUrlFixture
+    else publicUrlFixture.cases or publicUrlFixture.rows;
+  # the http URLs central accepts, and whether each needs auth.allow_http
+  httpRows = lib.filter (r: (r.ok or false) && lib.hasPrefix "http://" (lib.toLower r.input)) publicUrlRows;
+
+  # every assertion message (the removed-option ones start "The option")
+  allAssertions = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
 
   script = uptightLib.startScriptText { exec = "/bin/x run"; credentials = credList; };
   scriptLines = lib.filter (l: l != "") (lib.splitString "\n" script);
@@ -69,6 +78,8 @@ let
         exportsCIfUnset = lib.elem
           ''if [ -z "''${C:-}" ]; then export C="$(< "$CREDENTIALS_DIRECTORY/c")"; fi''
           scriptLines;
+        # a path credential names the credential's file
+        exportsDPath = lib.elem ''export D="$CREDENTIALS_DIRECTORY/d"'' scriptLines;
         lastLine = lib.last scriptLines;
         loadCredentials = uptightLib.loadCredentials credList;
         keygen = lib.filter (l: l != "") (lib.splitString "\n"
@@ -87,8 +98,9 @@ let
         exportsA = true;
         noB = true;
         exportsCIfUnset = true;
+        exportsDPath = true;
         lastLine = "exec /bin/x run";
-        loadCredentials = [ "a:/s/a" "c:/s/c" ];
+        loadCredentials = [ "a:/s/a" "c:/s/c" "d:/s/d" ];
         keygen = [ "if [ ! -s /s/k ]; then" "  gen > /s/k.tmp" "  mv /s/k.tmp /s/k" "fi" ];
         urlHosts = [ "uptight.example.com" "localhost" "::1" "10.0.0.5" ];
         plainHttp = [ false false false false false true true ];
@@ -97,17 +109,17 @@ let
       };
     };
 
-    # every host of web/test/fixtures/loopback.json, as http://<host>:8091/:
-    # the cases where Nix disagrees with central and uptight-web (none; a
-    # stricter Nix would only refuse at eval what the runtime accepts)
-    testPlainHttpLoopbackFixture = {
+    # every http URL central accepts in web/test/fixtures/public_urls.json:
+    # the cases where Nix disagrees with central's transport (none; a stricter
+    # Nix would only refuse at eval what the hub accepts)
+    testPlainHttpPublicUrlFixture = {
       expr = {
-        disagree = map (c: c.host) (lib.filter
-          (c: uptightLib.plainHttpOffHost "http://${c.host}:8091/" == c.loopback)
-          loopbackFixture.cases);
+        disagree = map (r: r.input) (lib.filter
+          (r: uptightLib.plainHttpOffHost r.input != (r.transport == "plain_http"))
+          httpRows);
         # the table really has both kinds of case
-        cases = builtins.length loopbackFixture.cases > 30;
-        both = lib.any (c: c.loopback) loopbackFixture.cases && lib.any (c: !c.loopback) loopbackFixture.cases;
+        cases = builtins.length httpRows > 10;
+        both = lib.any (r: r.transport == "plain_http") httpRows && lib.any (r: r.transport == "localhost") httpRows;
       };
       expected = { disagree = [ ]; cases = true; both = true; };
     };
@@ -485,40 +497,56 @@ let
       expected = true;
     };
 
-    # alert links follow uptight-web's publicUrl, as the .deb's server.yaml sets public_url
-    testHubPublicUrl = {
-      expr = {
-        followsWeb = (evalWith [
-          { services.uptight = hubBase; services.uptight-web = { enable = true; publicUrl = "https://uptight.example"; }; }
-        ]).services.uptight.finalSettings.public_url;
-        userWins = (evalWith [
-          {
-            services.uptight = hubBase // { settings.public_url = "https://alerts.example"; };
-            services.uptight-web = { enable = true; publicUrl = "https://uptight.example"; };
-          }
-        ]).services.uptight.finalSettings.public_url;
-        noWebUrl = (evalWith [ { services.uptight = hubBase; } ]).services.uptight.finalSettings ? public_url;
-        # uptight-web's native default, http://localhost:<port>
-        webDefault = (evalWith [
-          { services.uptight = hubBase; services.uptight-web.enable = true; }
-        ]).services.uptight.finalSettings.public_url;
-        webDisabled = (evalWith [
-          { services.uptight = hubBase; services.uptight-web.publicUrl = "https://uptight.example"; }
-        ]).services.uptight.finalSettings ? public_url;
-        hubAlone = (evalAlone [
-          self.nixosModules.uptight
-          { services.uptight = hubBase; }
-        ]).services.uptight.finalSettings ? public_url;
+    # alert and sign-in links: http://localhost:<port> while uptight-web runs
+    # on this host on a loopback address, as the .deb's server.yaml
+    testHubPublicUrl =
+      let
+        hubDb = hubBase // { databaseUrlFile = "/run/secrets/db"; };
+        withWeb = web: evalWith [ { services.uptight = hubDb; services.uptight-web = { enable = true; } // web; } ];
+        lan = withWeb { listen = "0.0.0.0:8091"; };
+      in
+      {
+        expr = {
+          webDefault = (withWeb { }).services.uptight.finalSettings.public_url;
+          webPort = (withWeb { listen = "127.0.0.1:9000"; }).services.uptight.finalSettings.public_url;
+          userWins = (evalWith [
+            {
+              services.uptight = hubDb // { settings.public_url = "https://alerts.example"; };
+              services.uptight-web.enable = true;
+            }
+          ]).services.uptight.finalSettings.public_url;
+          noWeb = (evalWith [ { services.uptight = hubDb; } ]).services.uptight.finalSettings ? public_url;
+          # a LAN listen address: no default, and the assertion names https
+          lan = {
+            set = lan.services.uptight.finalSettings ? public_url;
+            failed = failedAssertions lan;
+          };
+          lanHttps = failedAssertions (evalWith [
+            {
+              services.uptight = hubDb // { settings.public_url = "https://central.lan:8091"; };
+              services.uptight-web = { enable = true; listen = "0.0.0.0:8091"; };
+            }
+          ]);
+          hubAlone = (evalAlone [
+            self.nixosModules.uptight
+            { services.uptight = hubBase; }
+          ]).services.uptight.finalSettings ? public_url;
+        };
+        expected = {
+          webDefault = "http://localhost:8091";
+          webPort = "http://localhost:9000";
+          userWins = "https://alerts.example";
+          noWeb = false;
+          lan = {
+            set = false;
+            failed = [
+              "services.uptight.settings.public_url must be set in native mode (settings.auth.mode = \"native\", the default): uptight-web's address in the browser, such as https://<this host's name or address>:8091, where uptight-web serves https itself (services.uptight-web.listen = \"0.0.0.0:8091\"). It defaults to http://localhost:8091 only while uptight-web runs on this host on a loopback address"
+            ];
+          };
+          lanHttps = [ ];
+          hubAlone = false;
+        };
       };
-      expected = {
-        followsWeb = "https://uptight.example";
-        userWins = "https://alerts.example";
-        noWebUrl = false;
-        webDefault = "http://localhost:8091";
-        webDisabled = false;
-        hubAlone = false;
-      };
-    };
 
     # built-in sign-in is the default: the hub generates its secret key and the
     # relay token into its state directory, before the units that load them
@@ -607,7 +635,8 @@ let
         };
       };
 
-    # a hub without uptight-web on the host checks its own plain-http public_url
+    # a plain-http public_url on a LAN host needs settings.auth.allow_http,
+    # which the hub reads itself (no environment variable any more)
     testHubAllowHttp =
       let
         lan = "http://192.168.1.10:8091";
@@ -615,53 +644,43 @@ let
           { services.uptight = hubBase // { databaseUrlFile = "/run/secrets/db"; }; }
           { services.uptight = extra; }
         ];
-        lanHub = extra: hubDb ({ settings.public_url = lan; } // extra);
+        lanHub = extra: hubDb (lib.recursiveUpdate { settings.public_url = lan; } extra);
         failed = failedAssertions (lanHub { });
         env = config: (hubUnit config).environment.UPTIGHT_WEB_ALLOW_HTTP or null;
-        withWeb = web: evalWith [
-          {
-            services.uptight = hubBase // { databaseUrlFile = "/run/secrets/db"; };
-            services.uptight-web = { enable = true; } // web;
-          }
-        ];
+        removed = allAssertions (lanHub { allowHttp = true; });
       in
       {
         expr = {
           count = builtins.length failed;
           message = lib.all (lib.hasPrefix "services.uptight.settings.public_url (${lan}) is plain http") failed;
-          defaultOff = { allowHttp = (lanHub { }).services.uptight.allowHttp; env = env (lanHub { }); };
-          allowed = { failed = failedAssertions (lanHub { allowHttp = true; }); env = env (lanHub { allowHttp = true; }); };
-          # environmentFile may set UPTIGHT_WEB_ALLOW_HTTP=1
-          environmentFile = failedAssertions (lanHub { environmentFile = "/run/secrets/uptight.env"; });
+          names = lib.all (lib.hasInfix "settings.auth.allow_http = true") failed;
+          allowed = failedAssertions (lanHub { settings.auth.allow_http = true; });
+          # UPTIGHT_WEB_ALLOW_HTTP in environmentFile no longer counts
+          environmentFile = builtins.length (failedAssertions (lanHub { environmentFile = "/run/secrets/uptight.env"; }));
           header = failedAssertions (lanHub { settings.auth.mode = "header"; });
           https = failedAssertions (hubDb { settings.public_url = "https://uptight.example"; });
           loopback = map (url: failedAssertions (hubDb { settings.public_url = url; })) [
             "http://localhost:8091" "http://LOCALHOST:8091" "http://uptight.localhost" "http://127.0.0.2:8091" "http://[::1]:8091"
           ];
           upperCase = builtins.length (failedAssertions (hubDb { settings.public_url = "HTTP://10.0.0.5:8091"; }));
-          # follows uptight-web on the same host
-          followsWeb = (withWeb { listen = "0.0.0.0:8091"; publicUrl = lan; allowHttp = true; }).services.uptight.allowHttp;
-          webOff = (withWeb { }).services.uptight.allowHttp;
-          webOffEnv = env (withWeb { });
-          hubAlone = (evalAlone [
-            self.nixosModules.uptight
-            { services.uptight = hubBase // { databaseUrlFile = "/run/secrets/db"; settings.public_url = lan; allowHttp = true; }; }
-          ]).systemd.services.uptight.environment.UPTIGHT_WEB_ALLOW_HTTP;
+          noEnv = env (lanHub { settings.auth.allow_http = true; });
+          renderedAllowHttp = (lanHub { settings.auth.allow_http = true; }).services.uptight.finalSettings.auth.allow_http;
+          # the removed option says where it went
+          removedOption = lib.any (m: lib.hasInfix "services.uptight.allowHttp" m && lib.hasInfix "settings.auth.allow_http" m) removed;
         };
         expected = {
           count = 1;
           message = true;
-          defaultOff = { allowHttp = false; env = null; };
-          allowed = { failed = [ ]; env = "1"; };
-          environmentFile = [ ];
+          names = true;
+          allowed = [ ];
+          environmentFile = 1;
           header = [ ];
           https = [ ];
           loopback = [ [ ] [ ] [ ] [ ] [ ] ];
           upperCase = 1;
-          followsWeb = true;
-          webOff = false;
-          webOffEnv = null;
-          hubAlone = "1";
+          noEnv = null;
+          renderedAllowHttp = true;
+          removedOption = true;
         };
       };
 
@@ -673,7 +692,6 @@ let
           config.environment.systemPackages).text;
         withFile = cliText (hub { environmentFile = "/run/secrets/x.env"; });
         withoutFile = cliText (hub { });
-        ordered = cliText (hub { environmentFile = "/run/secrets/x.env"; allowHttp = true; });
         # a occurs in text before the first b
         before = a: b: text: lib.hasInfix b text && lib.hasInfix a (lib.head (lib.splitString b text));
         lines = lib.splitString "\n" withFile;
@@ -685,11 +703,12 @@ let
           setA = lib.hasInfix "set -a" withFile;
           readsFile = lib.hasInfix "done < ${lib.escapeShellArg "/run/secrets/x.env"}\n" withFile;
           noFile = lib.hasInfix "_uptight_env_" withoutFile;
-          # the unit's order: Environment=, then EnvironmentFile=, then the
-          # credentials (the order itself runs in the check's build, below)
-          order = before "export UPTIGHT_WEB_ALLOW_HTTP=" "_uptight_env_line" ordered
-            && before "done < " "export UPTIGHT_API_TOKEN=" ordered
-            && before "exec " "export UPTIGHT_API_TOKEN=" ordered == false;
+          # the unit's order: EnvironmentFile=, then the credentials (the
+          # order itself runs in the check's build, below); the hub's unit
+          # sets no Environment= of its own any more
+          order = before "done < " "export UPTIGHT_API_TOKEN=" withFile
+            && before "exec " "export UPTIGHT_API_TOKEN=" withFile == false
+            && !(lib.hasInfix "UPTIGHT_WEB_ALLOW_HTTP" withFile);
         };
         expected = { parser = true; sourced = false; setA = false; readsFile = true; noFile = false; order = true; };
       };
@@ -703,29 +722,19 @@ let
     testWebEnvironment =
       let
         env = (webUnit (web { })).environment;
-        headerEnv = (webUnit (web { auth = "header"; })).environment;
       in
       {
         expr = {
-          set = lib.getAttrs [
-            "NODE_ENV" "UPTIGHT_API_URL" "UPTIGHT_WEB_LISTEN" "UPTIGHT_WEB_IDENTITY_HEADER" "UPTIGHT_WEB_AUTH"
-            "UPTIGHT_WEB_PUBLIC_URL"
-          ] env;
+          set = lib.getAttrs [ "NODE_ENV" "UPTIGHT_API_URL" "UPTIGHT_WEB_LISTEN" "UPTIGHT_WEB_TLS" ] env;
+          # the hub decides these now
           unset = lib.filter (n: env ? ${n}) [
-            "UPTIGHT_WEB_STATUS_LISTEN" "UPTIGHT_WEB_DEFAULT_USER" "UPTIGHT_API_TOKEN" "UPTIGHT_WEB_ALLOW_HTTP"
+            "UPTIGHT_WEB_STATUS_LISTEN" "UPTIGHT_WEB_AUTH" "UPTIGHT_WEB_PUBLIC_URL" "UPTIGHT_WEB_ALLOW_HTTP"
+            "UPTIGHT_WEB_IDENTITY_HEADER" "UPTIGHT_WEB_DEFAULT_USER" "UPTIGHT_API_TOKEN" "UPTIGHT_WEB_TLS_CERT"
           ];
-          headerUnset = lib.filter (n: headerEnv ? ${n}) [ "UPTIGHT_WEB_PUBLIC_URL" ];
-          # always set: uptight-web treats an unset UPTIGHT_WEB_AUTH as native
-          headerAuth = headerEnv.UPTIGHT_WEB_AUTH or null;
-          nativeAuth = (webUnit (web { auth = "native"; })).environment.UPTIGHT_WEB_AUTH or null;
-          optional = lib.getAttrs [
-            "UPTIGHT_WEB_PUBLIC_URL" "UPTIGHT_WEB_STATUS_LISTEN" "UPTIGHT_WEB_DEFAULT_USER" "UPTIGHT_WEB_ALLOW_HTTP" "EXTRA"
-          ]
+          optional = lib.getAttrs [ "UPTIGHT_WEB_STATUS_LISTEN" "UPTIGHT_WEB_TLS" "EXTRA" ]
             (webUnit (web {
-              publicUrl = "https://uptight.example";
               statusListen = "127.0.0.1:8092";
-              defaultUser = "ops";
-              allowHttp = true;
+              tls = "off";
               extraEnvironment.EXTRA = "1";
             })).environment;
         };
@@ -734,43 +743,34 @@ let
             NODE_ENV = "production";
             UPTIGHT_API_URL = "http://127.0.0.1:8090";
             UPTIGHT_WEB_LISTEN = "127.0.0.1:8091";
-            UPTIGHT_WEB_IDENTITY_HEADER = "X-Forwarded-User";
-            # built-in sign-in by default, at localhost while listen is loopback
-            UPTIGHT_WEB_AUTH = "native";
-            UPTIGHT_WEB_PUBLIC_URL = "http://localhost:8091";
+            UPTIGHT_WEB_TLS = "auto";
           };
           unset = [ ];
-          headerUnset = [ ];
-          headerAuth = "header";
-          nativeAuth = "native";
           optional = {
-            UPTIGHT_WEB_PUBLIC_URL = "https://uptight.example";
             UPTIGHT_WEB_STATUS_LISTEN = "127.0.0.1:8092";
-            UPTIGHT_WEB_DEFAULT_USER = "ops";
-            UPTIGHT_WEB_ALLOW_HTTP = "1";
+            UPTIGHT_WEB_TLS = "off";
             EXTRA = "1";
           };
         };
       };
 
-    # native (the default): uptight-web reads the relay token the hub on the
-    # same host generates, and the hub follows uptight-web's auth. Header mode
-    # keeps the hub's API token, as before.
+    # uptight-web reads the relay token the hub on the same host generates,
+    # in either mode; the hub's mode is the hub's setting
     testWebTokenDefaultsToHub =
       let
         hubDb = hubBase // { databaseUrlFile = "/run/secrets/db"; };
         config = evalWith [ { services.uptight = hubDb; services.uptight-web.enable = true; } ];
         unit = webUnit config;
-        header = evalWith [ { services.uptight = hubDb; services.uptight-web = { enable = true; auth = "header"; }; } ];
+        header = evalWith [
+          { services.uptight = hubDb // { settings.auth.mode = "header"; }; services.uptight-web.enable = true; }
+        ];
         lanHttp = evalWith [
           {
-            services.uptight = hubDb;
-            services.uptight-web = {
-              enable = true;
-              listen = "0.0.0.0:8091";
-              publicUrl = "http://192.168.1.10:8091";
-              allowHttp = true;
+            services.uptight = hubDb // {
+              settings.public_url = "http://192.168.1.10:8091";
+              settings.auth.allow_http = true;
             };
+            services.uptight-web = { enable = true; listen = "0.0.0.0:8091"; };
           }
         ];
       in
@@ -783,6 +783,7 @@ let
           failed = failedAssertions config;
           header = {
             loadCredential = (webUnit header).serviceConfig.LoadCredential;
+            hubWebToken = lib.elem "web-token:/var/lib/uptight/web-token" (hubUnit header).serviceConfig.LoadCredential;
             mode = header.services.uptight.finalSettings.auth.mode;
             failed = failedAssertions header;
           };
@@ -798,16 +799,16 @@ let
           script = true;
           failed = [ ];
           header = {
-            loadCredential = [ "api-token:/run/secrets/api" ];
+            loadCredential = [ "web-token:/var/lib/uptight/web-token" ];
+            hubWebToken = true;
             mode = "header";
             failed = [ ];
           };
-          lanHttp = { hubAllowHttp = "1"; failed = [ ]; };
+          lanHttp = { hubAllowHttp = null; failed = [ ]; };
         };
       };
 
-    # with a relay token on the hub, uptight-web on the same host sends it and
-    # never gets the hub's API token
+    # with a relay token on the hub, uptight-web on the same host sends it
     testWebRelayTokenDefaultsToHub =
       let
         config = evalWith [
@@ -820,13 +821,11 @@ let
       {
         expr = {
           loadCredential = (webUnit config).serviceConfig.LoadCredential;
-          apiTokenFile = config.services.uptight-web.apiTokenFile;
           hubKeepsApiToken = lib.elem "api-token:/run/secrets/api" (hubUnit config).serviceConfig.LoadCredential;
           failed = failedAssertions config;
         };
         expected = {
           loadCredential = [ "web-token:/run/secrets/web" ];
-          apiTokenFile = null;
           hubKeepsApiToken = true;
           failed = [ ];
         };
@@ -839,6 +838,59 @@ let
       };
       expected = { loadCredential = [ "web-token:/run/secrets/web" ]; failed = [ ]; };
     };
+
+    # built-in https with your own certificate: credentials, passed by name
+    testWebTlsFiles =
+      let
+        config = web { tlsCertFile = "/var/lib/acme/u/fullchain.pem"; tlsKeyFile = "/var/lib/acme/u/key.pem"; };
+        unit = webUnit config;
+      in
+      {
+        expr = {
+          loadCredential = lib.sort lib.lessThan unit.serviceConfig.LoadCredential;
+          # the start script exports the credential's file name, not its contents
+          script = uptightLib.startScriptText {
+            exec = "x";
+            credentials = [
+              { env = "UPTIGHT_WEB_TLS_CERT"; id = "tls-cert"; file = "/c"; path = true; }
+            ];
+          };
+          inEnvironment = unit.environment ? UPTIGHT_WEB_TLS_CERT;
+          failed = failedAssertions config;
+        };
+        expected = {
+          loadCredential = [
+            "tls-cert:/var/lib/acme/u/fullchain.pem"
+            "tls-key:/var/lib/acme/u/key.pem"
+            "web-token:/run/secrets/web"
+          ];
+          script = "export UPTIGHT_WEB_TLS_CERT=\"$CREDENTIALS_DIRECTORY/tls-cert\"\nexec x\n";
+          inEnvironment = false;
+          failed = [ ];
+        };
+      };
+
+    # the options that moved to the hub are removed, each naming its new place
+    testWebRemovedOptions =
+      let
+        names = [ "auth" "publicUrl" "allowHttp" "apiTokenFile" "identityHeader" "defaultUser" ];
+        values = {
+          auth = "header";
+          publicUrl = "https://u.example";
+          allowHttp = true;
+          apiTokenFile = "/run/secrets/api";
+          identityHeader = "X-User";
+          defaultUser = "ops";
+        };
+        messages = name: allAssertions (web { ${name} = values.${name}; });
+      in
+      {
+        expr = map
+          (name: lib.any (m: lib.hasInfix "services.uptight-web.${name}" m
+            && (lib.hasInfix "services.uptight." m || lib.hasInfix "webTokenFile" m)) (messages name))
+          names;
+        expected = map (_: true) names;
+      };
 
     testWebApiUrlFollowsHub = {
       expr = (webUnit (evalWith [
@@ -853,8 +905,10 @@ let
         expr = {
           serviceConfig = lib.getAttrs [
             "DynamicUser" "NoNewPrivileges" "ProtectSystem" "UnsetEnvironment" "Restart"
-            "RestartSec" "RestartPreventExitStatus" "SyslogIdentifier"
+            "RestartSec" "RestartPreventExitStatus" "SyslogIdentifier" "StateDirectory" "StateDirectoryMode"
           ] (webUnit config).serviceConfig;
+          # LoadCredential= copies are taken at start: a reload must restart
+          execReload = (webUnit config).serviceConfig ? ExecReload;
           wantedBy = (webUnit config).wantedBy;
           warnings = uptightWarnings "services.uptight-web" config;
           environmentFile = (webUnit (web { environmentFile = "/run/secrets/web.env"; })).serviceConfig.EnvironmentFile;
@@ -869,79 +923,86 @@ let
             RestartSec = 5;
             RestartPreventExitStatus = 78;
             SyslogIdentifier = "uptight-web";
+            StateDirectory = "uptight-web";
+            StateDirectoryMode = "0700";
           };
+          execReload = false;
           wantedBy = [ "multi-user.target" ];
           warnings = [ ];
           environmentFile = [ "/run/secrets/web.env" ];
         };
       };
 
-    # the non-loopback warning is for header mode, which has no sign-in
+    # the non-loopback warning is for a header-mode hub on this host, which
+    # signs nobody in, unless its proxy_addrs limit who may reach uptight-web
     testWebFirewall =
       let
-        config = web { auth = "header"; listen = "0.0.0.0:8091"; statusListen = "0.0.0.0:8092"; openFirewall = true; };
-        warnings = uptightWarnings "services.uptight-web" config;
+        hubDb = hubBase // { databaseUrlFile = "/run/secrets/db"; };
+        withHub = hub: webExtra: evalWith [
+          { services.uptight = hubDb // hub; services.uptight-web = { enable = true; } // webExtra; }
+        ];
+        lanWeb = { listen = "0.0.0.0:8091"; statusListen = "0.0.0.0:8092"; openFirewall = true; };
+        header = withHub { settings.auth.mode = "header"; } lanWeb;
+        warnings = uptightWarnings "services.uptight-web" header;
       in
       {
         expr = {
-          ports = lib.all (p: lib.elem p config.networking.firewall.allowedTCPPorts) [ 8091 8092 ];
+          ports = lib.all (p: lib.elem p header.networking.firewall.allowedTCPPorts) [ 8091 8092 ];
           count = builtins.length warnings;
           notLoopback = lib.all (lib.hasPrefix "services.uptight-web.listen (0.0.0.0:8091) is not loopback") warnings;
+          proxyAddrs = uptightWarnings "services.uptight-web"
+            (withHub { settings.auth = { mode = "header"; header.proxy_addrs = [ "10.0.0.5" ]; }; } lanWeb);
           native = uptightWarnings "services.uptight-web"
-            (web { listen = "0.0.0.0:8091"; publicUrl = "https://uptight.example"; });
+            (withHub { settings.public_url = "https://central.lan:8091"; } lanWeb);
+          # no hub on this host: its mode is not known here
+          alone = uptightWarnings "services.uptight-web" (web lanWeb);
         };
-        expected = { ports = true; count = 1; notLoopback = true; native = [ ]; };
+        expected = { ports = true; count = 1; notLoopback = true; proxyAddrs = [ ]; native = [ ]; alone = [ ]; };
       };
 
     testWebAssertions =
       let
         noToken = failedAssertions (evalWith [ { services.uptight-web.enable = true; } ]);
         sameListen = failedAssertions (web { statusListen = "127.0.0.1:8091"; });
-        tokenInEnv = failedAssertions (web { extraEnvironment.UPTIGHT_API_TOKEN = "x"; });
         relayInEnv = failedAssertions (web { extraEnvironment.UPTIGHT_WEB_TOKEN = "x"; });
         relativeRelay = failedAssertions (web { webTokenFile = "web-token"; });
-        apiTokenOnly = extra: failedAssertions (web ({ webTokenFile = null; apiTokenFile = "/run/secrets/api"; } // extra));
-        noPublicUrl = failedAssertions (web { listen = "0.0.0.0:8091"; });
-        lanHttp = extra: failedAssertions (web ({ listen = "0.0.0.0:8091"; publicUrl = "http://192.168.1.10:8091"; } // extra));
+        moved = failedAssertions (web { extraEnvironment = { UPTIGHT_WEB_PROXY_ADDRS = "127.0.0.1"; UPTIGHT_API_TOKEN = "x"; }; });
+        certOnly = failedAssertions (web { tlsCertFile = "/c"; });
+        tlsOff = failedAssertions (web { tls = "off"; tlsCertFile = "/c"; tlsKeyFile = "/k"; });
+        relativeCert = failedAssertions (web { tlsCertFile = "c"; tlsKeyFile = "/k"; });
       in
       {
         expr = {
           noToken = builtins.length noToken;
           sameListen = builtins.length sameListen;
           mustDiffer = lib.all (lib.hasInfix "must differ") sameListen;
-          tokenInEnv = builtins.length tokenInEnv;
           relayInEnv = builtins.length relayInEnv;
           relativeRelay = builtins.length relativeRelay;
-          # the API token is enough in header mode only
-          apiTokenNative = builtins.length (apiTokenOnly { });
-          apiTokenHeader = apiTokenOnly { auth = "header"; };
-          noPublicUrl = map (m: lib.head (lib.splitString " " m)) noPublicUrl;
-          lanHttp = builtins.length (lanHttp { });
-          plainHttp = lib.all (lib.hasInfix "plain http") (lanHttp { });
-          lanHttpAllowed = lanHttp { allowHttp = true; };
-          loopbackHttp = failedAssertions (web { publicUrl = "http://127.0.0.1:8091"; });
+          moved = map (m: lib.head (lib.splitString " which" m)) moved;
+          certOnly = map (m: lib.head (lib.splitString " " m)) certOnly;
+          tlsOff = map (m: lib.head (lib.splitString " " m)) tlsOff;
+          relativeCert = map (m: lib.head (lib.splitString " " m)) relativeCert;
+          # LAN listen and plain http are the hub's business now
+          lan = failedAssertions (web { listen = "0.0.0.0:8091"; });
         };
         expected = {
           noToken = 1;
           sameListen = 1;
           mustDiffer = true;
-          tokenInEnv = 1;
           relayInEnv = 1;
           relativeRelay = 1;
-          apiTokenNative = 1;
-          apiTokenHeader = [ ];
-          noPublicUrl = [ "services.uptight-web.publicUrl" ];
-          lanHttp = 1;
-          plainHttp = true;
-          lanHttpAllowed = [ ];
-          loopbackHttp = [ ];
+          moved = [ "services.uptight-web.extraEnvironment sets UPTIGHT_WEB_PROXY_ADDRS, UPTIGHT_API_TOKEN," ];
+          certOnly = [ "services.uptight-web.tlsCertFile" ];
+          tlsOff = [ "services.uptight-web.tls" ];
+          relativeCert = [ "services.uptight-web.tlsCertFile" ];
+          lan = [ ];
         };
       };
 
     testWebAloneEvaluates = {
       expr = (evalAlone [
         self.nixosModules.uptight-web
-        { services.uptight-web = { enable = true; apiTokenFile = "/run/secrets/api"; }; }
+        { services.uptight-web = { enable = true; webTokenFile = "/run/secrets/web"; }; }
       ]).systemd.services.uptight-web.after;
       expected = [ "network-online.target" ];
     };

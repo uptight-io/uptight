@@ -11,6 +11,8 @@ const { csrfKey, issueToken, csrfProtect, sessionCsrf, sessionCsrfProtect } = re
 const { sessionToken } = require('./cookies');
 const { PRE_LOGIN_POSTS } = require('./session');
 const { allowedPeer } = require('./config');
+const { MODE_MISMATCH_REASONS } = require('./centralconfig');
+const { tlsRedirect } = require('./tls');
 const { parseMe, canFor } = require('./perm');
 const { readFlash, safeReturn } = require('./flash');
 const ui = require('./ui');
@@ -120,15 +122,31 @@ function returnOf(req) {
   return raw || '/';
 }
 
-// createApp builds the uptight-web Express application. views are the
-// views directories (default web/views); tests add one with extra partials.
+// createApp builds the uptight-web Express application from the resolved
+// config (centralconfig.js resolveConfig: web.env's settings and central's
+// sign-in settings). views are the views directories (default web/views);
+// tests add one with extra partials.
 function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
-  const apiOptions = { baseURL: config.apiURL, token: config.token, relay: !!config.relay };
+  // A 400 that says central's auth.mode is not this app's asks the
+  // supervisor to read central's settings again at once.
+  const onModeMismatch = typeof config.onModeMismatch === 'function' ? config.onModeMismatch : null;
+  const onError = onModeMismatch ? err => {
+    if (err.status === 400 && MODE_MISMATCH_REASONS.has(err.reason)) onModeMismatch();
+  } : undefined;
+  const apiOptions = { baseURL: config.apiURL, token: config.token, relay: true, onError };
   const api = createApi(apiOptions);
   const key = csrfKey(config.token);
   const native = config.auth === 'native';
   const app = express();
   app.disable('x-powered-by');
+
+  // The main listener serves TLS itself (tls.js) and people use https:
+  // plain http on the same port goes to the https address (a 400 page
+  // behind a proxy that speaks http to it). It reads the socket, never
+  // req.protocol, so X-Forwarded-Proto cannot make it loop.
+  if (config.tlsActive && config.tlsActive !== 'off' && config.transport === 'https' && config.publicOrigin) {
+    app.use(tlsRedirect({ publicOrigin: config.publicOrigin, transport: config.transport, tlsActive: config.tlsActive, logger }));
+  }
   // req.ip, forwarded to central as the client address, trusts
   // X-Forwarded-For only from these proxies (UPTIGHT_WEB_TRUST_PROXY).
   app.set('trust proxy', config.trustProxy === undefined ? 'loopback' : config.trustProxy);
@@ -138,14 +156,15 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     next();
   });
 
-  // UPTIGHT_WEB_PROXY_ADDRS: only the SSO proxy may reach the main listener,
-  // so nobody can bypass it and name themselves in the identity header. The
-  // check uses the socket's address, never a forwarded one. /healthz stays
-  // open for local health checks; it answers "ok" and nothing else.
+  // auth.header.proxy_addrs (central's server.yaml): only the SSO proxy may
+  // reach the main listener, so nobody can bypass it and name themselves in
+  // the identity header. The check uses the socket's address, never a
+  // forwarded one. /healthz stays open for local health checks; it answers
+  // "ok" and nothing else.
   if (config.proxyAddrs) {
     app.use((req, res, next) => {
       if (req.path === '/healthz' || allowedPeer(config.proxyAddrs, req.socket.remoteAddress)) return next();
-      return res.status(403).type('text/plain').send('uptight-web accepts requests only from its sign-in proxy (UPTIGHT_WEB_PROXY_ADDRS).\n');
+      return res.status(403).type('text/plain').send('uptight-web accepts requests only from its sign-in proxy (auth.header.proxy_addrs in central\'s server.yaml).\n');
     });
   }
 
@@ -192,7 +211,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
   app.use((req, res, next) => {
     const named = hasIdentity(req, config.identityHeader);
     // In native mode a proxy may name the user only from an address in
-    // UPTIGHT_WEB_PROXY_ADDRS (combined mode, during a cutover); otherwise
+    // auth.header.proxy_addrs (combined mode, during a cutover); otherwise
     // the user comes from the session alone.
     const forwardIdentity = !native || (!!config.proxyAddrs && named);
     const actor = forwardIdentity ? identity(req, config.identityHeader, config.defaultUser) : '';
@@ -300,10 +319,10 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
         exact: fmtTime(b.at),
       }));
     }
-    // UPTIGHT_WEB_ALLOW_HTTP=1 on a network address: passwords and session
-    // cookies cross the network in the clear. It is allowed for homelabs,
-    // but the people who can fix it should not forget it (config.js logs a
-    // WARN too, which few read).
+    // auth.allow_http on a network address: passwords and session cookies
+    // cross the network in the clear. It is allowed for homelabs, but the
+    // people who can fix it should not forget it (central logs a WARN too,
+    // which few read).
     if (native && config.plainHTTP && me && me.perms.has('user.manage') && bannerPage(req)) {
       res.locals.plainHTTPBanner = true;
     }
@@ -312,7 +331,7 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
     if (!native && !config.demo && me && me.role === 'admin' && !res.locals.identityPresent && bannerPage(req)) {
       res.locals.authBanner = { user: res.locals.actorDisplay, role: me.role };
     } else if (!native && !config.demo && !config.proxyAddrs && me && me.role === 'admin' && usersPage(req)) {
-      // Without UPTIGHT_WEB_PROXY_ADDRS anyone who reaches uptight-web
+      // Without auth.header.proxy_addrs anyone who reaches uptight-web
       // directly can name any user, admins included: lowering roles does
       // not close that. Admins see it where they manage roles.
       res.locals.authOpenNote = true;
@@ -383,11 +402,12 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
       [status, title, message] = [403, 'Not available in this edition', err.message];
     } else if (err instanceof ApiError && err.status === 403 && err.data && err.data.error === 'forbidden') {
       [status, title, message] = [403, 'Access refused', 'Central refused this request for your user. Ask an admin (Settings → Users).'];
-    } else if (err instanceof ApiError && err.status === 400 && err.reason === 'api_token_cannot_name_user') {
-      [status, title, message] = [502, 'Uptight API refused uptight-web',
-        'Central signs people in itself (auth.mode: native), so it refuses UPTIGHT_API_TOKEN with a user name. Set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to one of central\'s relay tokens (auth.web_tokens in server.yaml), set UPTIGHT_WEB_AUTH=native, and restart uptight-web.'];
+    } else if (err instanceof ApiError && err.status === 400 && MODE_MISMATCH_REASONS.has(err.reason) && err.reason !== 'relay_header_without_relay') {
+      // Central's auth.mode changed under this app: uptight-web reads it
+      // again at once (onModeMismatch above) and follows it.
+      [status, title, message] = [503, 'Sign-in is changing', 'The Uptight server changed how people sign in. uptight-web is following it; reload the page in a moment.'];
     } else if (err instanceof ApiError && (err.status === 401 || err.status === 403 || (err.status === 400 && err.reason === 'relay_header_without_relay'))) {
-      [status, title, message] = [502, 'Uptight API refused uptight-web', tokenRefused(config)];
+      [status, title, message] = [502, 'Uptight API refused uptight-web', tokenRefused()];
     } else if (err instanceof ApiError && err.status === 409) {
       [status, title, message] = [409, 'Conflict', err.message];
     } else if (err instanceof ApiError && err.status === 503) {
@@ -437,13 +457,8 @@ function createApp({ config, logger, views = path.join(ROOT, 'views') }) {
 
 // tokenRefused is the error page text when central refuses uptight-web's
 // own credential.
-function tokenRefused(config) {
-  if (config.relay) {
-    return "The Uptight API refused uptight-web's token. Check that UPTIGHT_WEB_TOKEN in /etc/uptight/web.env is one of central's relay tokens (auth.web_tokens in server.yaml, or UPTIGHT_WEB_TOKEN in /etc/uptight/env) and that central runs 0.11 or later. "
-      + `uptight-web runs with UPTIGHT_WEB_AUTH=${config.auth}; central's auth.mode must be ${config.auth} too.`;
-  }
-  return "The Uptight API refused uptight-web's token. Check that UPTIGHT_API_TOKEN in /etc/uptight/web.env matches central's API token (UPTIGHT_API_TOKEN in /etc/uptight/env if set, otherwise api_token in server.yaml). "
-    + 'If central signs people in itself (auth.mode: native), set UPTIGHT_WEB_TOKEN to one of its relay tokens instead.';
+function tokenRefused() {
+  return "The Uptight API refused uptight-web's token. Check that UPTIGHT_WEB_TOKEN in /etc/uptight/web.env is one of central's relay tokens (auth.web_tokens in server.yaml, or UPTIGHT_WEB_TOKEN in /etc/uptight/env).";
 }
 
 module.exports = { createApp, needsSummary };

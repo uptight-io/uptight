@@ -3,7 +3,9 @@
   (routes/auth.js parseAuthConfig); back is where to go after signing in.
 -%>
 <%- include('partials/auth-top') %>
-<% if (!cfg.admins) { -%>
+<% if (!cfg.admins && cfg.firstAdminLink) { -%>
+<div data-no-admins data-first-admin-link><%- ui.alert({ level: 'warning', title: 'No admin yet', text: 'Open the one-time setup link in the Uptight server\'s log (grep setup_url) or run sudo uptight users setup-link --admin <name> on the central host.' }) %></div>
+<% } else if (!cfg.admins) { -%>
 <div data-no-admins><%- ui.alert({ level: 'warning', title: 'No admin yet', text: 'Nobody can manage this Uptight yet. On the central host, run sudo uptight users setup-link --admin <name> and open the link it prints.' }) %></div>
 <% } -%>
 <% if (cfg.localEnabled) { -%>

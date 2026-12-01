@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { startFakeApi, startStatusApp } = require('./helpers');
+const { startFakeApi, startStatusApp, RELAY } = require('./helpers');
 
 const T0 = Date.parse('2026-11-10T12:00:00Z');
 const GENERATED = '2026-11-10T11:58:00Z';
@@ -207,15 +207,15 @@ test('bad slugs never reach the API', async t => {
     `/api/v1/status-pages/${'a'.repeat(63)}/public`]);
 });
 
-test('fixed actor and single API path', async t => {
+test('no user and a single API path', async t => {
   const { app, api } = await withStatus(t);
   const { res } = await get(`${app.url}/acme`, { headers: { 'X-Forwarded-User': 'mallory', Authorization: 'Bearer evil', Cookie: 'a=b' } });
   assert.equal(res.status, 200);
   assert.equal(api.calls.length, 1);
   assert.equal(api.calls[0].method, 'GET');
   assert.equal(api.calls[0].path, '/api/v1/status-pages/acme/public');
-  assert.equal(api.calls[0].headers['x-forwarded-user'], 'status-page');
-  assert.equal(api.calls[0].headers.authorization, 'Bearer t0k');
+  assert.equal(api.calls[0].headers['x-forwarded-user'], undefined, 'the relay token alone reads public pages');
+  assert.equal(api.calls[0].headers.authorization, `Bearer ${RELAY}`);
   assert.equal(api.calls[0].headers.cookie, undefined);
 });
 
@@ -430,13 +430,13 @@ test('logs only failures', async t => {
   assert.ok(!app.logLines.some(l => l.includes('secret')));
 });
 
-test('under the default (native) mode the listener reads pages with the relay token alone', async t => {
+test('the listener needs nothing of central\'s mode: it reads pages with web.env\'s relay token alone', async t => {
   const relay = 'r'.repeat(40);
   const api = await startFakeApi({ 'GET /api/v1/status-pages/acme/public': () => [200, pub()] });
   t.after(() => api.close());
-  // UPTIGHT_WEB_AUTH empty is unset: native, as a new install runs.
+  // A native central, as a new install runs.
   const app = await startStatusApp(api.url, {
-    UPTIGHT_WEB_AUTH: '', UPTIGHT_API_TOKEN: '', UPTIGHT_WEB_TOKEN: relay, UPTIGHT_WEB_PUBLIC_URL: 'https://uptight.example.com',
+    UPTIGHT_WEB_AUTH: '', UPTIGHT_WEB_TOKEN: relay, UPTIGHT_WEB_PUBLIC_URL: 'https://uptight.example.com',
   }, { now: () => T0 });
   t.after(() => app.close());
   const { res, body } = await get(`${app.url}/acme`);

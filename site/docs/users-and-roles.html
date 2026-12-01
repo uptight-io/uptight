@@ -71,7 +71,8 @@
 <p>Central records each name your proxy sends as a user on its first request, with the role in <code>auth.header.default_role</code>. That is <code>admin</code> when you leave it unset, so an upgraded install works as before. Lower a role in Settings → Users and central enforces it on the next request.</p>
 <ul>
 <li>To make new people wait for an admin, set the default to <code>none</code> in server.yaml. They see a "Waiting for access" page, and Settings → Users lists them first.</li>
-<li>A request without the identity header acts as the default user <code>web</code> (<code>UPTIGHT_WEB_DEFAULT_USER</code>). It is a user like any other.</li>
+<li>A request without the identity header acts as the default user <code>web</code> (<code>auth.header.default_user</code>). It is a user like any other.</li>
+<li>The proxy names the user in <code>auth.header.identity_header</code> (<code>X-Forwarded-User</code> by default). uptight-web reads these settings from central.</li>
 <li><code>sudo uptight users import-actors</code> lists the names already in the audit log; <code>--all</code> creates them, so you can set their roles before they next act.</li>
 </ul>
 <pre><code>auth:
@@ -79,10 +80,10 @@
     default_role: viewer   # none | viewer | responder | editor | admin (default)</code></pre>
 
 <h2 id="everyone-admin">Without a sign-in proxy, everyone is admin</h2>
-<p>This applies only to header mode (<code>UPTIGHT_WEB_AUTH=header</code>); built-in sign-in, the default, is not affected. In header mode without a proxy, everyone who reaches uptight-web acts as <code>web</code>, an admin until you lower it, and can send any <code>X-Forwarded-User</code> to act as anyone. uptight-web logs a warning at start when neither <code>UPTIGHT_WEB_PUBLIC_URL</code> nor <code>UPTIGHT_WEB_PROXY_ADDRS</code> is set, and admins see a banner on the dashboard and on Settings. To close it:</p>
+<p>This applies only to header mode (<code>auth.mode: header</code>); built-in sign-in, the default, is not affected. In header mode without a proxy, everyone who reaches uptight-web acts as <code>web</code>, an admin until you lower it, and can send any identity header to act as anyone. Central logs a warning at start when header mode has neither <code>auth.header.proxy_addrs</code> nor <code>public_url</code>, and admins see a banner on the dashboard and on Settings. To close it:</p>
 <ol>
 <li>Put uptight-web behind a sign-in proxy.</li>
-<li>Set <code>UPTIGHT_WEB_PROXY_ADDRS</code> in <code>/etc/uptight/web.env</code> to the proxy's address, so nothing reaches uptight-web around it.</li>
+<li>Set <code>auth.header.proxy_addrs</code> in central's server.yaml to the proxy's address, so uptight-web takes the identity header from nobody else.</li>
 <li>Make another user admin, then lower <code>web</code>: Settings → Users, or <code>sudo uptight users set-role web viewer</code>.</li>
 </ol>
 <p>Or skip the proxy and switch to <a href="sign-in.html#turn-on">built-in sign-in</a>.</p>
@@ -112,11 +113,11 @@ curl -sS -H "Authorization: Bearer upt_api_…" https://uptight-central.internal
 </ul>
 
 <h2 id="relay-token">uptight-web's own token</h2>
-<p>uptight-web can call central with a relay token instead of the api_token. The relay token reads only the public status pages on its own, so the web host no longer holds a credential with admin rights. New package installs get one. On an existing install, run on central:</p>
+<p>uptight-web calls central with a relay token, never the api_token, and from 0.13 needs one in either mode. The relay token reads only the public status pages and the sign-in settings on its own, so the web host holds no credential with admin rights. New package installs get one. On an existing install, run on central:</p>
 <pre><code>sudo uptight auth init
 systemctl restart uptight
 systemctl restart uptight-web</code></pre>
-<p>It adds a relay token and a secret key to <code>/etc/uptight/server.yaml</code>, sets <code>UPTIGHT_WEB_TOKEN</code> in <code>/etc/uptight/web.env</code> on the same host and removes <code>UPTIGHT_API_TOKEN</code> from it. Running it again changes nothing. The secret key encrypts two-factor secrets for <a href="sign-in.html#secret-key">built-in sign-in</a>: back it up. With high availability, give every node the same <code>auth:</code> block.</p>
+<p>It adds a relay token and a secret key to <code>/etc/uptight/server.yaml</code>, sets <code>UPTIGHT_WEB_TOKEN</code> in <code>/etc/uptight/web.env</code> on the same host and replaces <code>UPTIGHT_API_TOKEN</code> there. Running it again changes nothing. The secret key encrypts two-factor secrets for <a href="sign-in.html#secret-key">built-in sign-in</a>: back it up. With high availability, give every node the same <code>auth:</code> block.</p>
 
 <h2 id="secrets">Secrets and editors</h2>
 <p>An editor cannot send a <code>${secret:…}</code> value anywhere it was not already going. Central refuses an editor's save or draft test that adds a secret reference, creates a check or channel with one, or moves one to another place: a URL's scheme, host or port, a check's host and port, the DNS resolver or the SMTP server. An editor can change everything else, and the web UI keeps their draft and says why. Ask an admin to save it.</p>

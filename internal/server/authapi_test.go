@@ -102,14 +102,96 @@ func TestAuthConfig(t *testing.T) {
 	e := newSigninEnv(t, nil)
 	code, body := e.call(t, http.MethodGet, "/api/v1/auth/config", "", relayH()...)
 	require.Equal(t, http.StatusOK, code, body)
-	require.JSONEq(t, `{"mode":"native","public_url":"https://uptight.example.com","providers":[],"admins":false,
-		"device_sessions":true,"local":{"enabled":true,"password_min_length":12,"require_totp":"admin"}}`, body)
+	require.JSONEq(t, `{"mode":"native","public_url":"https://uptight.example.com",
+		"public_origin":"https://uptight.example.com","transport":"https","header":null,"providers":[],"admins":false,
+		"first_admin_link":true,"device_sessions":true,
+		"local":{"enabled":true,"password_min_length":12,"require_totp":"admin"}}`, body)
+
+	// An admin with no password cannot sign in, so it does not count.
+	e.user(t, "admin", authz.RoleAdmin)
+	_, body = e.call(t, http.MethodGet, "/api/v1/auth/config", "", relayH()...)
+	require.Equal(t, false, jsonOf(t, body)["admins"])
 	e.withPassword(t, "root", authz.RoleAdmin)
 	_, body = e.call(t, http.MethodGet, "/api/v1/auth/config", "", relayH()...)
 	require.Equal(t, true, jsonOf(t, body)["admins"])
 	// The relay token is needed: nothing else reaches it.
 	code, _ = e.call(t, http.MethodGet, "/api/v1/auth/config", "")
 	require.Equal(t, http.StatusUnauthorized, code)
+}
+
+// TestAuthConfigModes: the header settings appear only while header users
+// are accepted, and first_admin_link follows the bootstrap's conditions.
+func TestAuthConfigModes(t *testing.T) {
+	get := func(t *testing.T, e *authEnv) map[string]any {
+		t.Helper()
+		code, body := e.call(t, http.MethodGet, "/api/v1/auth/config", "", relayH()...)
+		require.Equal(t, http.StatusOK, code, body)
+		return jsonOf(t, body)
+	}
+
+	// Header mode: the header object with its defaults, no first admin link.
+	e := newAuthEnv(t, func(sc *config.ServerConfig) {
+		sc.PublicURL = "http://Uptight.LAN:8091/"
+		config.ApplyAuthDefaults(&sc.Auth)
+	})
+	m := get(t, e)
+	require.Equal(t, "header", m["mode"])
+	require.Equal(t, "http://Uptight.LAN:8091/", m["public_url"])
+	require.Equal(t, "http://uptight.lan:8091", m["public_origin"])
+	require.Equal(t, "plain_http", m["transport"])
+	require.Equal(t, map[string]any{"identity_header": "X-Forwarded-User", "groups_header": "", "default_user": "web",
+		"proxy_addrs": []any{}}, m["header"])
+	require.Equal(t, false, m["first_admin_link"])
+	require.Equal(t, false, m["admins"])
+	// A header admin counts in header mode.
+	_, _, err := e.st.EnsureHeaderUser(context.Background(), "proxy-admin", authz.RoleAdmin, nil)
+	require.NoError(t, err)
+	require.Equal(t, true, get(t, e)["admins"])
+
+	// No public_url: no origin and no transport.
+	e = newAuthEnv(t, func(sc *config.ServerConfig) {
+		sc.PublicURL = ""
+		sc.Auth.Header.IdentityHeader = "Remote-User"
+		sc.Auth.Header.GroupsHeader = "Remote-Groups"
+		sc.Auth.Header.DefaultUser = "guest"
+		sc.Auth.Header.ProxyAddrs = []string{"10.0.0.0/24"}
+	})
+	m = get(t, e)
+	require.Equal(t, "", m["public_origin"])
+	require.Equal(t, "", m["transport"])
+	require.Equal(t, map[string]any{"identity_header": "Remote-User", "groups_header": "Remote-Groups", "default_user": "guest",
+		"proxy_addrs": []any{"10.0.0.0/24"}}, m["header"])
+
+	// Combined mode: native with the header object; a header admin counts.
+	e = newSigninEnv(t, func(sc *config.ServerConfig) {
+		sc.Auth.Header.Enabled = true
+		sc.Auth.Header.ProxyAddrs = []string{"10.0.0.5"}
+	})
+	m = get(t, e)
+	require.Equal(t, "native", m["mode"])
+	require.Equal(t, "10.0.0.5", m["header"].(map[string]any)["proxy_addrs"].([]any)[0])
+	require.Equal(t, true, m["first_admin_link"])
+	_, _, err = e.st.EnsureHeaderUser(context.Background(), "proxy-admin", authz.RoleAdmin, nil)
+	require.NoError(t, err)
+	require.Equal(t, true, get(t, e)["admins"])
+
+	// first_admin_link is off with local accounts off, the bootstrap off,
+	// or auth.oidc admins.
+	off := false
+	for name, mod := range map[string]func(sc *config.ServerConfig){
+		"local off": func(sc *config.ServerConfig) {
+			sc.Auth.Local.Enabled = &off
+			sc.Auth.OIDC = []config.OIDCProvider{{Name: "okta"}}
+		},
+		"bootstrap off": func(sc *config.ServerConfig) { sc.Auth.Local.Bootstrap.Enabled = &off },
+		"oidc admins": func(sc *config.ServerConfig) {
+			sc.Auth.OIDC = []config.OIDCProvider{{Name: "okta", Admins: []string{"sub:1"}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, false, get(t, newSigninEnv(t, mod))["first_admin_link"])
+		})
+	}
 }
 
 func TestAuthPasswordLogin(t *testing.T) {

@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 
 	"uptight.io/uptight/internal/auth"
 	"uptight.io/uptight/internal/authz"
@@ -91,6 +90,14 @@ func TestDebianDirsIdentical(t *testing.T) {
 // packaged server.yaml.
 var testSecretKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 
+// unsetEnv removes k from the environment for the test (central warns when
+// UPTIGHT_WEB_ALLOW_HTTP is set at all, even empty) and restores it after.
+func unsetEnv(t *testing.T, k string) {
+	t.Helper()
+	t.Setenv(k, "")
+	require.NoError(t, os.Unsetenv(k))
+}
+
 // TestPackagedServerYAML checks a new install's server.yaml: the template
 // with its tokens filled in, and built-in sign-in turned on, valid as soon
 // as database_url is set.
@@ -101,8 +108,9 @@ func TestPackagedServerYAML(t *testing.T) {
 	t.Setenv("UPTIGHT_MCP_TOKEN", "")
 	t.Setenv("UPTIGHT_WEB_TOKEN", "")
 	t.Setenv("UPTIGHT_AUTH_SECRET_KEY", "")
-	// Not set on a new install: http://localhost must pass without it.
-	t.Setenv("UPTIGHT_WEB_ALLOW_HTTP", "")
+	// No longer read (auth.allow_http replaced it), and http://localhost
+	// passes without allow_http.
+	unsetEnv(t, "UPTIGHT_WEB_ALLOW_HTTP")
 	block := shellBlock(t, filepath.Join(debDir, "uptight.postinst"), "gen_server_yaml")
 	tmpl := filepath.Join(templates, "server.example.yaml")
 	api, enr, mcp, relay := strings.Repeat("ab", 32), strings.Repeat("cd", 16), strings.Repeat("ef", 16), strings.Repeat("12", 32)
@@ -113,11 +121,16 @@ func TestPackagedServerYAML(t *testing.T) {
 	raw, err := os.ReadFile(tmpl)
 	require.NoError(t, err)
 	// The two generated tokens add two lines each, and the appended auth
-	// block (a blank line, seven comment lines, six lines of YAML) fourteen.
-	require.Equal(t, strings.Count(string(raw), "\n")+4+14, strings.Count(out, "\n"), "only the generated tokens and the auth block add lines")
+	// block (a blank line, ten comment lines, six lines of YAML) seventeen.
+	require.Equal(t, strings.Count(string(raw), "\n")+4+17, strings.Count(out, "\n"), "only the generated tokens and the auth block add lines")
 	require.True(t, strings.HasSuffix(out, "\nauth:\n  mode: native\n  secret_key: \""+testSecretKey+"\"\n  web_tokens:\n    - name: web\n      token: \""+relay+"\"\n"),
 		"the auth block is appended last")
 	require.Contains(t, out, "\n#   sudo uptight users setup-link --admin <your-name>\n", "the auth block says how to make the first admin")
+	require.Contains(t, out, "grep setup_url", "and where the logged setup link is")
+	for _, gone := range []string{"UPTIGHT_WEB_AUTH", "UPTIGHT_WEB_ALLOW_HTTP", "UPTIGHT_WEB_PUBLIC_URL"} {
+		require.NotContains(t, out, gone, "uptight-web reads sign-in settings from central")
+	}
+	require.Contains(t, out, "allow_http: true", "the auth block names the http escape hatch")
 	require.Equal(t, 1, strings.Count(out, "\npublic_url: http://localhost:8091\n"))
 	require.NotContains(t, out, "uptight.example.com\n")
 
@@ -202,7 +215,7 @@ func TestPackagedSecretKey(t *testing.T) {
 	t.Setenv("UPTIGHT_MCP_TOKEN", "")
 	t.Setenv("UPTIGHT_WEB_TOKEN", "")
 	t.Setenv("UPTIGHT_AUTH_SECRET_KEY", "")
-	t.Setenv("UPTIGHT_WEB_ALLOW_HTTP", "")
+	unsetEnv(t, "UPTIGHT_WEB_ALLOW_HTTP")
 	gen := shellBlock(t, filepath.Join(debDir, "uptight.postinst"), "gen_server_yaml")
 	out, err := runShell(t, gen+"\n"+block, `gen_server_yaml "$1" "$2" "$3" "$4" "$5" "$(rand_key)"`,
 		filepath.Join(templates, "server.example.yaml"), strings.Repeat("ab", 32), strings.Repeat("0", 32), strings.Repeat("1", 32), strings.Repeat("2", 32))
@@ -215,9 +228,11 @@ func TestPackagedSecretKey(t *testing.T) {
 	require.Len(t, key, 32)
 }
 
-// TestPackagedWebEnvNative checks web.env.example matches a new central:
-// built-in sign-in, the same public URL, and the proxy settings commented.
-func TestPackagedWebEnvNative(t *testing.T) {
+// TestPackagedWebEnv checks web.env.example: only the two keys uptight-web
+// needs, matching a new central; how people sign in comes from central, so
+// none of the variables that moved to server.yaml is left; the optional
+// listener settings are shown, commented.
+func TestPackagedWebEnv(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/web.env.example")
 	require.NoError(t, err)
 	env := map[string]string{}
@@ -231,18 +246,19 @@ func TestPackagedWebEnvNative(t *testing.T) {
 		require.False(t, dup, "%s twice", k)
 		env[k] = v
 	}
-	require.Equal(t, "native", env["UPTIGHT_WEB_AUTH"])
-	t.Setenv("UPTIGHT_WEB_ALLOW_HTTP", "")
+	unsetEnv(t, "UPTIGHT_WEB_ALLOW_HTTP")
 	sc := packagedConfig(t)
-	require.Equal(t, sc.PublicURL, env["UPTIGHT_WEB_PUBLIC_URL"], "uptight-web logs an ERROR when its public URL differs from central's")
-	require.Equal(t, "127.0.0.1:8091", env["UPTIGHT_WEB_LISTEN"], "public_url's port")
-	require.Equal(t, "http://"+sc.Listen, env["UPTIGHT_API_URL"])
-	require.Contains(t, env, "UPTIGHT_WEB_TOKEN", "fill_web_token fills it")
-	for _, k := range []string{"UPTIGHT_WEB_IDENTITY_HEADER", "UPTIGHT_WEB_DEFAULT_USER", "UPTIGHT_WEB_PROXY_ADDRS", "UPTIGHT_WEB_ALLOW_HTTP"} {
-		require.NotContains(t, env, k, "%s is only for the sign-in proxy or the http escape hatch", k)
-		require.Contains(t, string(raw), "\n# "+k+"=", "%s is still shown, commented", k)
+	require.Equal(t, map[string]string{"UPTIGHT_API_URL": "http://" + sc.Listen, "UPTIGHT_WEB_TOKEN": ""}, env,
+		"the API URL of a new central, and the token fill_web_token fills")
+	for _, k := range []string{"UPTIGHT_WEB_LISTEN", "UPTIGHT_WEB_TLS", "UPTIGHT_WEB_TLS_CERT", "UPTIGHT_WEB_TLS_KEY",
+		"UPTIGHT_WEB_STATUS_LISTEN", "UPTIGHT_WEB_TRUST_PROXY"} {
+		require.Equal(t, 1, strings.Count(string(raw), "\n# "+k+"="), "%s is shown once, commented", k)
 	}
-	require.NotContains(t, string(raw), "no login of its own")
+	require.Contains(t, string(raw), "\n# UPTIGHT_WEB_LISTEN=0.0.0.0:8091\n", "the LAN recipe's listen address")
+	for _, k := range []string{"UPTIGHT_WEB_AUTH", "UPTIGHT_WEB_PUBLIC_URL", "UPTIGHT_WEB_ALLOW_HTTP", "UPTIGHT_WEB_IDENTITY_HEADER",
+		"UPTIGHT_WEB_DEFAULT_USER", "UPTIGHT_WEB_GROUPS_HEADER", "UPTIGHT_WEB_PROXY_ADDRS", "UPTIGHT_API_TOKEN"} {
+		require.NotContains(t, string(raw), k, "%s is no longer an uptight-web setting", k)
+	}
 }
 
 // packagedConfig loads server.yaml as the uptight postinst writes it, with
@@ -284,6 +300,9 @@ func TestPackagedMCPTemplate(t *testing.T) {
 	}
 	require.Equal(t, 1, strings.Count(head, "\napi_token: \"\"\n"))
 	s = strings.Replace(head, "\napi_token: \"\"\n", "\napi_token: \""+strings.Repeat("ab", 32)+"\"\n", 1) + mcpPart
+	// The template's own auth block is commented out, and a server.yaml
+	// without auth.mode is native, which needs more than this test sets.
+	s += "auth:\n  mode: header\n"
 	sc, err := config.LoadServerConfig(writeFile(t, t.TempDir(), "server.yaml", s))
 	require.NoError(t, err)
 	require.Equal(t, []config.MCPToken{{Name: "alice", Token: "0123456789abcdef0123456789abcdef"}}, sc.MCP.Tokens)
@@ -311,7 +330,7 @@ func TestPackagedVulnTemplate(t *testing.T) {
 	}
 	require.Equal(t, 1, strings.Count(head, "\napi_token: \"\"\n"))
 	head = strings.Replace(head, "\napi_token: \"\"\n", "\napi_token: \""+strings.Repeat("ab", 32)+"\"\n", 1)
-	sc, err := config.LoadServerConfig(writeFile(t, t.TempDir(), "server.yaml", head+strings.Join(lines, "\n")))
+	sc, err := config.LoadServerConfig(writeFile(t, t.TempDir(), "server.yaml", head+strings.Join(lines, "\n")+"\nauth:\n  mode: header\n"))
 	require.NoError(t, err)
 	v := sc.Vulnerabilities
 	require.True(t, v.On())
@@ -374,39 +393,37 @@ func TestPackagedWebToken(t *testing.T) {
 	require.NoError(t, err)
 	example := string(raw)
 	require.Equal(t, 1, strings.Count("\n"+example, "\nUPTIGHT_WEB_TOKEN=\n"), "web.env.example needs one empty UPTIGHT_WEB_TOKEN= line")
-	require.Equal(t, 1, strings.Count("\n"+example, "\nUPTIGHT_API_TOKEN=\n"), "web.env.example needs one empty UPTIGHT_API_TOKEN= line")
-	// An older web.env, from before the relay token.
-	old := strings.Replace(example, "\nUPTIGHT_WEB_TOKEN=\n", "\n", 1)
+	// A web.env from before the relay token, which only had the api_token.
+	old := strings.Replace(example, "\nUPTIGHT_WEB_TOKEN=\n", "\nUPTIGHT_API_TOKEN=\n", 1)
 
 	a := shellBlock(t, filepath.Join(debDir, "uptight.postinst"), "fill_web_token")
 	b := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "fill_web_token")
 	body := func(s string) string { return s[strings.Index(s, "\n"):] }
 	require.Equal(t, body(a), body(b), "fill_web_token differs between uptight.postinst and uptight-web.postinst")
+	require.NotContains(t, a, "api_token", "relay token only: uptight-web no longer starts on central's api_token")
 
 	api, relay := strings.Repeat("ef", 32), strings.Repeat("34", 32)
 	serverYAML := packagedServerYAML(t, api, relay)
 	apiOnly := "api_token: \"" + api + "\"\n"
-	const webKey, apiKey = "UPTIGHT_WEB_TOKEN", "UPTIGHT_API_TOKEN"
 
 	for _, tc := range []struct {
 		name, web, env, server string
-		key, want              string // key "" means not filled
+		want                   string // "" means not filled
 	}{
-		{"relay from server.yaml", example, "", serverYAML, webKey, relay},
-		{"relay from the env file", example, "UPTIGHT_DATABASE_URL=x\nUPTIGHT_WEB_TOKEN=\"from-env-" + relay + "\"\n", serverYAML, webKey, "from-env-" + relay},
+		{"relay from server.yaml", example, "", serverYAML, relay},
+		{"relay from the env file", example, "UPTIGHT_DATABASE_URL=x\nUPTIGHT_WEB_TOKEN=\"from-env-" + relay + "\"\n", serverYAML, "from-env-" + relay},
 		{"the relay token named web", example, "", apiOnly + "auth:\n  mode: header\n  web_tokens:\n    - name: other\n      token: \"" +
-			strings.Repeat("o", 32) + "\"\n    - token: '" + relay + "'   # web\n      name: web\n  header:\n    default_role: viewer\n", webKey, relay},
-		{"else the first relay token", example, "", apiOnly + "auth:\n  web_tokens:\n    - name: a\n      token: " + relay + "\n    - name: b\n      token: x\n", webKey, relay},
-		{"a relay token in another block is not one", example, "", apiOnly + "mcp:\n  web_tokens:\n    - name: web\n      token: x\n", apiKey, api},
-		{"no relay token: the api_token", example, "", apiOnly, apiKey, api},
-		{"a relay secret reference: the api_token", example, "", apiOnly + "auth:\n  web_tokens:\n    - name: web\n      token: ${secret:web_token}\n", apiKey, api},
-		{"api_token from the env file", example, "UPTIGHT_API_TOKEN=\"from-env\"\n", "api_token: x\n", apiKey, "from-env"},
-		{"api_token quoted with comment", example, "", "api_token: 'tok123'   # note\n", apiKey, "tok123"},
-		{"an older web.env gets the api_token", old, "", serverYAML, apiKey, api},
-		{"relay already set", strings.Replace(example, "\nUPTIGHT_WEB_TOKEN=\n", "\nUPTIGHT_WEB_TOKEN=mine\n", 1), "", serverYAML, "", ""},
-		{"api_token already set", strings.Replace(example, "\nUPTIGHT_API_TOKEN=\n", "\nUPTIGHT_API_TOKEN=mine\n", 1), "", serverYAML, "", ""},
-		{"no central here", example, "", "", "", ""},
-		{"central token empty", example, "", "api_token: \"\"\n", "", ""},
+			strings.Repeat("o", 32) + "\"\n    - token: '" + relay + "'   # web\n      name: web\n  header:\n    default_role: viewer\n", relay},
+		{"else the first relay token", example, "", apiOnly + "auth:\n  web_tokens:\n    - name: a\n      token: " + relay + "\n    - name: b\n      token: x\n", relay},
+		{"an api_token line left from before is no reason to skip", example + "UPTIGHT_API_TOKEN=mine\n", "", serverYAML, relay},
+		{"a relay token in another block is not one", example, "", apiOnly + "mcp:\n  web_tokens:\n    - name: web\n      token: x\n", ""},
+		{"no relay token: the api_token is not used", example, "", apiOnly, ""},
+		{"a relay secret reference", example, "", apiOnly + "auth:\n  web_tokens:\n    - name: web\n      token: ${secret:web_token}\n", ""},
+		{"api_token in the env file is not used", example, "UPTIGHT_API_TOKEN=\"from-env\"\n", "api_token: x\n", ""},
+		{"an older web.env with no UPTIGHT_WEB_TOKEN line", old, "", serverYAML, ""},
+		{"relay already set", strings.Replace(example, "\nUPTIGHT_WEB_TOKEN=\n", "\nUPTIGHT_WEB_TOKEN=mine\n", 1), "", serverYAML, ""},
+		{"no central here", example, "", "", ""},
+		{"central token empty", example, "", "auth:\n  web_tokens:\n    - name: web\n      token: \"\"\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -423,14 +440,15 @@ func TestPackagedWebToken(t *testing.T) {
 				require.NoError(t, os.WriteFile(web, []byte(tc.web), 0o640))
 				out, err := runShell(t, block, `fill_web_token "$1" "$2" "$3"`, args...)
 				require.Empty(t, out, "prints nothing (no tokens)")
-				require.Equal(t, tc.key != "", err == nil)
+				require.Equal(t, tc.want != "", err == nil)
 				got, rerr := os.ReadFile(web)
 				require.NoError(t, rerr)
-				if tc.key == "" {
+				if tc.want == "" {
 					require.Equal(t, tc.web, string(got))
 					continue
 				}
-				require.Equal(t, strings.Replace(tc.web, "\n"+tc.key+"=\n", "\n"+tc.key+"="+tc.want+"\n", 1), string(got))
+				require.Equal(t, strings.Replace(tc.web, "\nUPTIGHT_WEB_TOKEN=\n", "\nUPTIGHT_WEB_TOKEN="+tc.want+"\n", 1), string(got))
+				require.NotContains(t, string(got), api, "never the api_token")
 				st, serr := os.Stat(web)
 				require.NoError(t, serr)
 				require.Equal(t, fs.FileMode(0o640), st.Mode().Perm())
@@ -448,7 +466,7 @@ func TestPackagedWebToken(t *testing.T) {
 // token, leaves native mode on, and finds web.env already holding that token.
 func TestPackagedAuthInit(t *testing.T) {
 	cliEnvClean(t)
-	t.Setenv("UPTIGHT_WEB_ALLOW_HTTP", "")
+	unsetEnv(t, "UPTIGHT_WEB_ALLOW_HTTP")
 	dir := t.TempDir()
 	relay := strings.Repeat("56", 32)
 	s := packagedServerYAML(t, testAPIToken, relay)
@@ -470,7 +488,7 @@ func TestPackagedAuthInit(t *testing.T) {
 	filled, err := os.ReadFile(webEnv)
 	require.NoError(t, err)
 	require.Contains(t, string(filled), "\nUPTIGHT_WEB_TOKEN="+relay+"\n")
-	require.Contains(t, string(filled), "\nUPTIGHT_API_TOKEN=\n", "the web host never gets the api_token")
+	require.NotContains(t, string(filled), testAPIToken, "the web host never gets the api_token")
 
 	r := runCLI(runAuth, path, "init", "--web-env", webEnv)
 	require.Equal(t, 0, r.code, r.stderr)
@@ -539,22 +557,24 @@ func TestPackagedStarterHeader(t *testing.T) {
 
 // TestPackagedWebTokenEdgeCases: a CRLF line is filled, from a CRLF
 // server.yaml too; a symlinked web.env is left alone and reported as not
-// filled.
+// filled; an api_token-only web.env is never filled.
 func TestPackagedWebTokenEdgeCases(t *testing.T) {
 	a := shellBlock(t, filepath.Join(debDir, "uptight.postinst"), "fill_web_token")
 	b := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "fill_web_token")
+	relay := strings.Repeat("r", 40)
 	for _, block := range []string{a, b} {
 		dir := t.TempDir()
-		server := writeFile(t, dir, "server.yaml", "api_token: \"tok1\"\n")
+		server := writeFile(t, dir, "server.yaml", "api_token: \"tok1\"\nauth:\n  web_tokens:\n    - name: web\n      token: "+relay+"\n")
 		web := filepath.Join(dir, "web.env")
-		require.NoError(t, os.WriteFile(web, []byte("UPTIGHT_API_URL=http://x\r\nUPTIGHT_API_TOKEN=\r\n"), 0o640))
+		const apiOnly = "UPTIGHT_API_URL=http://x\r\nUPTIGHT_API_TOKEN=\r\n"
+		require.NoError(t, os.WriteFile(web, []byte(apiOnly), 0o640))
 		_, err := runShell(t, block, `fill_web_token "$1" "$2" "$3"`, web, filepath.Join(dir, "env"), server)
-		require.NoError(t, err)
+		require.Error(t, err)
 		got, err := os.ReadFile(web)
 		require.NoError(t, err)
-		require.Equal(t, "UPTIGHT_API_URL=http://x\r\nUPTIGHT_API_TOKEN=tok1\n", string(got))
+		require.Equal(t, apiOnly, string(got))
 
-		target := writeFile(t, dir, "target.env", "UPTIGHT_API_TOKEN=\n")
+		target := writeFile(t, dir, "target.env", "UPTIGHT_WEB_TOKEN=\n")
 		link := filepath.Join(dir, "link.env")
 		require.NoError(t, os.Symlink(target, link))
 		_, err = runShell(t, block, `fill_web_token "$1" "$2" "$3"`, link, filepath.Join(dir, "env"), server)
@@ -564,10 +584,9 @@ func TestPackagedWebTokenEdgeCases(t *testing.T) {
 		require.Equal(t, fs.ModeSymlink, fi.Mode().Type(), "still a symlink")
 		got, err = os.ReadFile(target)
 		require.NoError(t, err)
-		require.Equal(t, "UPTIGHT_API_TOKEN=\n", string(got))
+		require.Equal(t, "UPTIGHT_WEB_TOKEN=\n", string(got))
 
 		// A CRLF web.env and server.yaml get the relay token.
-		relay := strings.Repeat("r", 40)
 		crlf := writeFile(t, dir, "crlf.yaml", "api_token: \"tok1\"\r\nauth:\r\n  web_tokens:\r\n    - name: web\r\n      token: \""+relay+"\"\r\n")
 		require.NoError(t, os.WriteFile(web, []byte("UPTIGHT_WEB_TOKEN=\r\nUPTIGHT_API_TOKEN=\r\n"), 0o640))
 		_, err = runShell(t, block, `fill_web_token "$1" "$2" "$3"`, web, filepath.Join(dir, "env"), crlf)
@@ -605,249 +624,25 @@ func TestPackagedEnvTemplatesInert(t *testing.T) {
 	}
 }
 
-// TestPackagedCentralAuthMode runs uptight-web's postinst reader of central's
-// auth.mode: a new web.env keeps built-in sign-in only when central has it,
-// and otherwise gets header mode.
-func TestPackagedCentralAuthMode(t *testing.T) {
-	block := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "central_auth")
-	relay := strings.Repeat("34", 32)
-	packaged := packagedServerYAML(t, strings.Repeat("ab", 32), relay)
-	const api = "api_token: \"" + "x" + "\"\n"
-	for _, tc := range []struct {
-		name, server, mode string
-	}{
-		{"the packaged server.yaml", packaged, "native"},
-		{"native block", api + "auth:\n  mode: native\n  web_tokens:\n    - name: web\n      token: x\n", "native"},
-		{"mode after other keys", api + "auth:\n  secret_key: \"k\"\n  web_tokens:\n    - name: web\n      token: x\n  mode: native\n", "native"},
-		{"four-space indent", "auth:\n    mode: native\n", "native"},
-		{"auth with a comment", "auth:   # sign-in\n  # a note\n\n  mode: native   # built-in\n", "native"},
-		{"double-quoted native", "auth:\n  mode: \"native\"\n", "native"},
-		{"single-quoted native", "auth:\n  mode: 'native' # x\n", "native"},
-		{"CRLF", "api_token: x\r\nauth:\r\n  mode: native\r\n  secret_key: k\r\n", "native"},
-		{"no auth block", api + "public_url: http://localhost:8091\n", ""},
-		{"header: no mode", api + "auth:\n  web_tokens:\n    - name: web\n      token: x\n", ""},
-		{"mode: header", api + "auth:\n  mode: header\n", "header"},
-		{"commented-out mode", "auth:\n  # mode: native\n  web_tokens: []\n", ""},
-		{"commented at column 0", "auth:\n#  mode: native\n  web_tokens: []\n", ""},
-		{"a comment as the value", "auth:\n  mode: # native\n", ""},
-		{"mode under a different top-level key", "mcp:\n  mode: native\nauth:\n  web_tokens: []\n", ""},
-		{"mode after the auth block", "auth:\n  web_tokens: []\nother:\n  mode: native\n", ""},
-		{"mode nested under auth", "auth:\n  header:\n    mode: native\n  oidc:\n    - name: x\n      mode: native\n", ""},
-		{"a commented auth block", "# auth:\n#   mode: native\n", ""},
-		{"a key that starts with auth", "auth_extra:\n  mode: native\n", ""},
-		{"a key that starts with mode", "auth:\n  modes: native\n", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := writeFile(t, t.TempDir(), "server.yaml", tc.server)
-			out, err := runShell(t, block, `central_auth_mode "$1"`, p)
-			require.NoError(t, err)
-			require.Equal(t, tc.mode, strings.TrimSuffix(out, "\n"))
-			_, err = runShell(t, block, `central_native "$1"`, p)
-			require.Equal(t, tc.mode == "native", err == nil)
-			if tc.mode != "" && !strings.Contains(tc.server, "\r") {
-				// The reader agrees with central.
-				sc := map[string]any{}
-				require.NoError(t, yaml.Unmarshal([]byte(tc.server), &sc))
-				require.Equal(t, tc.mode, sc["auth"].(map[string]any)["mode"])
-			}
-		})
-	}
-	_, err := runShell(t, block, `central_native "$1"`, filepath.Join(t.TempDir(), "missing.yaml"))
-	require.Error(t, err)
-}
-
-// TestPackagedCentralPublicURL checks the postinst's public URL readers: the
-// packaged server.yaml and web.env.example agree, so a new install prints
-// where uptight-web is.
-func TestPackagedCentralPublicURL(t *testing.T) {
-	block := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "central_auth")
-	packaged := writeFile(t, t.TempDir(), "server.yaml", packagedServerYAML(t, strings.Repeat("ab", 32), strings.Repeat("34", 32)))
-	central, err := runShell(t, block, `central_public_url "$1"`, packaged)
-	require.NoError(t, err)
-	web, err := runShell(t, block, `web_public_url "$1"`, "../../deploy/web.env.example")
-	require.NoError(t, err)
-	require.Equal(t, "http://localhost:8091\n", central)
-	require.Equal(t, central, web)
-
-	for _, tc := range []struct{ server, want string }{
-		{"public_url: https://u.example.com\n", "https://u.example.com"},
-		{"public_url: \"https://u.example.com/\"   # people open this\n", "https://u.example.com"},
-		{"public_url: 'https://u.example.com'\r\n", "https://u.example.com"},
-		{"# public_url: https://u.example.com\nauth:\n  public_url: https://x\n", ""},
-		{"public_url:\n", ""},
-	} {
-		p := writeFile(t, t.TempDir(), "server.yaml", tc.server)
-		out, err := runShell(t, block, `central_public_url "$1"`, p)
+// TestPackagedWebUnits checks uptight-web's units keep the state directory
+// for its self-signed certificate, reload on SIGHUP (a renewed certificate)
+// and that purge removes that state.
+func TestPackagedWebUnits(t *testing.T) {
+	for _, unit := range []string{filepath.Join(webDebDir, "uptight-web.service"), "../../deploy/uptight-web.service"} {
+		raw, err := os.ReadFile(unit)
 		require.NoError(t, err)
-		require.Equal(t, tc.want, strings.TrimSuffix(out, "\n"), tc.server)
+		for _, l := range []string{"StateDirectory=uptight-web", "StateDirectoryMode=0700", "ExecReload=/bin/kill -HUP $MAINPID"} {
+			require.Contains(t, "\n"+string(raw), "\n"+l+"\n", "%s: %s", unit, l)
+		}
+		require.NotContains(t, string(raw), "UPTIGHT_WEB_STATE_DIR", "%s: systemd's $STATE_DIRECTORY names it", unit)
 	}
-	for _, tc := range []struct{ env, want string }{
-		{"UPTIGHT_WEB_PUBLIC_URL=https://u.example.com/\n", "https://u.example.com"},
-		{"UPTIGHT_WEB_PUBLIC_URL=\"https://u.example.com\"\r\n", "https://u.example.com"},
-		{"UPTIGHT_WEB_PUBLIC_URL=http://a\nUPTIGHT_WEB_PUBLIC_URL=http://b\n", "http://b"},
-		{"# UPTIGHT_WEB_PUBLIC_URL=http://a\n", ""},
-	} {
-		p := writeFile(t, t.TempDir(), "web.env", tc.env)
-		out, err := runShell(t, block, `web_public_url "$1"`, p)
-		require.NoError(t, err)
-		require.Equal(t, tc.want, strings.TrimSuffix(out, "\n"), tc.env)
-	}
-}
-
-// TestPackagedWebAuthHeader checks the postinst's switch of a new web.env to
-// header mode: one UPTIGHT_WEB_AUTH=header line, owner and mode kept, the
-// rest as it was (UPTIGHT_WEB_PUBLIC_URL too: header mode uses it for the
-// Origin check).
-func TestPackagedWebAuthHeader(t *testing.T) {
-	block := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "central_auth")
-	raw, err := os.ReadFile("../../deploy/web.env.example")
+	raw, err := os.ReadFile(filepath.Join(webDebDir, "uptight-web.postrm"))
 	require.NoError(t, err)
-	example := string(raw)
-	require.Equal(t, 1, strings.Count("\n"+example, "\nUPTIGHT_WEB_AUTH=native\n"))
-	const comment = "# Header mode, set by the uptight-web package: central had no auth.mode: native then.\n"
-	for _, tc := range []struct{ name, in, want string }{
-		{"web.env.example", example, strings.Replace(example, "UPTIGHT_WEB_AUTH=native\n", comment+"UPTIGHT_WEB_AUTH=header\n", 1)},
-		{"CRLF and twice", "A=1\r\nUPTIGHT_WEB_AUTH=native\r\nUPTIGHT_WEB_AUTH=native\r\n", "A=1\r\n" + comment + "UPTIGHT_WEB_AUTH=header\n"},
-		{"none", "A=1\n# UPTIGHT_WEB_AUTH=native\n", "A=1\n# UPTIGHT_WEB_AUTH=native\n" + comment + "UPTIGHT_WEB_AUTH=header\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			web := filepath.Join(dir, "web.env")
-			require.NoError(t, os.WriteFile(web, []byte(tc.in), 0o640))
-			out, err := runShell(t, block, `set_web_auth_header "$1"`, web)
-			require.NoError(t, err)
-			require.Empty(t, out)
-			got, err := os.ReadFile(web)
-			require.NoError(t, err)
-			require.Equal(t, tc.want, string(got))
-			st, err := os.Stat(web)
-			require.NoError(t, err)
-			require.Equal(t, fs.FileMode(0o640), st.Mode().Perm())
-			entries, _ := os.ReadDir(dir)
-			require.Len(t, entries, 1, "no dpkg-tmp left")
-		})
-	}
-	// A symlink is left alone.
-	dir := t.TempDir()
-	target := writeFile(t, dir, "target.env", "UPTIGHT_WEB_AUTH=native\n")
-	link := filepath.Join(dir, "link.env")
-	require.NoError(t, os.Symlink(target, link))
-	_, err = runShell(t, block, `set_web_auth_header "$1"`, link)
-	require.Error(t, err)
-	got, err := os.ReadFile(target)
-	require.NoError(t, err)
-	require.Equal(t, "UPTIGHT_WEB_AUTH=native\n", string(got))
-}
-
-// keptHeader is what keep_web_auth_header appends to an upgraded web.env.
-const keptHeader = "# Added by the uptight-web package on upgrade to keep header mode (a sign-in proxy), as before; " +
-	"to switch to built-in sign-in set UPTIGHT_WEB_AUTH=native (central needs auth.mode: native).\nUPTIGHT_WEB_AUTH=header\n"
-
-// TestPackagedKeepWebAuthHeader checks the upgrade step that keeps an older
-// uptight-web in header mode: before native became the default, a web.env
-// that named no mode meant header. Only a web.env that sets no mode gets the
-// one line (and its comment); the rest stays as it was, owner and mode too.
-func TestPackagedKeepWebAuthHeader(t *testing.T) {
-	block := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "central_auth")
-	// web.env as the 0.12.0 package installed it: no UPTIGHT_WEB_AUTH line.
-	old := "UPTIGHT_API_URL=http://localhost:8090\nUPTIGHT_WEB_TOKEN=" + strings.Repeat("34", 32) + "\nUPTIGHT_API_TOKEN=\n# UPTIGHT_WEB_PUBLIC_URL=https://uptight.example.com\n"
-	example, err := os.ReadFile("../../deploy/web.env.example")
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		name, in string
-		added    bool
-	}{
-		{"no line", old, true},
-		{"only a commented line", old + "# UPTIGHT_WEB_AUTH=native\n", true},
-		{"no trailing newline", "A=1\nB=2", true},
-		{"CRLF", strings.ReplaceAll(old, "\n", "\r\n"), true},
-		{"an empty value meant header too", old + "UPTIGHT_WEB_AUTH=\n", true},
-		{"an empty quoted value", old + "UPTIGHT_WEB_AUTH=\"\"\r\n", true},
-		{"the last line is empty", old + "UPTIGHT_WEB_AUTH=native\nUPTIGHT_WEB_AUTH=  \n", true},
-		{"empty file", "", true},
-		{"native", old + "UPTIGHT_WEB_AUTH=native\n", false},
-		{"header", "UPTIGHT_WEB_AUTH=header\n" + old, false},
-		{"header, CRLF", "UPTIGHT_WEB_AUTH=header\r\n", false},
-		{"indented", "  UPTIGHT_WEB_AUTH=native\n", false},
-		{"export", "export UPTIGHT_WEB_AUTH=header\n", false},
-		{"web.env.example", string(example), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			web := filepath.Join(dir, "web.env")
-			require.NoError(t, os.WriteFile(web, []byte(tc.in), 0o640))
-			want := tc.in
-			if tc.added {
-				if want != "" && !strings.HasSuffix(want, "\n") {
-					want += "\n"
-				}
-				want += keptHeader
-			}
-			for run := 1; run <= 2; run++ {
-				out, err := runShell(t, block, `keep_web_auth_header "$1"`, web)
-				require.Empty(t, out)
-				require.Equal(t, tc.added && run == 1, err == nil, "run %d", run)
-				got, rerr := os.ReadFile(web)
-				require.NoError(t, rerr)
-				require.Equal(t, want, string(got), "run %d", run)
-				st, serr := os.Stat(web)
-				require.NoError(t, serr)
-				require.Equal(t, fs.FileMode(0o640), st.Mode().Perm())
-				entries, _ := os.ReadDir(dir)
-				require.Len(t, entries, 1, "no dpkg-tmp left")
-			}
-		})
-	}
-	// A symlink, even to a web.env without the line, is left alone; so is a
-	// missing web.env.
-	dir := t.TempDir()
-	target := writeFile(t, dir, "target.env", old)
-	link := filepath.Join(dir, "link.env")
-	require.NoError(t, os.Symlink(target, link))
-	_, err = runShell(t, block, `keep_web_auth_header "$1"`, link)
-	require.Error(t, err)
-	got, err := os.ReadFile(target)
-	require.NoError(t, err)
-	require.Equal(t, old, string(got))
-	_, err = runShell(t, block, `keep_web_auth_header "$1"`, filepath.Join(dir, "missing.env"))
-	require.Error(t, err)
-	_, err = os.Stat(filepath.Join(dir, "missing.env"))
-	require.ErrorIs(t, err, fs.ErrNotExist)
-}
-
-// TestPackagedBlankWebAPIToken checks that a new web.env next to a native
-// central keeps no api_token: native mode never uses it.
-func TestPackagedBlankWebAPIToken(t *testing.T) {
-	block := shellBlock(t, filepath.Join(webDebDir, "uptight-web.postinst"), "central_auth")
-	dir := t.TempDir()
-	web := filepath.Join(dir, "web.env")
-	in := "UPTIGHT_WEB_AUTH=native\nUPTIGHT_WEB_TOKEN=\nUPTIGHT_API_TOKEN=abc\r\n# UPTIGHT_API_TOKEN=keep\n"
-	require.NoError(t, os.WriteFile(web, []byte(in), 0o640))
-	out, err := runShell(t, block, `blank_web_api_token "$1"`, web)
-	require.NoError(t, err)
-	require.Empty(t, out)
-	got, err := os.ReadFile(web)
-	require.NoError(t, err)
-	require.Equal(t, "UPTIGHT_WEB_AUTH=native\nUPTIGHT_WEB_TOKEN=\nUPTIGHT_API_TOKEN=\n# UPTIGHT_API_TOKEN=keep\n", string(got))
-	st, err := os.Stat(web)
-	require.NoError(t, err)
-	require.Equal(t, fs.FileMode(0o640), st.Mode().Perm())
-	entries, _ := os.ReadDir(dir)
-	require.Len(t, entries, 1, "no dpkg-tmp left")
-
-	target := writeFile(t, dir, "target.env", "UPTIGHT_API_TOKEN=abc\n")
-	link := filepath.Join(dir, "link.env")
-	require.NoError(t, os.Symlink(target, link))
-	_, err = runShell(t, block, `blank_web_api_token "$1"`, link)
-	require.Error(t, err)
-	got, err = os.ReadFile(target)
-	require.NoError(t, err)
-	require.Equal(t, "UPTIGHT_API_TOKEN=abc\n", string(got))
+	require.Contains(t, string(raw), "\n\trm -rf /var/lib/uptight-web\n")
 }
 
 // runWebPostinst runs uptight-web's postinst with args, its /etc/uptight
-// under root and the system commands it calls stubbed (dpkg
-// --compare-versions knows only 0.12.0 and earlier as older than 0.12.1).
+// under root and the system commands it calls stubbed.
 func runWebPostinst(t *testing.T, root string, args ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("sh"); err != nil {
@@ -870,8 +665,8 @@ func runWebPostinst(t *testing.T, root string, args ...string) string {
 		"addgroup": "exit 0",
 		"adduser":  "exit 0",
 		"install":  `while [ $# -gt 2 ]; do shift; done; cp "$1" "$2" && chmod 0640 "$2"`,
-		"dpkg": `[ "$1" = --compare-versions ] && [ "$3" = lt ] && [ "$4" = '0.12.1~' ] || exit 2
-case "$2" in 0.12.0* | 0.11.* | 0.[0-9].*) exit 0 ;; *) exit 1 ;; esac`,
+		// the postinst no longer compares versions
+		"dpkg": "exit 2",
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755))
 	}
@@ -881,79 +676,52 @@ case "$2" in 0.12.0* | 0.11.* | 0.[0-9].*) exit 0 ;; *) exit 1 ;; esac`,
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	require.NoError(t, cmd.Run(), errb.String())
 	require.Empty(t, errb.String())
-	return out.String()
+	return strings.ReplaceAll(out.String(), filepath.Join(root, "etc")+"/", "/etc/uptight/")
 }
 
-// TestPackagedWebPostinstConfigure runs uptight-web's postinst configure:
-// a new web.env follows central's auth.mode, and an upgrade from before
-// native was the default keeps a web.env that names no mode in header mode.
+// TestPackagedWebPostinstConfigure runs uptight-web's postinst configure: a
+// new web.env gets central's relay token when central is on this host and
+// says that uptight-web follows central; an existing web.env is never
+// changed except to fill an empty token, whatever older settings it has.
 func TestPackagedWebPostinstConfigure(t *testing.T) {
 	api, relay := strings.Repeat("ef", 32), strings.Repeat("34", 32)
 	packaged := packagedServerYAML(t, api, relay)
-	native := func(tokens string) string {
-		return "api_token: \"" + api + "\"\npublic_url: http://localhost:8091\nauth:\n  mode: native\n" + tokens
-	}
-	old := "UPTIGHT_API_URL=http://localhost:8090\nUPTIGHT_WEB_TOKEN=" + relay + "\nUPTIGHT_API_TOKEN=\n"
-	envLine := func(web, key string) (string, bool) {
-		val, found := "", false
-		for _, l := range strings.Split(web, "\n") {
-			if v, ok := strings.CutPrefix(l, key+"="); ok {
-				val, found = v, true
-			}
-		}
-		return val, found
-	}
-
-	t.Run("upgrade", func(t *testing.T) {
-		for _, tc := range []struct {
-			name, from, web string
-			added           bool
-		}{
-			{"from 0.12.0, no mode", "0.12.0-0uptight1~24.04", old, true},
-			{"from 0.11, no mode", "0.11.3-0uptight1~22.04", old, true},
-			{"from 0.12.0, native", "0.12.0-0uptight1~24.04", old + "UPTIGHT_WEB_AUTH=native\n", false},
-			{"from 0.12.0, header", "0.12.0-0uptight1~24.04", "UPTIGHT_WEB_AUTH=header\n" + old, false},
-			{"from 0.12.1, no mode on purpose", "0.12.1-0uptight1~24.04", old, false},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				root := t.TempDir()
-				etc := filepath.Join(root, "etc")
-				require.NoError(t, os.MkdirAll(etc, 0o755))
-				writeFile(t, etc, "server.yaml", packaged)
-				web := filepath.Join(etc, "web.env")
-				require.NoError(t, os.WriteFile(web, []byte(tc.web), 0o640))
-				out := runWebPostinst(t, root, "configure", tc.from)
-				got, err := os.ReadFile(web)
-				require.NoError(t, err)
-				if tc.added {
-					require.Equal(t, tc.web+keptHeader, string(got))
-					require.Contains(t, out, "added UPTIGHT_WEB_AUTH=header to ")
-				} else {
-					require.Equal(t, tc.web, string(got))
-					require.Empty(t, out)
-				}
-				st, err := os.Stat(web)
-				require.NoError(t, err)
-				require.Equal(t, fs.FileMode(0o640), st.Mode().Perm())
-				// Configuring again (dpkg-reconfigure, or the next upgrade)
-				// changes nothing.
-				require.Empty(t, runWebPostinst(t, root, "configure", "0.12.1-0uptight1~24.04"))
-				again, err := os.ReadFile(web)
-				require.NoError(t, err)
-				require.Equal(t, string(got), string(again))
-			})
-		}
-	})
+	raw, err := os.ReadFile("../../deploy/web.env.example")
+	require.NoError(t, err)
+	example := string(raw)
+	filled := strings.Replace(example, "\nUPTIGHT_WEB_TOKEN=\n", "\nUPTIGHT_WEB_TOKEN="+relay+"\n", 1)
+	const follows = "uptight-web: uptight-web follows central's server.yaml (auth.mode, public_url).\n"
+	const setToken = "set UPTIGHT_WEB_TOKEN in /etc/uptight/web.env to a relay token"
+	// web.env as 0.12 left it, in header mode behind a proxy.
+	headerEnv := "UPTIGHT_WEB_AUTH=header\nUPTIGHT_API_URL=http://localhost:8090\nUPTIGHT_WEB_TOKEN=" + relay +
+		"\nUPTIGHT_API_TOKEN=\nUPTIGHT_WEB_PUBLIC_URL=https://u.example.com\nUPTIGHT_WEB_PROXY_ADDRS=127.0.0.1\n"
 
 	for _, tc := range []struct {
-		name, server, mode, webToken, out string
+		name         string
+		server       string // central's server.yaml on this host ("" none)
+		unpacked     bool   // the uptight package is unpacked, not configured
+		web          string // an existing web.env ("" none)
+		from         string // the version upgraded from
+		want, out    string // web.env after, and what the postinst prints
+		wantContains string // or a part of what it prints
 	}{
-		{"native central", packaged, "native", relay, "at http://localhost:8091 on this host"},
-		{"native central, relay token a reference", native("  web_tokens:\n    - name: web\n      token: ${UPTIGHT_WEB_TOKEN}\n"), "native", "", "set UPTIGHT_WEB_TOKEN in "},
-		{"native central, relay tokens in flow style", native("  web_tokens: [{name: web, token: " + relay + "}]\n"), "native", "", "set UPTIGHT_WEB_TOKEN in "},
-		{"native central, no relay token", native(""), "native", "", "set UPTIGHT_WEB_TOKEN in "},
-		{"header central", "api_token: \"" + api + "\"\nauth:\n  web_tokens:\n    - name: web\n      token: " + relay + "\n", "header", relay, "because central does"},
-		{"central on another host", "", "native", "", "central runs on another host"},
+		{name: "new, central here", server: packaged, want: filled, out: follows},
+		{name: "new, central's relay token is a reference", server: "api_token: x\npublic_url: http://localhost:8091\nauth:\n  mode: native\n  web_tokens:\n    - name: web\n      token: ${UPTIGHT_WEB_TOKEN}\n",
+			want: example, wantContains: setToken},
+		{name: "new, central's relay tokens in flow style", server: "auth:\n  web_tokens: [{name: web, token: " + relay + "}]\n",
+			want: example, wantContains: setToken},
+		{name: "new, central in header mode with only an api_token", server: "api_token: \"" + api + "\"\nauth:\n  mode: header\n",
+			want: example, wantContains: setToken},
+		{name: "new, uptight unpacked but not configured", unpacked: true, want: example, out: ""},
+		{name: "new, central on another host", want: example,
+			out: "uptight-web: central runs on another host: set UPTIGHT_API_URL and UPTIGHT_WEB_TOKEN in /etc/uptight/web.env.\n" +
+				"uptight-web: UPTIGHT_WEB_TOKEN is a relay token from central's server.yaml (auth.web_tokens; sudo uptight auth init adds one). Then: systemctl restart uptight-web\n"},
+		{name: "upgrade from 0.12, header mode, central here", server: packaged, web: headerEnv, from: "0.12.0-0uptight1~24.04", want: headerEnv, out: ""},
+		{name: "upgrade, empty token, central here", server: packaged, web: example, from: "0.12.1-0uptight1~24.04", want: filled, out: ""},
+		{name: "upgrade, api_token only, central elsewhere", web: "UPTIGHT_API_URL=http://c:8090\nUPTIGHT_API_TOKEN=" + api + "\n", from: "0.10.0-0uptight1~22.04",
+			want: "UPTIGHT_API_URL=http://c:8090\nUPTIGHT_API_TOKEN=" + api + "\n", wantContains: "/etc/uptight/web.env sets no UPTIGHT_WEB_TOKEN"},
+		{name: "upgrade, api_token only, central here", server: packaged, web: "UPTIGHT_API_TOKEN=" + api + "\n", from: "0.10.0-0uptight1~22.04",
+			want: "UPTIGHT_API_TOKEN=" + api + "\n", wantContains: setToken},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -962,26 +730,39 @@ func TestPackagedWebPostinstConfigure(t *testing.T) {
 			if tc.server != "" {
 				writeFile(t, etc, "server.yaml", tc.server)
 			}
-			out := runWebPostinst(t, root, "configure", "")
-			require.Contains(t, out, tc.out)
-			raw, err := os.ReadFile(filepath.Join(etc, "web.env"))
-			require.NoError(t, err)
-			web := string(raw)
-			mode, _ := envLine(web, "UPTIGHT_WEB_AUTH")
-			require.Equal(t, tc.mode, mode)
-			tok, _ := envLine(web, "UPTIGHT_WEB_TOKEN")
-			require.Equal(t, tc.webToken, tok)
-			apiTok, found := envLine(web, "UPTIGHT_API_TOKEN")
-			require.True(t, found)
-			if tc.mode == "native" {
-				require.Empty(t, apiTok, "native mode never uses the api_token")
-				require.NotContains(t, out, "header mode")
+			if tc.unpacked {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "usr-share-uptight"), 0o755))
+				writeFile(t, filepath.Join(root, "usr-share-uptight"), "server.example.yaml", "x: 1\n")
 			}
-			require.NotContains(t, web, "Added by the uptight-web package on upgrade")
+			web := filepath.Join(etc, "web.env")
+			if tc.web != "" {
+				require.NoError(t, os.WriteFile(web, []byte(tc.web), 0o640))
+			}
+			out := runWebPostinst(t, root, "configure", tc.from)
+			if tc.wantContains != "" {
+				require.Contains(t, out, tc.wantContains)
+			} else {
+				require.Equal(t, tc.out, out)
+			}
+			require.NotContains(t, out, "UPTIGHT_WEB_AUTH")
+			require.NotContains(t, out, "UPTIGHT_WEB_PUBLIC_URL")
+			got, err := os.ReadFile(web)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got))
+			st, err := os.Stat(web)
+			require.NoError(t, err)
+			require.Equal(t, fs.FileMode(0o640), st.Mode().Perm())
 			entries, _ := os.ReadDir(etc)
 			for _, e := range entries {
 				require.NotContains(t, e.Name(), "dpkg-tmp")
 			}
+
+			// Configuring again (dpkg-reconfigure, or the next upgrade)
+			// changes nothing.
+			runWebPostinst(t, root, "configure", "0.13.0-0uptight1~24.04")
+			again, err := os.ReadFile(web)
+			require.NoError(t, err)
+			require.Equal(t, string(got), string(again))
 		})
 	}
 }

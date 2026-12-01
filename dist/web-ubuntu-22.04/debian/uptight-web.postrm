@@ -1,10 +1,12 @@
 #!/bin/sh
 set -e
 
-# Purge removes the web.env uptight-web.postinst creates, and any temp file an
-# interrupted configure left.
+# Purge removes the web.env uptight-web.postinst creates, any temp file an
+# interrupted configure left, and uptight-web's state (its self-signed https
+# certificate and key, in systemd's StateDirectory).
 if [ "$1" = purge ]; then
 	rm -f /etc/uptight/web.env /etc/uptight/web.env.dpkg-tmp
+	rm -rf /var/lib/uptight-web
 fi
 
 #DEBHELPER#
