@@ -16,6 +16,7 @@ import (
 
 	"uptight.io/uptight/internal/auth"
 	"uptight.io/uptight/internal/authz"
+	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -559,6 +560,7 @@ func (s *Server) authRoutes(mux *http.ServeMux) {
 	s.userRoutes(mux)
 	s.tokenRoutes(mux)
 	s.signinRoutes(mux)
+	s.passkeyRoutes(mux)
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -614,6 +616,7 @@ func (s *Server) logAuthWarnings(ctx context.Context) {
 	if !s.sc.Auth.Native() {
 		return
 	}
+	s.logPasskeyWarnings(ctx)
 	addrs := []string{s.sc.HA.AdvertiseURL}
 	if nodes, err := s.st.ClusterNodes(ctx, clusterNodesWithin); err == nil {
 		for _, n := range nodes {
@@ -628,6 +631,29 @@ func (s *Server) logAuthWarnings(ctx context.Context) {
 		seen[addr] = true
 		slog.Warn("a cluster node is reached over plain http on an address that is not private; "+
 			"forwarded requests carry session tokens, so use https or a private network between nodes", "addr", addr)
+	}
+}
+
+// logPasskeyWarnings warns, in native mode with passkeys on, when
+// public_url does not allow passkeys, and when passkeys were registered
+// for another address (public_url's host changed): they no longer work.
+func (s *Server) logPasskeyWarnings(ctx context.Context) {
+	if !s.sc.Auth.Local.PasskeysOn() {
+		return
+	}
+	rpID, _, err := config.PasskeyRP(s.sc.Auth, s.sc.PublicURL)
+	if err != nil {
+		slog.Warn("passkeys are off: "+err.Error(), "public_url", s.sc.PublicURL)
+		return
+	}
+	n, err := s.st.CountPasskeysOutsideRP(ctx, rpID)
+	if err != nil {
+		slog.Error("count passkeys of another address", "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Warn(fmt.Sprintf("%d passkeys were registered for another address; they do not work at %s; "+
+			"their owners remove and add them again", n, rpID))
 	}
 }
 

@@ -8,7 +8,7 @@
 //
 // For a person who signs in to Uptight itself (native sign-in) the admin
 // can also create a setup or password reset link (shown once), remove
-// their two-factor and unlock a locked password.
+// their two-factor or a passkey, and unlock a locked password.
 
 const { ApiError, apiPath } = require('../api');
 const { flashURL, safeReturn } = require('../flash');
@@ -115,6 +115,9 @@ async function userPage(req, res, api, id, { setupLink = null } = {}) {
   // the user, not inside it (the list's users never carry them).
   if (typeof d.has_password === 'boolean') user.hasPassword = d.has_password;
   if (typeof d.totp === 'boolean') user.totp = d.totp;
+  // Their passkeys come next to the user too (an older central has none).
+  const passkeys = acc.items({ items: d.passkeys }, acc.cleanPasskey);
+  if (Array.isArray(d.passkeys)) user.passkeys = passkeys.length;
   const ceiling = acc.ceilingOf(res);
   return {
     partial: 'settings-users-detail',
@@ -123,6 +126,7 @@ async function userPage(req, res, api, id, { setupLink = null } = {}) {
       .filter(i => i && typeof i === 'object')
       .map(i => ({ provider: String(i.provider || ''), subject: String(i.subject || ''), email: String(i.email || ''), lastLoginAt: i.last_login_at || null })),
     tokens: acc.items({ items: d.tokens }, acc.cleanToken),
+    passkeys,
     sessions: acc.items(sessions.data, acc.cleanSession),
     roles: acc.rolesUpTo(ceiling),
     ceiling,
@@ -177,6 +181,7 @@ async function change(req, res, call, ok) {
 // SIGN_IN_REFUSALS words the refusals of the sign-in admin actions.
 const SIGN_IN_REFUSALS = Object.freeze({
   no_totp: 'This user has no two-factor to remove',
+  no_passkey: 'That passkey is no longer there',
 });
 
 // signInRefusal is the sentence for a refused sign-in admin action, or ''
@@ -274,6 +279,23 @@ function register(app, { api, renderPage }) {
       throw err;
     }
     return res.redirect(303, flashURL(back, 'saved', 'two-factor removed'));
+  }));
+
+  // Removing a passkey ends the sessions that signed in with it (never the
+  // admin's own). Central asks to confirm who you are first.
+  app.post('/settings/users/:id/passkeys/:pid/remove', idRoute(async (req, res, id) => {
+    const back = backTo(req);
+    const pid = req.params.pid;
+    if (!acc.ID.test(pid)) return res.redirect(303, flashURL(back, 'error', SIGN_IN_REFUSALS.no_passkey));
+    let answer;
+    try {
+      answer = await api.request('DELETE', apiPath('users', id, 'passkeys', pid), { actor: res.locals.actor, expect: [200, 204] });
+    } catch (err) {
+      const why = signInRefusal(err);
+      if (why) return res.redirect(303, flashURL(back, 'error', why));
+      throw err;
+    }
+    return res.redirect(303, flashURL(back, 'saved', acc.passkeyRemoved(answer)));
   }));
 
   app.post('/settings/users/:id/unlock', idRoute((req, res, id) => change(req, res,

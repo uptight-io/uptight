@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"uptight.io/uptight/internal/auth"
 	"uptight.io/uptight/internal/auth/password"
 	"uptight.io/uptight/internal/auth/totp"
@@ -53,6 +55,7 @@ const (
 	methodSetup      = "link:setup"
 	methodReset      = "link:reset"
 	methodBreakGlass = "link:break_glass"
+	methodPasskey    = "passkey"
 )
 
 // The audit actions of sign-in.
@@ -72,23 +75,36 @@ const (
 	auditRecoveryUsed     = "auth.recovery_code_used"
 	auditRecoveryRenewed  = "auth.recovery_codes_renewed"
 	auditUnlock           = "user.unlock"
+
+	auditPasskeyAdded        = "auth.passkey_added"
+	auditPasskeyRenamed      = "auth.passkey_renamed"
+	auditPasskeyRemoved      = "auth.passkey_removed"
+	auditPasskeyCloneWarning = "auth.passkey_clone_warning"
 )
 
 // signin holds what local sign-in needs across requests: the password
 // hasher (at most 2 hashes at once), the sealer of TOTP seeds (nil without
-// auth.secret_key) and the per-IP attempt limit.
+// auth.secret_key), the per-IP attempt limit and the WebAuthn relying
+// party of passkeys.
 type signin struct {
 	hasher  *password.Hasher
 	sealer  *auth.Sealer
 	ip      *auth.Limiter
 	failLog *auth.Limiter // one auth.login_failed row per username and IP a minute
+	// rp is nil when passkeys are not available, and rpOff then says
+	// why. rpID is public_url's host whenever it can be one, so the views
+	// can tell which passkeys still work.
+	rp          *webauthn.WebAuthn
+	rpID, rpOff string
+	passkeyLog  *auth.Limiter // one log line of a refused passkey per IP a minute
 }
 
 // signin returns the server's sign-in state, built on first use.
 func (s *Server) signin() *signin {
 	s.signinOnce.Do(func() {
 		si := &signin{hasher: password.Default(), ip: auth.NewLimiter(ipAttempts, ipWindow),
-			failLog: auth.NewLimiter(1, time.Minute)}
+			failLog: auth.NewLimiter(1, time.Minute), passkeyLog: auth.NewLimiter(1, time.Minute)}
+		si.rp, si.rpID, si.rpOff = newRelyingParty(s.sc)
 		cur, prev, err := s.sc.Auth.Keys()
 		if err == nil && cur != nil {
 			si.sealer, err = auth.NewSealer(cur, prev...)
@@ -262,6 +278,13 @@ func ipKey(ip string) string {
 // and the config offers them. A break-glass session lasts at most
 // breakGlassMaxAge.
 func (s *Server) newSession(ctx context.Context, r *http.Request, u store.User, method string, device bool) (sessionOut, error) {
+	return s.newSessionWith(ctx, r, u, method, device, store.Passkey{})
+}
+
+// newSessionWith is newSession for a sign-in with passkey pk (ID 0 for
+// none): the session remembers the passkey, so removing it ends the
+// session, and the audit names it.
+func (s *Server) newSessionWith(ctx context.Context, r *http.Request, u store.User, method string, device bool, pk store.Passkey) (sessionOut, error) {
 	sc := s.sc.Auth.Session
 	idle, absolute := sc.IdleTimeout.Duration, sc.AbsoluteTimeout.Duration
 	device = device && sc.DeviceSessions() && method != methodBreakGlass
@@ -275,15 +298,18 @@ func (s *Server) newSession(ctx context.Context, r *http.Request, u store.User, 
 	p, _ := authz.From(ctx)
 	tok := auth.NewToken()
 	sess, err := s.st.CreateSession(ctx, store.NewSession{TokenHash: auth.HashToken(tok), UserID: u.ID, Method: method,
-		Device: device, Idle: idle, Absolute: absolute, IP: p.ClientIP, UserAgent: clientUA(r)})
+		Device: device, Idle: idle, Absolute: absolute, IP: p.ClientIP, UserAgent: clientUA(r), PasskeyID: pk.ID})
 	if err != nil {
 		return sessionOut{}, err
 	}
 	if err := s.st.RecordLogin(ctx, u.ID); err != nil {
 		slog.Error("record login", "user", u.Username, "error", err)
 	}
-	s.recordAuth(ctx, r, u, auditLogin, map[string]any{"method": method, "ip": p.ClientIP, "ua": clientUA(r),
-		"device": device})
+	detail := map[string]any{"method": method, "ip": p.ClientIP, "ua": clientUA(r), "device": device}
+	if pk.ID != 0 {
+		detail["passkey_id"], detail["passkey"] = pk.ID, pk.Name
+	}
+	s.recordAuth(ctx, r, u, auditLogin, detail)
 	slog.Info("signed in", "user", u.Username, "method", method, "device", device, "ip", p.ClientIP)
 	return sessionAnswer(tok, sess), nil
 }
@@ -300,7 +326,12 @@ func userOut(u store.User) signinUser {
 
 // signIn creates the session and answers 200.
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request, u store.User, method string, device bool, out signedIn) {
-	sess, err := s.newSession(r.Context(), r, u, method, device)
+	s.signInWith(w, r, u, method, device, store.Passkey{}, out)
+}
+
+// signInWith is signIn for a sign-in with passkey pk (ID 0 for none).
+func (s *Server) signInWith(w http.ResponseWriter, r *http.Request, u store.User, method string, device bool, pk store.Passkey, out signedIn) {
+	sess, err := s.newSessionWith(r.Context(), r, u, method, device, pk)
 	if errors.Is(err, store.ErrUserDisabled) {
 		invalidCredentials(w)
 		return
@@ -386,6 +417,9 @@ type localConfigOut struct {
 	Enabled           bool   `json:"enabled"`
 	PasswordMinLength int    `json:"password_min_length"`
 	RequireTOTP       string `json:"require_totp"`
+	// Passkeys: native mode, auth.local.passkeys and a public_url that
+	// passkeys work with (config.PasskeyRP).
+	Passkeys bool `json:"passkeys"`
 }
 
 func (s *Server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
@@ -402,7 +436,7 @@ func (s *Server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 	out := authConfigOut{Mode: mode, PublicURL: s.sc.PublicURL, Providers: []string{}, Admins: n > 0,
 		DeviceSessions: a.Session.DeviceSessions() && s.signin().sealer != nil,
 		Local: localConfigOut{Enabled: a.Local.On(), PasswordMinLength: s.passwordPolicy().Min(),
-			RequireTOTP: a.Local.RequireTOTP}}
+			RequireTOTP: a.Local.RequireTOTP, Passkeys: s.passkeysAvailable()}}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1067,7 +1101,7 @@ func (s *Server) handleMyCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	out := map[string]any{"password": false, "password_changed_at": nil, "totp": false,
-		"totp_required": false, "recovery_codes_left": 0,
+		"totp_required": false, "recovery_codes_left": 0, "passkeys_available": false, "passkeys": []passkeyView{},
 		"local": s.sc.Auth.Native() && s.sc.Auth.Local.On() && u.Origin == store.OriginNative && u.Kind == store.KindPerson}
 	if out["local"] == false {
 		writeJSON(w, http.StatusOK, out)
@@ -1096,6 +1130,12 @@ func (s *Server) handleMyCredentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["recovery_codes_left"] = n
+	pks, err := s.st.PasskeysOf(ctx, u.ID)
+	if err != nil {
+		writeUserError(w, r, err)
+		return
+	}
+	out["passkeys_available"], out["passkeys"] = s.passkeysAvailable(), s.passkeyViews(pks)
 	writeJSON(w, http.StatusOK, out)
 }
 

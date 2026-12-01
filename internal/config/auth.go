@@ -137,17 +137,91 @@ func (s SessionConfig) DeviceAbsolute() time.Duration {
 // DeviceSessions reports whether "keep me signed in" is offered.
 func (s SessionConfig) DeviceSessions() bool { return s.DeviceIdle() > 0 && s.DeviceAbsolute() > 0 }
 
-// LocalAuthConfig covers local accounts (username, password, TOTP).
+// LocalAuthConfig covers local accounts (username, password, TOTP,
+// passkeys).
 type LocalAuthConfig struct {
 	Enabled *bool `yaml:"enabled"` // default true
 	// RequireTOTP is none, admin (the default) or all.
 	RequireTOTP       string        `yaml:"require_totp"`
 	PasswordMinLength int           `yaml:"password_min_length"` // default 12, at least 8
 	Lockout           LockoutConfig `yaml:"lockout"`
+	// Passkeys lets local accounts add passkeys (WebAuthn) and sign in
+	// with them. Default true; they also need a public_url PasskeyRP
+	// accepts.
+	Passkeys *bool `yaml:"passkeys"`
 }
 
 // On reports whether local accounts may sign in (the default).
 func (l LocalAuthConfig) On() bool { return l.Enabled == nil || *l.Enabled }
+
+// PasskeysOn reports whether local accounts may use passkeys (the
+// default, while local accounts are on).
+func (l LocalAuthConfig) PasskeysOn() bool { return l.On() && (l.Passkeys == nil || *l.Passkeys) }
+
+// PasskeyRP derives the WebAuthn relying party of central from publicURL:
+// the RP ID is its host, lowercased (never a parent domain), and the
+// origin scheme://host[:port], without the scheme's default port, as a
+// browser writes it. Passkeys need native mode, a host that is an ASCII
+// DNS name (not an IP address, no trailing dot) and https, or plain http
+// on localhost or a name under .localhost. err says in words why
+// passkeys are not available; it is never a config error.
+func PasskeyRP(a AuthConfig, publicURL string) (rpID, origin string, err error) {
+	if !a.Native() {
+		return "", "", errors.New("header mode")
+	}
+	if strings.TrimSpace(publicURL) == "" {
+		return "", "", errors.New("public_url is not set")
+	}
+	u, perr := url.Parse(strings.TrimSpace(publicURL))
+	if perr != nil {
+		return "", "", errors.New("public_url is not a URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return "", "", errors.New("public_url is not http or https")
+	}
+	host := strings.ToLower(u.Hostname())
+	switch {
+	case host == "":
+		return "", "", errors.New("public_url has no host")
+	case strings.ContainsFunc(host, func(r rune) bool { return r >= 0x80 }):
+		return "", "", errors.New("host is not ASCII; write it in punycode (xn--…)")
+	case strings.HasSuffix(host, "."):
+		return "", "", errors.New("host ends with a dot")
+	case net.ParseIP(host) != nil || strings.Contains(host, ":"):
+		return "", "", errors.New("host is an IP address")
+	case !dnsName(host):
+		return "", "", errors.New("host is not a DNS name")
+	case scheme == "http" && host != "localhost" && !strings.HasSuffix(host, ".localhost"):
+		return "", "", errors.New("plain http on a host that is not localhost")
+	}
+	origin = scheme + "://" + host
+	if port := u.Port(); port != "" && !(scheme == "https" && port == "443") && !(scheme == "http" && port == "80") {
+		origin += ":" + port
+	}
+	return host, origin, nil
+}
+
+// dnsName reports whether host is a DNS name of letters, digits and
+// hyphens, with labels of 1 to 63 characters, at most 253 in all, and a
+// last label that is not all digits (that is an IPv4 address).
+func dnsName(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, c := range l {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
+}
 
 // LockoutConfig locks an account's password login for Duration after
 // Attempts failures within Window.
@@ -462,6 +536,10 @@ func applyAuthDefaults(a *AuthConfig) {
 	}
 	if l.RequireTOTP == "" {
 		l.RequireTOTP = "admin"
+	}
+	if l.Passkeys == nil {
+		on := true
+		l.Passkeys = &on
 	}
 	if l.PasswordMinLength == 0 {
 		l.PasswordMinLength = 12

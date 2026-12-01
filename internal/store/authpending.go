@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -16,11 +17,21 @@ const (
 	PendingEnroll = "enroll" // an admin who must enrol TOTP before getting a session
 	PendingReauth = "reauth" // a step-up re-authentication in progress
 	PendingJTI    = "jti"    // a back-channel logout token's jti, kept against replay
+
+	PendingPasskeyLogin    = "passkey_login"    // a passkey sign-in between begin and finish
+	PendingPasskeyRegister = "passkey_register" // a passkey being added to a signed-in account
+	PendingPasskeyReauth   = "passkey_reauth"   // a step-up with a passkey in progress
 )
 
 // MaxPendingRows caps the live pending rows, so a flood of started flows
 // cannot fill the table; the leader's sweep removes expired rows.
 const MaxPendingRows = 10000
+
+// MaxPasskeyLoginPending caps the live passkey_login rows on their own.
+// Passkey begin is the one unauthenticated route that writes pending rows,
+// so a flood of begins from many addresses can block passkey starts but
+// never fills the table for password, TOTP and enrolment flows.
+const MaxPasskeyLoginPending = 2000
 
 // Errors of the pending API.
 var (
@@ -29,7 +40,8 @@ var (
 	ErrPendingNotFound = errors.New("sign-in step not found or expired")
 	// ErrPendingExists: a row with this key exists.
 	ErrPendingExists = errors.New("sign-in step exists")
-	// ErrTooManyPending: MaxPendingRows live rows exist.
+	// ErrTooManyPending: MaxPendingRows live rows exist (or, for a
+	// passkey_login row, MaxPasskeyLoginPending of that kind).
 	ErrTooManyPending = errors.New("too many sign-in flows in progress")
 )
 
@@ -46,18 +58,19 @@ type Pending struct {
 	Device       bool
 	UserID       int64
 	Attempts     int
+	Data         json.RawMessage
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
 }
 
 const pendingCols = `p.token_hash, p.kind, COALESCE(p.provider, ''), p.binding_hash, COALESCE(p.nonce, ''),
 	COALESCE(p.pkce_verifier, ''), COALESCE(p.return_to, ''), p.device, COALESCE(p.user_id, 0), p.attempts,
-	p.created_at, p.expires_at`
+	p.data, p.created_at, p.expires_at`
 
 func scanPending(row pgx.Row) (Pending, error) {
 	var p Pending
 	err := row.Scan(&p.TokenHash, &p.Kind, &p.Provider, &p.BindingHash, &p.Nonce, &p.PKCEVerifier, &p.ReturnTo,
-		&p.Device, &p.UserID, &p.Attempts, &p.CreatedAt, &p.ExpiresAt)
+		&p.Device, &p.UserID, &p.Attempts, &p.Data, &p.CreatedAt, &p.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Pending{}, ErrPendingNotFound
 	}
@@ -71,6 +84,15 @@ func nullString(s string) *string {
 	return &s
 }
 
+// nullJSON is SQL NULL for an empty value, else the JSON text.
+func nullJSON(b json.RawMessage) *string {
+	if len(b) == 0 {
+		return nil
+	}
+	v := string(b)
+	return &v
+}
+
 func nullID(id int64) *int64 {
 	if id == 0 {
 		return nil
@@ -79,24 +101,32 @@ func nullID(id int64) *int64 {
 }
 
 // CreatePending stores p, expiring ttl from now. With MaxPendingRows live
-// rows it is ErrTooManyPending; an existing key is ErrPendingExists.
+// rows, or a passkey_login row with MaxPasskeyLoginPending live rows of
+// that kind, it is ErrTooManyPending; an existing key is ErrPendingExists.
 func (s *Store) CreatePending(ctx context.Context, p Pending, ttl time.Duration) (Pending, error) {
 	var full bool
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) >= $1 FROM (
 		SELECT 1 FROM auth_pending WHERE expires_at > now() LIMIT $1) x`, MaxPendingRows).Scan(&full); err != nil {
 		return Pending{}, fmt.Errorf("create pending: %w", err)
 	}
+	if !full && p.Kind == PendingPasskeyLogin {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) >= $1 FROM (
+			SELECT 1 FROM auth_pending WHERE kind = $2 AND expires_at > now() LIMIT $1) x`,
+			MaxPasskeyLoginPending, PendingPasskeyLogin).Scan(&full); err != nil {
+			return Pending{}, fmt.Errorf("create pending: %w", err)
+		}
+	}
 	if full {
 		return Pending{}, ErrTooManyPending
 	}
 	out, err := scanPending(s.pool.QueryRow(ctx, `
 		INSERT INTO auth_pending AS p (token_hash, kind, provider, binding_hash, nonce, pkce_verifier, return_to,
-			device, user_id, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now() + $10 * interval '1 millisecond')
+			device, user_id, data, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11, now(), now() + $10 * interval '1 millisecond')
 		ON CONFLICT (token_hash) DO NOTHING
 		RETURNING `+pendingCols,
 		p.TokenHash, p.Kind, nullString(p.Provider), p.BindingHash, nullString(p.Nonce), nullString(p.PKCEVerifier),
-		nullString(p.ReturnTo), p.Device, nullID(p.UserID), ttl.Milliseconds()))
+		nullString(p.ReturnTo), p.Device, nullID(p.UserID), ttl.Milliseconds(), nullJSON(p.Data)))
 	if errors.Is(err, ErrPendingNotFound) {
 		return Pending{}, ErrPendingExists
 	}
@@ -117,6 +147,16 @@ func (s *Store) TakePending(ctx context.Context, tokenHash []byte, kind string) 
 		return Pending{}, fmt.Errorf("take pending: %w", err)
 	}
 	return p, err
+}
+
+// DeleteUserPending deletes user id's pending rows of kind, so a signed-in
+// user holds at most one ceremony of each kind (passkey registration and
+// reauthentication) and cannot fill the table by starting many.
+func (s *Store) DeleteUserPending(ctx context.Context, userID int64, kind string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_pending WHERE user_id = $1 AND kind = $2`, userID, kind); err != nil {
+		return fmt.Errorf("delete pending: %w", err)
+	}
+	return nil
 }
 
 // PeekPending returns the live row of kind with this key without using

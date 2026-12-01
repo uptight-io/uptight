@@ -3,6 +3,9 @@
 // as the CSP requires.
 import { initUI, initCollapses, openModal, closeOverlays } from './ui.mjs';
 import { initRegion, toggleCollapse, fillFromTrigger, shouldPoll, refreshToken, runNowNext } from './region.mjs';
+import {
+  supported as passkeysSupported, decodeRequestOptions, decodeCreationOptions, encodeCredential, readReply, ceremonyError, MESSAGES,
+} from './passkey.mjs';
 import { initThemeToggle } from './theme.mjs';
 
 // Collapse state the user chose, by data-collapse key; it survives swaps.
@@ -274,5 +277,151 @@ if (fragmentForm) {
   } else {
     fragmentForm.querySelector('[data-fragment-wait]').hidden = true;
     fragmentForm.querySelector('[data-fragment-missing]').classList.remove('hide');
+  }
+}
+
+// Passkeys (WebAuthn). The controls render hidden and show only where the
+// browser can use them; each ceremony asks uptight-web for central's
+// options (JSON), runs navigator.credentials and sends the credential back.
+// uptight-web answers { publicKey }, { redirect }, { reauth } or { error }
+// (passkey.mjs readReply).
+
+// postJSON posts body to url and reads the reply; a failure to reach
+// uptight-web is an error reply too.
+async function postJSON(url, body) {
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    });
+    return readReply(res.status, res.headers.get('Content-Type'), await res.text());
+  } catch {
+    return { error: MESSAGES.network };
+  }
+}
+
+function showError(root, text) {
+  const el = root.querySelector('[data-passkey-error]');
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function fieldValue(root, name) {
+  const el = root.querySelector(`[name="${name}"]`);
+  return el && typeof el.value === 'string' ? el.value : '';
+}
+
+// passkeyCeremony runs one ceremony for the control root. options and
+// finish are uptight-web's routes; extraStart and extraFinish add fields to
+// the two posts. A redirect or reauth reply leaves the page; an error
+// shows under the control.
+async function passkeyCeremony(root, button, { options, finish, creating = false, extraStart = {}, extraFinish = () => ({}) }) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  showError(root, '');
+  let leaving = false;
+  const go = reply => {
+    const to = reply.redirect || reply.reauth;
+    if (to) {
+      leaving = true;
+      window.location.assign(to);
+      return true;
+    }
+    if (reply.error) showError(root, reply.error);
+    return !!reply.error;
+  };
+  try {
+    const _csrf = fieldValue(root, '_csrf');
+    const start = await postJSON(options, { _csrf, ...extraStart });
+    if (go(start)) return;
+    let cred;
+    try {
+      cred = creating
+        ? await navigator.credentials.create({ publicKey: decodeCreationOptions(start.publicKey) })
+        : await navigator.credentials.get({ publicKey: decodeRequestOptions(start.publicKey) });
+    } catch (err) {
+      showError(root, ceremonyError(err, creating));
+      return;
+    }
+    if (!cred) {
+      showError(root, MESSAGES.cancelled);
+      return;
+    }
+    let credential;
+    try {
+      credential = encodeCredential(cred);
+    } catch {
+      showError(root, MESSAGES.unsupported);
+      return;
+    }
+    const done = await postJSON(finish, { _csrf, credential, ...extraFinish() });
+    if (!go(done)) showError(root, MESSAGES.failed);
+  } finally {
+    if (!leaving) {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
+}
+
+function reveal(el) {
+  el.hidden = false;
+  el.classList.remove('hide');
+}
+
+if (passkeysSupported(window)) {
+  // Sign in with a passkey (the login page). "Keep me signed in" comes from
+  // the password form's checkbox when the page has one.
+  const login = document.querySelector('[data-passkey-login]');
+  const loginButton = login && login.querySelector('[data-passkey-start]');
+  if (login && loginButton) {
+    reveal(login);
+    loginButton.addEventListener('click', event => {
+      event.preventDefault();
+      const device = document.querySelector('form[data-login-form] input[name="device"]');
+      passkeyCeremony(login, loginButton, {
+        options: '/auth/passkey/options',
+        finish: '/auth/passkey',
+        extraStart: { device: !!(device && device.checked), return_to: fieldValue(login, 'return_to') },
+        extraFinish: () => ({ return_to: fieldValue(login, 'return_to') }),
+      });
+    });
+  }
+
+  // Confirm it is you with a passkey (step-up).
+  const reauth = document.querySelector('[data-passkey-reauth]');
+  const reauthButton = reauth && reauth.querySelector('[data-passkey-start]');
+  if (reauth && reauthButton) {
+    reveal(reauth);
+    reauthButton.addEventListener('click', event => {
+      event.preventDefault();
+      passkeyCeremony(reauth, reauthButton, {
+        options: '/auth/reauth/passkey/options',
+        finish: '/auth/reauth/passkey',
+        extraStart: { return_to: fieldValue(reauth, 'return_to') },
+        extraFinish: () => ({ return_to: fieldValue(reauth, 'return_to') }),
+      });
+    });
+  }
+
+  // Add a passkey (Your account): form[data-passkey-register] carries the
+  // session's _csrf and the passkey's name.
+  for (const form of document.querySelectorAll('form[data-passkey-register]')) {
+    reveal(form);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const button = event.submitter || form.querySelector('[type="submit"]');
+      if (!button) return;
+      passkeyCeremony(form, button, {
+        options: '/account/passkeys/options',
+        finish: '/account/passkeys',
+        creating: true,
+        extraFinish: () => ({ name: fieldValue(form, 'name') }),
+      });
+    });
   }
 }

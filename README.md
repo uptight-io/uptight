@@ -33,7 +33,7 @@ The stack is for trying Uptight, not for real use:
 
 An optional `agent` profile adds a `uptight-agent` built from this checkout and enrolled with the dev token `dev-enrollment-token`: `docker compose -f deploy/docker-compose.yaml --profile agent up --build -d`, then `curl -s -H 'Authorization: Bearer dev-token' localhost:8090/api/v1/agents`. It sees only its own container (no systemd, almost no processes) and talks to central over plain HTTP (`allow_insecure_http: true`), so it shows enrollment and the `<host>:agent` heartbeat; stop it (`docker compose -f deploy/docker-compose.yaml stop agent`) to see the silent-agent alert, and remove everything with `--profile agent down -v`. The full agent lifecycle (discovery, alerts, silence, buffered results, retire) is covered by `go test ./internal/e2e/`.
 
-`make up-ha` adds the `ha` profile: a second node `uptight-b` on the same database, an nginx load balancer in front of both nodes on `:8088`, and a second uptight-web (`web-ha`) that talks to central through the load balancer on `:8093`. `curl -s -H 'Authorization: Bearer dev-token' localhost:8088/api/v1/cluster` shows which node leads (`uptight-a`, the `uptight` service, normally wins). Stop it with `docker compose -f deploy/docker-compose.yaml stop uptight` and the same curl shows `uptight-b` as leader within 15s (if nginx answers 502 while it marks `uptight` down, run the curl again). `make down` removes every profile. The default stack also starts uptight-web's public status listener on `:8092` (see [Status pages](#status-pages)). `web-ha` has its own `UPTIGHT_WEB_PUBLIC_URL` (`http://localhost:8093`), so it logs an ERROR at start that central's `public_url` (`:8091`) differs: expected here. Alert and setup links go to `:8091`, and sign-in on `:8093` works all the same. In HA, central's plain-http WARN also names `http://uptight-b:8090`.
+`make up-ha` adds the `ha` profile: a second node `uptight-b` on the same database, an nginx load balancer in front of both nodes on `:8088`, and a second uptight-web (`web-ha`) that talks to central through the load balancer on `:8093`. `curl -s -H 'Authorization: Bearer dev-token' localhost:8088/api/v1/cluster` shows which node leads (`uptight-a`, the `uptight` service, normally wins). Stop it with `docker compose -f deploy/docker-compose.yaml stop uptight` and the same curl shows `uptight-b` as leader within 15s (if nginx answers 502 while it marks `uptight` down, run the curl again). `make down` removes every profile. The default stack also starts uptight-web's public status listener on `:8092` (see [Status pages](#status-pages)). `web-ha` has its own `UPTIGHT_WEB_PUBLIC_URL` (`http://localhost:8093`), so it logs an ERROR at start that central's `public_url` (`:8091`) differs: expected here. Alert and setup links go to `:8091`, and password sign-in on `:8093` works all the same; passkeys work only at `:8091`, the address in `public_url`. In HA, central's plain-http WARN also names `http://uptight-b:8090`.
 
 Other targets: `make build` (`bin/uptight` and `bin/uptight-agent`), `make build-linux` (amd64 and arm64 binaries of both in `bin/`), `make docker`, `make test`, `make validate-examples`. A systemd unit is in `deploy/uptight.service`.
 
@@ -2564,7 +2564,7 @@ This applies to header mode only (`UPTIGHT_WEB_AUTH=header`); new installs use b
 
 ### Built-in sign-in
 
-From 0.12, Uptight can sign people in itself, with local accounts: a username, a password and two-factor (TOTP). Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. You don't need a sign-in proxy in front of uptight-web. It is free in every edition. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release, and passkeys later.
+From 0.12, Uptight can sign people in itself, with local accounts: a username, a password and two-factor (TOTP), or a [passkey](#passkeys). Central runs the sign-in and keeps the sessions in its database; uptight-web shows the pages. You don't need a sign-in proxy in front of uptight-web. It is free in every edition. Sign-in with your OIDC provider (Okta, Entra ID, Google, Keycloak, Authentik) comes in the next release.
 
 From 0.12.1 it is the default for new installs: the packages, the Docker quick start and the NixOS modules all set it up. Central's own default, for a server.yaml with no `auth.mode`, is still header mode, and an upgrade never changes your config files.
 
@@ -2633,14 +2633,33 @@ To add someone, create the user on **Settings → Users**, then **Create setup l
 - A code works once: the same code is refused a second time.
 - Lost the phone and the recovery codes? An admin uses **Remove two-factor** on Settings → Users, or runs `sudo uptight users totp-reset alice`. The person sets it up again at their next sign-in if it is required.
 
+#### Passkeys
+
+A passkey signs you in without your password or a code: your phone, laptop, password manager or security key checks your fingerprint, face, PIN or screen lock, and proves who you are to Uptight. It is free in every edition and on by default (`auth.local.passkeys: false` turns it off).
+
+- **Add one** on your **Account** page under **Passkeys**: **Add a passkey**, name it ("MacBook", "YubiKey") and follow your browser. You need a password on your account first, and a sign-in within the last 15 minutes (step-up). An account has at most 20 passkeys. Rename or remove them there too.
+- **Sign in** with **Sign in with a passkey** on the sign-in page: no username, no password and no code. A passkey always checks your fingerprint, face or PIN, so it counts as two-factor: `require_totp` is met, and **Keep me signed in** is offered. Your password (and code) still work.
+- **Step-up** can use a passkey too: the "confirm it is you" page offers it next to the password.
+- **Where it works.** A passkey belongs to the address in `public_url`. It works when that address has a host name, not an IP address, over https; or on `localhost` (or a `*.localhost` name) over plain http, so the package default `http://localhost:8091`, and an `ssh -L` tunnel to it, work. It does not work on `http://127.0.0.1`, a LAN IP, or plain http on a LAN name, even with `UPTIGHT_WEB_ALLOW_HTTP=1`, and not in header mode. Browsers require this, not Uptight. Where passkeys cannot work, Uptight hides them and central logs a WARN at start saying why.
+- **Synced passkeys** (iCloud Keychain, Google Password Manager, 1Password…) are fine; the list marks them "synced". A passkey whose signature counter goes backwards may have been copied: Uptight refuses it until you remove it, and records `auth.passkey_clone_warning`.
+- **Lockout.** A passkey sign-in ignores the password lockout, and a failed one never counts toward it. It counts toward the per-address limit (30 in 10 minutes) like any sign-in.
+- **Removing one** ends the sessions that signed in with it (but not the one you are using).
+- **After a compromise.** A password change or a reset link does **not** remove passkeys. If an account may be in the wrong hands, remove its passkeys too: the user removes them on their Account page, an admin on **Settings → Users** (the user's page), or `sudo uptight users passkey-reset alice` removes them all.
+- **Lost a device?** Sign in with your password (and code) and remove that passkey. Without them, an admin removes it on Settings → Users and sends you a reset link.
+- **Phishing.** Your password still signs you in, so it can still be phished; passkeys do not change that yet.
+- **A break-glass session** may add a passkey, which outlives the session's 1-hour cap. It is recorded in the audit log (`auth.passkey_added` with the session's method).
+- **No passkey button?** The browser needs a secure context: https, or `localhost` over http. Check that `public_url` and `UPTIGHT_WEB_PUBLIC_URL` name the address you open, with a host name rather than an IP address, and look for central's "passkeys are off" WARN at start.
+- **"That passkey did not work"** at every try: the address in the browser must be exactly `public_url` (scheme, host and port). A second uptight-web on another address, such as the Docker `web-ha` on `:8093`, cannot use passkeys; use `:8091`.
+- **The host name changed?** Passkeys added at the old address no longer work there: your Account page says "Registered for <old host>; remove it and add it again", and central logs at start how many passkeys belong to another address. Password sign-in still works.
+
 #### Sessions
 
 - A session ends after 8 hours without activity, and 24 hours after sign-in at the latest (`auth.session.idle_timeout`, `auth.session.absolute_timeout`). A page that refreshes itself in an open tab is not activity, so a forgotten tab still times out.
-- **Keep me signed in on this device** makes a session that lasts 14 days without activity and 30 days at most (`auth.session.device_idle_timeout`, `device_absolute_timeout`; 0 removes the option). It is offered only after two-factor: a password alone gets an ordinary session. Use it for phones and wall screens, with a viewer account on a wall screen.
+- **Keep me signed in on this device** makes a session that lasts 14 days without activity and 30 days at most (`auth.session.device_idle_timeout`, `device_absolute_timeout`; 0 removes the option). It is offered only after two-factor or a passkey: a password alone gets an ordinary session. Use it for phones and wall screens, with a viewer account on a wall screen.
 - Changing your password or your two-factor ends your other sessions.
 - A user has at most 20 sessions; a new one ends the oldest.
 - **Sign out** is in the menu. Your Account page lists your sessions and ends them. Admins end someone's sessions on their page, or with `sudo uptight users revoke-sessions alice`. Disabling a user ends them at once.
-- **Step-up.** Managing users or tokens, creating a token, setting up or removing your two-factor, and new recovery codes need a sign-in within the last 15 minutes (`auth.session.reauth_window`). Otherwise Uptight asks for your password (and code) again, then carries on. Changing your password asks for the current one, but does not count as a fresh sign-in: a step-up right after it still asks for your code.
+- **Step-up.** Managing users or tokens, creating a token, setting up or removing your two-factor, new recovery codes, and adding or removing a passkey need a sign-in within the last 15 minutes (`auth.session.reauth_window`). Otherwise Uptight asks for your password (and code), or one of your passkeys, again, then carries on. Changing your password asks for the current one, but does not count as a fresh sign-in: a step-up right after it still asks for your code.
 
 #### Passwords and lockout
 
@@ -2656,8 +2675,9 @@ To add someone, create the user on **Settings → Users**, then **Create setup l
 |---|---|
 | Forgot the password | **Create password reset link** on Settings → Users, or `sudo uptight users reset-password alice`. The link works once, within 24 hours, or 1 hour for an admin. The old password works until the link is used |
 | Lost the authenticator and the recovery codes | **Remove two-factor**, or `sudo uptight users totp-reset alice` |
+| Lost a device with a passkey | Sign in with the password and remove it on Account; or an admin removes it on Settings → Users, or `sudo uptight users passkey-reset alice` removes them all |
 | Locked after failed attempts | **Unlock**, or `sudo uptight users unlock alice`, or wait 15 minutes |
-| A device may be in the wrong hands | `sudo uptight users revoke-sessions alice`, and a password reset |
+| A device may be in the wrong hands | `sudo uptight users revoke-sessions alice`, a password reset, and removing their passkeys (`sudo uptight users passkey-reset alice`): a reset does not remove them |
 | No admin can sign in | `sudo uptight users break-glass <admin>` on a central host |
 
 **Break-glass** prints a one-time sign-in link, valid 15 minutes, that signs the user in without a password or two-factor. The session lasts at most 1 hour and is never a "keep me signed in" session. It works even with `auth.local.enabled: false`, when setup and reset links and password changes are refused (400 `local_disabled`). Creating the link is audited as `auth.break_glass` and using it as `auth.break_glass_used`, and for 7 days admins see a warning on the dashboard and Settings naming who signed in that way. Like every `uptight users` command it needs root on a central host, which already holds every secret, and opens the database directly, so it works while central is stopped.
@@ -2672,7 +2692,7 @@ Every node needs the same `auth:` block, `secret_key`, relay tokens and `public_
 
 #### Audit
 
-Sign-in is recorded in the audit log in every edition (viewing it needs Team): `auth.login`, `auth.login_failed`, `auth.lockout`, `auth.logout`, `auth.reauth`, `auth.setup_completed`, `auth.setup_link_created`, `auth.password_reset_link`, `auth.password_changed`, `auth.totp_enrolled`, `auth.totp_removed`, `auth.recovery_code_used`, `auth.recovery_codes_renewed`, `auth.break_glass`, `auth.break_glass_used`, `auth.session_revoked` and `user.unlock`. Passwords, codes and tokens are never logged.
+Sign-in is recorded in the audit log in every edition (viewing it needs Team): `auth.login`, `auth.login_failed`, `auth.lockout`, `auth.logout`, `auth.reauth`, `auth.setup_completed`, `auth.setup_link_created`, `auth.password_reset_link`, `auth.password_changed`, `auth.totp_enrolled`, `auth.totp_removed`, `auth.recovery_code_used`, `auth.recovery_codes_renewed`, `auth.passkey_added`, `auth.passkey_renamed`, `auth.passkey_removed`, `auth.passkey_clone_warning`, `auth.passkeys_reset`, `auth.break_glass`, `auth.break_glass_used`, `auth.session_revoked` and `user.unlock`. A passkey sign-in is `auth.login` with method `passkey`; a failed one is `auth.login_failed` with reason `passkey_unknown`, `passkey_invalid` or `passkey_clone`. Passwords, codes, tokens and passkey challenges are never logged.
 
 ### Users, tokens and your account in the web UI
 
@@ -2683,7 +2703,7 @@ Admins manage people on **Settings → Users**:
 - **Disable** locks the person out at once, even through the proxy, and stops their tokens. **Enable** brings them back with the role they had.
 - You cannot change your own role or disable yourself; ask another admin. Uptight also refuses to leave no active admin.
 - **Add a user or service account** creates a header user before their first visit, with the exact name your proxy sends, or a service account. A service account never signs in; it owns tokens for CI and integrations. With built-in sign-in it creates a local account.
-- With [built-in sign-in](#built-in-sign-in), a user's page also has **Create setup link** (or **Create password reset link** once they have a password; shown once, valid 24 hours, 1 hour for an admin), **Remove two-factor** and **Unlock**.
+- With [built-in sign-in](#built-in-sign-in), a user's page also has **Create setup link** (or **Create password reset link** once they have a password; shown once, valid 24 hours, 1 hour for an admin), **Remove two-factor** and **Unlock**. It lists their [passkeys](#passkeys), each with **Remove**, which ends the sessions that signed in with it; the list shows how many each user has. A reset link does not remove passkeys: after a suspected compromise, remove them too.
 
 Admins manage tokens on **Settings → Tokens**:
 
@@ -2695,7 +2715,7 @@ Every user has an **Account** page (`/account`, Your account in the menu):
 
 - **Profile:** your username, your role and what it lets you do.
 - **Your tokens:** a personal API or MCP token for your own scripts or an AI assistant. It acts as you, with at most your role, and stops working when your account is disabled. Behind a sign-in proxy this is off unless `auth.header.tokens: true`, because a token keeps working after the proxy drops you. For CI, use a service account's token.
-- **Password and two-factor** (built-in sign-in): change your password, set up or remove two-factor, see how many recovery codes are left, and get **New recovery codes** (a new set of 10, shown once; the old ones stop working).
+- **Password and two-factor** (built-in sign-in): change your password, set up or remove two-factor, see how many recovery codes are left, and get **New recovery codes** (a new set of 10, shown once; the old ones stop working). **Passkeys** lists yours, with when each was added and last used; add, rename or remove one there.
 - **Sessions:** with built-in sign-in, every browser you are signed in on, with its address and last use; end one, or all but this one. Behind a sign-in proxy Uptight keeps no sessions; sign out at the proxy.
 
 What each role sees:
@@ -2729,7 +2749,7 @@ Run these on a central host as root. They read /etc/uptight/server.yaml (`-c` pi
 
 | Command | What it does |
 |---|---|
-| `uptight users list [--role R] [--status S]` | Lists users with their role, status, sign-in methods and last sign-in |
+| `uptight users list [--role R] [--status S]` | Lists users with their role, status, sign-in methods (password, totp, passkey…) and last sign-in |
 | `uptight users create alice --role editor` | Creates a header user before their first visit in header mode; in native mode a local account, and prints its setup link |
 | `uptight users create ci --role responder --service` | Creates a service account. It never signs in; it only owns tokens |
 | `uptight users set-role alice viewer` | Sets and pins a role |
@@ -2739,6 +2759,7 @@ Run these on a central host as root. They read /etc/uptight/server.yaml (`-c` pi
 | `uptight users setup-link [--admin] alice` | Prints a one-time link to set a password (1 hour for an admin, 24 hours otherwise). `--admin` creates the user as an admin if needed: the first admin |
 | `uptight users reset-password alice` | Prints a one-time link to choose a new password. The old one works until the link is used |
 | `uptight users totp-reset alice` | Removes their two-factor and recovery codes |
+| `uptight users passkey-reset alice` | Removes all their passkeys and ends the sessions that signed in with them |
 | `uptight users unlock alice` | Clears a password lockout |
 | `uptight users revoke-sessions alice` | Signs them out everywhere. Their tokens keep working |
 | `uptight users break-glass alice` | Prints a one-time sign-in link, valid 15 minutes, for when no admin can sign in ([Recovery](#recovery)) |
@@ -2803,15 +2824,17 @@ Each refused permission is written to the audit log as `authz.denied`, at most o
 
 - `GET /api/v1/me`: the calling user (or `null`), how they authenticated, their role and their permissions. For admins (users who manage users) it also lists `break_glass`: the break-glass sign-ins of the last 7 days, `[{"username":"alice","at":"…"}]`, left out when there are none.
 - `GET /api/v1/me/tokens`, `POST /api/v1/me/tokens` (`{"name":"claude","kind":"mcp","role":"viewer","expires_in_days":90}`), `DELETE /api/v1/me/tokens/{id}`: your own tokens. `kind` is `api` (the default) or `mcp`; `role` defaults to yours. The answer to a create is 201 with `{"token":"upt_mcp_…","item":{…}}`, shown this once.
-- `GET /api/v1/users?status=&role=&origin=&kind=&q=`, `POST /api/v1/users` (`{"username":"alice","kind":"person","role":"viewer"}`; `kind` `service` for a service account), `GET /api/v1/users/{id}` (also answers `has_password` and `totp`, a confirmed two-factor), `PUT /api/v1/users/{id}/role` (`{"role":"viewer"}`, which pins it), `POST /api/v1/users/{id}/unpin`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable`: admins only.
+- `GET /api/v1/users?status=&role=&origin=&kind=&q=`, `POST /api/v1/users` (`{"username":"alice","kind":"person","role":"viewer"}`; `kind` `service` for a service account), `GET /api/v1/users/{id}` (also answers `has_password`, `totp`, a confirmed two-factor, and `passkeys`; the list's items carry a `passkeys` count), `PUT /api/v1/users/{id}/role` (`{"role":"viewer"}`, which pins it), `POST /api/v1/users/{id}/unpin`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable`: admins only.
 - `GET /api/v1/tokens?owner_id=&kind=&all=1`, `POST /api/v1/tokens` (the body above plus `owner_id`, a service account or you), `DELETE /api/v1/tokens/{id}`: admins only. The list also names the server.yaml credentials, never their values.
 - `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions` (`?keep_current=1` keeps the calling session), `DELETE /api/v1/me/sessions/{id}`: your sessions. `GET /api/v1/users/{id}/sessions`, `DELETE /api/v1/users/{id}/sessions`: admins only.
-- `GET /api/v1/me/credentials`: whether you have a password and two-factor, whether two-factor is required of you, and `recovery_codes_left`.
+- `GET /api/v1/me/credentials`: whether you have a password and two-factor, whether two-factor is required of you, `recovery_codes_left`, `passkeys_available` and your `passkeys` (`id`, `name`, `created_at`, `last_used_at`, `synced`, `backup_eligible`, `transports`, `rp_id`, `usable`, `clone_warning`).
+- `POST /api/v1/me/passkeys/begin` (step-up) and `POST /api/v1/me/passkeys/finish` (`{"pending","name","credential"}`) add a passkey; `PATCH /api/v1/me/passkeys/{id}` (`{"name":"…"}`) renames one; `DELETE /api/v1/me/passkeys/{id}` (step-up) removes one and answers `{"sessions_revoked":n}`. Refusals: 409 `not_local`, `no_password`, `too_many_passkeys`, `passkey_exists`, `name_taken`; 400 `passkeys_unavailable`, `invalid_name`, `invalid_passkey`; 404 `no_passkey`.
+- `DELETE /api/v1/users/{id}/passkeys/{passkey}`: admins only, step-up applies. Removes one of their passkeys and the sessions that signed in with it.
 - `POST /api/v1/me/password` (`{"current_password":"…","new_password":"…"}`): changes your password and ends your other sessions. It answers a new session token but keeps the time of your last sign-in, so it is no step-up. 400 `local_disabled` when `auth.local.enabled` is false. A refused password answers 400 `{"error":"weak_password","reason":"too_short","message":"…"}` (or `common`, `same_as_username`, `same_as_email`, `too_long`).
 - `POST /api/v1/me/totp` (starts two-factor setup: `{"secret","uri","qr"}`; 409 `totp_enrolled` when you have it), `POST /api/v1/me/totp/confirm` (`{"code":"123456"}`; answers the recovery codes, once, and ends your other sessions), `DELETE /api/v1/me/totp` (409 `totp_required` when the policy requires it of you), `POST /api/v1/me/totp/recovery-codes` (a new set of 10 recovery codes, `{"recovery_codes":[…]}`, shown once; the old ones stop working; 409 `no_totp` without two-factor). Step-up applies.
 - `POST /api/v1/users/{id}/setup-link` (answers `{"path":"/auth/setup","code":"…","purpose":"setup"|"reset","expires_at":"…"}`; the link is `<public_url><path>#<code>`), `DELETE /api/v1/users/{id}/totp`, `POST /api/v1/users/{id}/unlock`: admins only, step-up applies.
-- `GET /api/v1/auth/config` and `POST /api/v1/auth/password`, `/auth/totp`, `/auth/setup`, `/auth/link`, `/auth/logout`, `/auth/reauth`: the sign-in flow. uptight-web calls them with its relay token; scripts normally don't.
-- Step-up: with built-in sign-in, every change under `/api/v1/users` and `/api/v1/tokens`, `POST /api/v1/me/tokens`, `POST /api/v1/me/totp`, `DELETE /api/v1/me/totp` and `POST /api/v1/me/totp/recovery-codes` answer 403 `reauthenticate` when the session's last sign-in is older than `auth.session.reauth_window`. Tokens are not sessions, so they are never asked.
+- `GET /api/v1/auth/config` and `POST /api/v1/auth/password`, `/auth/totp`, `/auth/setup`, `/auth/link`, `/auth/logout`, `/auth/reauth`, `/auth/passkey/begin`, `/auth/passkey/finish`, `/auth/reauth/passkey/begin`, `/auth/reauth/passkey/finish`: the sign-in flow. uptight-web calls them with its relay token; scripts normally don't.
+- Step-up: with built-in sign-in, every change under `/api/v1/users` and `/api/v1/tokens`, `POST /api/v1/me/tokens`, `POST /api/v1/me/totp`, `DELETE /api/v1/me/totp`, `POST /api/v1/me/totp/recovery-codes`, `POST /api/v1/me/passkeys/begin` and `DELETE /api/v1/me/passkeys/{id}` answer 403 `reauthenticate` when the session's last sign-in is older than `auth.session.reauth_window`. Tokens are not sessions, so they are never asked.
 - Refused changes answer `{"error":"<sentence>","reason":"<code>"}`: 409 `own_account` (your own role or account), 409 `last_admin`, 409 `config_managed`, 409 `user_exists` or `token_name_taken`, 403 `role_above_own`, 403 `personal_token_of_another_user`, 403 `token_cannot_create_tokens`, 403 `header_user_tokens_off`, 400 `no_user` (the credential has no user, such as the api_token alone).
 
 ## MCP server
@@ -2981,13 +3004,14 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `auth.header.role_mapping` | none | Roles from your proxy's groups (Team): accepted, but not used yet; it comes in a later release |
 | `auth.tokens.default_lifetime` / `max_lifetime` | `2160h` / `8760h` | How long a new API or MCP token lives by default, and at most. Tokens always expire, after at most 365 days |
 | `auth.api_token_access` | `admin` in header mode, `off` in native mode | What the api_token opens under `/api/` in native mode: `off` (it only links HA nodes) or `admin` |
-| `auth.local.enabled` | `true` | Local accounts may sign in. Native mode needs it on until OIDC arrives. When it is off, password sign-in, setup and reset links and password changes are refused (400 `local_disabled`); only a break-glass link works |
+| `auth.local.enabled` | `true` | Local accounts may sign in. Native mode needs it on until OIDC arrives. When it is off, password and passkey sign-in, setup and reset links and password changes are refused (400 `local_disabled`); only a break-glass link works |
 | `auth.local.require_totp` | `admin` | Who must have two-factor: `admin`, `all` or `none`. Anything but `none` needs `auth.secret_key` |
 | `auth.local.password_min_length` | `12` | Shortest password, at least 8 |
+| `auth.local.passkeys` | `true` | Local accounts may add [passkeys](#passkeys) and sign in with them. They work only when `public_url` has a host name (not an IP address) over https, or is `localhost` over http, in native mode; otherwise central logs a WARN at start and the web UI hides them |
 | `auth.local.lockout.attempts` / `window` / `duration` | `10` / `15m` / `15m` | This many failures within `window` lock an account's password sign-in for `duration` |
 | `auth.session.idle_timeout` / `absolute_timeout` | `8h` / `24h` | A session ends after this long without activity, or this long after sign-in. `absolute_timeout` at most `720h` |
-| `auth.session.device_idle_timeout` / `device_absolute_timeout` | `336h` / `720h` | The same for "Keep me signed in on this device" (offered after two-factor only). `0` removes the option |
-| `auth.session.reauth_window` | `15m` | Managing users or tokens, creating a token, changing your two-factor and new recovery codes need a sign-in within this window |
+| `auth.session.device_idle_timeout` / `device_absolute_timeout` | `336h` / `720h` | The same for "Keep me signed in on this device" (offered after two-factor or a passkey only). `0` removes the option |
+| `auth.session.reauth_window` | `15m` | Managing users or tokens, creating a token, changing your two-factor, new recovery codes, and adding or removing a passkey need a sign-in within this window |
 | `auth.oidc`, `auth.header.enabled` | | For OIDC sign-in, which comes in the next release. Central checks them, but does not use them yet |
 | `ha.node_id` | the hostname | This node's name in the cluster: 1-64 letters, digits, `.`, `_` or `-` (override: `UPTIGHT_NODE_ID`) |
 | `ha.advertise_url` | `http://<hostname>:<listen port>` | The URL other nodes use to forward to this node when it leads (override: `UPTIGHT_ADVERTISE_URL`) |
@@ -3083,7 +3107,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 | 8 | Inventory → Packages; Team, Business and Enterprise plans with host bands |
 | 9 | Docker containers on Linux: Inventory → Containers, container checks (exited, unhealthy, crash-looping, out-of-memory-killed, removed) and `<host>:docker-daemon`, image discovery rules, `list_containers` |
 | 10 | Users and roles behind your sign-in proxy: five roles, Settings → Users and Tokens, the Account page, service accounts, API and personal MCP tokens with a role and an expiry, uptight-web's relay token |
-| 11 | Built-in sign-in: local accounts with Argon2id passwords and two-factor (TOTP, recovery codes), sessions with "keep me signed in", step-up, lockout, setup and reset links, break-glass |
+| 11 | Built-in sign-in: local accounts with Argon2id passwords and two-factor (TOTP, recovery codes), sessions with "keep me signed in", step-up, lockout, setup and reset links, break-glass; passkeys (WebAuthn) |
 
 ### Next
 
@@ -3091,7 +3115,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 |---|---|
 | Kubernetes | A read-only reader per cluster: nodes and workloads (Deployments, StatefulSets, DaemonSets, CronJobs) in the inventory, with alerts for missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs, one check per workload; a Helm chart |
 | Log checks | Alert on patterns in log files and journald, container logs later (for example more than 5 errors in 5 minutes), keeping only the matching lines, redacted, as incident evidence; not log storage or search |
-| OIDC sign-in | Sign-in with OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition, then passkeys; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML on request, and audit export and access reviews (Business) |
+| OIDC sign-in | Sign-in with OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML on request, and audit export and access reviews (Business) |
 
 ### Later
 

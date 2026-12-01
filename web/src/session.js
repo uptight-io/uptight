@@ -4,7 +4,8 @@
 //
 // uptight-web keeps no state of its own: the session token lives in the
 // session cookie, a pending second step (TOTP or enrolment) in the mfa
-// cookie, and the pre-login CSRF secret in the pre cookie. Central holds
+// cookie, a pending passkey ceremony in the webauthn cookie (passkeys.js),
+// and the pre-login CSRF secret in the pre cookie. Central holds
 // everything else.
 
 const crypto = require('node:crypto');
@@ -32,9 +33,13 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const MAX_AGE_CAP = 720 * 3600;
 
 // The sign-in forms that bring their own pre-login CSRF token, so the
-// session CSRF check (csrf.js) skips them. Logout and reauth are not here:
-// they need a session and use its token.
-const PRE_LOGIN_POSTS = new Set(['/auth/login', '/auth/totp', '/auth/enroll', '/auth/setup', '/auth/setup/open', '/auth/link']);
+// session CSRF check (csrf.js) skips them; the two passkey sign-in posts
+// (main.js, JSON) carry it too. Logout and reauth (passkey reauth too) are
+// not here: they need a session and use its token.
+const PRE_LOGIN_POSTS = new Set([
+  '/auth/login', '/auth/totp', '/auth/enroll', '/auth/setup', '/auth/setup/open', '/auth/link',
+  '/auth/passkey/options', '/auth/passkey',
+]);
 
 // cookieNames are the cookie names and the Secure flag for config: the
 // __Host- names over https, the plain names over http.

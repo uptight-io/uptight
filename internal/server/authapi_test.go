@@ -103,7 +103,7 @@ func TestAuthConfig(t *testing.T) {
 	code, body := e.call(t, http.MethodGet, "/api/v1/auth/config", "", relayH()...)
 	require.Equal(t, http.StatusOK, code, body)
 	require.JSONEq(t, `{"mode":"native","public_url":"https://uptight.example.com","providers":[],"admins":false,
-		"device_sessions":true,"local":{"enabled":true,"password_min_length":12,"require_totp":"admin"}}`, body)
+		"device_sessions":true,"local":{"enabled":true,"password_min_length":12,"require_totp":"admin","passkeys":true}}`, body)
 	e.withPassword(t, "root", authz.RoleAdmin)
 	_, body = e.call(t, http.MethodGet, "/api/v1/auth/config", "", relayH()...)
 	require.Equal(t, true, jsonOf(t, body)["admins"])

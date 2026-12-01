@@ -69,7 +69,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 18
+const latestMigration = 19
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -663,4 +663,125 @@ func TestMigration00018ReplacesInvalidIndex(t *testing.T) {
 	require.NoError(t, s.Migrate(ctx))
 	_, valid, _ = auditIndex(t, s)
 	require.True(t, valid)
+}
+
+// passkeyColumns are the columns migration 00019 adds to existing tables.
+var passkeyColumns = [][2]string{{"users", "webauthn_handle"}, {"sessions", "passkey_id"}, {"auth_pending", "data"}}
+
+// requirePasskeySchema asserts that 00019's table and columns exist, or not.
+func requirePasskeySchema(t *testing.T, s *store.Store, present bool) {
+	t.Helper()
+	if present {
+		require.Equal(t, []string{"user_passkeys"}, existingTables(t, s, []string{"user_passkeys"}))
+	} else {
+		require.Empty(t, existingTables(t, s, []string{"user_passkeys"}))
+	}
+	for _, c := range passkeyColumns {
+		require.Equal(t, present, columnExists(t, s, c[0], c[1]), "%s.%s", c[0], c[1])
+	}
+}
+
+// 00019 on a database with users, sessions and pending rows: they keep
+// working, and the new pending kinds and constraints hold.
+func TestMigration00019(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t, testutil.NewDB(t))
+	require.NoError(t, store.MigrateTo(ctx, s, 18))
+	requirePasskeySchema(t, s, false)
+	u := mkUser(t, s, "alice", authz.RoleAdmin)
+	exec(t, s, `INSERT INTO sessions (token_hash, user_id, method, idle_seconds, auth_at, last_seen_at, expires_at)
+		VALUES ($1, $2, 'password', 3600, now(), now(), now() + interval '1 hour')`, tokenHash("tok"), u.ID)
+	exec(t, s, `INSERT INTO auth_pending (token_hash, kind, expires_at) VALUES ('\x01', 'mfa', now() + interval '1 minute')`)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	requirePasskeySchema(t, s, true)
+	sess, _, err := s.SessionByToken(ctx, tokenHash("tok"), false)
+	require.NoError(t, err)
+	require.Equal(t, u.ID, sess.UserID)
+	p, err := s.TakePending(ctx, []byte{1}, store.PendingMFA)
+	require.NoError(t, err)
+	require.Nil(t, p.Data)
+	require.Zero(t, sessionPasskey(t, s, sess.ID))
+
+	_, err = s.Pool().Exec(ctx, `INSERT INTO auth_pending (token_hash, kind, expires_at) VALUES ('\x02', 'passkey_login', now())`)
+	require.NoError(t, err)
+	_, err = s.Pool().Exec(ctx, `INSERT INTO auth_pending (token_hash, kind, expires_at) VALUES ('\x03', 'webauthn', now())`)
+	requireConstraint(t, err, "auth_pending_kind_check")
+	_, err = s.Pool().Exec(ctx, `UPDATE users SET webauthn_handle = '\x0102' WHERE id = $1`, u.ID)
+	requireConstraint(t, err, "users_webauthn_handle_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO user_passkeys (user_id, credential_id, public_key, aaguid, backup_eligible,
+		backup_state, user_verified, rp_id, name) VALUES ($1, '\x01', '\x01', '\x01', false, false, true, 'h', 'x')`, u.ID)
+	requireConstraint(t, err, "user_passkeys_aaguid_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO user_passkeys (user_id, credential_id, public_key, aaguid, backup_eligible,
+		backup_state, user_verified, rp_id, name, sign_count) VALUES ($1, '\x01', '\x01', $2, false, false, true, 'h', 'x',
+		4294967296)`, u.ID, make([]byte, 16))
+	requireConstraint(t, err, "user_passkeys_sign_count_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO user_passkeys (user_id, credential_id, public_key, aaguid, backup_eligible,
+		backup_state, user_verified, rp_id, name) VALUES ($1, '\x01', '\x01', $2, false, false, true, 'h', '')`,
+		u.ID, make([]byte, 16))
+	requireConstraint(t, err, "user_passkeys_name_check")
+}
+
+// Down drops the passkeys, ends the sessions made with them and removes
+// the passkey ceremonies; other sessions and pending rows stay. Up again
+// restores the schema.
+func TestMigration00019DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	u := mkUser(t, s, "alice", authz.RoleAdmin)
+	pk := mkPasskey(t, s, u.ID, "laptop")
+	mkSession(t, s, u.ID, "password")
+	_, err := s.CreateSession(ctx, store.NewSession{TokenHash: tokenHash("passkey"), UserID: u.ID, Method: "passkey",
+		Idle: time.Hour, Absolute: time.Hour, PasskeyID: pk.ID})
+	require.NoError(t, err)
+	for kind, tok := range map[string]string{store.PendingMFA: "mfa", store.PendingPasskeyLogin: "pl",
+		store.PendingPasskeyRegister: "pr", store.PendingPasskeyReauth: "pa"} {
+		_, err := s.CreatePending(ctx, store.Pending{TokenHash: tokenHash(tok), Kind: kind, UserID: u.ID,
+			Data: []byte(`{"a":1}`)}, time.Minute)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 18))
+	require.EqualValues(t, 18, appliedVersion(t, s))
+	requirePasskeySchema(t, s, false)
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM sessions`).Scan(&n))
+	require.Equal(t, 1, n, "only the passkey session ends")
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM auth_pending`).Scan(&n))
+	require.Equal(t, 1, n, "only the passkey ceremonies go")
+	var kind string
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT kind FROM auth_pending`).Scan(&kind))
+	require.Equal(t, store.PendingMFA, kind)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	requirePasskeySchema(t, s, true)
+	mkPasskey(t, s, u.ID, "laptop")
+}
+
+func TestMigration00019LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 18))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE sessions IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 18, appliedVersion(t, s))
+	requirePasskeySchema(t, s, false)
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
 }

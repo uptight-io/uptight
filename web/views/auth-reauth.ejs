@@ -1,15 +1,28 @@
 <%#
   Step-up (GET and POST /auth/reauth): central asks for it before user,
   token and own-credential changes when the sign-in is older than
-  auth.session.reauth_window.
+  auth.session.reauth_window. passkey: the user has a passkey that works
+  here; main.js shows its button.
 -%>
 <%- include('partials/auth-top') %>
+<% if (passkey) { -%>
+<%# Shown by main.js when the browser can use a passkey here. -%>
+<div data-passkey-reauth hidden>
+<p>Use your passkey to continue, or enter your password below.</p>
+<input type="hidden" name="_csrf" value="<%= csrfToken %>">
+<input type="hidden" name="return_to" value="<%= back %>">
+<button type="button" class="button primary" data-passkey-start>Use a passkey</button>
+<div class="alert danger margin-top-compact" role="alert" data-passkey-error hidden></div>
+<hr>
+</div>
+<% } -%>
 <% if (password) { -%>
 <p>Enter your password<%= totp ? ' and a code from your authenticator app' : '' %> to continue.</p>
 <form method="post" action="/auth/reauth" data-reauth-form>
 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 <input type="hidden" name="return_to" value="<%= back %>">
 <% if (totp) { %><input type="hidden" name="totp" value="1"><% } %>
+<% if (passkey) { %><input type="hidden" name="passkey" value="1"><% } %>
 <div>
 <label for="reauth-password">Password</label>
 <input id="reauth-password" type="password" name="password" autocomplete="current-password" required autofocus>

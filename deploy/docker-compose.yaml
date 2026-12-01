@@ -117,8 +117,10 @@ services:
       # Its own address, which the browser's origin is checked against.
       # Central's public_url names :8091, so alert and setup links go to
       # the first web, and this one logs an ERROR at start that the two
-      # differ; sign-in here works all the same. Both share one database,
-      # and localhost cookies ignore the port, so one session serves both.
+      # differ. Passwords and two-factor work here too (both share one
+      # database, and localhost cookies ignore the port, so one session
+      # serves both), but passkeys do not: they are bound to public_url's
+      # origin, http://localhost:8091.
       UPTIGHT_WEB_PUBLIC_URL: http://localhost:8093
     ports:
       - "8093:8091"

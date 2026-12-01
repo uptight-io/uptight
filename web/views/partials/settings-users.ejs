@@ -60,7 +60,7 @@ Your own sign-in details and tokens are on <a href="/account">your account page<
 <div class="help-text"><%= SOURCE_TEXT[u.roleSource] || u.roleSource %><% if (u.pinned) { %> · <span title="Set by hand: group mapping (Team) leaves it alone">pinned</span><% } %></div></td>
 <td><span class="badge <%= STATUS_CLASS[u.status] %>"><%= u.status %></span><% if (u.locked) { %> <span class="badge negative">locked</span><% } %></td>
 <td><%= u.kind === 'service' ? '' : view.ago(u.lastSeenAt, now) %></td>
-<td><% if (u.kind === 'service') { %><span class="help-text">never signs in</span><% } else { %><%= u.origin === 'header' ? 'proxy' : [u.hasPassword ? 'password' : '', u.totp ? '2FA' : '', u.identities ? 'SSO' : ''].filter(Boolean).join(', ') || 'not set up' %><% } %></td>
+<td><% if (u.kind === 'service') { %><span class="help-text">never signs in</span><% } else { %><%= u.origin === 'header' ? 'proxy' : [u.hasPassword ? 'password' : '', u.totp ? '2FA' : '', u.identities ? 'SSO' : ''].filter(Boolean).join(', ') || (u.passkeys ? '' : 'not set up') %><% if (u.origin !== 'header' && u.passkeys) { %> <span class="badge designation" data-passkey-count="<%= u.passkeys %>"><%= u.passkeys === 1 ? '1 passkey' : `${u.passkeys} passkeys` %></span><% } %><% } %></td>
 <td><%= u.liveTokens %><% if (u.lastTokenUse) { %><div class="help-text">used <%= view.ago(u.lastTokenUse, now) %></div><% } %></td>
 <td class="nowrap">
 <% if (self) { -%>
