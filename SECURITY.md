@@ -4,6 +4,8 @@
 
 Please report security problems privately, not in a public issue: use GitHub's **Report a vulnerability** button on the [Security tab](https://github.com/uptight-io/uptight/security/advisories/new) of this repository.
 
+If you can't use GitHub, email **security@uptight.io**. Please don't include exploit details in a public issue, discussion or pull request.
+
 Include what you found, how to reproduce it, and the version you tested (`uptight version`, `uptight-agent version`). You should get an answer within a few days. Once a fix is released, the advisory is published with credit to you, unless you prefer not to be named.
 
 ## Supported versions
