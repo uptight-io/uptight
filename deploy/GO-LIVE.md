@@ -116,6 +116,15 @@ about 100 releases):
 5. Note `uptight-test`'s public r2.dev URL (`https://pub-<id>.r2.dev`, from
    step 3): rehearsals need it as a repository variable (step 7).
 
+The page after "Create API Token" shows three values, once: the **Token
+value** (not used here), the **Access Key ID** (32 hex characters) and the
+**Secret Access Key** (64 hex characters). Save the last two; those go into
+the `*_ACCESS_KEY_ID` and `*_SECRET_ACCESS_KEY` secrets below. `gh secret
+set` prints one `*` per character pasted, so count them: 32, then 64. A
+Token value in the key ID secret fails only at publish time, with
+"Credential access key has length 53, should be 32". Lost the secret?
+Delete the token and create it again with the same buckets.
+
 ## 7. GitHub: uptight (public)
 
 ```sh
@@ -152,7 +161,10 @@ In the web UI:
   repository secrets, so the CLA workflow's token cannot reach them.
 - After the first release has pushed images: github.com/orgs/uptight-io →
   Packages → `uptight` and `uptight-web` → Package settings → Change
-  visibility → Public. There, "Manage Actions access" should list only
+  visibility → Public. If that says "Setting is disabled by organization
+  administrators", first allow public packages: organization Settings →
+  Packages → Package creation → tick Public → Save. There, "Manage
+  Actions access" should list only
   uptight-io/uptight (role Write). Know that any workflow of this
   repository, on any branch, can still move a tag of these packages (a
   GITHUB_TOKEN with `packages: write`): image tags are not a trust anchor.
@@ -244,8 +256,28 @@ refuses to start while it is: the rebuild runs npm build tooling):
 scripts/release-sign.sh --first-release 0.13.0   # the first release only: apt.uptight.io has no index yet
 ```
 
+Before running it, in the same terminal (each of these stopped the first
+release once):
+
+```sh
+node --version && npm --version     # Node 22 on the PATH: the web rebuild needs npm
+gh auth refresh -h github.com -s read:packages                    # once: lets gh read the CI images on ghcr.io
+gh auth token | crane auth login ghcr.io -u <your GitHub login> --password-stdin
+```
+
 When every check has passed it asks for the volume: `hdiutil attach
-~/UptightKeys.dmg`, and it signs. Detach the volume afterwards. Later
+~/UptightKeys.dmg`, and it signs. Detach the volume afterwards; gpg-agent
+keeps it busy ("Resource busy") until it is stopped:
+
+```sh
+gpgconf --homedir /Volumes/UptightKeys/gnupg --kill all
+hdiutil detach /Volumes/UptightKeys
+```
+
+If publish fails, nothing is lost: the signed files stay on the draft
+release, so fix the cause (a secret, say) and re-run only the failed job
+with `gh run rerun <run id> --failed`, then approve `release` again. No
+need to sign again. Later
 releases drop `--first-release` (release-sign.sh then checks the live
 index first, and says so at once if there is none).
 
@@ -255,8 +287,15 @@ Approve `publish`, make the ghcr packages public (step 7), then run
 ```sh
 curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- --dry-run --central https://example.com --token 0123456789abcdef
 curl -fsSL https://uptight.io/compose.yaml | grep '@sha256:'                       # pinned images
-docker run --rm ghcr.io/uptight-io/uptight:0.13.0 version
+docker run --rm ghcr.io/uptight-io/uptight:0.13.0 version                    # signed out of ghcr: proves the packages are public
+cosign verify ghcr.io/uptight-io/uptight:0.13.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/uptight-io/uptight/\.github/workflows/publish\.yml@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$'
 ```
+
+cosign must be 3.0 or later: publish.yml's cosign 3 stores Sigstore
+bundles (the `sha256-<digest>` tags on ghcr), and cosign 2 reports "no
+signatures found" for them.
 
 The site no longer has the "Coming soon" banner, so deploy it only once the
 release is published (as above): until then its install commands point at

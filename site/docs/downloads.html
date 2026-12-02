@@ -80,7 +80,7 @@ git clone --depth 1 --branch $V https://github.com/uptight-io/uptight
 <pre><code>docker buildx imagetools inspect ghcr.io/uptight-io/uptight:$V
 grep image: SHA256SUMS</code></pre>
 <p>Every platform digest the tag lists must be one of the <code>image:</code> lines, and nothing else. Image tags are not a trust anchor (any workflow of the repository can move them), so pin what you run by digest, as the published compose.yaml does; to upgrade, take the new release's digests (or download the new compose.yaml) instead of pulling a tag again.</p>
-<p>The images are also signed with Sigstore (cosign, keyless) by the publishing workflow:</p>
+<p>The images are also signed with Sigstore (cosign, keyless) by the publishing workflow. Use cosign 3.0 or later: the signatures are stored as Sigstore bundles, which cosign 2 does not look for (it says "no signatures found").</p>
 <pre><code>cosign verify ghcr.io/uptight-io/uptight:$V \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/uptight-io/uptight/\.github/workflows/publish\.yml@refs/tags/[0-9]+\.[0-9]+\.[0-9]+$'</code></pre>
