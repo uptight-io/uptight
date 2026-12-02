@@ -61,27 +61,28 @@
       </ul>
     </div>
 
-    <div class="shot" aria-label="Uptight dashboard preview" role="img">
+    <div class="shot" aria-label="Uptight dashboard preview: a check goes down, the on-call engineer is paged through ntfy, and the check recovers" role="img">
       <div class="shot-bar">
         <span class="shot-logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>uptight</span>
         <span class="shot-tab on">Dashboard</span><span class="shot-tab">Inventory</span><span class="shot-tab">Checks</span><span class="shot-tab">Discovered</span><span class="shot-tab">Incidents</span><span class="shot-tab">On-call</span>
       </div>
       <div class="shot-body">
         <div class="tiles">
-          <div class="tile"><b class="ok">148</b><span>Up</span></div>
-          <div class="tile"><b class="bad">1</b><span>Down</span></div>
+          <div class="tile"><b class="ok swap"><span class="s-up">149</span><span class="s-down">148</span></b><span>Up</span></div>
+          <div class="tile"><b class="bad swap"><span class="s-up muted">0</span><span class="s-down">1</span></b><span>Down</span></div>
           <div class="tile"><b class="warn">2</b><span>Warning</span></div>
           <div class="tile"><b class="pending">4</b><span>To approve</span></div>
         </div>
         <div class="rows">
           <div class="row head"><span>Status</span><span>Check</span><span>Detail</span><span>Last 24 h</span></div>
-          <div class="row"><span class="pill bad">Down</span><span><b>portal-orders</b><i>http-flow · prod</i></span><span>step 2: status 502</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w"></i><i class="b"></i><i class="b"></i></span></div>
+          <div class="row live"><span class="swap"><span class="pill ok s-up">Up</span><span class="pill bad s-down">Down</span></span><span><b>portal-orders</b><i>http-flow · prod</i></span><span class="swap"><span class="s-up">200 in 212 ms</span><span class="s-down">step 2: status 502</span></span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w fw"></i><i class="b fb"></i><i class="b fb"></i></span></div>
           <div class="row"><span class="pill warn">Warning</span><span><b>app-02: /var</b><i>disk · agent</i></span><span>87% used, full in 3 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i></span></div>
           <div class="row"><span class="pill ok">Up</span><span><b>www</b><i>http · prod</i></span><span>200 in 184 ms</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
           <div class="row"><span class="pill ok">Up</span><span><b>app-01: nginx.service</b><i>systemd · agent</i></span><span>active, 41 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
           <div class="row"><span class="pill ok">Up</span><span><b>shop.example.com</b><i>cert · prod</i></span><span>expires in 62 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
         </div>
       </div>
+      <div class="toast"><span class="toast-dot"></span><span class="toast-text"><span class="toast-app">ntfy · now</span><b>Paged Alex (on call)</b><span>portal-orders is down: step 2: status 502</span></span></div>
     </div>
   </div>
 </section>
@@ -131,9 +132,9 @@
       <div class="feat"><h3>Service discovery</h3><p>Finds long-running services, disks, Java and Node processes and Docker containers on a host and watches them. systemd units wait for your approval, and discovery rules decide what is watched and what is ignored.</p></div>
       <div class="feat"><h3>Checks as code</h3><p>Checks, channels and rules are YAML in a git repository, so every change has a review and a history. The UI can own the rest.</p></div>
       <div class="feat"><h3>Servers inventory</h3><p>Every server with its facts, its checks and its open incidents on one page, whether an agent or a data source reports it.</p></div>
-      <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page, fullest first, with its warning and critical thresholds and where they come from: a default, a discovery rule, an agent check or a data source.</p></div>
+      <div class="feat"><h3>Docker containers</h3><p>Each compose service or long-running container on a Linux host becomes a check that alerts when it exits, turns unhealthy, crash-loops or runs out of memory; the Docker daemon gets one too. Redeploying to a new image tag doesn't page anyone.</p></div>
       <div class="feat"><h3>Vulnerabilities <em class="tag">Team</em></h3><p>Matches installed packages on Ubuntu and NixOS servers against public CVE feeds, shows which hosts need a fix, and says exactly what to run on each one, including a kernel that needs a reboot.</p></div>
-      <div class="feat"><h3>Checks from inside</h3><p>Run an outside check from an agent to reach things the central server can't, such as a private load balancer.</p></div>
+      <div class="feat"><h3>Ask your AI assistant</h3><p>A read-only MCP server lets Claude, or any MCP client, answer what's down, who's on call and which servers or disks need attention, from live data.</p></div>
       <div class="feat"><h3>Status pages</h3><p>Public pages on their own listener, so the internet never touches the admin interface.</p></div>
       <div class="feat"><h3>Dead-man's switch</h3><p>Uptight pings an outside heartbeat, so you find out when the monitoring itself has stopped.</p></div>
     </div>
@@ -141,10 +142,10 @@
       <summary>Everything else</summary>
       <div class="grid">
         <div class="feat"><h3>How this check works</h3><p>Each check's page says where its results come from, how often, and after how many results in a row it opens or resolves an incident, with the settings that apply.</p></div>
-        <div class="feat"><h3>Docker containers</h3><p>Each compose service or long-running container on a Linux host becomes a check that alerts when it exits, turns unhealthy, crash-loops or runs out of memory, and the Docker daemon gets one too. A deploy to a new image tag stays quiet.</p></div>
+        <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page, fullest first, with its warning and critical thresholds and where they come from: a default, a discovery rule, an agent check or a data source.</p></div>
+        <div class="feat"><h3>Checks from inside</h3><p>Run an outside check from an agent to reach things the central server can't, such as a private load balancer.</p></div>
         <div class="feat"><h3>Java inventory</h3><p>Every Java process with its vendor and version, such as Eclipse Temurin or Azul Zulu, read from the JDK's release file or guessed from its install path.</p></div>
         <div class="feat"><h3>Issues by type</h3><p>Problems-by-type chips and a By issue type tab show how many disk, CPU or HTTP problems you have, on how many hosts. Filter incidents by type and host, and sort them by newest, oldest, level, duration or live value.</p></div>
-        <div class="feat"><h3>Works with AI assistants</h3><p>A read-only MCP server lets an assistant answer what is down, who is on call, and which servers or disks need attention, from live data.</p></div>
         <div class="feat"><h3>Fix now, if you want it <em class="tag">Team</em></h3><p>Optionally upgrade vulnerable apt packages from the Security page or by policy. Off until both central and the host turn it on, and it never removes, downgrades or reboots.</p></div>
       </div>
     </details>
@@ -302,6 +303,7 @@ docker compose logs uptight | grep setup_url</code></pre>
         <h3>Team</h3>
         <p class="price"><b>$79</b><span>per month, or $65 billed yearly</span></p>
         <p class="plan-for">Up to 50 hosts. For teams that run production on it.</p>
+        <p class="plan-why">Community watches every host for free; Team adds what a team on call needs: rotations and escalation, failover, CVE triage and the pull data sources.</p>
         <ul>
           <li>Everything in Community</li>
           <li>On-call rotations and escalation</li>
@@ -324,7 +326,7 @@ docker compose logs uptight | grep setup_url</code></pre>
           <li>Commercial license: no AGPL obligations</li>
           <li>Priority support</li>
           <li>SCIM provisioning and team-scoped roles <em>planned</em></li>
-          <li>SAML on request</li>
+          <li>SAML: ask us</li>
           <li>Audit export and access reviews <em>planned</em></li>
         </ul>
         <a class="btn btn-ghost" href="mailto:sales@uptight.io?subject=Uptight%20Business" data-buy="business">Contact sales</a>

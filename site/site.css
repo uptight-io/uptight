@@ -120,6 +120,37 @@ h1 { font-size: clamp(38px, 5.2vw, 62px); font-weight: 700; margin: 22px 0 20px;
 .spark i { width: 5px; height: 16px; border-radius: 2px; background: var(--up); }
 .spark i.w { background: var(--warn); } .spark i.b { background: var(--bad); }
 
+/* The preview loops through one incident: portal-orders goes down, the
+   on-call engineer is paged, it recovers. Without motion (or with
+   prefers-reduced-motion) it rests on the "down" frame, with no toast. */
+.shot { position: relative; }
+.swap { display: grid; }
+.tile b.swap { display: grid; }
+.swap > * { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swap > .pill { justify-self: start; }
+.s-up { opacity: 0; }
+.toast { position: absolute; right: 14px; bottom: 14px; z-index: 1; display: flex; gap: 10px; align-items: flex-start; max-width: min(290px, calc(100% - 28px)); padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bad); border-radius: 10px; background: var(--panel-2); box-shadow: 0 10px 30px rgba(0, 0, 0, .28); font-size: 12px; line-height: 1.35; opacity: 0; pointer-events: none; }
+.toast-dot { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--bad); }
+.toast-text { display: grid; gap: 2px; min-width: 0; }
+.toast-text b { font-weight: 600; }
+.toast-text > span:last-child { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-app { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em; }
+@media (prefers-reduced-motion: no-preference) {
+  .shot .s-up { animation: inc-up 10s step-end infinite; }
+  .shot .s-down { animation: inc-down 10s step-end infinite; }
+  .shot .row.live { animation: inc-row 10s infinite; }
+  .shot .spark i.fw { animation: inc-warn 10s infinite; }
+  .shot .spark i.fb { animation: inc-bad 10s infinite; }
+  .shot .toast { animation: inc-toast 10s infinite; }
+}
+/* Values change at once, as on the real dashboard: no cross-fade. */
+@keyframes inc-up { 0%, 21.9% { opacity: 1; } 22%, 71.9% { opacity: 0; } 72%, 100% { opacity: 1; } }
+@keyframes inc-down { 0%, 21.9% { opacity: 0; } 22%, 71.9% { opacity: 1; } 72%, 100% { opacity: 0; } }
+@keyframes inc-row { 0%, 20% { background: transparent; } 22%, 70% { background: color-mix(in srgb, var(--bad) 7%, transparent); } 72%, 100% { background: transparent; } }
+@keyframes inc-warn { 0%, 20% { background: var(--up); } 22%, 70% { background: var(--warn); } 72%, 100% { background: var(--up); } }
+@keyframes inc-bad { 0%, 20% { background: var(--up); } 22%, 70% { background: var(--bad); } 72%, 100% { background: var(--up); } }
+@keyframes inc-toast { 0%, 28% { opacity: 0; transform: translateY(10px); } 31%, 62% { opacity: 1; transform: none; } 65%, 100% { opacity: 0; transform: translateY(10px); } }
+
 /* sections */
 .band { padding: 88px 0; border-top: 1px solid var(--border); }
 .band.alt { background: var(--bg-alt); }
@@ -168,6 +199,7 @@ h3 { font-size: 18px; font-weight: 600; }
 .price b { font: 700 44px/1 var(--display); letter-spacing: -.03em; }
 .price span { color: var(--muted); font-size: 14px; }
 .plan-for { color: var(--muted); font-size: 14.5px; }
+.plan-why { margin-top: 10px; font-size: 14px; line-height: 1.45; color: var(--text); }
 .plan ul { list-style: none; padding: 0; margin: 22px 0 26px; display: grid; gap: 10px; font-size: 15px; flex: 1; align-content: start; }
 .plan li { padding-left: 26px; position: relative; }
 .plan li::before { content: "✓"; position: absolute; left: 0; color: var(--accent); font-weight: 700; }

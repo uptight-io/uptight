@@ -61,7 +61,7 @@ Uptight is open source under the AGPL v3 (`AGPL-3.0-only`). The **Community edit
 |---|---|---|
 | Community | unlimited | everything in this repository: inventory (servers, disks, Java, packages, containers), discovery, every check type, incidents, alert rules and all channels, one status page, agent upgrades, the MCP server, [users and roles](#users-and-roles) with service accounts and API and MCP tokens, [built-in sign-in](#built-in-sign-in) with local accounts and two-factor; planned: sign-in with your OIDC provider |
 | Team | up to 50 | escalation and on-call rotations, the audit log viewer, high availability, staged agent upgrade rings, vulnerabilities (with opt-in Fix now), the Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources, unlimited status pages; planned: roles from your identity provider's groups |
-| Business | up to 250 | Team's features, plus a commercial license (no AGPL obligations) and priority support; SAML on request; planned: SCIM provisioning, team-scoped roles, audit export and access reviews |
+| Business | up to 250 | Team's features, plus a commercial license (no AGPL obligations) and priority support; SAML (ask us); planned: SCIM provisioning, team-scoped roles, audit export and access reviews |
 | Enterprise | as agreed | Business, for any number of hosts |
 
 - **Hosts** are counted every 10 minutes by the leader: each enrolled agent that is not revoked (silent agents count; retired ones are gone) and each host a data source reports, by host name, each once.
@@ -3272,7 +3272,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 |---|---|
 | Kubernetes | A read-only reader per cluster: nodes and workloads (Deployments, StatefulSets, DaemonSets, CronJobs) in the inventory, with alerts for missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs, one check per workload; a Helm chart |
 | Log checks | Alert on patterns in log files and journald, container logs later (for example more than 5 errors in 5 minutes), keeping only the matching lines, redacted, as incident evidence; not log storage or search |
-| OIDC sign-in | Sign-in with OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML on request, and audit export and access reviews (Business) |
+| OIDC sign-in | Sign-in with OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML (ask us), and audit export and access reviews (Business) |
 
 ### Later
 
