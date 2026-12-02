@@ -1117,6 +1117,37 @@ base_of() {
 	esac
 }
 
+# platform_ref prints REF pinned to PLAT's single-platform manifest when REF
+# (name@sha256:…) names a multi-platform index, else REF itself. The index
+# is fetched by digest and its bytes must hash to that digest, so the child
+# digest it names is as trustworthy as REF.
+platform_ref() {
+	local ref=$1 plat=$2 raw
+	case $ref in *@sha256:*) ;; *) printf '%s\n' "$ref"; return ;; esac
+	raw=$(docker buildx imagetools inspect --raw "$ref") || die "cannot fetch the manifest of $ref"
+	printf '%s' "$raw" | REF=$ref PLAT=$plat python3 -c '
+import hashlib, json, os, sys
+raw = sys.stdin.buffer.read()
+ref, plat = os.environ["REF"], os.environ["PLAT"]
+want = ref.rsplit("@", 1)[1]
+if "sha256:" + hashlib.sha256(raw).hexdigest() != want:
+    sys.exit("the manifest of %s does not hash to its digest" % ref)
+m = json.loads(raw)
+if "manifests" not in m:
+    print(ref)
+    sys.exit(0)
+osname, arch = plat.split("/")[:2]
+variant = plat.split("/")[2] if plat.count("/") == 2 else None
+hits = [d["digest"] for d in m["manifests"]
+        if d.get("platform", {}).get("os") == osname
+        and d.get("platform", {}).get("architecture") == arch
+        and (variant is None or d.get("platform", {}).get("variant") == variant)]
+if len(hits) != 1:
+    sys.exit("%s lists %d manifests for %s" % (ref, len(hits), plat))
+print(ref.rsplit("@", 1)[0] + "@" + hits[0])
+' || die "cannot pick the $plat manifest of $ref"
+}
+
 # export_ref writes an image's root filesystem (OUT.tar) and config
 # (OUT.config.json) without running it.
 export_ref() {
@@ -1125,8 +1156,12 @@ export_ref() {
 		crane export --platform "$plat" "$ref" "$out.tar"
 		crane config --platform "$plat" "$ref" >"$out.config.json"
 	elif command -v docker >/dev/null 2>&1; then
-		# Pulled every time: a base image's digest names a multi-platform
-		# index, and the engine keeps one platform per reference.
+		# A base image's digest names a multi-platform index. Pull the
+		# platform's own manifest by its digest: pulling the index for a
+		# second platform fails on engines with the containerd image store
+		# ("cannot overwrite digest"), and one reference per platform is
+		# exact anyway.
+		ref=$(platform_ref "$ref" "$plat")
 		docker pull -q --platform "$plat" "$ref" >/dev/null
 		[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = "$plat" ] ||
 			die "docker did not give the $plat image of $ref"
