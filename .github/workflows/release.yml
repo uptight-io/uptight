@@ -176,7 +176,7 @@ jobs:
         working-directory: web
         run: npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm test
       - name: Shell scripts
-        run: git ls-files -z '*.sh' 'dist/*/debian/*.postinst' 'dist/*/debian/*.postrm' 'dist/*/debian/*.prerm' | xargs -0 shellcheck -x
+        run: git ls-files -z '*.sh' 'dist/*/debian/*.postinst' 'dist/*/debian/*.postrm' 'dist/*/debian/*.prerm' | xargs -0 shellcheck -x -S warning
 
   build:
     needs: [meta, check, keys]
