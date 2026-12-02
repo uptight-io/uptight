@@ -1,6 +1,7 @@
 'use strict';
 
 const view = require('../view');
+const { rowSuffix } = require('../forecast');
 const hidden = require('../hiddengroups');
 const { safeReturn } = require('../flash');
 const { loadOncallNow } = require('../oncallnow');
@@ -90,7 +91,7 @@ function table(req, dash, nowMs, csrf, can = () => true) {
       `<a href="${view.esc(view.checkHref(r.name))}">${view.esc(r.name)}</a>${runFromHint(r)}`,
       r.type,
       ...(where ? [r.host || 'central'] : []),
-      r.message,
+      `${r.message || ''}${rowSuffix(r.disk_forecast)}`,
       view.ago(r.since, nowMs),
       view.historyBar(r.history_24h),
     ]);

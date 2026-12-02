@@ -283,6 +283,9 @@ func (v *validator) validateDefaults(d Defaults) {
 	warn := func(field, msg string) { v.warnings = append(v.warnings, "defaults: "+field+": "+msg) }
 	for _, t := range types {
 		v.patch(d.ByType[t], "by_type."+t+".", emit)
+		if d.ByType[t].ForecastWarnDays != nil && t != "disk" {
+			warn("by_type."+t+".forecast_warn_days", "acts on disk checks only; it does nothing here")
+		}
 		if t == "internal" {
 			warn("by_type."+t, `type "internal" (uptight-config) takes no defaults; this entry applies to nothing`)
 		} else if t == VulnerabilityCheckType {
@@ -324,6 +327,9 @@ func (v *validator) patch(p SettingsPatch, prefix string, emit func(field, msg s
 	}
 	if p.ConfigQuiet != nil && (p.ConfigQuiet.Duration < 0 || p.ConfigQuiet.Duration > MaxConfigQuiet) {
 		emit(prefix+"config_quiet", fmt.Sprintf("config_quiet must be between 0s and %s", MaxConfigQuiet))
+	}
+	if p.ForecastWarnDays != nil && (*p.ForecastWarnDays < 0 || *p.ForecastWarnDays > MaxForecastWarnDays) {
+		emit(prefix+"forecast_warn_days", fmt.Sprintf("forecast_warn_days must be between 0 (off) and %d", MaxForecastWarnDays))
 	}
 	if ip := p.Intermittent; ip != nil {
 		if ip.Of != nil && !validIntermittentOf(*ip.Of) {

@@ -6,6 +6,7 @@ const { KINDS } = require('../kinds');
 const { renderEditor, handleEditorPost, rejection } = require('../configforms');
 const view = require('../view');
 const { diskUsage } = require('../diskusage');
+const { forecastOf, checkLines } = require('../forecast');
 const { LATENCY_TYPES, slotBuckets, statusBar, summaryLine, resultWindow, incidentMarkers } = require('../history');
 const { latencyChart } = require('../latency');
 const { howCheckWorks } = require('../howcheck');
@@ -302,6 +303,10 @@ async function detail(req, res, api, name) {
     usageSubject: c.type === 'disk'
       ? (d.disk && d.disk.mount) || (d.discovery && d.discovery.identity) || c.name
       : c.host || c.name,
+    // A disk check's fill-time forecast (null: none, or an older central)
+    // and its lines, one per series.
+    forecast: c.type === 'disk' ? forecastOf(d.disk_forecast) : null,
+    forecastLines: c.type === 'disk' ? checkLines(d.disk_forecast) : [],
     hostTypes: HOST_TYPES,
     incidents: (incidents.data && incidents.data.items) || [],
     activeTab,

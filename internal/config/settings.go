@@ -29,6 +29,9 @@ type Settings struct {
 	// ConfigQuiet is how long the check holds its alerts after a config
 	// reload adds or changes it; 0 is no quiet.
 	ConfigQuiet time.Duration
+	// ForecastWarnDays is the disk forecast warning's horizon in days; 0
+	// is off (the default). Only disk checks act on it.
+	ForecastWarnDays int
 }
 
 // Intermittent is a check's effective intermittent-failure detection.
@@ -119,6 +122,9 @@ func (s *Settings) apply(p SettingsPatch) {
 	}
 	if p.ConfigQuiet != nil && p.ConfigQuiet.Duration >= 0 && p.ConfigQuiet.Duration <= MaxConfigQuiet {
 		s.ConfigQuiet = p.ConfigQuiet.Duration
+	}
+	if p.ForecastWarnDays != nil && *p.ForecastWarnDays >= 0 && *p.ForecastWarnDays <= MaxForecastWarnDays {
+		s.ForecastWarnDays = *p.ForecastWarnDays
 	}
 }
 

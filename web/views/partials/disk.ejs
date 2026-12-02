@@ -1,5 +1,6 @@
-<%# A disk check's latest measurement. Locals: view, disk. Fields a data
-    source did not report (no filesystem, device or sizes) are left out. -%>
+<%# A disk check's latest measurement. Locals: view, disk, and optionally
+    forecast and forecastLines (src/forecast.js). Fields a data source did
+    not report (no filesystem, device or sizes) are left out. -%>
 <div class="scroll-x">
 <table class="uptight-disk">
 <tbody>
@@ -13,6 +14,9 @@
 <% } -%>
 <tr><th>Used %</th><td><%= disk.used_pct %>%</td></tr>
 <tr><th>Inodes used %</th><td><% if (Number.isFinite(disk.inodes_used_pct)) { %><%= disk.inodes_used_pct %>%<% } else { %>not reported<% } %></td></tr>
+<% if (locals.forecast) { -%>
+<tr data-forecast-row><th>Forecast</th><td><span class="uptight-forecast<% if (forecast.state === 'filling' && forecast.criticalInHours !== null && forecast.criticalInHours <= 168) { %> soon<% } %>"><%= forecast.summary || 'no estimate yet' %></span><% (locals.forecastLines || []).forEach(line => { %><div class="help-text"><%= line %></div><% }) %></td></tr>
+<% } -%>
 </tbody>
 </table>
 </div>

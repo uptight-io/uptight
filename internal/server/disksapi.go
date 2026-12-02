@@ -13,6 +13,7 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/forecast"
 )
 
 // The disks inventory: GET /api/v1/inventory/disks lists every live disk
@@ -36,12 +37,12 @@ const (
 
 // diskSorts are the orders GET /api/v1/inventory/disks accepts; the first
 // is the default.
-var diskSorts = []string{"used", "free", "host", "mount"}
+var diskSorts = []string{"used", "fill", "free", "host", "mount"}
 
 // DisksQuery is a parsed GET /api/v1/inventory/disks query.
 type DisksQuery struct {
-	// Sort is used (fullest first), free (least free bytes first), host
-	// or mount.
+	// Sort is used (fullest first), fill (soonest to reach critical
+	// first), free (least free bytes first), host or mount.
 	Sort string
 	// Statuses keeps the disks whose status is one of them; empty keeps
 	// every disk.
@@ -135,6 +136,9 @@ type DiskRow struct {
 	// ThresholdFile is the config file of the rule, agent check or data
 	// source ("ui" for one made in the web UI); "" for default.
 	ThresholdFile string `json:"threshold_file"`
+	// Forecast is the disk's fill-time forecast (forecast.Disk); null until
+	// central's first forecast after it starts (within a minute).
+	Forecast *forecast.Disk `json:"forecast"`
 }
 
 // DisksView is the GET /api/v1/inventory/disks response.
@@ -164,6 +168,8 @@ type diskSources struct {
 	set     *sourceCheckSet
 	// latest returns a check's latest disk measurement.
 	latest func(name string) (check.DiskInfo, bool)
+	// forecast returns a check's fill-time forecast; nil: none.
+	forecast func(name string) (forecast.Disk, bool)
 }
 
 // isDiskCheck reports whether lc is a disk of an agent or of a data
@@ -275,6 +281,11 @@ func collectDisks(lcs []LiveCheck, rows []CheckStatus, in diskSources) []DiskRow
 				r = withMeasurement(r, d)
 			}
 		}
+		if in.forecast != nil {
+			if fc, ok := in.forecast(lc.Name); ok {
+				r.Forecast = &fc
+			}
+		}
 		out = append(out, r)
 	}
 	return out
@@ -310,14 +321,32 @@ func compareDiskNames(a, b DiskRow) int {
 	return cmp.Or(strings.Compare(a.Host, b.Host), strings.Compare(a.Mount, b.Mount), strings.Compare(a.Check, b.Check))
 }
 
-// sortDisks orders rows for sort: used (highest used % first), free
-// (fewest available bytes first), host (then mount) or mount (then host).
+// fillHours is r's forecast hours to critical while it is filling (0 for a
+// disk past critical that is still filling); nil otherwise.
+func fillHours(r DiskRow) *int {
+	if r.Forecast == nil || r.Forecast.State != forecast.Filling {
+		return nil
+	}
+	return r.Forecast.CriticalInHours
+}
+
+// sortDisks orders rows for sort: used (highest used % first), fill (the
+// filling disks soonest to reach critical first, then the others by used
+// %), free (fewest available bytes first), host (then mount) or mount
+// (then host).
 // Disks without the measured value go last; ties fall back to host, mount
 // and check name.
 func sortDisks(rows []DiskRow, sort string) {
 	slices.SortFunc(rows, func(a, b DiskRow) int {
 		switch sort {
 		case "used":
+			if c := compareOpt(a.UsedPct, b.UsedPct, true); c != 0 {
+				return c
+			}
+		case "fill":
+			if c := compareOpt(fillHours(a), fillHours(b), false); c != 0 {
+				return c
+			}
 			if c := compareOpt(a.UsedPct, b.UsedPct, true); c != 0 {
 				return c
 			}
@@ -389,7 +418,8 @@ func (s *Server) handleDisks(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
-	in := diskSources{outputs: s.manager.Outputs(), set: s.sourceChecks.Load(), latest: s.engine.LatestDisk}
+	in := diskSources{outputs: s.manager.Outputs(), set: s.sourceChecks.Load(), latest: s.engine.LatestDisk,
+		forecast: s.engine.DiskForecast}
 	if rt := s.runtime(); rt != nil {
 		in.cfg, in.sources = rt.Config, rt.Sources
 	}

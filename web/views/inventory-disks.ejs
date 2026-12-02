@@ -2,7 +2,7 @@
 <%- include('partials/inventory-tabs', { tab: 'disks' }) %>
 <div class="margin-bottom">
 <h1 class="no-margin">Disks</h1>
-<p class="help-text no-margin" data-disks-intro>Disks reported by agents and <a href="/settings?tab=sources">data sources</a>, one row per disk check, with the latest usage. Thresholds come from the built-in defaults (warning at 85%, critical at 95%), discovery.disk, a discovery rule, an agent check or a data source; each row says which.</p>
+<p class="help-text no-margin" data-disks-intro>Disks reported by agents and <a href="/settings?tab=sources">data sources</a>, one row per disk check, with the latest usage. Thresholds come from the built-in defaults (warning at 85%, critical at 95%), discovery.disk, a discovery rule, an agent check or a data source; each row says which. Forecast is when a disk reaches critical and 100% at the trend of its last week of usage; hover it for the detail, or sort by it to see the disks that fill up first.</p>
 </div>
 <% if (note) { -%>
 <p class="frame frame-section" data-disks-note><%= note %></p>
@@ -28,7 +28,7 @@
 <div class="frame-section no-padding scroll-x">
 <table class="table" id="disks-table">
 <thead>
-<tr><th scope="col" class="nowrap">Status</th><%- sortHeader('host', 'Host') %><%- sortHeader('mount', 'Mount') %><%- sortHeader('used', 'Used %') %><th scope="col" class="nowrap">Inodes</th><%- sortHeader('free', 'Free') %><th scope="col" class="nowrap">Thresholds</th></tr>
+<tr><th scope="col" class="nowrap">Status</th><%- sortHeader('host', 'Host') %><%- sortHeader('mount', 'Mount') %><%- sortHeader('used', 'Used %') %><th scope="col" class="nowrap">Inodes</th><%- sortHeader('free', 'Free') %><%- sortHeader('fill', 'Forecast') %><th scope="col" class="nowrap">Thresholds</th></tr>
 </thead>
 <tbody>
 <% rows.forEach(r => { -%>
@@ -39,11 +39,12 @@
 <td><%- usageCell(r) %></td>
 <td class="nowrap"><%- inodesCell(r) %></td>
 <td class="nowrap"><%- freeCell(r) %></td>
+<td><%- forecastCell(r) %></td>
 <td><%- thresholdsCell(r) %></td>
 </tr>
 <% }) -%>
 <% if (!rows.length) { -%>
-<tr class="empty-row"><td colspan="7"><%= total ? 'No disk matches these filters' : 'No disks yet: an enrolled agent reports its disks on its first push, and a data source with its first data' %></td></tr>
+<tr class="empty-row"><td colspan="8"><%= total ? 'No disk matches these filters' : 'No disks yet: an enrolled agent reports its disks on its first push, and a data source with its first data' %></td></tr>
 <% } -%>
 </tbody>
 </table>

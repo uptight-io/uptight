@@ -17,6 +17,8 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
+	"uptight.io/uptight/internal/forecast"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -124,6 +126,11 @@ type CheckSettings struct {
 	// degraded); for http-flow the default of steps without their own
 	// expect.max_ms. Omitted when none applies.
 	MaxMS int `json:"max_ms,omitempty"`
+	// ForecastWarnDays is a disk check's effective forecast_warn_days;
+	// omitted when off and for other checks. not_running says why it
+	// has no effect (the edition lacks it), "" when it runs.
+	ForecastWarnDays           int    `json:"forecast_warn_days,omitempty"`
+	ForecastWarnDaysNotRunning string `json:"forecast_warn_days_not_running,omitempty"`
 	// Intermittent is the effective intermittent-failure detection.
 	Intermittent CheckIntermittent `json:"intermittent"`
 }
@@ -201,6 +208,10 @@ type CheckDetail struct {
 	// agent; null for other checks, retired checks, and before the agent's
 	// first computed assignment.
 	DiskSpec *agentproto.DiskSpec `json:"disk_spec"`
+	// DiskForecast is a live disk check's fill-time forecast, as on GET
+	// /api/v1/inventory/disks; null for other checks and until central's
+	// first forecast after it starts.
+	DiskForecast *forecast.Disk `json:"disk_forecast"`
 	// Host is a live cpu, memory or io check's latest measurement; null
 	// otherwise.
 	Host *check.HostInfo `json:"host"`
@@ -433,8 +444,15 @@ func (s *Server) handleCheckDetail(w http.ResponseWriter, r *http.Request) {
 		Routing:     CheckRouting{Rules: []string{}, Channels: []string{}},
 		Maintenance: maintenanceRefs(s.runtime(), s.windows.Load(), name, lc.Check, lc.Services, now),
 	}
+	if lc.Check.Type == "disk" && lc.Settings.ForecastWarnDays > 0 {
+		d.Settings.ForecastWarnDays = lc.Settings.ForecastWarnDays
+		d.Settings.ForecastWarnDaysNotRunning = notRunning(edition.DiskForecastWarnings)
+	}
 	if iv, ok := s.engine.IntermittentState(name); ok {
 		d.Intermittent = &iv
+	}
+	if fc, ok := s.engine.DiskForecast(name); ok {
+		d.DiskForecast = &fc
 	}
 	if di, ok := s.engine.LatestDisk(name); ok {
 		d.Disk = &di

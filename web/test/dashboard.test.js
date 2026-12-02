@@ -492,6 +492,14 @@ test('dashboard shows disk checks under their server', async t => {
   assert.ok(!body.includes('<b>x</b>'));
 });
 
+test('a filling disk row says when it fills', async t => {
+  const rows = [row({ id: 21, name: 'app-01:disk:var', type: 'disk', agent_id: 'a9', host: 'app-01', status: 'warning',
+    message: '/var 87% used', disk_forecast: 'full in about 3 days' })];
+  const d = dashboard({ groups: [agentGroup('app-01', { status: 'warning', rows })] });
+  const { body } = await withApp(t, { dashboard: d }).then(({ app }) => get(app, '/'));
+  assert.ok(body.includes('/var 87% used · full in about 3 days'), 'detail has the forecast');
+});
+
 test('group header shows OS and platform', async t => {
   const facts = { os_name: 'Ubuntu 24.04.1 LTS', virt: 'ec2', instance_type: 't3.large', availability_zone: 'us-east-1b' };
   const d = dashboard({

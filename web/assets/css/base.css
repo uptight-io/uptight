@@ -753,6 +753,9 @@ tr.empty-row > td {
 details > summary { cursor: pointer; }
 
 .help-text { color: var(--muted); }
+/* A disk's fill-time forecast; .soon reaches critical within a week. */
+.uptight-forecast { white-space: nowrap; }
+.uptight-forecast.soon { color: var(--warn); font-weight: 600; }
 .link { color: var(--link); }
 .nowrap { white-space: nowrap; }
 .word-break { overflow-wrap: anywhere; }

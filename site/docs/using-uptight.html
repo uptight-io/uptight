@@ -106,6 +106,7 @@
 <li>Ranges are <b>24h · 7d · 30d · 90d</b>, all in UTC: one bucket per hour for 24h and 7d, one per UTC day for 30d and 90d.</li>
 <li>A response-time chart for http, http-flow, tcp, ping, dns and cert checks, agent http and tcp checks, and pm2, java, node and systemd checks with a <code>health_url</code>.</li>
 <li>A status bar: red down, amber degraded, green up, gray no data, outlined not monitored. "Degraded" means warning. Click a bar to see that hour's or day's results.</li>
+<li>Disk, CPU, memory and IO checks get a usage chart of the peak % per bucket. A disk check also shows its <a href="#disk-forecast">fill-time forecast</a> under the chart and under Latest run.</li>
 <li>Incident markers above the bar, and a summary line such as <code>99.4% up · 0.5% degraded · 0.1% down · avg 640 ms · p95 820 ms · max 17.2 s · 2 incidents · last 24h</code>.</li>
 </ul>
 <h3 id="test-now">Test now and Run now</h3>
@@ -148,9 +149,21 @@
 <p>Inventory → Disks (<code>/inventory/disks</code>, <code>GET /api/v1/inventory/disks</code>) lists every disk check from agents and data sources, one row each:</p>
 <ul>
 <li>Status (a down disk reads Critical), host (with the data source as a badge), mount (with filesystem and device), a used % bar colored against the disk's own thresholds, inode %, free space and size.</li>
+<li><b>Forecast</b>: when the disk fills at its recent rate, such as <code>full in about 3 days</code> (amber when critical is a week away or less), <code>not filling</code>, or <code>–</code> with no estimate yet. Hover for the detail. See <a href="#disk-forecast">Fill-time forecast</a>.</li>
 <li>Thresholds as warning/critical % (<code>80/90%</code>, plus <code>inodes 85/95%</code> when those differ), with a note that says where they come from: <code>built-in default</code>, <code>discovery.disk default</code>, <code>discovery rule big-disks</code>, <code>agent check data-disk</code> or <code>data source telegraf</code>. Hover to see the config file.</li>
-<li>Search by host or mount, filter by status, and sort by Used % (fullest first, the default), Free (least first), Host or Mount. 50 a page.</li>
+<li>Search by host or mount, filter by status, and sort by Used % (fullest first, the default), Forecast (soonest to reach critical first), Free (least first), Host or Mount. 50 a page.</li>
 <li><code>–</code> means not reported yet.</li>
+</ul>
+<h3 id="disk-forecast">Fill-time forecast</h3>
+<p>Uptight estimates when each disk reaches its critical threshold and 100%, from the hourly peaks of used % and inode % it already keeps. Nothing extra is collected. You see it on Inventory → Disks, on the disk check's page, and on the dashboard, where a filling disk's detail reads <code>/var 87% used · full in about 3 days</code>.</p>
+<ul>
+<li><b>How it is worked out:</b> a straight line through the last 7 days of hourly peaks, run forward at that rate. Space and inodes are forecast separately; whichever reaches critical first leads (<code>inodes full in about 2 weeks</code>).</li>
+<li><b>Cleanups and log rotation:</b> after a drop of 5 points or more, only the time since counts. A disk that is cleaned up every day is forecast from its daily highs, so you learn when the peaks reach critical.</li>
+<li><b>No estimate</b> until a disk has a day of history (and a day since its last cleanup), or when usage follows no clear trend. Hover the <code>–</code> to see why.</li>
+<li><b>Not filling</b> means flat, shrinking, or more than 90 days from critical (<code>not filling soon</code>).</li>
+<li><b>Rounded on purpose:</b> <code>about 5 hours</code>, <code>about 3 days</code>, <code>about 2 weeks</code>, never a date. It is a trend, and a deploy or a cleanup changes it.</li>
+<li><b>Warn before it fills</b> <span class="pro">Team</span>: <code>forecast_warn_days: 7</code> under <code>defaults.by_type.disk</code> (or <code>defaults</code>, an override or a disk agent check) turns a disk into a warning when the forecast says critical is 7 days away or less. Your alert rules and incidents handle it like any warning, and the message reads <code>/var 72% used (…), critical (95%) in about 3 days</code>. It is off unless you set it.</li>
+<li>The API has the full forecast: <code>forecast</code> on each <code>GET /api/v1/inventory/disks</code> row (and <code>sort=fill</code>), <code>disk_forecast</code> on <code>GET /api/v1/checks/{name}</code>. The MCP tools <code>list_disks</code> and <code>get_check</code> return it, so you can ask your assistant "which disks will fill up this week?".</li>
 </ul>
 <h3 id="java">Java</h3>
 <p>Inventory → Java (<code>/inventory/java</code>, <code>GET /api/v1/java</code>) lists one row per server and Java process: host, process (jar or main class, with its pids), vendor, version, and whether a check watches it.</p>

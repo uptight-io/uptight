@@ -28,12 +28,16 @@ const (
 	// AuditLog shows the audit log (API, MCP, web). Audit entries are
 	// recorded in every edition.
 	AuditLog Feature = "audit_log"
+	// DiskForecastWarnings turns a disk forecast into a warning
+	// (forecast_warn_days). The forecast itself is shown in every edition.
+	DiskForecastWarnings Feature = "disk_forecast_warnings"
 )
 
 // needs is the user-facing text for a feature the running edition lacks.
 var needs = map[Feature]string{
-	Escalations: "escalation and on-call need an Uptight Team license",
-	AuditLog:    "the audit log needs an Uptight Team license",
+	Escalations:          "escalation and on-call need an Uptight Team license",
+	AuditLog:             "the audit log needs an Uptight Team license",
+	DiskForecastWarnings: "disk forecast warnings (forecast_warn_days) need an Uptight Team license",
 }
 
 // Needs says, for a person, that f needs a paid license.

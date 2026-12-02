@@ -37,7 +37,17 @@ type SettingsPatch struct {
 	// level (defaults, by_type, overrides and a check). The json tag keeps
 	// the JSON of a check without the key unchanged (stored specs).
 	ConfigQuiet *Duration `yaml:"config_quiet,omitempty" json:",omitempty"`
+	// ForecastWarnDays turns an up disk into a warning when its fill-time
+	// forecast expects the critical threshold within this many days
+	// (1..MaxForecastWarnDays; unset or 0 is off). It acts on disk checks
+	// only and needs the Team edition. The json tag keeps the JSON of a
+	// check without the key unchanged (stored specs).
+	ForecastWarnDays *int `yaml:"forecast_warn_days,omitempty" json:",omitempty"`
 }
+
+// MaxForecastWarnDays is the largest forecast_warn_days: the forecast's
+// horizon.
+const MaxForecastWarnDays = 90
 
 // IntermittentPatch is the intermittent block of defaults, by_type,
 // overrides, a check and an agent check. Nil fields inherit.
