@@ -237,6 +237,14 @@ it stops. It reads ghcr.io anonymously (or with `crane`), so the packages
 must be public first (step 7).
 `--build-only DIR` writes the result without deploying, to look at first.
 
+deploy.sh also stamps every page's `site.css`, `docs.css` and `docs.js`
+URL with the file's hash (`site.css?v=…`). Cloudflare's zone setting
+Caching → Configuration → Browser Cache TTL keeps CSS and JS in browsers
+for 4 hours by default whatever `_headers` says, while pages are fetched
+again within minutes; without the stamp a returning visitor sees new HTML
+with old CSS. Setting Browser Cache TTL to "Respect Existing Headers"
+makes `_headers` apply as written.
+
 Check after the first such deploy:
 
 ```sh

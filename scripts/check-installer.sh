@@ -311,7 +311,9 @@ docker exec "$SRVC" sh -c 'echo placeholder >/repo/dist/keys/uptight-archive-key
 docker exec "$SRVC" sh /repo/deploy/cloudflare-pages/deploy.sh --build-only /out3 >"$T/out" 2>&1 || { cat "$T/out" && fail "deploy.sh without a key"; }
 docker exec "$SRVC" test ! -e /out3/install-agent.sh || fail "deploy.sh published installers without a real key"
 docker exec "$SRVC" test -s /out3/index.html || fail "deploy.sh without a key published no site"
-ok "deploy.sh without a real key publishes the site only"
+docker exec "$SRVC" sh -c 'grep -q "href=\"site.css?v=[0-9a-f]\{10\}\"" /out3/index.html && grep -q "src=\"docs.js?v=[0-9a-f]\{10\}\"" /out3/docs/index.html && ! grep -rqE "(site|docs)\.(css|js)\"" /out3 && ! find /out3 -name "*.stamp" | grep -q .' ||
+	fail "deploy.sh did not stamp every stylesheet and script URL with its hash"
+ok "deploy.sh without a real key publishes the site only, asset URLs stamped"
 
 # Dry runs, the installer piped into sh as with curl | sh.
 for img in ubuntu:18.04 ubuntu:24.04 debian:12 rockylinux/rockylinux:9 alpine:3; do
