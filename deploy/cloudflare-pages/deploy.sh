@@ -197,9 +197,12 @@ for (repo, ed), plats in sorted(signed.items()):
 text = open(src).read()
 for anchor, name in (("uptight-image", "uptight"), ("web-image", "uptight-web")):
     repo = PREFIX + "/" + name
+    # No guard against a leftover UPTIGHT_VERSION here: Compose evaluates a
+    # nested ${X:?...} even when the outer ${UPTIGHT_VERSION:+...} is unset,
+    # so any such guard breaks every plain "docker compose up". The
+    # published file simply ignores UPTIGHT_VERSION.
     line = ("x-%s: &%s ${UPTIGHT_REGISTRY:-%s}/%s:%s${UPTIGHT_EDITION:-@%s}${UPTIGHT_EDITION:+@%s}"
-            "${UPTIGHT_VERSION:+${UPTIGHT_VERSION_is_not_used:?this compose.yaml pins release %s by digest, so remove UPTIGHT_VERSION from .env and upgrade by downloading the new https://uptight.io/compose.yaml}}"
-            % (anchor, anchor, PREFIX, name, version, pins[(repo, "community")], pins[(repo, "pro")], version))
+            % (anchor, anchor, PREFIX, name, version, pins[(repo, "community")], pins[(repo, "pro")]))
     text, n = re.subn(r"(?m)^x-%s: &%s .*$" % (re.escape(anchor), re.escape(anchor)), lambda _: line, text)
     if n != 1:
         die("deploy/release/compose.yaml has no single x-...: &%s line" % anchor)

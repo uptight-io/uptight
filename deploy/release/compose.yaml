@@ -25,7 +25,8 @@
 #                     its images are pinned to the digests the maintainer
 #                     signed for one release (deploy/cloudflare-pages/
 #                     deploy.sh checks them against SHA256SUMS; a tag on
-#                     ghcr.io could be moved). Upgrade by downloading the new
+#                     ghcr.io could be moved), and ignores UPTIGHT_VERSION.
+#                     Upgrade by downloading the new
 #                     one: curl -fsSLO https://uptight.io/compose.yaml &&
 #                     docker compose up -d
 #   UPTIGHT_EDITION   -pro for the Pro edition (the published file pins the
