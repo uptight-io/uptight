@@ -3273,6 +3273,7 @@ The website lives at `https://uptight.io` on Cloudflare Pages (`deploy/cloudflar
 | Item | What |
 |---|---|
 | Kubernetes | A read-only reader per cluster: nodes and workloads (Deployments, StatefulSets, DaemonSets, CronJobs) in the inventory, with alerts for missing replicas, stuck rollouts, crash-looping pods, image pull failures, pods stuck Pending, nodes that aren't ready and failed jobs, one check per workload; a Helm chart |
+| AWS (Team) | A read-only AWS data source per account and region, through an IAM role or access key: RDS and Aurora instances in the inventory (engine and version, instance class, storage, Multi-AZ, pending maintenance), with alerts on free storage, CPU, freeable memory, connections and replica lag read from CloudWatch, and on RDS events (failover, storage full, maintenance due). EC2 and load balancers next, then Azure and Google Cloud |
 | Log checks | Alert on patterns in log files and journald, container logs later (for example more than 5 errors in 5 minutes), keeping only the matching lines, redacted, as incident evidence; not log storage or search |
 | OIDC sign-in | Sign-in with OIDC (Okta, Entra ID, Google, Keycloak, Authentik), free in every edition; roles from your identity provider's groups (Team); SCIM provisioning, team-scoped roles, SAML (ask us), and audit export and access reviews (Business) |
 
