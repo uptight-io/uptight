@@ -61,6 +61,8 @@
       </ul>
     </div>
 
+    <div class="shot-wrap">
+    <button class="shot-toggle" type="button" aria-pressed="false" aria-label="Pause the preview"><svg class="i-pause" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="1.5" width="3" height="9" rx="1"/><rect x="7" y="1.5" width="3" height="9" rx="1"/></svg><svg class="i-play" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5v9l7.5-4.5z"/></svg></button>
     <div class="shot" aria-label="Uptight dashboard preview: a check goes down, the on-call engineer is paged through ntfy, and the check recovers" role="img">
       <div class="shot-bar">
         <span class="shot-logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>uptight</span>
@@ -83,6 +85,7 @@
         </div>
       </div>
       <div class="toast"><span class="toast-dot"></span><span class="toast-text"><span class="toast-app">ntfy · now</span><b>Paged Alex (on call)</b><span>portal-orders is down: step 2: status 502</span></span></div>
+    </div>
     </div>
   </div>
 </section>
@@ -132,7 +135,7 @@
       <div class="feat"><h3>Service discovery</h3><p>Finds long-running services, disks, Java and Node processes and Docker containers on a host and watches them. systemd units wait for your approval, and discovery rules decide what is watched and what is ignored.</p></div>
       <div class="feat"><h3>Checks as code</h3><p>Checks, channels and rules are YAML in a git repository, so every change has a review and a history. The UI can own the rest.</p></div>
       <div class="feat"><h3>Servers inventory</h3><p>Every server with its facts, its checks and its open incidents on one page, whether an agent or a data source reports it.</p></div>
-      <div class="feat"><h3>Docker containers</h3><p>Each compose service or long-running container on a Linux host becomes a check that alerts when it exits, turns unhealthy, crash-loops or runs out of memory; the Docker daemon gets one too. Redeploying to a new image tag doesn't page anyone.</p></div>
+      <div class="feat"><h3>Docker containers</h3><p>Containers set to restart <code>always</code> or <code>unless-stopped</code> become checks that alert when they exit, turn unhealthy, crash-loop or run out of memory; the rest wait for your approval. The Docker daemon gets a check too, and redeploying to a new image tag doesn't page anyone.</p></div>
       <div class="feat"><h3>Vulnerabilities <em class="tag">Team</em></h3><p>Matches installed packages on Ubuntu and NixOS servers against public CVE feeds, shows which hosts need a fix, and says exactly what to run on each one, including a kernel that needs a reboot.</p></div>
       <div class="feat"><h3>Ask your AI assistant</h3><p>A read-only MCP server lets Claude, or any MCP client, answer what's down, who's on call and which servers or disks need attention, from live data.</p></div>
       <div class="feat"><h3>Status pages</h3><p>Public pages on their own listener, so the internet never touches the admin interface.</p></div>
@@ -371,6 +374,12 @@ docker compose logs uptight | grep setup_url</code></pre>
 </footer>
 
 <script>
+document.querySelectorAll('.shot-toggle').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var paused = b.parentNode.classList.toggle('paused');
+    b.setAttribute('aria-pressed', paused ? 'true' : 'false');
+  });
+});
 document.querySelectorAll('.copy').forEach(function (b) {
   b.addEventListener('click', function () {
     var t = document.getElementById(b.dataset.copy).innerText;
