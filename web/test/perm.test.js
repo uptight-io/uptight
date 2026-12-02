@@ -165,9 +165,9 @@ test('a permission refusal renders the needs-role page', async t => {
   const err = new ApiError(403, { error: 'forbidden', needs_permission: 'incident.ack' });
   assert.equal(err.message, 'You need the responder role to do this. Ask an admin to change your role (Settings → Users).');
   assert.equal(err.needsPermission, 'incident.ack');
-  assert.equal(err.needsLicence, '');
-  const edition = new ApiError(403, { error: 'the audit log needs an Uptight Team licence', needs: 'audit_log' });
-  assert.equal(edition.needsLicence, 'audit_log');
+  assert.equal(err.needsLicense, '');
+  const edition = new ApiError(403, { error: 'the audit log needs an Uptight Team license', needs: 'audit_log' });
+  assert.equal(edition.needsLicense, 'audit_log');
   assert.equal(edition.needsPermission, '');
   assert.equal(new ApiError(403, { error: 'reauthenticate', reauth: true }).reauth, true);
   assert.equal(new ApiError(401, { error: 'unauthorized', reason: 'login_required' }).reason, 'login_required');
@@ -177,7 +177,7 @@ test('a disabled user, a header conflict and an edition refusal get their own pa
   const cases = [
     [[401, { error: 'unauthorized', reason: 'user_disabled' }], 403, /Account disabled/, /Your Uptight account is disabled\. Ask an admin to enable it/],
     [[403, { error: 'forbidden' }], 403, /Access refused/, /Ask an admin \(Settings → Users\)/],
-    [[403, { error: 'audit log needs an Uptight Team licence', needs: 'audit_log' }], 403, /Not available in this edition/, /needs an Uptight Team licence/],
+    [[403, { error: 'audit log needs an Uptight Team license', needs: 'audit_log' }], 403, /Not available in this edition/, /needs an Uptight Team license/],
     [[400, { error: 'bad_request', reason: 'header_not_accepted' }], 503, /Sign-in is changing/, /changed how people sign in/],
   ];
   for (const [answer, status, title, text] of cases) {

@@ -146,11 +146,11 @@ type Server struct {
 	lastRejected string
 	// warnings are the validation warnings of the live config. Guarded by
 	// applyMu. The edition warning is not among them: it depends on the
-	// licence, which can change at runtime, so the status view adds it when
+	// license, which can change at runtime, so the status view adds it when
 	// read.
 	warnings []string
 	// escLogged is the escalations feature as last logged (escOn, escOff,
-	// or 0 before any), so the sweep logs a runtime licence change once.
+	// or 0 before any), so the sweep logs a runtime license change once.
 	escLogged atomic.Int32
 	// status is the outcome of the last reload, read without a lock.
 	status atomic.Pointer[configStatus]
@@ -832,7 +832,7 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 // ErrSecondNode is Run's error when another node already serves this
-// database and this build or licence runs one node only.
+// database and this build or license runs one node only.
 var ErrSecondNode = errors.New("another Uptight node holds the leader lease on this database; " +
 	"running more than one node (high availability) needs the Pro edition")
 

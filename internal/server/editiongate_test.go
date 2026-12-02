@@ -153,7 +153,7 @@ func TestEditionWarningOnLoadReloadAndDryRun(t *testing.T) {
 	e := newEscEnv(t)
 	w := editionWarning(configWarnings(t, e.cfgEnv))
 	require.Equal(t, "escalations: 1 escalation(s) (crit) and 1 on-call rotation(s) (primary) are accepted but not "+
-		"running: escalation and on-call need an Uptight Team licence. Alert rules still notify their own channels "+
+		"running: escalation and on-call need an Uptight Team license. Alert rules still notify their own channels "+
 		"at open, in reminders and at resolve.", w)
 
 	res := e.s.Reload(context.Background(), true)
@@ -193,7 +193,7 @@ func TestEditionWarningOnLoadReloadAndDryRun(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, body)
 	v := written(code, body)
 	require.Contains(t, editionWarning(v.Warnings), "(crit, ui-esc)")
-	require.Equal(t, "escalation and on-call need an Uptight Team licence", v.NotRunning)
+	require.Equal(t, "escalation and on-call need an Uptight Team license", v.NotRunning)
 	require.Contains(t, editionWarning(configWarnings(t, e.cfgEnv)), "(crit, ui-esc)", "a UI write updates the status")
 	code, body = e.do(t, http.MethodPut, "/api/v1/config/escalations/ui-esc",
 		putBody(t, v.Version, "name: ui-esc\nsteps:\n  - after: 10m\n    notify: [pager-b]\n"))
@@ -215,7 +215,7 @@ func TestEditionWarningOnLoadReloadAndDryRun(t *testing.T) {
 	require.Empty(t, editionWarning(v.Warnings))
 }
 
-// TestEditionWarningFollowsRuntimeEdition: a licence change at runtime (the
+// TestEditionWarningFollowsRuntimeEdition: a license change at runtime (the
 // Pro build's daily re-check calls edition.Set without a reload) shows in
 // the config status at once, in both directions, and the escalation sweep
 // logs the transition once.
@@ -241,7 +241,7 @@ func TestEditionWarningFollowsRuntimeEdition(t *testing.T) {
 	require.Equal(t, 1, strings.Count(logs.String(), "are accepted but not running"), "the sweep logs the lapse once")
 
 	editiontest.With(t, edition.Escalations)
-	require.Empty(t, editionWarning(configWarnings(t, e.cfgEnv)), "a licence shows without a reload")
+	require.Empty(t, editionWarning(configWarnings(t, e.cfgEnv)), "a license shows without a reload")
 	_, err = e.s.enqueueEscalations(ctx, time.Now(), nil)
 	require.NoError(t, err)
 	require.Contains(t, logs.String(), "escalations running again", "the sweep logs the return")
@@ -360,10 +360,10 @@ func TestMCPAuditLogWithoutFeature(t *testing.T) {
 	require.Contains(t, testutil.MCPText(t, res, 0), edition.Needs(edition.AuditLog))
 }
 
-// TestEscalationLicenceLapse: chains started with the feature stop
+// TestEscalationLicenseLapse: chains started with the feature stop
 // advancing when it goes, without being stopped; rows already queued are
 // kept; the feature's return resumes them one step per sweep.
-func TestEscalationLicenceLapse(t *testing.T) {
+func TestEscalationLicenseLapse(t *testing.T) {
 	editiontest.With(t, edition.Escalations)
 	e := newEscEnv(t)
 	ctx := context.Background()

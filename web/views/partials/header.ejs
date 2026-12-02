@@ -1,6 +1,6 @@
 <%
   const vulns = locals.summary && locals.summary.vulnerabilities;
-  // A Pro build without a licence for vulnerabilities has the page but not
+  // A Pro build without a license for vulnerabilities has the page but not
   // the feature: no Security entry. An older central (no edition) keeps it.
   const edition = locals.summary && locals.summary.edition;
   const vulnsLicensed = !(edition && Array.isArray(edition.features)) || edition.features.includes('vulnerabilities');

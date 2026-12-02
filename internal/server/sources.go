@@ -467,9 +467,9 @@ func pullerFor(typ string) (hostsource.Puller, string) {
 	p, ok := hostsource.PullerFor(typ)
 	switch {
 	case !ok:
-		return nil, "a " + typ + " source needs the Uptight Pro build with a Team licence"
+		return nil, "a " + typ + " source needs the Uptight Pro build with a Team license"
 	case !edition.Has(edition.PullSources):
-		return nil, "a " + typ + " source needs an Uptight Team licence"
+		return nil, "a " + typ + " source needs an Uptight Team license"
 	}
 	return p, ""
 }

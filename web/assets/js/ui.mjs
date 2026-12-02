@@ -97,7 +97,7 @@ function applyFilter(input) {
   }
 }
 
-// DISMISS_MS is how long a dismissed licence strip (data-dismiss-key) stays
+// DISMISS_MS is how long a dismissed license strip (data-dismiss-key) stays
 // hidden in this browser.
 const DISMISS_MS = 7 * 24 * 3600 * 1000;
 

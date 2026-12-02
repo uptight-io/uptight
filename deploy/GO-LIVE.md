@@ -21,7 +21,7 @@ gitleaks git --log-opts="--all" .                 # in uptight
 (cd ../uptight-pro && gitleaks git --log-opts="--all" .)
 ```
 
-A licence key leaked into history before: fix anything gitleaks finds
+A license key leaked into history before: fix anything gitleaks finds
 before the repository is public (rotate the key; rewriting history alone is
 not enough once it was pushed). Delete the remote branches you do not want
 public (`git ls-remote --heads origin`; origin has feature/local-signin,
@@ -187,7 +187,7 @@ add `/tmp/uptight-deploy.pub` to uptight → Settings → Deploy keys (read
 only), store the private half as uptight-pro's secret `UPTIGHT_DEPLOY_KEY`,
 then delete both files. Delete the deploy key once uptight is public.
 
-The Pro licence: `EULA.md` in uptight-pro is a **draft**. Have a lawyer
+The Pro license: `EULA.md` in uptight-pro is a **draft**. Have a lawyer
 review it, then save the final text as `EULA` (plain text, no draft
 banner) in uptight-pro. `scripts/release-build.sh` ships that file in every
 Pro package, image and tarball, and a release without it fails.
@@ -258,9 +258,9 @@ curl -fsSL https://uptight.io/compose.yaml | grep '@sha256:'                    
 docker run --rm ghcr.io/uptight-io/uptight:0.13.0 version
 ```
 
-Then remove the "Coming soon" preview banner (`<div class="preview-banner"`)
-from `site/index.html` and every page in `site/docs/`, and deploy the site
-again.
+The site no longer has the "Coming soon" banner, so deploy it only once the
+release is published (as above): until then its install commands point at
+downloads that do not exist yet.
 
 ## 11. Live demo on Fly.io (about $3-4 a month)
 
@@ -277,13 +277,13 @@ LICENSE_KEY_FILE=demo.key deploy/fly-demo-pro/deploy.sh   # checks the key, stor
 fly certs add demo.uptight.io --app uptight-demo
 ```
 
-The demo's licence key expires (90 days as the Pro README issues it): put
+The demo's license key expires (90 days as the Pro README issues it): put
 a reminder in the calendar a month before. `deploy.sh` refuses a key with
 fewer than 30 days left.
 
 `deploy/fly-demo/deploy.sh APP-NAME` here deploys the Community edition to
 an app of your own. It needs the app name, and refuses `uptight-demo` and
-any app that holds a licence key, so it cannot replace the Pro demo by
+any app that holds a license key, so it cannot replace the Pro demo by
 accident (`FORCE_PUBLIC_DEMO=1` overrides).
 
 In the Cloudflare dashboard → uptight.io → DNS, add a record:
@@ -306,8 +306,9 @@ changes: run `deploy/fly-demo-pro/deploy.sh` again; the demo restarts fresh.
   must print the tag. Release tags are bare (`0.13.0`), which Go does not
   read as module versions: to make `go install uptight.io/uptight/...@v0.13.0`
   work, also push a `v0.13.0` tag on the same commit.
-- The Pro "Buy" buttons in `site/index.html` (`data-buy`) need Stripe
-  Payment Links.
+- The pricing buttons say "Contact sales" (sales@uptight.io). Once Stripe
+  Payment Links exist, swap each `data-buy` link for its Payment Link (the
+  comment above them in `site/index.html` says how).
 - The CLA check (`.github/workflows/cla.yml`) stores signatures in
   `signatures/cla.json` on the `cla-signatures` branch. Its first step
   creates that branch (one file, no history) when it is missing; to have it

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Writes THIRD_PARTY_NOTICES: the licence texts of everything a release
+# Writes THIRD_PARTY_NOTICES: the license texts of everything a release
 # links or bundles. It works on the module this script sits in, so the Pro
 # build (the open source tree with the overlay synced on top) runs its own
 # copy with -t pro.
@@ -12,8 +12,8 @@
 #
 # Listed: the Go toolchain (standard library and runtime), every Go module
 # the packages link on linux, darwin, windows or freebsd (fails when one
-# has no licence file), and every npm package in WEBTREE/node_modules with
-# its declared licence and licence files. Sorted, so the same inputs give
+# has no license file), and every npm package in WEBTREE/node_modules with
+# its declared license and license files. Sorted, so the same inputs give
 # the same file. Uses the pinned Go (build-binaries.sh --go).
 set -eu
 PROG=notices

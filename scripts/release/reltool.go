@@ -20,14 +20,14 @@
 //	scan <path>...
 //	    Fails when a file, or a member of a .tar, .tar.gz, .tgz or .deb
 //	    (recursively), looks like a secret: a release private key, a PGP
-//	    or PEM private key, a licence key, or a file named *.key.
+//	    or PEM private key, a license key, or a file named *.key.
 //	checkbin [-version x.y.z] [-keys <list>] [-url <url>] [-go goX.Y.Z] <file>...
 //	    Checks release binaries by their names (uptight-agent-<v>-<os>-<arch>[.exe],
 //	    uptight-linux-<arch>, uptight-agent-linux-<arch>): built from the
 //	    right main package for that platform, -trimpath, CGO_ENABLED=0,
 //	    with the given Go version, version, release keys and upgrade URL.
 //	notices [-tags <tags>] [-web <tree>] [-o <file>] <package>...
-//	    THIRD_PARTY_NOTICES: the licence files of every Go module the
+//	    THIRD_PARTY_NOTICES: the license files of every Go module the
 //	    packages link (for linux, darwin, windows and freebsd), of the Go
 //	    toolchain, and of every npm package in the web tree's node_modules.
 package main
@@ -356,7 +356,7 @@ var secretPatterns = []struct {
 	{"an uptight-release private key", regexp.MustCompile(`uptight-release-private-key-v1`)},
 	{"a PGP private key", regexp.MustCompile(`BEGIN PGP PRIVATE`)},
 	{"a PEM private key", regexp.MustCompile(`-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----`)},
-	{"a licence key", regexp.MustCompile(`uptight-1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{40,}`)},
+	{"a license key", regexp.MustCompile(`uptight-1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{40,}`)},
 }
 
 func cmdScan(args []string) error {
@@ -569,7 +569,7 @@ func cmdNotices(args []string) error {
 	var b bytes.Buffer
 	b.WriteString("THIRD-PARTY SOFTWARE NOTICES\n\n" +
 		"This software includes the third-party components listed below, each\n" +
-		"under its own licence, reproduced here.\n")
+		"under its own license, reproduced here.\n")
 	if len(pkgs) > 0 {
 		if err := goNotices(&b, pkgs, *tags); err != nil {
 			return err
@@ -587,17 +587,17 @@ func cmdNotices(args []string) error {
 	return os.WriteFile(*out, b.Bytes(), 0o644)
 }
 
-var licenceFileRe = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|patents|unlicense)([.-].*)?$`)
+var licenseFileRe = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|patents|unlicense)([.-].*)?$`)
 
-// licenceFiles is the licence files at the top of dir, sorted.
-func licenceFiles(dir string) ([]string, error) {
+// licenseFiles is the license files at the top of dir, sorted.
+func licenseFiles(dir string) ([]string, error) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, e := range ents {
-		if e.Type().IsRegular() && licenceFileRe.MatchString(e.Name()) {
+		if e.Type().IsRegular() && licenseFileRe.MatchString(e.Name()) {
 			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
@@ -605,14 +605,14 @@ func licenceFiles(dir string) ([]string, error) {
 	return out, nil
 }
 
-func section(b *bytes.Buffer, title string, files []string, licence string) error {
+func section(b *bytes.Buffer, title string, files []string, license string) error {
 	b.WriteString("\n" + strings.Repeat("=", 78) + "\n" + title + "\n")
-	if licence != "" {
-		b.WriteString("License: " + licence + "\n")
+	if license != "" {
+		b.WriteString("License: " + license + "\n")
 	}
 	b.WriteString(strings.Repeat("=", 78) + "\n")
 	if len(files) == 0 {
-		b.WriteString("\n(no licence file in the package; see its declared licence above)\n")
+		b.WriteString("\n(no license file in the package; see its declared license above)\n")
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -674,7 +674,7 @@ func goNotices(b *bytes.Buffer, pkgs []string, tags string) error {
 		return errors.New("go env GOROOT GOVERSION: unexpected output")
 	}
 	b.WriteString("\nGo components: the Go standard library and runtime, and " + strconv.Itoa(len(paths)) + " modules.\n")
-	gofiles, err := licenceFiles(gl[0])
+	gofiles, err := licenseFiles(gl[0])
 	if err != nil {
 		return err
 	}
@@ -686,12 +686,12 @@ func goNotices(b *bytes.Buffer, pkgs []string, tags string) error {
 		if m.dir == "" {
 			return fmt.Errorf("module %s is not downloaded (go mod download)", p)
 		}
-		files, err := licenceFiles(m.dir)
+		files, err := licenseFiles(m.dir)
 		if err != nil {
 			return err
 		}
 		if len(files) == 0 {
-			return fmt.Errorf("module %s %s has no licence file at %s", m.path, m.version, m.dir)
+			return fmt.Errorf("module %s %s has no license file at %s", m.path, m.version, m.dir)
 		}
 		if err := section(b, "Go module "+m.path+" "+m.version, files, ""); err != nil {
 			return err
@@ -702,7 +702,7 @@ func goNotices(b *bytes.Buffer, pkgs []string, tags string) error {
 
 func npmNotices(b *bytes.Buffer, tree string) error {
 	root := filepath.Join(tree, "node_modules")
-	type pkg struct{ name, version, licence, dir string }
+	type pkg struct{ name, version, license, dir string }
 	var pkgs []pkg
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -759,11 +759,11 @@ func npmNotices(b *bytes.Buffer, tree string) error {
 			continue
 		}
 		seen[key] = true
-		files, err := licenceFiles(p.dir)
+		files, err := licenseFiles(p.dir)
 		if err != nil {
 			return err
 		}
-		if err := section(b, "npm package "+key, files, p.licence); err != nil {
+		if err := section(b, "npm package "+key, files, p.license); err != nil {
 			return err
 		}
 	}

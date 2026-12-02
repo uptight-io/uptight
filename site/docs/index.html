@@ -17,14 +17,10 @@
 <meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=blue">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="docs.css">
 </head>
 <body>
-<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
@@ -86,7 +82,7 @@ docker compose logs uptight | grep setup_url     # open it to make the first adm
 </ol>
 
 <h2 id="editions">Community and paid plans</h2>
-<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform, the push data source, and <a href="users-and-roles.html">users and roles</a> with <a href="sign-in.html">built-in sign-in</a> (local accounts with two-factor). The paid plans run the Pro build, a drop-in build of the same program published as its own <a href="downloads.html#editions">public channel</a> and unlocked by a licence key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial licence and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
+<p>The Community edition is open source (AGPL-3.0-only) and has everything above, including the agent on every platform, the push data source, and <a href="users-and-roles.html">users and roles</a> with <a href="sign-in.html">built-in sign-in</a> (local accounts with two-factor). The paid plans run the Pro build, a drop-in build of the same program published as its own <a href="downloads.html#editions">public channel</a> and unlocked by a license key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial license and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
 
 <h2 id="ports">Ports at a glance</h2>
 <table>
@@ -104,8 +100,8 @@ docker compose logs uptight | grep setup_url     # open it to make the first adm
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
-    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="../terms">Terms</a><a href="../privacy">Privacy</a><a href="../eula">EULA</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

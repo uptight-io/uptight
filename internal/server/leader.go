@@ -339,7 +339,7 @@ func (s *Server) escalationPlan(rt *Runtime) store.EscalationPlan {
 // or advances, while alert rules still notify their own channels (open,
 // reminders, resolve) and ack and resolve still stop chains. The plan is
 // never emptied instead, which would stop live chains as removed; skipping
-// the sweep keeps them, so a licence later resumes them one step per sweep.
+// the sweep keeps them, so a license later resumes them one step per sweep.
 // Escalation rows already queued still send. It is checked on every tick,
 // and a change since the last load or tick is logged once.
 func (s *Server) enqueueEscalations(ctx context.Context, now time.Time, f *store.Fence) (int, error) {

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy · Uptight</title>
+<meta name="description" content="What uptight.io, the live demo and the Uptight software collect, why, who processes it, and your rights. The software sends no telemetry.">
+<link rel="canonical" href="https://uptight.io/privacy">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Uptight">
+<meta property="og:title" content="Privacy Policy · Uptight">
+<meta property="og:description" content="What uptight.io, the live demo and the Uptight software collect, why, who processes it, and your rights. The software sends no telemetry.">
+<meta property="og:url" content="https://uptight.io/privacy">
+<meta property="og:image" content="https://uptight.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg?v=blue">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="docs/docs.css">
+<style>
+/* Legal pages: the docs layout, with an "On this page" list in place of the docs menu. */
+.legal .side h4:first-child { margin-top: 0; }
+.legal .updated { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+@media (max-width: 900px) { .legal .side { display: none; } }
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="./" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="./#features">Features</a>
+      <a href="./#agent">Agent</a>
+      <a href="./#sources">Data sources</a>
+      <a href="./#pricing">Pricing</a>
+      <a href="docs/">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/uptight-io/uptight">GitHub</a>
+  </div>
+</header>
+<div class="wrap docs legal">
+<aside class="side">
+  <nav aria-label="On this page">
+    <h4>On this page</h4>
+    <ul>
+      <li><a href="#short">The short version</a></li>
+      <li><a href="#who">Who we are</a></li>
+      <li><a href="#software">The software</a></li>
+      <li><a href="#website">The website</a></li>
+      <li><a href="#demo">The live demo</a></li>
+      <li><a href="#buying">Buying a plan</a></li>
+      <li><a href="#email">Email and support</a></li>
+      <li><a href="#github">GitHub and contributions</a></li>
+      <li><a href="#cookies">Cookies</a></li>
+      <li><a href="#processors">Who processes data for us</a></li>
+      <li><a href="#transfers">International transfers</a></li>
+      <li><a href="#retention">How long we keep it</a></li>
+      <li><a href="#rights">Your rights</a></li>
+      <li><a href="#california">California</a></li>
+      <li><a href="#security">Security</a></li>
+      <li><a href="#changes">Changes and contact</a></li>
+    </ul>
+    <h4>Legal</h4>
+    <ul>
+      <li><a href="terms">Terms of Service</a></li>
+      <li><a href="privacy" aria-current="page">Privacy Policy</a></li>
+      <li><a href="eula">Pro EULA</a></li>
+    </ul>
+  </nav>
+</aside>
+<main class="doc">
+<p class="crumbs"><a href="./">Uptight</a> / Legal</p>
+<h1>Privacy Policy</h1>
+<p class="updated">Effective December 1, 2026. Last updated December 1, 2026.</p>
+
+<h2 id="short">The short version</h2>
+<ul>
+<li><b>The software doesn't phone home.</b> Uptight has no telemetry, usage statistics or crash reports, and central and the web UI never check for new versions. License keys are checked offline. What Uptight collects about your servers stays in your own database; we never see it.</li>
+<li><b>The only time your installation reaches us</b> is when it downloads packages or agent upgrades from apt.uptight.io or downloads.uptight.io, which tells us an IP address and which version is being fetched.</li>
+<li><b>The website sets no cookies of its own</b> and uses no advertising or tracking.</li>
+<li><b>When you buy</b>, Stripe handles the payment and we keep what we need to send your license key, support you and keep tax records.</li>
+<li><b>We don't sell or share personal information</b> for advertising.</li>
+</ul>
+
+<h2 id="who">1. Who we are</h2>
+<p>Brandon McCarthy (“we”, “us”) makes Uptight and is the controller of the personal data described here. Contact us about privacy at <a href="mailto:support@uptight.io">support@uptight.io</a>.</p>
+
+<h2 id="software">2. The Uptight software</h2>
+<p>You run Uptight on your own systems: central, the web UI, the agents and your PostgreSQL database. Everything it collects about your servers, services, packages, containers, checks, incidents, users and audit history is stored in that database, under your control. <b>We do not host it, cannot see it, and are not a processor of it.</b> You decide what it collects and where alerts go.</p>
+<p>The software sends us nothing about how you use it: no telemetry, no analytics, no crash reports, no license activation. Central and the web UI do not check for updates. A license key is verified offline against a public key built into the Pro build.</p>
+<p>These are the connections an installation can make that involve us or other third parties:</p>
+<table>
+<thead><tr><th>Connection</th><th>When</th><th>Who receives it, and what</th></tr></thead>
+<tbody>
+<tr><td>Agent self-upgrade</td><td>Only when central asks an agent to upgrade (<b>Upgrade now</b> or an upgrade ring) and the agent is a macOS, Windows, FreeBSD or Linux binary install with <code>auto_upgrade</code> on (the default).</td><td>The agent downloads the release and its signature from downloads.uptight.io, unless agent.yaml sets <code>upgrade_url</code> to a mirror. We receive the host's public IP address, a User-Agent naming the agent's version (<code>uptight-agent/x.y.z</code>), and the file requested, which names the new version, operating system and architecture.</td></tr>
+<tr><td>apt packages</td><td>When a host using our apt repository runs <code>apt update</code> or installs or upgrades an Uptight package, including deb agent upgrades.</td><td>apt.uptight.io receives the host's IP address, apt's User-Agent (which names the apt version and may name the distribution) and the files requested.</td></tr>
+<tr><td>Docker images</td><td>When you pull an Uptight image.</td><td>Images are served by GitHub Container Registry (ghcr.io), under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>. We see only aggregate download counts.</td></tr>
+<tr><td>Vulnerability feeds <span class="pro">Team</span></td><td>When vulnerability detection is enabled in the Pro build.</td><td>Central downloads public data from osv-vulnerabilities.storage.googleapis.com (Google), www.cisa.gov, epss.empiricalsecurity.com and, only when NixOS servers exist, nvd.nist.gov. These are requests for public files: they send your central's IP address and a User-Agent naming Uptight's version, not your inventory. Not us.</td></tr>
+<tr><td>What you configure</td><td>Always under your control.</td><td>Alert channels (email, chat, webhooks, ntfy and others), outside checks against your targets (HTTP checks identify themselves as <code>Uptight (+https://uptight.io)</code> unless you set a User-Agent), data sources, a dead man's switch URL, and AI assistants you connect to the MCP server, which pass what they read to the AI provider you chose. None of these reach us.</td></tr>
+</tbody>
+</table>
+<p>We use the download logs only to deliver files, keep the service secure and count downloads; see <a href="#retention">how long we keep them</a>. A license key contains the licensee name you gave us when buying; it stays in your installation and is shown to its admins.</p>
+
+<h2 id="website">3. The website</h2>
+<p>uptight.io is a static site served by <b>Cloudflare Pages</b>. Like any web server, Cloudflare receives your IP address, browser User-Agent, the pages requested and the referring page in order to deliver the site and protect it from attacks. We don't use that data to identify you. Every page, font and image is served from uptight.io itself, and the site uses no analytics.</p>
+<p>The site has links to GitHub, Stripe and other sites; their own privacy policies apply when you visit them.</p>
+
+<h2 id="demo">4. The live demo</h2>
+<p>demo.uptight.io runs on <b>Fly.io</b>. It has no accounts and shows only made-up data, and it refuses every request that would change something, so it holds nothing you type. Fly.io receives your IP address and request details to serve and protect the demo, and may keep connection logs for a short time. The demo app itself does not record who visits. If you switch between light and dark themes, the demo stores your choice in a preference cookie (see <a href="#cookies">Cookies</a>).</p>
+
+<h2 id="buying">5. Buying a plan</h2>
+<p>When you buy a Team or Business plan, you pay on a checkout page hosted by <b>Stripe</b>. Stripe collects your payment card details, and we never see or store your full card number. Stripe acts as our payment processor and, for purposes such as fraud prevention and meeting its own legal obligations, as an independent controller under the <a href="https://stripe.com/privacy">Stripe Privacy Policy</a>.</p>
+<p>From Stripe we receive: your name, email address, company name if given, billing address and country, tax ID if given, the plan and billing period, payment status and history, and limited card details (brand, last four digits, expiry).</p>
+<p>We use this to:</p>
+<ul>
+<li>issue and email your license key, and replacements before it expires (to perform our contract with you);</li>
+<li>manage renewals, cancellations, plan changes and refunds (contract);</li>
+<li>keep accounting and tax records (legal obligation); and</li>
+<li>send you important notices about your Subscription, such as price changes, changes to our terms, and security notices about the software (contract and legitimate interests).</li>
+</ul>
+<p>We don't send marketing emails unless you ask for them. </p>
+
+<h2 id="email">6. Email and support</h2>
+<p>When you email us, for sales, support, refunds or anything else, we receive your email address, name and whatever you include, such as logs or configuration. Please remove secrets, tokens and license keys from what you send. We use it to answer you and keep a record of the conversation (legitimate interests, or contract when you are a customer).</p>
+
+<h2 id="github">7. GitHub and contributions</h2>
+<p>Issues, discussions, pull requests and security advisories on github.com/uptight-io are hosted by GitHub and are public (security advisories stay private until published). When you sign our Contributor License Agreement, we keep a record of your GitHub username, the comment you posted to sign it and its date, so we can show the right to distribute your contribution (legitimate interests and legal claims). <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> applies to your use of GitHub.</p>
+
+<h2 id="cookies">8. Cookies</h2>
+<ul>
+<li><b>uptight.io:</b> we set no cookies. If Cloudflare's bot protection is active, Cloudflare may set a strictly necessary security cookie (such as <code>__cf_bm</code>) to tell people from bots.</li>
+<li><b>demo.uptight.io:</b> the web UI sets preference cookies only when you use the matching control, such as <code>uptight_theme</code> (your light or dark theme, kept for a year). They hold no identifier and are never sent to anyone but the demo.</li>
+<li><b>Your own installation</b> uses sign-in and preference cookies on your own servers; they never reach us.</li>
+</ul>
+<p>There are no advertising, analytics or tracking cookies, so there is nothing to opt out of. Because we don't track you, we don't need to act on Do Not Track or Global Privacy Control signals, but we respect them.</p>
+
+<h2 id="processors">9. Who processes data for us</h2>
+<p>We use these providers to run the business. They process personal data on our behalf under data processing terms, except where noted:</p>
+<table>
+<thead><tr><th>Provider</th><th>What for</th></tr></thead>
+<tbody>
+<tr><td>Cloudflare, Inc.</td><td>Hosting uptight.io (Pages), apt.uptight.io and downloads.uptight.io (R2), DNS and protection from attacks</td></tr>
+<tr><td>Fly.io, Inc.</td><td>Hosting the live demo</td></tr>
+<tr><td>Stripe</td><td>Payments, receipts and subscriptions (also an independent controller, see section 5)</td></tr>
+<tr><td>Cloudflare, Inc. (Email Routing)</td><td>Receiving email sent to uptight.io addresses</td></tr>
+<tr><td>Google LLC (Gmail)</td><td>Sending our replies and license keys, and keeping our email</td></tr>
+<tr><td>GitHub, Inc.</td><td>Source code, issues, contributions and Docker images (under GitHub's own terms)</td></tr>
+</tbody>
+</table>
+<p>We also share information when the law requires it, to protect our rights or others' safety, or with a successor if the Uptight business is transferred (for example to a company we set up for it), in which case this policy continues to apply.</p>
+
+<h2 id="transfers">10. International transfers</h2>
+<p>Our providers are based in the United States and process data worldwide. Where personal data from the European Economic Area, the United Kingdom or Switzerland goes to a country without an adequacy decision, the transfer is covered by the EU-US Data Privacy Framework (and its UK and Swiss extensions) where the provider is certified, or by the European Commission's Standard Contractual Clauses and the UK addendum. Ask us for details.</p>
+
+<h2 id="retention">11. How long we keep it</h2>
+<ul>
+<li><b>Payment records</b> (invoices, receipts, payment history) are kept by Stripe, under its own terms and privacy policy. We keep a record of the license keys we issue to you for as long as you are a customer, and afterwards only as long as we need it to answer questions about past purchases.</li>
+<li><b>Support email:</b> up to three years after the conversation ends, unless it is part of a customer record.</li>
+<li><b>Download and server logs</b> (apt.uptight.io, downloads.uptight.io, the website and the demo): as long as the provider keeps them, and no longer than 90 days where we control it.</li>
+<li><b>CLA signatures:</b> for as long as the contribution is distributed, because they record the right to distribute it.</li>
+</ul>
+
+<h2 id="rights">12. Your rights</h2>
+<p>Depending on where you live (including in the EEA and the UK, under the GDPR and UK GDPR), you have the right to ask for access to your personal data, to have it corrected or deleted, to restrict or object to how we use it, to receive it in a portable format, and to withdraw consent where we rely on consent. To use any of these rights, email <a href="mailto:support@uptight.io">support@uptight.io</a>. We will answer within one month, and may need to confirm your identity first. We may keep information we are legally required to keep, such as tax records.</p>
+<p>The legal bases we rely on are: performing our contract with you (license keys, renewals, support for customers), legal obligations (tax and accounting records), and our legitimate interests in running, securing and improving the website, the demo and the downloads, answering messages, and recording contributions.</p>
+<p>You may also complain to your data protection authority, such as the data protection authority of your country (in the EU or UK). We'd appreciate the chance to sort it out first.</p>
+<p>Our website, demo and paid plans are meant for businesses and professionals, not children, and we do not knowingly collect personal data from anyone under 16.</p>
+
+<h2 id="california">13. California residents</h2>
+<p>If the California Consumer Privacy Act applies to you, you have the right to know what personal information we collect, use and disclose, to have it deleted or corrected, and not to be treated differently for using these rights. In the past 12 months we collected the categories described above: identifiers (name, email address, IP address), commercial information (purchases), and internet activity (requests to our servers). We collected them from you, from Stripe and from our hosting providers, for the purposes in this policy, and disclosed them only to the service providers listed in section 9. <b>We do not sell personal information or share it for cross-context behavioral advertising</b>, and we do not use or disclose sensitive personal information. To make a request, email <a href="mailto:support@uptight.io">support@uptight.io</a>; you may use an authorized agent.</p>
+
+<h2 id="security">14. Security</h2>
+<p>We keep the personal data we hold to a minimum, protect our accounts with strong authentication, and use providers with strong security practices. No system is perfectly secure; if a breach affects your personal data, we will tell you and the authorities as the law requires. To report a security problem in Uptight itself, email <a href="mailto:security@uptight.io">security@uptight.io</a> or follow our <a href="https://github.com/uptight-io/uptight/blob/main/SECURITY.md">security policy</a>.</p>
+
+<h2 id="changes">15. Changes and contact</h2>
+<p>We will post any change to this policy here with a new date, and email customers about material changes before they apply. Questions or requests: <a href="mailto:support@uptight.io">support@uptight.io</a>.</p>
+<p>See also our <a href="terms">Terms of Service</a>.</p>
+</main>
+</div>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="docs/">Docs</a><a href="./#pricing">Pricing</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="terms">Terms</a><a href="privacy" aria-current="page">Privacy</a><a href="eula">EULA</a></nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -93,7 +93,7 @@ function errorView(err, kind, name, mode) {
 
 // savedFlash is the flash after a save: saved_not_running when the API says
 // the object was saved but will not run (an escalation, an on-call rotation
-// or an alert rule with an escalation, without the licence for them), else
+// or an alert rule with an escalation, without the license for them), else
 // saved.
 function savedFlash(data) {
   return data && typeof data.not_running === 'string' && data.not_running !== '' ? 'saved_not_running' : 'saved';

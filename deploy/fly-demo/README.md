@@ -23,7 +23,7 @@ token.
 
 This directory builds the Community edition. demo.uptight.io runs the Pro
 build, deployed from the private Pro repository's `deploy/fly-demo-pro`
-with this Dockerfile and runtime (`GO_TAGS=pro`, and the licence key in the
+with this Dockerfile and runtime (`GO_TAGS=pro`, and the license key in the
 Fly secret `UPTIGHT_LICENSE`, which `entrypoint.sh` writes to
 `/etc/uptight/license.key`); deploy this one only to another app name.
 

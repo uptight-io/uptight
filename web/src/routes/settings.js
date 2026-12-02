@@ -337,7 +337,7 @@ async function auditTab(req, res, api) {
     // Central's edition does not show the audit log (403 with needs); the
     // entries are still recorded. A refused permission (needs_permission)
     // goes on to the needs-permission page.
-    if (err instanceof ApiError && err.needsLicence) {
+    if (err instanceof ApiError && err.needsLicense) {
       const needs = err.message.charAt(0).toUpperCase() + err.message.slice(1);
       return { partial: 'settings-audit', needs, filters, targetKinds: TARGET_KINDS, older: '', tableOptions: null };
     }

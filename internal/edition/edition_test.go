@@ -35,7 +35,7 @@ func TestStartRunsInOrder(t *testing.T) {
 }
 
 func TestNeeds(t *testing.T) {
-	require.Equal(t, "escalation and on-call need an Uptight Team licence", Needs(Escalations))
-	require.Equal(t, "the audit log needs an Uptight Team licence", Needs(AuditLog))
-	require.Equal(t, "pull_sources needs an Uptight Team licence", Needs(PullSources))
+	require.Equal(t, "escalation and on-call need an Uptight Team license", Needs(Escalations))
+	require.Equal(t, "the audit log needs an Uptight Team license", Needs(AuditLog))
+	require.Equal(t, "pull_sources needs an Uptight Team license", Needs(PullSources))
 }

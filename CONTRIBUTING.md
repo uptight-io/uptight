@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, fixes, docs and new checks are all welcome.
 
 ## Contributor License Agreement
 
-Uptight is open source under the AGPL v3, and is also sold as paid editions and under a commercial licence. To keep both possible, every contributor signs the [Contributor License Agreement](CLA.md) once. You keep the copyright in your work; the agreement lets the project licence it under the AGPL and under other terms.
+Uptight is open source under the AGPL v3, and is also sold as paid editions and under a commercial license. To keep both possible, every contributor signs the [Contributor License Agreement](CLA.md) once. You keep the copyright in your work; the agreement lets the project license it under the AGPL and under other terms.
 
 When you open your first pull request, a bot asks you to sign by adding a comment. It takes a minute and covers all your future contributions.
 

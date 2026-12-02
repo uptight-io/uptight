@@ -9,7 +9,7 @@
 # The public demo (demo.uptight.io, the Fly app uptight-demo) is not this
 # build: it runs the Pro build, deployed from the Pro repository's
 # deploy/fly-demo-pro/deploy.sh. So this script refuses uptight-demo, and
-# any app that holds a licence key (the Fly secret UPTIGHT_LICENSE), where
+# any app that holds a license key (the Fly secret UPTIGHT_LICENSE), where
 # the Community build would replace a Pro one. FORCE_PUBLIC_DEMO=1
 # overrides both checks.
 set -eu
@@ -32,7 +32,7 @@ fly auth whoami >/dev/null 2>&1 || { echo "log in first: fly auth login" >&2; ex
 if ! fly apps list --json | grep -q "\"$APP\""; then
   fly apps create "$APP"
 elif [ "$FORCE" != 1 ] && fly secrets list --app "$APP" --json | grep -q '"UPTIGHT_LICENSE"'; then
-  echo "refusing to deploy the Community build to $APP: it has a licence key (the Fly secret UPTIGHT_LICENSE)," >&2
+  echo "refusing to deploy the Community build to $APP: it has a license key (the Fly secret UPTIGHT_LICENSE)," >&2
   echo "so it runs the Pro build. Pick another app name, or set FORCE_PUBLIC_DEMO=1." >&2
   exit 1
 fi

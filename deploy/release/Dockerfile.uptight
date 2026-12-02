@@ -74,7 +74,7 @@ ENTRYPOINT ["/sbin/tini", "--", "uptight"]
 CMD ["server", "-c", "/etc/uptight/server.yaml"]
 
 FROM base AS edition-community
-LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.title="Uptight central"
 
 FROM base AS edition-pro

@@ -17,14 +17,10 @@
 <meta property="og:image:alt" content="Uptight: know what's running, know when it isn't. Server inventory, monitoring and alerting in one Go binary and one Postgres database.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=blue">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../site.css">
 <link rel="stylesheet" href="docs.css">
 </head>
 <body>
-<div class="preview-banner" role="note"><div class="wrap"><strong>Coming soon.</strong> Uptight is in private preview: the source, packages and downloads go public shortly, so the install commands on this site don't work yet. <a href="https://demo.uptight.io">Try the live demo</a> in the meantime.</div></div>
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="../" aria-label="Uptight home"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></a>
@@ -120,17 +116,17 @@
   packages: ["openssl", "libssl*"]   # optional: only these (globs)
   deny: ["postgresql*"]              # optional: never these; wins over packages
   allow_kernel: false                # kernel packages (linux-*) only when true</code></pre>
-<p>Central sends package names and minimum versions only, never a command. The host upgrades only packages that are installed, to newer versions from its own apt sources, never removes or downgrades one, honours <code>apt-mark hold</code> and never reboots. Anything outside these lists is refused by the host, and central shows the reason. Older agents reject the <code>remediation</code> key. See <a href="agent-linux.html#remediation">how it runs on Linux</a>, including the automatic policy (<code>vulnerability_remediation.auto</code>).</p>
+<p>Central sends package names and minimum versions only, never a command. The host upgrades only packages that are installed, to newer versions from its own apt sources, never removes or downgrades one, honors <code>apt-mark hold</code> and never reboots. Anything outside these lists is refused by the host, and central shows the reason. Older agents reject the <code>remediation</code> key. See <a href="agent-linux.html#remediation">how it runs on Linux</a>, including the automatic policy (<code>vulnerability_remediation.auto</code>).</p>
 
 <h2 id="proxy">Behind a proxy</h2>
-<p>The agent honours <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. A proxy in front of central must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> and a read timeout over 45 seconds. When central is unreachable the agent keeps results on disk (up to 24 hours or 50 MiB, oldest dropped first) and sends them when it is back.</p>
+<p>The agent honors <code>HTTPS_PROXY</code> and <code>NO_PROXY</code>. A proxy in front of central must allow request bodies of at least 14 MiB on <code>/agent/v1/</code> and a read timeout over 45 seconds. When central is unreachable the agent keeps results on disk (up to 24 hours or 50 MiB, oldest dropped first) and sends them when it is back.</p>
 </main>
 </div>
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#4493F8"/><path d="M17 22 V37 A12 12 0 0 0 41 37 V15 M31 25 L41 15 L51 25" fill="none" stroke="#04172E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>uptight</span></span>
-    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-or-later</span>
-    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a></nav>
+    <span class="muted">© 2026 Brandon McCarthy · AGPL-3.0-only</span>
+    <nav aria-label="Footer"><a href="./">Docs</a><a href="troubleshooting.html">Troubleshooting</a><a href="https://github.com/uptight-io/uptight">GitHub</a><a href="https://github.com/uptight-io/uptight#roadmap">Roadmap</a><a href="https://github.com/uptight-io/uptight/discussions/categories/ideas">Suggest a feature</a><a href="../terms">Terms</a><a href="../privacy">Privacy</a><a href="../eula">EULA</a></nav>
   </div>
 </footer>
 <script src="docs.js"></script>

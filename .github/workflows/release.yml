@@ -393,7 +393,7 @@ jobs:
       # ubuntu:18.04, never the host's, so both builds give the same debs.
       - name: Pro debs (pro-debs.sh --docker)
         run: scripts/release/pro-debs.sh --docker "$VERSION" "$RUNNER_TEMP/debs" "$RUNNER_TEMP/pro" "$RUNNER_TEMP/pro"
-      - name: No secrets, no licence
+      - name: No secrets, no license
         run: scripts/release/verify-release.sh scan "$RUNNER_TEMP/pro"
       - name: The Pro bundle (a draft-only asset)
         run: |

@@ -6,7 +6,7 @@
   var NAV = [
     ['Getting started', [
       ['index.html', 'Overview', 'introduction architecture central agent web'],
-      ['install-central.html', 'Install central', 'server postgres docker compose deb nix nixos flake build apt public_url licence license pro web ui token port 8090 8091 8092'],
+      ['install-central.html', 'Install central', 'server postgres docker compose deb nix nixos flake build apt public_url license license pro web ui token port 8090 8091 8092'],
       ['downloads.html', 'Downloads and verification', 'download release apt repository packages deb docker image ghcr tags binaries tarball sha256sums gpg signature verify keys fingerprint cosign pro channel community edition eula'],
     ]],
     ['Using Uptight', [
@@ -27,7 +27,7 @@
     ]],
     ['Help', [
       ['troubleshooting.html', 'Troubleshooting', 'error silent enroll 409 401 78 logs disk not found stale no data host key timeout upgrade rolled back self-update remediation fix now refused java node demo docker container socket'],
-      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers sso roles sign-in login two-factor'],
+      ['faq.html', 'FAQ', 'pricing pro community license ports security demo self-update mcp kubernetes logs containers sso roles sign-in login two-factor telemetry privacy feature request bug report ideas feedback support'],
     ]],
   ];
 

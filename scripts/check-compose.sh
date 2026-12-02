@@ -44,8 +44,8 @@
 #   PREV_RELEASE  the same for the previous version (default: RELEASE's
 #                 files, or this tree's, with central built as <v>-prev)
 #   PRO_RELEASE, PRO_LICENSE_FILE
-#                 a Pro release context and a licence key it accepts (a
-#                 test key, for the licence public key that Pro binary was
+#                 a Pro release context and a license key it accepts (a
+#                 test key, for the license public key that Pro binary was
 #                 built with): also test the -pro images
 #   REGISTRY=1    build PLATFORMS (default linux/amd64,linux/arm64) with a
 #                 docker-container builder, push them to a local registry:2
@@ -295,7 +295,7 @@ sha256() {
 
 # check_images CONTEXT TAG VERSION LICENSES: the binary and web tree in the
 # image are the release files (for every platform built), the users are not
-# root, and the labels say the version and licence.
+# root, and the labels say the version and license.
 check_images() {
 	local a ref want got dir
 	for a in $plat_arches; do
@@ -337,8 +337,8 @@ check_images() {
 log "building images ($PLATFORMS): $PREV_TAG, $TAG"
 build_images "$PREV_RELEASE" "$PREV_TAG" "$PREV_VERSION" community
 build_images "$RELEASE" "$TAG" "$VERSION" community
-check_images "$PREV_RELEASE" "$PREV_TAG" "$PREV_VERSION" AGPL-3.0-or-later
-check_images "$RELEASE" "$TAG" "$VERSION" AGPL-3.0-or-later
+check_images "$PREV_RELEASE" "$PREV_TAG" "$PREV_VERSION" AGPL-3.0-only
+check_images "$RELEASE" "$TAG" "$VERSION" AGPL-3.0-only
 if [ -n "${PRO_RELEASE:-}" ]; then
 	log "building images ($PLATFORMS): $TAG-pro"
 	build_images "$PRO_RELEASE" "$TAG-pro" "$VERSION" pro
@@ -487,7 +487,7 @@ if [ -n "${PRO_RELEASE:-}" ]; then
 	[ "$img" = "$REGISTRY_PREFIX/uptight:$TAG-pro" ] || die "Pro: uptight runs $img"
 	ed=$(dc logs --no-color uptight | grep '"msg":"edition' | tail -n 1)
 	case $ed in
-	*'"edition":"community"'* | *'"edition":""'* | *Community*) die "Pro: central did not take the licence: $ed" ;;
+	*'"edition":"community"'* | *'"edition":""'* | *Community*) die "Pro: central did not take the license: $ed" ;;
 	*'"edition":"'*) log "Pro: ${ed}" ;;
 	*) die "Pro: no edition line in central's log" ;;
 	esac

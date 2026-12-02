@@ -146,7 +146,7 @@ test('oncallNow keeps rotations with a current channel, three at most', () => {
 });
 
 test('rotations that are not running show no on call now line', async t => {
-  const off = { not_running: 'escalation and on-call need an Uptight Team licence' };
+  const off = { not_running: 'escalation and on-call need an Uptight Team license' };
   const { app } = await withApp(t, { oncall: [rotation('db', 'pushover-carol', off), rotation('sre-primary', 'pushover-alice', off)] });
   for (const path of ['/', '/incidents']) {
     const { status, body } = await get(app, path);

@@ -613,14 +613,14 @@ test('incidents problems by type chips', async t => {
 });
 
 test('escalation panel says when escalation is not running', async t => {
-  const needs = 'escalation and on-call need an <Uptight> Team licence';
-  // A chain started before the licence lapsed still reads running.
+  const needs = 'escalation and on-call need an <Uptight> Team license';
+  // A chain started before the license lapsed still reads running.
   const lapsed = await withApp(t, { escalation: { incident_id: 482, acked_by: '', chains: [chain()], not_running: needs } });
   const { status, body } = await get(lapsed.app, '/incidents/482');
   assert.equal(status, 200);
   const note = body.slice(body.indexOf('<h3>Escalation</h3>'), body.indexOf('<ul class="list margin-bottom">'));
   assert.ok(note.includes('data-escalation-not-running'), note);
-  assert.ok(note.includes('Escalation is not running: escalation and on-call need an &lt;Uptight&gt; Team licence.'), note);
+  assert.ok(note.includes('Escalation is not running: escalation and on-call need an &lt;Uptight&gt; Team license.'), note);
   assert.ok(note.includes("The alert rule's own channels are still notified; no escalation step is sent."), note);
   assert.ok(body.indexOf('data-escalation-not-running') < body.indexOf('step 2 of 3'), 'the note sits above the chains');
   assert.ok(!body.includes('<Uptight>'));

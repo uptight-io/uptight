@@ -75,7 +75,7 @@
           '';
 
           meta = {
-            license = lib.licenses.agpl3Plus;
+            license = lib.licenses.agpl3Only;
             description = "Uptight monitoring and alerting server";
             mainProgram = "uptight";
           };
@@ -101,7 +101,7 @@
           checkFlags = [ "-short" ];
 
           meta = {
-            license = lib.licenses.agpl3Plus;
+            license = lib.licenses.agpl3Only;
             description = "Uptight monitoring agent";
             mainProgram = "uptight-agent";
           };
@@ -171,7 +171,7 @@
           '';
 
           meta = {
-            license = lib.licenses.agpl3Plus;
+            license = lib.licenses.agpl3Only;
             description = "Uptight web UI";
             mainProgram = "uptight-web";
           };

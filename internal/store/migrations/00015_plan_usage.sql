@@ -1,6 +1,6 @@
 -- +goose Up
 -- Host bands. plan_usage is the leader's last count of the hosts
--- this installation monitors against its licence's host limit: one row,
+-- this installation monitors against its license's host limit: one row,
 -- written every maintain tick, and absent while the edition has no limit.
 -- over_since is when the count first went over max_hosts (NULL within it),
 -- kept across restarts and failovers so the 30-day grace is not reset. The

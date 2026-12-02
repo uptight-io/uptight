@@ -29,7 +29,7 @@
 #                     one: curl -fsSLO https://uptight.io/compose.yaml &&
 #                     docker compose up -d
 #   UPTIGHT_EDITION   -pro for the Pro edition (the published file pins the
-#                     Pro digests too), with a licence key:
+#                     Pro digests too), with a license key:
 #                     docker compose run --rm -T init set-license < license.key
 #   UPTIGHT_PUBLIC_URL, UPTIGHT_WEB_BIND   for a LAN trial, before the first up:
 #                     UPTIGHT_PUBLIC_URL=https://<this host's address>:8091 and
@@ -107,7 +107,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      # Pro: the licence key, if not in /etc/uptight/license.key (set-license).
+      # Pro: the license key, if not in /etc/uptight/license.key (set-license).
       UPTIGHT_LICENSE: ${UPTIGHT_LICENSE:-}
     volumes:
       - etc:/etc/uptight
