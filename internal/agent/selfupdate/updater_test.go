@@ -3,6 +3,7 @@ package selfupdate
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -204,6 +205,71 @@ func TestApplySwapsInTheSignedRelease(t *testing.T) {
 			require.Nil(t, o, "no outcome until the new binary reports")
 		})
 	}
+}
+
+// TestApplyKeyList: an agent built with a list of release keys accepts a
+// release signed with any one of them (a rotation to the spare key after
+// the current one is lost), and still refuses any other key.
+func TestApplyKeyList(t *testing.T) {
+	spare, sparePriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	third, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	name := BinaryName("1.0.1", "linux", "amd64")
+	rel := Release{Version: "1.0.1", GOOS: "linux", GOARCH: "amd64"}
+	bin := []byte("new binary 1.0.1")
+	list := func(f *fixture, more ...ed25519.PublicKey) string {
+		return f.pub + "," + FormatPublicKeys(more)
+	}
+
+	t.Run("signed by the spare key only", func(t *testing.T) {
+		f := newFixture(t)
+		f.srv.put("/rel/1.0.1/"+name, bin)
+		f.srv.put("/rel/1.0.1/"+name+".sig", signed(sparePriv, rel, bin))
+		u := f.updater("1.0.0")
+		u.Key = list(f, spare, third)
+		require.True(t, u.Status().OK, u.Status().Reason)
+		require.NoError(t, u.Apply(context.Background(), "1.0.1"))
+		require.Equal(t, "new binary 1.0.1", f.read(f.exe))
+	})
+	t.Run("signed by the current key", func(t *testing.T) {
+		f := newFixture(t)
+		f.publish("1.0.1", bin)
+		u := f.updater("1.0.0")
+		u.Key = list(f, spare)
+		require.NoError(t, u.Apply(context.Background(), "1.0.1"))
+		require.Equal(t, "new binary 1.0.1", f.read(f.exe))
+	})
+	t.Run("signed by a key not in the list", func(t *testing.T) {
+		f := newFixture(t)
+		f.srv.put("/rel/1.0.1/"+name, bin)
+		f.srv.put("/rel/1.0.1/"+name+".sig", signed(otherPriv, rel, bin))
+		u := f.updater("1.0.0")
+		u.Key = list(f, spare)
+		err := u.Apply(context.Background(), "1.0.1")
+		require.ErrorContains(t, err, "does not verify with any of this build's 2 release keys")
+		require.Equal(t, "old binary 1.0.0", f.read(f.exe))
+		require.Zero(t, f.srv.hit("/rel/1.0.1/"+name), "refused before the binary is downloaded")
+		require.Equal(t, "invalid", f.outcome().State)
+	})
+	t.Run("a malformed list disables self-update", func(t *testing.T) {
+		f := newFixture(t)
+		f.publish("1.0.1", bin)
+		for _, bad := range []string{
+			f.pub + ",",
+			f.pub + "," + f.pub,
+			list(f, spare, third, third[:0]),
+			f.pub + "," + FormatPublicKeys([]ed25519.PublicKey{spare, third}) + "," + base64.StdEncoding.EncodeToString(otherPriv.Public().(ed25519.PublicKey)),
+		} {
+			u := f.updater("1.0.0")
+			u.Key = bad
+			require.Equal(t, ReasonBadKey, u.Status().Reason, bad)
+			require.ErrorContains(t, u.Apply(context.Background(), "1.0.1"), ReasonBadKey, bad)
+		}
+		require.Equal(t, "old binary 1.0.0", f.read(f.exe))
+	})
 }
 
 func TestApplyRefusesNonNewerVersions(t *testing.T) {

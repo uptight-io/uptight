@@ -63,6 +63,12 @@
 <li>Nothing in the log at all: the service is not running. Start it (systemd, launchd, Services or rc.d) and look again.</li>
 </ol>
 <p>To find agents that stopped reporting, sort Servers by <b>Last seen</b> (least recently seen first). Each agent also has a <code>&lt;host&gt;:agent</code> heartbeat check that opens an incident when it goes silent.</p></div></details>
+<details class="qa" id="installer-refused"><summary>The installer says REFUSING</summary><div><p><code>install-agent.sh</code> and <code>install-agent.ps1</code> install only a binary whose SHA-256 is the release's (or, with <code>--version</code>, whose Ed25519 signature verifies with the release keys). <code>REFUSING: the download's SHA-256 is …</code> means the file that arrived is not the release: a proxy or mirror changed it, or the download was cut short. Nothing was installed. Try again; with <code>--upgrade-url</code>, check your mirror against the release's <a href="downloads.html#verify">signed SHA256SUMS</a>. Never work around it with <code>--skip-signature</code>.</p>
+<p>Other messages: <code>checking its signature needs OpenSSL 3</code> (a <code>--version</code> other than the current release on a host with an older OpenSSL: install the current release, and let central upgrade the agent), <code>this host is not running systemd</code> (install by hand), and <code>apt-get update failed</code> (the host cannot reach apt.uptight.io, or a proxy breaks it; nothing else was changed).</p></div></details>
+<details class="qa" id="apt-key"><summary>apt says NO_PUBKEY, EXPKEYSIG or "not signed" for apt.uptight.io</summary><div><p>The host's copy of the repository key is missing or out of date. Fetch it again, then update:</p>
+<pre><code>curl -fsSL https://uptight.io/uptight-archive-keyring.gpg | sudo tee /usr/share/keyrings/uptight-archive-keyring.gpg &gt;/dev/null
+sudo apt update</code></pre>
+<p>Hosts with the <code>uptight-archive-keyring</code> package (a dependency of every Uptight package) receive key updates with their Uptight upgrades. Check that <code>/etc/apt/sources.list.d/uptight.list</code> names <code>signed-by=/usr/share/keyrings/uptight-archive-keyring.gpg</code>.</p></div></details>
 <details class="qa" id="exit-78"><summary>The agent exits at once with status 78</summary><div><p>78 means "fix the config": the log line names the file and the key. Usually <code>central_url</code> or <code>enrollment_token</code> still holds the placeholder, or a <code>ca_file</code> or <code>secrets_file</code> it names cannot be read. On Linux the unit does not restart on 78 until you fix it and run <code>systemctl restart uptight-agent</code>.</p></div></details>
 <details class="qa" id="already-enrolled"><summary>409 agent already enrolled</summary><div><p>Another live agent already has this id. The id comes from the machine's id (<code>/etc/machine-id</code>, the Mac's hardware UUID, Windows' MachineGuid), so this is a cloned machine, or a re-installed one that lost its key.</p>
 <ul><li>A clone: give it a new machine id (Linux: <code>rm /etc/machine-id &amp;&amp; systemd-machine-id-setup</code>).</li>
@@ -107,7 +113,7 @@
 <table>
 <thead><tr><th>State</th><th>Means</th></tr></thead>
 <tbody>
-<tr><td><code>not_in_repo</code></td><td>The version is not in the host's apt sources, or, for self-update, not published at the download URL.</td></tr>
+<tr><td><code>not_in_repo</code></td><td>The version is not in the host's apt sources, or, for self-update, not published at the download URL. A deb installed with a bare <code>dpkg -i</code> has no apt source: add <a href="downloads.html#apt">apt.uptight.io</a> (the one-line installer does).</td></tr>
 <tr><td><code>locked</code></td><td>dpkg was busy, or <code>apt-get update</code> was locked or timed out.</td></tr>
 <tr><td><code>failed</code></td><td>apt failed (Fleet shows the tail of its output), or the download or the swap failed.</td></tr>
 <tr><td><code>invalid</code></td><td>A bad request, a downgrade, or a release whose signature, version, OS or architecture does not check out.</td></tr>

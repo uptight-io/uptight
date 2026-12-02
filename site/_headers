@@ -2,3 +2,24 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Cache-Control: public, max-age=300
+
+# Release files deploy/cloudflare-pages/deploy.sh adds next to the site.
+# The installers and compose.yaml change with every release: always revalidate.
+/install-agent.sh
+  Cache-Control: no-cache
+  Content-Type: text/plain; charset=utf-8
+/install-agent.ps1
+  Cache-Control: no-cache
+  Content-Type: text/plain; charset=utf-8
+/compose.yaml
+  Cache-Control: no-cache
+  Content-Type: text/plain; charset=utf-8
+/release-ed25519.pub
+  Cache-Control: no-cache
+  Content-Type: text/plain; charset=utf-8
+/uptight-archive-keyring.gpg
+  Cache-Control: no-cache
+  Content-Type: application/pgp-keys
+/uptight-archive-keyring.asc
+  Cache-Control: no-cache
+  Content-Type: application/pgp-keys

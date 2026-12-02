@@ -1,16 +1,18 @@
 // Command uptight-release makes and checks the signatures that let
 // uptight-agent replace itself with a new release (signed self-update).
 //
-// The release key is an Ed25519 key pair. Its private half is kept offline,
-// away from central and from the build that publishes agents; its public
-// half is compiled into the agents (RELEASE_PUBKEY in the Makefile). An
-// agent installs a release only when its .sig file verifies with that
-// public key and names the agent's own OS and architecture, a version newer
-// than its own, and the binary's SHA-256.
+// A release key is an Ed25519 key pair. Its private half is kept offline,
+// away from central and from the build that publishes agents; the public
+// halves of up to three release keys (the current one and offline spares)
+// are compiled into the agents as a comma-separated list (RELEASE_PUBKEY in
+// the Makefile, dist/keys/release-ed25519.pub). An agent installs a release
+// only when its .sig file verifies with one of those public keys and names
+// the agent's own OS and architecture, a version newer than its own, and
+// the binary's SHA-256.
 //
 //	uptight-release keygen -out release.key
-//	uptight-release sign -key release.key [-pub <base64>] -version 0.10.0 bin/agents/uptight-agent-0.10.0-*
-//	uptight-release verify -pub <base64> bin/agents/uptight-agent-0.10.0-linux-amd64
+//	uptight-release sign -key release.key [-pub <base64>[,<base64>...]] -version 0.10.0 bin/agents/uptight-agent-0.10.0-*
+//	uptight-release verify -pub <base64>[,<base64>...] bin/agents/uptight-agent-0.10.0-linux-amd64
 package main
 
 import (
@@ -29,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"uptight.io/uptight/internal/agent/selfupdate"
@@ -45,9 +48,12 @@ const usage = `usage: uptight-release <command>
 
 commands:
   keygen -out <file>                                   make a release key pair; prints the public key
-  sign -key <file> [-pub <base64>] -version x.y.z <binary>...
+  sign -key <file> [-pub <keys>] -version x.y.z <binary>...
                                                        write <binary>.sig next to each agent binary
-  verify -pub <base64> <binary>...                     check each binary against its .sig`
+  verify -pub <keys> <binary>...                       check each binary against its .sig
+
+<keys> is the release key list the agents are built with: one to three
+base64 public keys separated by commas.`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -273,13 +279,13 @@ func sign(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("sign", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	keyFile := fs.String("key", "", "private key file (from keygen)")
-	pubFlag := fs.String("pub", "", "the public key the binaries were built with (RELEASE_PUBKEY); checked against -key and each binary")
+	pubFlag := fs.String("pub", "", "the release key list the binaries were built with (RELEASE_PUBKEY: base64 keys, comma-separated); -key must be one of them and each binary must contain the list")
 	version := fs.String("version", "", "the release version, x.y.z")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *keyFile == "" || *version == "" || fs.NArg() == 0 {
-		fmt.Fprintln(stderr, "usage: uptight-release sign -key <file> [-pub <base64>] -version x.y.z <binary>...")
+		fmt.Fprintln(stderr, "usage: uptight-release sign -key <file> [-pub <keys>] -version x.y.z <binary>...")
 		return errUsage
 	}
 	if _, ok := agentproto.ParseStrictVersion(*version); !ok {
@@ -290,15 +296,20 @@ func sign(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	pub := priv.Public().(ed25519.PublicKey)
-	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	// list is the exact ReleaseKey string the binaries must contain.
+	var list string
 	if *pubFlag != "" {
-		want, err := selfupdate.ParsePublicKey(*pubFlag)
+		keys, err := selfupdate.ParsePublicKeys(*pubFlag)
 		if err != nil {
 			return fmt.Errorf("-pub: %w", err)
 		}
-		if !want.Equal(pub) {
-			return errors.New("-key does not match -pub: the agents would refuse these signatures")
+		if !slices.ContainsFunc(keys, func(k ed25519.PublicKey) bool { return k.Equal(pub) }) {
+			if len(keys) == 1 {
+				return errors.New("-key does not match -pub: the agents would refuse these signatures")
+			}
+			return fmt.Errorf("-key is none of the %d keys in -pub: the agents would refuse these signatures", len(keys))
 		}
+		list = selfupdate.FormatPublicKeys(keys)
 	}
 	for _, path := range fs.Args() {
 		if strings.HasSuffix(path, ".sig") {
@@ -322,8 +333,8 @@ func sign(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if *pubFlag != "" && !bytes.Contains(data, []byte(pubB64)) {
-			return fmt.Errorf("%s was not built with this release key (RELEASE_PUBKEY): it could not update itself again", path)
+		if list != "" && !containsList(data, list) {
+			return fmt.Errorf("%s was not built with this release key list (RELEASE_PUBKEY=%s): it could not update itself again", path, list)
 		}
 		sum := sha256.Sum256(data)
 		rel.SHA256 = hex.EncodeToString(sum[:])
@@ -334,6 +345,25 @@ func sign(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "signed %s (%s/%s, sha256 %s%s)\n", filepath.Base(path), rel.GOOS, rel.GOARCH, rel.SHA256, note)
 	}
 	return nil
+}
+
+// containsList reports whether data holds list as a whole ReleaseKey
+// list: an occurrence not directly after or before a comma, so a binary
+// built with "A,B" does not pass for the list "B" (nor "A,B" for "B,C").
+func containsList(data []byte, list string) bool {
+	l := []byte(list)
+	for off := 0; ; {
+		i := bytes.Index(data[off:], l)
+		if i < 0 {
+			return false
+		}
+		i += off
+		end := i + len(l)
+		if (i == 0 || data[i-1] != ',') && (end >= len(data) || data[end] != ',') {
+			return true
+		}
+		off = i + 1
+	}
 }
 
 // writeFile writes data to path (mode 0644) through a temp file and a
@@ -365,19 +395,22 @@ func writeFile(path string, data []byte) error {
 func verify(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	pubFlag := fs.String("pub", "", "the release public key, base64")
+	pubFlag := fs.String("pub", "", "the release key list: base64 public keys, comma-separated; a signature by any of them verifies")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *pubFlag == "" || fs.NArg() == 0 {
-		fmt.Fprintln(stderr, "usage: uptight-release verify -pub <base64> <binary>...")
+		fmt.Fprintln(stderr, "usage: uptight-release verify -pub <keys> <binary>...")
 		return errUsage
 	}
-	pub, err := selfupdate.ParsePublicKey(*pubFlag)
+	keys, err := selfupdate.ParsePublicKeys(*pubFlag)
 	if err != nil {
 		return fmt.Errorf("-pub: %w", err)
 	}
 	for _, path := range fs.Args() {
+		if strings.HasSuffix(path, ".sig") {
+			continue // a glob over the release directory also matches the signatures
+		}
 		raw, err := readCapped(path+".sig", selfupdate.MaxSigBytes)
 		if err != nil {
 			return err
@@ -396,7 +429,7 @@ func verify(args []string, stdout, stderr io.Writer) error {
 		}
 		sum := sha256.Sum256(data)
 		rel.SHA256 = hex.EncodeToString(sum[:])
-		if err := sig.Check(pub, rel); err != nil {
+		if err := sig.Check(keys, rel); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		fmt.Fprintf(stdout, "OK %s: %s %s/%s, sha256 %s\n", filepath.Base(path), rel.Version, rel.GOOS, rel.GOARCH, rel.SHA256)

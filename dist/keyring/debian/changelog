@@ -1,0 +1,5 @@
+uptight-archive-keyring (2026.12.01) stable; urgency=medium
+
+  * The Uptight archive signing key.
+
+ -- Brandon McCarthy <brandonmc21@users.noreply.github.com>  Tue, 01 Dec 2026 00:00:00 +0000

@@ -1,0 +1,760 @@
+# P1 of a release: builds every release file from a version tag and leaves
+# them in a DRAFT GitHub release for the owner, who rebuilds, compares and
+# signs offline (scripts/release-sign.sh), then dispatches publish.yml.
+# This workflow holds no signing key and publishes nothing: the draft is
+# private to maintainers, and the images are pushed by digest only, with
+# no tag.
+#
+#   on a tag x.y.z     the release (environment "release": the owner
+#                      approves the run before it reads the Pro staging
+#                      bucket or the live apt index)
+#   workflow_dispatch  a rehearsal (dry_run): throwaway Ed25519 and GPG
+#                      keys made in the run, test image repositories,
+#                      release-sign.sh --test-keys on CI's own build, an
+#                      independent rebuild compared with it, and publish.yml
+#                      against the uptight-test bucket. No tag, no release.
+#
+# Every step is a script in scripts/release/ that also runs locally.
+# Secrets (environment "release"): R2_READ_ACCESS_KEY_ID and
+# R2_READ_SECRET_ACCESS_KEY (token T4: object READ on uptight-pro-staging
+# and uptight-apt only; this workflow writes nothing to R2) and
+# R2_ENDPOINT. Repository: R2_TEST_ACCESS_KEY_ID, R2_TEST_SECRET_ACCESS_KEY,
+# R2_TEST_ENDPOINT (T3, uptight-test only), DOCKERHUB_USER and
+# DOCKERHUB_TOKEN (read-only, against pull limits). The R2 token is given
+# only to the steps that run aws, never to the job's environment.
+#
+# A rehearsal reads the Pro build of uptight-pro's rehearsal
+# (uptight-test/pro-staging/<v>/: run uptight-pro's release workflow with
+# the same version first) and publishes under apt/<run id>/ and
+# downloads/<run id>/ of uptight-test, so it always takes the
+# first-release path with its own throwaway keys; the --prev path is
+# rehearsed locally by scripts/release/test-signing.sh.
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Rehearse with throwaway keys (a real release runs only from a tag push)
+        type: boolean
+        default: true
+      version:
+        description: The version to rehearse (default the Makefile's VERSION)
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: '1.27.1'
+  NODE_VERSION: '22.22.0'
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.m.outputs.version }}
+      dry_run: ${{ steps.m.outputs.dry_run }}
+      image_prefix: ${{ steps.m.outputs.image_prefix }}
+      repo_central: ${{ steps.m.outputs.repo_central }}
+      repo_web: ${{ steps.m.outputs.repo_web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: m
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_VERSION: ${{ inputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -eu
+          make_version=$(sed -n 's/^VERSION=//p' Makefile)
+          if [ "$EVENT" = push ]; then
+            dry=false
+            version=$REF_NAME
+          else
+            [ "$IN_DRY_RUN" = true ] || { echo "::error::a real release runs only from a tag push"; exit 1; }
+            dry=true
+            version=${IN_VERSION:-$make_version}
+          fi
+          echo "$version" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' || { echo "::error::$version is not x.y.z"; exit 1; }
+          prefix=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          if [ "$dry" = true ]; then
+            central=$prefix/uptight-test web=$prefix/uptight-web-test
+          else
+            central=$prefix/uptight web=$prefix/uptight-web
+          fi
+          {
+            echo "version=$version"
+            echo "dry_run=$dry"
+            echo "image_prefix=$prefix"
+            echo "repo_central=$central"
+            echo "repo_web=$web"
+          } >>"$GITHUB_OUTPUT"
+          echo "release $version (dry run: $dry)"
+
+  # A rehearsal's throwaway keys. The private halves go to the jobs that
+  # sign (this run only, kept a day); they never sign anything published.
+  # The job runs (and does nothing) in a real release too: a skipped job
+  # would skip every job after it.
+  keys:
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.DRY_RUN == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.DRY_RUN == 'true'
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - if: env.DRY_RUN == 'true'
+        run: scripts/release-sign.sh --make-test-keys test-keys
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.DRY_RUN == 'true'
+        with:
+          name: test-keys
+          path: test-keys
+          retention-days: 1
+          include-hidden-files: true
+
+  check:
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: The version is the tag everywhere
+        run: |
+          set -eu
+          [ "$(sed -n 's/^VERSION=//p' Makefile)" = "$VERSION" ] || { echo "::error::Makefile VERSION is not $VERSION"; exit 1; }
+          [ "$(node -p 'require("./web/package.json").version')" = "$VERSION" ] || { echo "::error::web/package.json is not $VERSION"; exit 1; }
+          [ "$(node -p 'require("./web/package-lock.json").version')" = "$VERSION" ] || { echo "::error::web/package-lock.json is not $VERSION"; exit 1; }
+          [ "$(node -p 'require("./web/package-lock.json").packages[""].version')" = "$VERSION" ] || { echo "::error::web/package-lock.json's root package is not $VERSION"; exit 1; }
+      - name: Go
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -eu
+          [ "$(go env GOVERSION)" = "go$GO_VERSION" ] || { echo "::error::Go is $(go env GOVERSION), not go$GO_VERSION"; exit 1; }
+          go vet ./...
+          go test -short ./...
+          UPTIGHT_RELEASE_VERSION=$VERSION go test -count=1 -run '^TestMinAgentReleased$' ./internal/kinds/
+      - name: Web
+        working-directory: web
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm test
+      - name: Shell scripts
+        run: git ls-files -z '*.sh' 'dist/*/debian/*.postinst' 'dist/*/debian/*.postrm' 'dist/*/debian/*.prerm' | xargs -0 shellcheck -x
+
+  build:
+    needs: [meta, check, keys]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write      # build provenance (public repository, real release only)
+      attestations: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Outside the checkout: an untracked file would stamp the binaries
+      # vcs.modified=true, unlike the owner's clean rebuild.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.DRY_RUN == 'true'
+        with:
+          name: test-keys
+          path: ${{ runner.temp }}/test-keys
+      - name: Keys
+        run: |
+          set -eu
+          if [ "$DRY_RUN" = true ]; then
+            {
+              echo "RELEASE_PUBKEY=$(cat "$RUNNER_TEMP/test-keys/release.pub")"
+              echo "ARCHIVE_KEYRING=$RUNNER_TEMP/test-keys/keyring.gpg"
+            } >>"$GITHUB_ENV"
+            rm -rf "$RUNNER_TEMP/test-keys/gnupg" "$RUNNER_TEMP/test-keys/release.key"
+          fi
+          [ -z "$(git status --porcelain)" ] || { echo "::error::the checkout is not clean"; git status --short; exit 1; }
+      - name: Binaries, tarballs, web tree (build-binaries.sh)
+        run: scripts/release/build-binaries.sh -o "$RUNNER_TEMP/community" "$VERSION"
+      - name: Debs (build-debs.sh, in ubuntu:18.04)
+        run: |
+          set -eu
+          scripts/release/build-debs.sh --docker -o "$RUNNER_TEMP/debs" "$VERSION" "$RUNNER_TEMP/community"
+          cp "$RUNNER_TEMP"/debs/*.deb "$RUNNER_TEMP/community/"
+      - name: No secrets
+        run: scripts/release/verify-release.sh scan "$RUNNER_TEMP/community"
+      - name: Provenance
+        if: env.DRY_RUN != 'true' && github.event.repository.private == false
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/community/uptight-*
+            ${{ runner.temp }}/community/*.deb
+      # A tar keeps modes, which artifacts do not.
+      - run: tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/community.tar" community debs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: community
+          path: ${{ runner.temp }}/community.tar
+          retention-days: 7
+
+  # The only job with an R2 token, read-only: it reads uptight-pro's
+  # handoff and the live apt index. Its environment is the owner's approval
+  # of the run.
+  fetch:
+    needs: [meta, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ needs.meta.outputs.dry_run == 'true' && 'dry-run' || 'release' }}
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+    steps:
+      - name: R2 (read-only)
+        env:
+          K: ${{ secrets.R2_READ_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_READ_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -eu
+          if [ "$DRY_RUN" = true ]; then
+            K=$TK S=$TS E=$TE
+            # This run's own (empty) prefix: publish.yml writes there.
+            pro_bucket=uptight-test pro_prefix=pro-staging/$VERSION apt_bucket=uptight-test apt_prefix=apt/$RUN_ID/
+          else
+            pro_bucket=uptight-pro-staging pro_prefix=$VERSION apt_bucket=uptight-apt apt_prefix=
+          fi
+          {
+            echo "PRO_BUCKET=$pro_bucket"
+            echo "PRO_PREFIX=$pro_prefix"
+            echo "APT_BUCKET=$apt_bucket"
+            echo "APT_PREFIX=$apt_prefix"
+          } >>"$GITHUB_ENV"
+          if [ -z "$K" ] || [ -z "$S" ] || [ -z "$E" ]; then echo "::error::the R2 secrets are not set"; exit 1; fi
+      - name: Wait for uptight-pro's build (DONE, up to 45 minutes)
+        env:
+          K: ${{ secrets.R2_READ_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_READ_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+        run: |
+          set -eu
+          [ "$DRY_RUN" != true ] || { K=$TK S=$TS E=$TE; }
+          export AWS_ACCESS_KEY_ID=$K AWS_SECRET_ACCESS_KEY=$S AWS_DEFAULT_REGION=auto
+          for _ in $(seq 1 90); do
+            if aws --endpoint-url "$E" s3api head-object --bucket "$PRO_BUCKET" --key "$PRO_PREFIX/DONE" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::no $PRO_PREFIX/DONE in $PRO_BUCKET after 45 minutes: did uptight-pro's release run for $VERSION?"
+          exit 1
+      - name: Fetch the Pro build
+        env:
+          K: ${{ secrets.R2_READ_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_READ_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+        run: |
+          set -eu
+          [ "$DRY_RUN" != true ] || { K=$TK S=$TS E=$TE; }
+          export AWS_ACCESS_KEY_ID=$K AWS_SECRET_ACCESS_KEY=$S AWS_DEFAULT_REGION=auto
+          mkdir -p pro
+          aws --endpoint-url "$E" s3 cp --recursive --only-show-errors "s3://$PRO_BUCKET/$PRO_PREFIX/" pro/
+          rm pro/DONE
+          (cd pro && sha256sum --strict -c SHA256SUMS-pro)
+          # Exactly the files SHA256SUMS-pro lists, nothing else.
+          [ "$(cd pro && find . -type f ! -name SHA256SUMS-pro | sed 's|^\./||' | sort)" = "$(awk '{print $2}' pro/SHA256SUMS-pro | sort)" ] ||
+            { echo "::error::the Pro staging holds files SHA256SUMS-pro does not list"; exit 1; }
+      - name: Fetch the live apt index (S3 API, not the CDN)
+        env:
+          K: ${{ secrets.R2_READ_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_READ_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+        run: |
+          set -eu
+          [ "$DRY_RUN" != true ] || { K=$TK S=$TS E=$TE; }
+          export AWS_ACCESS_KEY_ID=$K AWS_SECRET_ACCESS_KEY=$S AWS_DEFAULT_REGION=auto
+          mkdir -p prev/dists/stable
+          if ! aws --endpoint-url "$E" s3 cp --only-show-errors "s3://$APT_BUCKET/${APT_PREFIX}dists/stable/InRelease" prev/dists/stable/InRelease 2>err; then
+            if grep -q '(404)\|Not Found\|NoSuchKey' err; then
+              echo "no published index: this is the first release"
+              touch prev/FIRST
+              exit 0
+            fi
+            cat err >&2
+            exit 1
+          fi
+          aws --endpoint-url "$E" s3 sync --only-show-errors --exclude '*' \
+            --include '*/binary-*/Packages' --include '*/binary-*/Packages.gz' \
+            "s3://$APT_BUCKET/${APT_PREFIX}dists/stable/" prev/dists/stable/
+      - run: tar -cf fetched.tar pro prev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fetched
+          path: fetched.tar
+          retention-days: 7
+
+  pro-assemble:
+    needs: [meta, build, fetch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: community
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fetched
+          path: ${{ runner.temp }}
+      - name: The Pro stage, from the Pro tarballs
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          tar -xf community.tar
+          tar -xf fetched.tar
+          mkdir -p pro/stage/uptight-web
+          for a in amd64 arm64; do
+            tar -xzf "pro/uptight-pro-$VERSION-linux-$a.tar.gz" -O "uptight-pro-$VERSION-linux-$a/uptight" >"pro/stage/uptight-linux-$a"
+            chmod 0755 "pro/stage/uptight-linux-$a"
+          done
+          tar -xzf "pro/uptight-web-pro-$VERSION.tar.gz" -C pro/stage/uptight-web --strip-components 1
+          test -s pro/stage/uptight-web/server.js
+      # --docker, as on the owner's Mac: the gzip and dpkg-deb of the pinned
+      # ubuntu:18.04, never the host's, so both builds give the same debs.
+      - name: Pro debs (pro-debs.sh --docker)
+        run: scripts/release/pro-debs.sh --docker "$VERSION" "$RUNNER_TEMP/debs" "$RUNNER_TEMP/pro" "$RUNNER_TEMP/pro"
+      - name: No secrets, no licence
+        run: scripts/release/verify-release.sh scan "$RUNNER_TEMP/pro"
+      - name: The Pro bundle (a draft-only asset)
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/pro"
+          find . -maxdepth 1 -type f -printf '%P\n' | LC_ALL=C sort |
+            tar --owner=0 --group=0 --numeric-owner --mtime=@0 -cf "$RUNNER_TEMP/uptight-pro-bundle-$VERSION.tar" -T -
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/pro.tar" pro
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pro
+          path: |
+            ${{ runner.temp }}/pro.tar
+            ${{ runner.temp }}/uptight-pro-bundle-${{ needs.meta.outputs.version }}.tar
+          retention-days: 7
+
+  images:
+    needs: [meta, build, pro-assemble]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      REPO_CENTRAL: ${{ needs.meta.outputs.repo_central }}
+      REPO_WEB: ${{ needs.meta.outputs.repo_web }}
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
+    steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: community
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pro
+          path: ${{ runner.temp }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.DOCKERHUB_USER != ''
+        with:
+          username: ${{ secrets.DOCKERHUB_USER }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build contexts (the verified binaries and web trees)
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          tar -xf community.tar
+          tar -xf pro.tar
+          for ed in community pro; do
+            src=$RUNNER_TEMP/community
+            lic=$GITHUB_WORKSPACE/LICENSE
+            if [ "$ed" = pro ]; then src=$RUNNER_TEMP/pro lic=$RUNNER_TEMP/pro/EULA; fi
+            ctx=$RUNNER_TEMP/ctx-$ed
+            mkdir -p "$ctx/doc"
+            cp "$src"/stage/uptight-linux-* "$ctx/"
+            cp -R "$src/stage/uptight-web" "$ctx/web"
+            cp "$lic" "$ctx/doc/LICENSE"
+            cp "$src/THIRD_PARTY_NOTICES" "$ctx/doc/THIRD_PARTY_NOTICES"
+          done
+      - name: Build and push by digest (no tags)
+        run: |
+          set -eu
+          : >"$RUNNER_TEMP/IMAGES"
+          for kind in uptight uptight-web; do
+            repo=$REPO_CENTRAL
+            [ "$kind" = uptight ] || repo=$REPO_WEB
+            for ed in community pro; do
+              for plat in linux/amd64 linux/arm64; do
+                docker buildx build --platform "$plat" -f "deploy/release/Dockerfile.$kind" \
+                  --build-context "release=$RUNNER_TEMP/ctx-$ed" --build-arg "EDITION=$ed" \
+                  --build-arg "VERSION=$VERSION" --build-arg "REVISION=$GITHUB_SHA" \
+                  --provenance=false --sbom=false \
+                  --output "type=image,name=$repo,push-by-digest=true,name-canonical=true,push=true" \
+                  --metadata-file "$RUNNER_TEMP/meta.json" .
+                digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
+                echo "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}'
+                echo "$repo $ed $plat $digest" | tee -a "$RUNNER_TEMP/IMAGES"
+              done
+            done
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images
+          path: ${{ runner.temp }}/IMAGES
+          retention-days: 7
+
+  index:
+    needs: [meta, build, fetch, pro-assemble]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: community
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fetched
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pro
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.DRY_RUN == 'true'
+        with:
+          name: test-keys
+          path: ${{ runner.temp }}/test-keys
+      - name: The apt index (apt-index.sh), unsigned
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          tar -xf community.tar
+          tar -xf fetched.tar
+          tar -xf pro.tar
+          mkdir -p pro-debs
+          cp pro/*.deb pro-debs/
+          keyring=$GITHUB_WORKSPACE/dist/keys/uptight-archive-keyring.gpg
+          [ "$DRY_RUN" != true ] || keyring=$RUNNER_TEMP/test-keys/keyring.gpg
+          if [ -f prev/FIRST ]; then
+            prev="--first" check="--first-release"
+          else
+            prev="--prev $RUNNER_TEMP/prev/dists/stable" check="--previous $RUNNER_TEMP/prev --keyring $keyring"
+          fi
+          # shellcheck disable=SC2086
+          "$GITHUB_WORKSPACE/scripts/release/apt-index.sh" --docker -o "$RUNNER_TEMP/apt-index-$VERSION.tar" $prev \
+            --keyring "$keyring" --main "$RUNNER_TEMP/debs" --pro "$RUNNER_TEMP/pro-debs"
+          # The owner's check, run here too so a broken index fails early.
+          "$GITHUB_WORKSPACE/scripts/release/verify-release.sh" untar "apt-index-$VERSION.tar" idx
+          # shellcheck disable=SC2086
+          "$GITHUB_WORKSPACE/scripts/release/verify-index.sh" --index idx --debs "main=$RUNNER_TEMP/debs" --debs "pro=$RUNNER_TEMP/pro-debs" $check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: index
+          path: ${{ runner.temp }}/apt-index-${{ needs.meta.outputs.version }}.tar
+          retention-days: 7
+
+  draft:
+    needs: [meta, build, pro-assemble, images, index]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write   # the draft release (real release only)
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      DRY_RUN: ${{ needs.meta.outputs.dry_run }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: community
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pro
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: index
+          path: ${{ runner.temp }}
+      - name: Assemble the draft's files and manifest.json
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          tar -xf community.tar
+          mkdir draft
+          find community -maxdepth 1 -type f -exec cp {} draft/ \;
+          cp IMAGES "apt-index-$VERSION.tar" "uptight-pro-bundle-$VERSION.tar" draft/
+          python3 -I - draft <<'PY'
+          import hashlib, json, os, sys
+          d = sys.argv[1]
+          def role(n):
+              for prefix, r in (("uptight-agent-", "agent"), ("uptight-web-", "web"), ("uptight-pro-bundle-", "pro-bundle"),
+                                ("apt-index-", "apt-index"), ("uptight-", "central")):
+                  if n.startswith(prefix):
+                      return r
+              return {"IMAGES": "images", "SHA256SUMS": "ci-sums"}.get(n, "deb" if n.endswith(".deb") else "extra")
+          files = []
+          for n in sorted(os.listdir(d)):
+              data = open(os.path.join(d, n), "rb").read()
+              files.append({"name": n, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "role": role(n)})
+          json.dump({"note": "CI's list; the owner verifies every file against a local rebuild", "files": files},
+                    open(os.path.join(d, "manifest.json"), "w"), indent=1)
+          PY
+          ls -l draft
+      - name: Draft release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/draft"
+          if gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
+            echo "::error::a release $VERSION already exists; delete the draft to rebuild it"
+            exit 1
+          fi
+          printf 'Uptight %s. DRAFT: waiting for the owner to verify and sign it (scripts/release-sign.sh).\n' "$VERSION" >"$RUNNER_TEMP/notes.md"
+          gh release create "$VERSION" --repo "$REPO" --draft --verify-tag --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" ./*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.DRY_RUN == 'true'
+        with:
+          name: draft
+          path: ${{ runner.temp }}/draft
+          retention-days: 3
+
+  # ---- rehearsal only ------------------------------------------------
+
+  # P2 with throwaway keys: CI's build is the "local rebuild" here (the
+  # rebuild job below makes an independent one), the draft comes from the
+  # artifact, and the images from the test repositories.
+  rehearse-sign:
+    needs: [meta, keys, build, fetch, pro-assemble, draft]
+    if: needs.meta.outputs.dry_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      PREFIX: ${{ needs.meta.outputs.image_prefix }}
+    steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/a
+          pattern: '{test-keys,community,fetched,pro,draft}'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: release-sign.sh --test-keys
+        run: |
+          set -eu
+          A=$RUNNER_TEMP/a X=$RUNNER_TEMP/x
+          mkdir -p "$X"
+          tar -C "$X" -xf "$A/community/community.tar"
+          tar -C "$X" -xf "$A/fetched/fetched.tar"
+          tar -C "$X" -xf "$A/pro/pro.tar"
+          chmod 0700 "$A/test-keys/gnupg"
+          chmod 0600 "$A/test-keys/release.key"
+          if [ -f "$X/prev/FIRST" ]; then prev=--first-release; else prev="--previous $X/prev"; fi
+          # shellcheck disable=SC2086
+          scripts/release-sign.sh --test-keys "$A/test-keys" --tree "$GITHUB_WORKSPACE" \
+            --local-rebuild "$X/community" --pro-rebuild "$X/pro" --from "$A/draft" \
+            --image-prefix "$PREFIX" --work "$RUNNER_TEMP/sign" --no-upload $prev "$VERSION"
+          # What publish.yml downloads: the draft plus the owner's upload.
+          mkdir -p "$RUNNER_TEMP/signed"
+          cp "$A"/draft/* "$RUNNER_TEMP/signed/"
+          cp "$RUNNER_TEMP"/sign/out/* "$RUNNER_TEMP/signed/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-release
+          path: ${{ runner.temp }}/signed
+          retention-days: 3
+
+  # An independent rebuild on a fresh runner, compared with CI's draft as
+  # the owner's Mac would (no images; the Pro files are CI's).
+  rebuild:
+    needs: [meta, keys, draft, pro-assemble]
+    if: needs.meta.outputs.dry_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/a
+          pattern: '{test-keys,pro,draft}'
+      - name: Rebuild and compare
+        run: |
+          set -eu
+          A=$RUNNER_TEMP/a X=$RUNNER_TEMP/x
+          mkdir -p "$X"
+          tar -C "$X" -xf "$A/pro/pro.tar"
+          RELEASE_PUBKEY=$(cat "$A/test-keys/release.pub") scripts/release/build-binaries.sh -o "$RUNNER_TEMP/local" "$VERSION"
+          ARCHIVE_KEYRING=$A/test-keys/keyring.gpg scripts/release/build-debs.sh --docker -o "$RUNNER_TEMP/debs" "$VERSION" "$RUNNER_TEMP/local"
+          cp "$RUNNER_TEMP"/debs/*.deb "$RUNNER_TEMP/local/"
+          scripts/release/verify-release.sh compare --version "$VERSION" --local "$RUNNER_TEMP/local" \
+            --remote "$A/draft" --pro-local "$X/pro"
+
+  rehearse-publish:
+    needs: [meta, keys, rehearse-sign, rebuild]
+    if: needs.meta.outputs.dry_run == 'true'
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.meta.outputs.version }}
+      dry_run: true
+    # What publish.yml's job asks for; a rehearsal uses only packages and
+    # id-token (it publishes no release and attests nothing).
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    secrets: inherit

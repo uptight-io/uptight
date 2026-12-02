@@ -6,7 +6,8 @@
   var NAV = [
     ['Getting started', [
       ['index.html', 'Overview', 'introduction architecture central agent web'],
-      ['install-central.html', 'Install central', 'server postgres docker deb nix nixos flake build apt public_url licence license web ui token port 8090 8091 8092'],
+      ['install-central.html', 'Install central', 'server postgres docker compose deb nix nixos flake build apt public_url licence license pro web ui token port 8090 8091 8092'],
+      ['downloads.html', 'Downloads and verification', 'download release apt repository packages deb docker image ghcr tags binaries tarball sha256sums gpg signature verify keys fingerprint cosign pro channel community edition eula'],
     ]],
     ['Using Uptight', [
       ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java containers discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet'],
@@ -14,9 +15,9 @@
       ['users-and-roles.html', 'Users and roles', 'users roles rbac permissions viewer responder editor admin none pending sso proxy header x-forwarded-user tokens api token mcp token service account ci relay token uptight_web_token auth init secrets account disable'],
     ]],
     ['Agent', [
-      ['agent-linux.html', 'Linux', 'ubuntu debian systemd deb raspberry pi arm apt nixos remediation self-update'],
+      ['agent-linux.html', 'Linux', 'ubuntu debian rocky rhel systemd deb raspberry pi arm apt install-agent.sh one-line installer curl nixos remediation self-update'],
       ['agent-macos.html', 'macOS', 'launchd plist apple silicon intel'],
-      ['agent-windows.html', 'Windows', 'service powershell programdata server'],
+      ['agent-windows.html', 'Windows', 'service powershell install-agent.ps1 one-line installer programdata server'],
       ['agent-freebsd.html', 'FreeBSD', 'rc.d daemon zfs ufs'],
       ['agent-config.html', 'Agent configuration', 'agent.yaml enrollment token central_url ca_file proxy tags state secrets upgrade_url report_packages packages_interval observe_interval remediation containers'],
       ['containers.html', 'Docker containers', 'docker container compose daemon docker.sock socket crash loop restart unhealthy health check oom out of memory image uptight.name uptight.watch restart policy containers.enabled'],

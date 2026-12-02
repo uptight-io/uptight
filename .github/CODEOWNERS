@@ -1,0 +1,14 @@
+# The release pipeline and its trust anchors: changes here decide what
+# gets built, signed and published, so the owner reviews every one. With
+# branch protection's "Require review from Code Owners", a pull request
+# touching these paths cannot merge without that review.
+/.github/                     @brandonmc21
+/scripts/release/             @brandonmc21
+/scripts/release-sign.sh      @brandonmc21
+/deploy/release/              @brandonmc21
+/deploy/install/              @brandonmc21
+/deploy/cloudflare-pages/     @brandonmc21
+/dist/keys/                   @brandonmc21
+/dist/keyring/                @brandonmc21
+/cmd/uptight-release/         @brandonmc21
+/internal/agent/selfupdate/   @brandonmc21

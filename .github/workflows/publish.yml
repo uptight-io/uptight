@@ -1,0 +1,327 @@
+# P3 of a release: publishes what the owner signed. scripts/release-sign.sh
+# dispatches it (gh workflow run publish.yml --ref <v> -f version=<v>) after
+# uploading the signatures to the draft release; the owner approves the
+# "release" environment. release.yml's rehearsal calls it with dry_run, on
+# the uptight-test bucket and the test image repositories.
+#
+# 1. Verifies the signed release against the public keys at the tag
+#    (verify-release.sh signed): SHA256SUMS.asc, every file against
+#    SHA256SUMS, every agent against its .sig, InRelease and Release.gpg,
+#    every deb against the index. Any failure stops the job before an
+#    upload.
+# 2. Uploads (r2-upload.sh): downloads (agents, central, web, extras, Pro
+#    tarballs), then apt pool/, dists/ and InRelease last.
+# 3. Smoke test: apt-get install --dry-run of the new agent on Ubuntu
+#    18.04 to 26.04 and Debian 12 and 13, and every agent URL answers.
+# 4. Checks that every image digest SHA256SUMS lists is one
+#    single-platform image of its platform (never an index, whose other
+#    platforms nobody verified), tags them (<v>, <minor>, latest and the
+#    -pro ones), checks each new index holds exactly the signed digests,
+#    signs it with cosign (keyless) and attests provenance.
+# 5. uptight-agent/LATEST (information only).
+# 6. Makes the draft's assets exactly the signed files (deletes everything
+#    else: CI's IMAGES, manifest.json and apt index, the Pro bundle, and
+#    anything added to the draft; re-uploads the verified bytes), then
+#    publishes the release.
+#
+# Environment "release" secrets: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+# R2_ENDPOINT (T1). Rehearsals: R2_TEST_* (repository) and the variable
+# R2_TEST_PUBLIC_URL (uptight-test's r2.dev URL); each rehearsal writes
+# under apt/<run id>/ and downloads/<run id>/ of uptight-test. The R2
+# token is given only to the steps that run r2-upload.sh, never to the
+# environment of the job's other steps and actions.
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release to publish (its draft must hold the owner's signatures)
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      dry_run:
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  GO_VERSION: '1.27.1'
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ inputs.dry_run && 'dry-run' || 'release' }}
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: write   # publish the release (real release only)
+      packages: write   # tag the images
+      id-token: write   # cosign keyless, provenance
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
+      - name: Version
+        run: |
+          set -eu
+          echo "$VERSION" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' || { echo "::error::$VERSION is not x.y.z"; exit 1; }
+          if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF" != "refs/tags/$VERSION" ]; then
+            echo "::error::run publish.yml from the tag: gh workflow run publish.yml --ref $VERSION -f version=$VERSION"
+            exit 1
+          fi
+      # The public keys and scripts of the tag (a rehearsal: of this run).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Download the signed release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/rel"
+          gh release view "$VERSION" --repo "$REPO" --json isDraft --jq .isDraft | grep -qx true ||
+            { echo "::error::$VERSION is not a draft release"; exit 1; }
+          gh release download "$VERSION" --repo "$REPO" --dir "$RUNNER_TEMP/rel"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.DRY_RUN == 'true'
+        with:
+          name: signed-release
+          path: ${{ runner.temp }}/rel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.DRY_RUN == 'true'
+        with:
+          name: test-keys
+          path: ${{ runner.temp }}/test-keys
+      - name: Keys and targets
+        env:
+          K: ${{ secrets.R2_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+          TEST_URL: ${{ vars.R2_TEST_PUBLIC_URL }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -eu
+          prefix=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          if [ "$DRY_RUN" = true ]; then
+            K=$TK S=$TS E=$TE
+            case $TEST_URL in
+              https://*) ;;
+              *) echo "::error::the repository variable R2_TEST_PUBLIC_URL (uptight-test's https://pub-<id>.r2.dev URL) is not set: gh variable set R2_TEST_PUBLIC_URL --body https://pub-<id>.r2.dev"; exit 1 ;;
+            esac
+            pub=$(cat "$RUNNER_TEMP/test-keys/release.pub")
+            keyring=$RUNNER_TEMP/test-keys/keyring.gpg
+            # Every rehearsal under its own prefix: its throwaway keys sign
+            # an index of its own (the first-release path), and immutable
+            # objects of an earlier rehearsal never collide with it.
+            {
+              echo "APT_BUCKET=uptight-test" ; echo "APT_PREFIX=apt/$RUN_ID"
+              echo "DL_BUCKET=uptight-test" ; echo "DL_PREFIX=downloads/$RUN_ID"
+              echo "APT_URL=${TEST_URL%/}/apt/$RUN_ID" ; echo "DL_URL=${TEST_URL%/}/downloads/$RUN_ID"
+              echo "PREFIX=$prefix" ; echo "TAG_SUFFIX=-rehearsal"
+            } >>"$GITHUB_ENV"
+          else
+            pub=$(tr -d '\n' <dist/keys/release-ed25519.pub)
+            keyring=$GITHUB_WORKSPACE/dist/keys/uptight-archive-keyring.gpg
+            {
+              echo "APT_BUCKET=uptight-apt" ; echo "APT_PREFIX="
+              echo "DL_BUCKET=uptight-downloads" ; echo "DL_PREFIX="
+              echo "APT_URL=https://apt.uptight.io" ; echo "DL_URL=https://downloads.uptight.io"
+              echo "PREFIX=$prefix" ; echo "TAG_SUFFIX="
+            } >>"$GITHUB_ENV"
+          fi
+          if [ -z "$K" ] || [ -z "$S" ] || [ -z "$E" ]; then echo "::error::the R2 secrets are not set"; exit 1; fi
+          {
+            echo "RELEASE_PUB=$pub"
+            echo "KEYRING=$keyring"
+          } >>"$GITHUB_ENV"
+
+      # ---- 1. verify: nothing is uploaded unless all of it holds
+      - name: Verify the signed release
+        run: |
+          set -eu
+          R=$RUNNER_TEMP/rel
+          # Nothing downloaded is ever run.
+          find "$R" -type f -exec chmod a-x {} +
+          GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/uptight-release" ./cmd/uptight-release
+          mkdir -p "$RUNNER_TEMP/pro" "$RUNNER_TEMP/index"
+          scripts/release/verify-release.sh untar "$R/uptight-pro-bundle-$VERSION.tar" "$RUNNER_TEMP/pro"
+          scripts/release/verify-release.sh scan "$R" "$RUNNER_TEMP/pro"
+          INDEX_OUT=$RUNNER_TEMP/index scripts/release/verify-release.sh signed --version "$VERSION" --dir "$R" --pro-dir "$RUNNER_TEMP/pro" \
+            --pub "$RELEASE_PUB" --keyring "$KEYRING" --uptight-release "$RUNNER_TEMP/uptight-release" \
+            --plan "$RUNNER_TEMP/plan" --images-out "$RUNNER_TEMP/IMAGES"
+          # The images must be exactly the eight the owner signed.
+          [ "$(wc -l <"$RUNNER_TEMP/IMAGES")" -eq 8 ] || { echo "::error::SHA256SUMS does not list 8 images"; exit 1; }
+
+      # ---- 2. upload, in order. The R2 token only here (and in LATEST).
+      - name: Upload downloads
+        env:
+          K: ${{ secrets.R2_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+        run: |
+          set -eu
+          [ "$DRY_RUN" != true ] || { K=$TK S=$TS E=$TE; }
+          AWS_ACCESS_KEY_ID=$K AWS_SECRET_ACCESS_KEY=$S R2_ENDPOINT=$E AWS_DEFAULT_REGION=auto \
+            scripts/release/r2-upload.sh downloads --bucket "$DL_BUCKET" --prefix "$DL_PREFIX" --version "$VERSION" \
+            --dir "$RUNNER_TEMP/rel" --pro-dir "$RUNNER_TEMP/pro" --sums "$RUNNER_TEMP/rel/SHA256SUMS"
+      - name: Upload apt (pool, dists, InRelease last)
+        env:
+          K: ${{ secrets.R2_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+        run: |
+          set -eu
+          [ "$DRY_RUN" != true ] || { K=$TK S=$TS E=$TE; }
+          AWS_ACCESS_KEY_ID=$K AWS_SECRET_ACCESS_KEY=$S R2_ENDPOINT=$E AWS_DEFAULT_REGION=auto \
+            scripts/release/r2-upload.sh apt --bucket "$APT_BUCKET" --prefix "$APT_PREFIX" --index "$RUNNER_TEMP/index" --plan "$RUNNER_TEMP/plan"
+
+      # ---- 3. smoke test
+      - name: apt-get install --dry-run uptight-agent=${{ inputs.version }}-0uptight1
+        run: |
+          set -eu
+          cp "$KEYRING" "$RUNNER_TEMP/uptight-archive-keyring.gpg"
+          for img in ubuntu:18.04 ubuntu:20.04 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13; do
+            ok=0
+            # The CDN may serve the old InRelease for up to max-age=60.
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+              if docker run --rm -v "$RUNNER_TEMP/uptight-archive-keyring.gpg:/usr/share/keyrings/uptight-archive-keyring.gpg:ro" \
+                -e APT_URL -e VERSION "$img" sh -ec '
+                  apt-get update -qq >/dev/null 2>&1 || true
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates >/dev/null 2>&1 || true
+                  echo "deb [signed-by=/usr/share/keyrings/uptight-archive-keyring.gpg] $APT_URL stable main" >/etc/apt/sources.list.d/uptight.list
+                  apt-get update -qq
+                  apt-get install -y --dry-run "uptight-agent=$VERSION-0uptight1" >/dev/null'; then
+                ok=1
+                break
+              fi
+              sleep 30
+            done
+            [ "$ok" = 1 ] || { echo "::error::$img cannot install uptight-agent=$VERSION-0uptight1 from $APT_URL"; exit 1; }
+            echo "$img: ok"
+          done
+      - name: Every agent URL answers
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/rel"
+          for f in uptight-agent-"$VERSION"-*; do
+            curl -fsSI -o /dev/null "$DL_URL/uptight-agent/$VERSION/$f" || { echo "::error::$DL_URL/uptight-agent/$VERSION/$f"; exit 1; }
+          done
+
+      # ---- 4. images: the signed digests, tagged
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Every signed digest is one single-platform image
+        run: scripts/release/verify-release.sh manifests --images "$RUNNER_TEMP/IMAGES" --dir "$RUNNER_TEMP/manifests" --repo-prefix "$PREFIX"
+      - name: Tag, sign
+        run: |
+          set -eu
+          minor=${VERSION%.*}
+          : >"$RUNNER_TEMP/promoted"
+          awk '{print $1}' "$RUNNER_TEMP/IMAGES" | sort -u >"$RUNNER_TEMP/repos"
+          while read -r repo; do
+            case $repo in "$PREFIX"/*) ;; *) echo "::error::$repo is not under $PREFIX"; exit 1 ;; esac
+            for ed in community pro; do
+              suffix=
+              [ "$ed" = community ] || suffix=-pro
+              refs=$(awk -v r="$repo" -v e="$ed" '$1 == r && $2 == e { print r "@" $4 }' "$RUNNER_TEMP/IMAGES")
+              [ "$(echo "$refs" | wc -l)" -eq 2 ] || { echo "::error::$repo $ed: want 2 platforms"; exit 1; }
+              tags=""
+              for t in "$VERSION" "$minor" latest; do tags="$tags -t $repo:$t$suffix$TAG_SUFFIX"; done
+              # shellcheck disable=SC2086
+              docker buildx imagetools create $tags $refs
+              # The new index: exactly the two signed digests. Its digest is
+              # computed here from the bytes checked, never taken from a tag.
+              idx=$RUNNER_TEMP/index-$ed.json
+              docker buildx imagetools inspect --raw "$repo:$VERSION$suffix$TAG_SUFFIX" >"$idx"
+              digest=sha256:$(sha256sum "$idx" | cut -d' ' -f1)
+              [ "$(jq -r '.manifests[].digest' "$idx" | sort)" = "$(echo "$refs" | sed 's/.*@//' | sort)" ] ||
+                { echo "::error::$repo:$VERSION$suffix$TAG_SUFFIX holds more than the signed digests"; exit 1; }
+              cosign sign --yes "$repo@$digest"
+              echo "$repo $digest" >>"$RUNNER_TEMP/promoted"
+            done
+          done <"$RUNNER_TEMP/repos"
+          cat "$RUNNER_TEMP/promoted"
+      # Provenance for every signed file and image digest (SHA256SUMS lists
+      # both); build provenance of the files themselves is release.yml's.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.DRY_RUN != 'true' && github.event.repository.private == false
+        with:
+          subject-checksums: ${{ runner.temp }}/rel/SHA256SUMS
+
+      # ---- 5, 6
+      - name: LATEST
+        env:
+          K: ${{ secrets.R2_ACCESS_KEY_ID }}
+          S: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          E: ${{ secrets.R2_ENDPOINT }}
+          TK: ${{ secrets.R2_TEST_ACCESS_KEY_ID }}
+          TS: ${{ secrets.R2_TEST_SECRET_ACCESS_KEY }}
+          TE: ${{ secrets.R2_TEST_ENDPOINT }}
+        run: |
+          set -eu
+          [ "$DRY_RUN" != true ] || { K=$TK S=$TS E=$TE; }
+          AWS_ACCESS_KEY_ID=$K AWS_SECRET_ACCESS_KEY=$S R2_ENDPOINT=$E AWS_DEFAULT_REGION=auto \
+            scripts/release/r2-upload.sh latest --bucket "$DL_BUCKET" --prefix "$DL_PREFIX" --version "$VERSION"
+      - name: Publish the GitHub release (the signed files only)
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          R=$RUNNER_TEMP/rel
+          # The signed files outside pro/, the agents' .sig, SHA256SUMS(.asc).
+          # The Pro bundle never appears on the AGPL repository's release,
+          # nor do CI's IMAGES, manifest.json and apt files, nor anything
+          # someone with contents: write added to the draft.
+          scripts/release/verify-release.sh public-names --sums "$R/SHA256SUMS" --version "$VERSION" >"$RUNNER_TEMP/public"
+          assets() { gh release view "$VERSION" --repo "$REPO" --json assets --jq '.assets[].name' | LC_ALL=C sort; }
+          assets | { grep -vxF -f "$RUNNER_TEMP/public" || true; } | while IFS= read -r a; do
+            echo "deleting draft asset $a"
+            gh release delete-asset "$VERSION" "$a" --repo "$REPO" --yes
+          done
+          # The verified bytes, whatever the draft holds under those names.
+          (cd "$R" && xargs -d '\n' gh release upload "$VERSION" --repo "$REPO" --clobber <"$RUNNER_TEMP/public")
+          [ "$(assets)" = "$(LC_ALL=C sort "$RUNNER_TEMP/public")" ] ||
+            { echo "::error::the draft's assets are not exactly the signed files"; exit 1; }
+          gh release edit "$VERSION" --repo "$REPO" --draft=false --latest \
+            --notes "Uptight $VERSION. Verify downloads with SHA256SUMS and SHA256SUMS.asc (https://uptight.io/docs/downloads.html)."
+          [ "$(assets)" = "$(LC_ALL=C sort "$RUNNER_TEMP/public")" ] ||
+            { echo "::error::the published release's assets changed while it was published: check it now"; exit 1; }

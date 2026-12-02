@@ -8,6 +8,24 @@ Website and docs: [uptight.io](https://uptight.io). Try the read-only [live demo
 
 ## Quick start
 
+Try a release with Docker (Linux or macOS, amd64 or arm64):
+
+```sh
+mkdir uptight && cd uptight && curl -fsSLO https://uptight.io/compose.yaml
+docker compose up -d
+docker compose logs uptight | grep setup_url    # open it to make the first admin (valid 1 hour)
+```
+
+That runs the published images (`ghcr.io/uptight-io/uptight` and `uptight-web`) with PostgreSQL, pinned by digest to the ones the release signed; to upgrade, download the new compose.yaml the same way and `docker compose up -d`. The first start writes server.yaml, the web UI's settings and every secret into the `etc` volume, and later starts keep them; see the comments at the top of [deploy/release/compose.yaml](deploy/release/compose.yaml) for a LAN trial (`UPTIGHT_PUBLIC_URL`, `UPTIGHT_WEB_BIND`), production with Caddy and Let's Encrypt (`COMPOSE_PROFILES=https`, `UPTIGHT_DOMAIN`), upgrades and backups. For production on Ubuntu or Debian, use the [apt repository](#packages-and-deployment). Then put the agent on each server:
+
+```sh
+curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- --central https://uptight.example.com --token-file /root/enroll.token
+```
+
+See [Agent install](#install). Every download is signed with keys that never touch CI ([Releasing](#releasing)).
+
+From a checkout, for development:
+
 ```sh
 make up        # builds the image, starts Postgres and Uptight with examples/config
 sleep 15
@@ -37,7 +55,7 @@ Other targets: `make build` (`bin/uptight` and `bin/uptight-agent`), `make build
 
 ## Editions and plans
 
-Uptight is open source under the AGPL v3. The **Community edition** (this repository) has no limit on hosts or checks. The **Pro build** is a drop-in replacement for the `uptight` binary and the web UI (same config, same database); a licence key turns its features on, by plan:
+Uptight is open source under the AGPL v3. The **Community edition** (this repository) has no limit on hosts or checks. The **Pro build** is a drop-in replacement for the `uptight` binary and the web UI (same config, same database, same agents); a licence key turns its features on, by plan:
 
 | Plan | Hosts | Adds |
 |---|---|---|
@@ -50,15 +68,27 @@ Uptight is open source under the AGPL v3. The **Community edition** (this reposi
 - **Over the limit, nothing stops.** The web UI shows a notice with the count and the limit, and after 30 days a notice that can't be dismissed; monitoring, alerting and every paid feature keep working. The time over the limit survives restarts and failover, and a restart that runs without the licence for a while; a licence with a different limit starts it afresh. `GET /api/v1/edition` (and `edition` in `GET /api/v1/summary`) returns the edition, plan, licensee, expiry, `max_hosts` and the host count (`hosts`: `hosts`, `max_hosts`, `state` ok, over or grace_ended, `over_since`, `grace_ends`).
 - **Audit entries are recorded in every edition**; viewing them (Settings → Audit, `GET /api/v1/audit`, the MCP `audit_log` tool) needs Team. Without it the API answers 403 with `{"error", "needs": "audit_log"}`.
 - **Escalation and on-call without Team:** the config still loads, with a warning that the escalations and rotations are accepted but not running. Alert rules still notify their own channels at open, in reminders and at resolve, so no alert is dropped; only escalation steps (including `oncall:` entries) are not sent. See [Escalation and on-call](#escalation-and-on-call).
+- **Where the Pro build comes from.** It is published openly, as its own channel next to Community, under the Uptight commercial licence (the EULA in each Pro package and image), and does nothing paid without a licence key: the `pro` component of apt.uptight.io (`deb [signed-by=…] https://apt.uptight.io stable main pro`; its `uptight` and `uptight-web` are `<version>-0uptight1+pro1`, which apt prefers to Community's `<version>-0uptight1`), the Docker tags `0.13.0-pro`, `0.13-pro` and `latest-pro` (`UPTIGHT_EDITION=-pro` in compose), and tarballs under `https://downloads.uptight.io/pro/<version>/`. Switching keeps data and configuration. Going back takes `pro` out of the source first, or the next `apt upgrade` installs Pro again: `sudo sed -i 's/ stable main pro$/ stable main/' /etc/apt/sources.list.d/uptight.list && sudo apt update && sudo apt install --allow-downgrades uptight=<version>-0uptight1 uptight-web=<version>-0uptight1` (with Docker: remove `UPTIGHT_EDITION` from `.env`, then `docker compose up -d`). The agent is the same for every plan. Community releases and their GitHub releases never contain Pro code. Nix builds are Community only.
 - A licence is checked at start-up and again every day (a key file that can't be read is tried again every hour). When it expires, paid features keep working for 14 days with a notice giving the date they stop; after that they turn off and a notice that can't be dismissed says so (high availability and vulnerability scanning change at the next restart). A licence issued as the earlier `pro` plan keeps Team's features with no host limit.
 
 ## Packages and deployment
 
-To build the Ubuntu packages for 24.04, 22.04, 20.04 or 18.04, run `make clean`, `make uptight`, `make distclean` and `make ubuntu SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`. For 24.04 and 22.04, build the web package with `make web`, `make web-test` and `make ubuntu-web SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`.
+Releases are published in the apt repository **apt.uptight.io**: one universal package per architecture serves every Ubuntu (18.04 and later) and Debian (12 and later) release. `uptight` and `uptight-agent` are built for amd64 and arm64 (the agent also for armhf), `uptight-web` for all (it needs Node 18.19 or later: Ubuntu 24.04 and Debian 12 ship it, 22.04 needs NodeSource). Package versions are `<VERSION>-0uptight1`, with no distribution suffix.
+
+```sh
+sudo install -d -m 0755 /usr/share/keyrings
+curl -fsSL https://uptight.io/uptight-archive-keyring.gpg | sudo tee /usr/share/keyrings/uptight-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/uptight-archive-keyring.gpg] https://apt.uptight.io stable main" | sudo tee /etc/apt/sources.list.d/uptight.list
+sudo apt update && sudo apt install uptight uptight-web     # central; on a monitored host: uptight-agent
+```
+
+Every release package depends on **uptight-archive-keyring**, which installs `/usr/share/keyrings/uptight-archive-keyring.gpg` (replacing the copy fetched above) and is bumped whenever the repository key's expiry is extended or the key changes, so hosts get the new key with their next Uptight upgrade, before the old one stops working. The key's fingerprint is on [uptight.io/docs/downloads](https://uptight.io/docs/downloads.html#keys); `dist/keys/` holds the public keys. Old versions stay in the repository (agent upgrade rings install exact versions).
+
+**Build your own packages** (for your own apt repository): `make clean`, `make uptight`, `make distclean` and `make ubuntu SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`; for the web package `make web`, `make web-test` and `make ubuntu-web SIGN=no PKGVER=<PKGVER> DISTROVER=<release>`. These name their packages `uptight_<VERSION>-0uptight<PKGVER>~<release>_<arch>.deb` and are built for the build host's architecture. Releases are built by `scripts/release/` instead ([Releasing](#releasing)).
 
 The web build needs Node 20.9+ or 22 (npm 10 or later) and HTTPS access to registry.npmjs.org (`npm ci` runs twice). `make ubuntu-web` runs `scripts/check-web-deb.sh` on the package before copying it out, so a package that breaks its invariants is never published. go.mod needs Go 1.27, so `scripts/build.sh` downloads a pinned, checksum-verified Go 1.27.1 into `~/.cache/uptight` on first use. It also runs `go vet` and the unit tests; the database tests need Docker and are skipped with `-short`.
 
-The build makes two packages for every release, `uptight_<VERSION>-0uptight<PKGVER>~<release>_<arch>.deb` and `uptight-agent_…`, plus `uptight-web_<VERSION>-0uptight<PKGVER>~<release>_all.deb` for 24.04 (noble) and 22.04 (jammy) only. `VERSION` is set in the Makefile; bump it or `PKGVER` for each release. The debian files live in `dist/ubuntu-<release>/debian` and `dist/web-ubuntu-<release>/debian` (keep the copies identical; `go test ./cmd/uptight` checks it, and runs the postinst's server.yaml generation on `dist/templates/server.example.yaml`, so a template edit it no longer matches fails the build) and the packaged config templates in `dist/templates`.
+The debian files live in `dist/ubuntu-<release>/debian` and `dist/web-ubuntu-<release>/debian` (keep the copies identical; `go test ./cmd/uptight` checks it, and runs the postinst's server.yaml generation on `dist/templates/server.example.yaml`, so a template edit it no longer matches fails the build) and the packaged config templates in `dist/templates`. Releases build every package from `dist/ubuntu-18.04` and `dist/web-ubuntu-22.04`.
 
 - **uptight** installs `/usr/bin/uptight`, creates the `uptight` system user and installs `uptight.service`. Templates are in `/usr/share/uptight/`: `server.example.yaml`, `secrets.example.yaml`, `env.example`, `starter.yaml` and `examples/config/`.
 - **uptight-agent** installs `/usr/bin/uptight-agent` and `uptight-agent.service`. The templates are `/usr/share/uptight-agent/agent.example.yaml` and `agent.env.example`. From 0.8.0 it also ships `/usr/lib/uptight-agent/uptight-agent-upgrade` and the units `uptight-agent-upgrade.service` and `uptight-agent-upgrade.path` (enabled on install, see [Agent upgrades](#agent-upgrades)). From 0.10.0 it also ships `uptight-agent-remediate.service` and `uptight-agent-remediate.path` (enabled on install, inert until agent.yaml sets `remediation.enabled: true`; see [Vulnerability remediation](#vulnerability-remediation-fix-now)). `scripts/check-agent-deb.sh` checks every such package, and `scripts/check-remediate-helper.sh` tests the remediation helper against a real apt in a throwaway Debian or Ubuntu container.
@@ -92,7 +122,7 @@ editor /etc/uptight/server.yaml          # database_url: postgres://uptight:<pas
 uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 systemctl restart uptight
 timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # ok (migrations run before it listens)
-apt install uptight-web                  # Ubuntu 22.04 and 24.04 (see Web UI)
+apt install uptight-web                  # needs Node 18.19+ (see Web UI)
 journalctl -u uptight -o cat | grep setup_url    # the first admin's link: http://localhost:8091/auth/setup#…
 ```
 
@@ -112,7 +142,7 @@ To get Slack alerts, create an incoming webhook in Slack, add it to `/etc/uptigh
 
 Moving a host from the manual install (`/usr/local/bin`, a unit in `/etc/systemd/system`) to the packages: a unit file in `/etc/systemd/system` overrides the packaged one, so remove it. Run `systemctl disable uptight-agent`, then `rm /etc/systemd/system/uptight-agent.service /usr/local/bin/uptight-agent`, then `systemctl daemon-reload && systemctl enable --now uptight-agent`. Do the same for `uptight` on central. The Ansible play does this for agents.
 
-Packages are built for the build host's architecture. On arm64 hosts, install the binary from `make build-linux`.
+The repository has amd64 and arm64 packages of every program (and armhf for the agent). On other architectures, use the agent binary from downloads.uptight.io.
 
 
 ### Logs
@@ -1114,12 +1144,20 @@ Linux only: systemd units, pm2 apps (they need another process's environment), c
 ### Install
 
 1. On central, pick an enrollment token from `server.yaml` (`agents.enrollment_tokens`). The package created one named `default`; add more as needed. Tags on a token (for example `env: prod`) apply to every agent enrolled with it.
-2. On the host, `apt install uptight-agent`. It creates `/etc/uptight/agent.yaml` (root, mode 0600) with every key described, `central_url` and `enrollment_token` as placeholders. Set `central_url` and `enrollment_token`, or set `UPTIGHT_ENROLLMENT_TOKEN` in `/etc/uptight/agent.env` (a plain-http central such as `http://uptight.qa.example.com` also needs `allow_insecure_http: true`). The package never replaces an existing agent.yaml or agent.env, so configuration management can put them in place before installing. Without the package, install the binary as `/usr/local/bin/uptight-agent` with `deploy/uptight-agent.service`, and `deploy/agent.example.yaml` as agent.yaml; a binary built by `make release-agents` then keeps itself up to date ([signed self-update](#signed-self-update)).
+2. On the host, the one-line installer does steps 2 and 3 (Linux, macOS, FreeBSD; `install-agent.ps1` on Windows):
+
+   ```sh
+   curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- --central https://uptight.example.com --token-file /root/enroll.token
+   ```
+
+   On Ubuntu and Debian it adds the apt.uptight.io source with its key (embedded in the script), writes agent.yaml (0600) *before* installing `uptight-agent=<version>-0uptight1`, so the postinst keeps it, and restarts the agent. Elsewhere it downloads `uptight-agent-<version>-<os>-<arch>` from downloads.uptight.io, refuses it unless its SHA-256 equals the one embedded in the script (filled in at site deploy from the release's GPG-signed `SHA256SUMS`), and installs it with the systemd unit, the launchd plist or the rc.d script. `--version` installs another release; the binary method then checks its Ed25519 `.sig` against the embedded release keys with `openssl pkeyutl -rawin` (OpenSSL 3; `--skip-signature` otherwise). Other options: `--tags k=v,…`, `--ca-file`, `--insecure-http`, `--method apt|binary`, `--upgrade-url`, `--dry-run`, `--force` (replace an existing agent.yaml; it is never replaced otherwise, so re-running upgrades) and `--uninstall`. The canonical scripts are `deploy/install/install-agent.sh` and `.ps1`; `scripts/check-installer.sh` tests them in Ubuntu, Debian, Rocky and Alpine containers, including refusing a tampered binary or signature.
+
+   By hand: `apt install uptight-agent` (from [the apt repository](#packages-and-deployment)). It creates `/etc/uptight/agent.yaml` (root, mode 0600) with every key described, `central_url` and `enrollment_token` as placeholders. Set `central_url` and `enrollment_token`, or set `UPTIGHT_ENROLLMENT_TOKEN` in `/etc/uptight/agent.env` (a plain-http central such as `http://uptight.qa.example.com` also needs `allow_insecure_http: true`). The package never replaces an existing agent.yaml or agent.env, so configuration management can put them in place before installing. Without the package, install the binary as `/usr/local/bin/uptight-agent` with `deploy/uptight-agent.service`, and `deploy/agent.example.yaml` as agent.yaml; a binary built by `make release-agents` then keeps itself up to date ([signed self-update](#signed-self-update)).
 3. After changing agent.yaml, `systemctl restart uptight-agent`. With no token (and until any `ca_file` or `secrets_file` it names loads), the agent exits with status 78 and stays stopped; `journalctl -u uptight-agent` names the key. Once enrolled (`/var/lib/uptight-agent/agent.key` exists) it no longer needs the token.
 
 On CI and build hosts, set `tags: { role: ci }` in agent.yaml and add the `ci-hosts-java` and `ci-hosts-node` ignore rules from `examples/config/agents.yaml` before the first deploy, so build processes are never auto-watched.
 
-`deploy/ansible/uptight-agent.yml` is a minimal play doing the same. It installs the apt package by default; with `-e uptight_agent_from_apt=false` it copies a binary from `bin/` instead (`make build-linux` first).
+`deploy/ansible/uptight-agent.yml` is a minimal play doing the same. On Ubuntu and Debian (amd64, arm64, armhf) it installs the repository key from `dist/keys/`, the apt source, agent.yaml and then the package (only when missing, so central's rings keep control of upgrades; `-e uptight_agent_version=x.y.z` pins one). With `-e uptight_agent_from_apt=false` it copies a binary from `bin/` instead.
 
 ### Enrollment and identity
 
@@ -1687,7 +1725,7 @@ agent_upgrades:
 - **Failures.** The outcome states are `not_in_repo` (the version is not in the host's apt sources, or for a self-update not published at the download URL), `locked` (dpkg busy, or `apt-get update` locked or timed out), `failed` (apt failed, Fleet shows the tail of its output; or the download or the swap failed), `invalid` (a bad request, one that would downgrade, or a release whose signature, version, OS or architecture does not check out), `rolled_back` (a self-updated binary that did not reach central in time, or kept failing to start, was replaced by the previous one, or the previous one runs again after it never reached central; Fleet shows *rolled back*) and `no_report` (no outcome within 15 minutes). A failed server is retried after 1h, at most 3 attempts per target, then it is `gave_up` until the target changes or someone uses **Upgrade now**. `held` (a hold set just before the order) is not a failure: the server waits and retries hourly without using up attempts. A canary that ends `locked` (another apt or dpkg run held the lock; apt on 18.04 does not wait for it) does the same instead of halting its ring (`dpkg was locked; retry after 15:50 UTC`). The unit's 15 minute limit stops only the script, never a running apt-get or dpkg (`KillMode=process`): a slow install still finishes, and the server counts as upgraded (even after `no_report`) once it reports the new version.
 - **Upgrade now.** The Fleet button, or `POST /api/v1/agents/{id}/upgrade` with the admin token, upgrades one server to central's version on its next push, bypassing ring, window, gate, canary and `max_parallel`, and resets the attempt count. It is refused (409 with the reason) for a server below 0.8.0, with `auto_upgrade: false`, unsupported, held, already current, or whose last attempt at that version failed less than an hour ago (the agent itself never retries a failed version sooner). On a server that is not reporting it is accepted with a note, and fails as `no_report` if the server does not push within 15 minutes. It is audited as `agent.upgrade`.
 - **Stopping it.** Per server: `auto_upgrade: false` in agent.yaml, `apt-mark hold uptight-agent`, or `systemctl disable --now uptight-agent-upgrade.path` (Fleet then shows *manual* with the reason, and the server is skipped). Per ring: `paused: true`. Everywhere: remove `agent_upgrades`.
-- **Requirements.** Deb servers need the uptight apt source (a `dpkg -i` install without it ends in `not_in_repo`). When rings use `latest`, publish the uptight-agent debs for every Ubuntu release, and the signed agent binaries (`make release-agents`), before upgrading central, or the first canary fails `not_in_repo` and halts its ring. During a rolling central upgrade `latest` follows whichever node leads, so pause rings or pin a version until every node is upgraded.
+- **Requirements.** Deb servers need the uptight apt source (a `dpkg -i` install without it ends in `not_in_repo`; the one-line installer and the Ansible play add it). Official releases publish the debs and the signed binaries before the images and the GitHub release, so central never moves before agents can follow. With your own builds and `latest` rings, publish the uptight-agent debs and the signed agent binaries (`make release-agents`) before upgrading central, or the first canary fails `not_in_repo` and halts its ring. During a rolling central upgrade `latest` follows whichever node leads, so pause rings or pin a version until every node is upgraded.
 - **Discovery.** The agent never reports its own upgrade unit for discovery (it is a builtin ignore), so it is never waiting for approval or watched.
 - **Supported installs.** The .deb (apt), and from 0.10.0 every other install of an agent built with a release key: macOS (launchd), Windows (the service), FreeBSD (rc.d under daemon(8)) and Linux binaries under systemd ([signed self-update](#signed-self-update)). Fleet shows *upgrades via apt* or *upgrades by signed self-update* under the version. NixOS hosts upgrade by bumping the flake input (see [Nix and NixOS](#nix-and-nixos)) or with `system.autoUpgrade` (`manual: installed by Nix: upgrade it with Nix`); Docker and Kubernetes images are rebuilt (`manual: running in a container: …`). Agents before 0.10.0 that are not deb installs show `manual: not installed from the deb (nix/docker/binary)`: replace them by hand once.
 - **The API.** `GET /api/v1/agents` gives each agent `upgrade` (`ring`, `target`, `state`: `current|waiting|upgrading|failed|gave_up|disabled|unmanaged|too_old|none`, `reason`, `method`: `apt|self|""`, `last`, `requested`). `GET /api/v1/agent-upgrades` gives `central_version` and per ring its target, window, gate, canaries, halt and counts by state. The MCP tool `get_agent_upgrades` returns the same.
@@ -1701,7 +1739,7 @@ From 0.10.0 an agent that is not a deb install upgrades by replacing its own bin
 **How it works.** When central orders version `x.y.z` and agent.yaml has `auto_upgrade: true` (the default):
 
 1. The agent refuses anything but a strictly newer `x.y.z` than its own version (no downgrade, no re-install, no pre-release).
-2. It downloads `<url>/x.y.z/uptight-agent-x.y.z-<os>-<arch>.sig` (at most 1 KiB) and checks it before anything else: the Ed25519 signature must verify with the **release key compiled into the agent**, and the signed fields must name exactly this version, OS and architecture.
+2. It downloads `<url>/x.y.z/uptight-agent-x.y.z-<os>-<arch>.sig` (at most 1 KiB) and checks it before anything else: the Ed25519 signature must verify with one of the **release keys compiled into the agent**, and the signed fields must name exactly this version, OS and architecture. `<url>` is `upgrade_url` from agent.yaml, else the URL built in: `https://downloads.uptight.io/uptight-agent` for release binaries.
 3. It downloads `<url>/x.y.z/uptight-agent-x.y.z-<os>-<arch>` (`.exe` on Windows; HTTPS only unless `allow_insecure_http: true`; at most 100 MiB; 10 minute limit; redirects only to HTTPS) into a temp file next to its own executable, and its SHA-256 must equal the signed one. Only then is it made executable.
 4. It runs that verified file once as `<file> selftest -c <the running agent's agent.yaml>` (directly, no shell, an empty environment, the running agent's working directory, so relative paths in agent.yaml resolve as they do for the agent, 10 second limit), and it must exit 0 and print exactly `uptight-agent x.y.z`. `selftest` is a hidden subcommand that goes through the new version's start-up as far as it can without side effects: it parses its flags, loads agent.yaml with the new version's own rules, checks the enrollment (a saved `agent.key` or a token), `ca_file` and `secrets_file` as `run` does, and builds the agent with its real dependencies, but contacts nothing and writes nothing (no state directory, agent id, buffer or log file). A signed release that cannot start on this host (built by a Go toolchain that dropped this OS version, for a newer CPU, panicking at start, stamped with another version) or that would refuse this host's agent.yaml or fail to build the agent is refused here and reported `failed`, with the new binary's own message: once in place it might die before it could roll itself back. This is the one time the agent itself executes something, and it is only the file whose signature and SHA-256 it has just checked; everything else runs through the service manager. Every release a self-updating agent can install has `selftest`: it ships in 0.10.0 with this check, and an agent only installs releases newer than itself. (`UPTIGHT_ENROLLMENT_TOKEN` and `UPTIGHT_SECRET_*` are not passed to the trial run; an agent that self-updates has enrolled, and secrets are only looked up when a check uses them.)
 5. It records the swap in `<state_dir>/self-update.json` (and the state directory in `uptight-agent.self-update-state` next to the executable, so a new version that refuses agent.yaml can still find it), keeps the running binary as `uptight-agent.previous` and renames the new one into place (one atomic rename on Unix; on Windows the running `.exe` is renamed aside first, since it cannot be replaced while it runs).
@@ -1722,9 +1760,11 @@ The rollback is done by the new binary itself: it covers every failure from the 
 
 `uptight-agent test` prints the same (`Auto-upgrade: on, supported (signed self-update)`), except for the service manager check: run from a shell it is never under one, so it skips that check and says so on the next line. Fleet shows the running agent's own answer.
 
+**Release keys.** Release binaries carry a list of up to three Ed25519 public keys (`dist/keys/release-ed25519.pub`: the current key first, then offline spares), and accept a release signed with any of them. The list is for a *lost or compromised* key: the next release is signed with a spare, and its list drops the bad key, so no agent needs reinstalling. A planned rotation needs no spare (release N, signed with the old key, carries a list with the new one). The private keys are held offline by the maintainer, on an encrypted volume and USB sticks: never in CI, never on a build or download server ([Releasing](#releasing)).
+
 **Threat model.** Central chooses only *which* signed release a host runs, and only a newer one: the order is a version string, and the key that decides what is installed is compiled into the agent and never sent over the network. A compromised central, a compromised download server or mirror, or anyone on the path can at worst withhold upgrades or offer a file that is refused; they cannot make a host run anything that was not signed with the release key for that OS and architecture, and cannot downgrade it to an older signed release. So keep the release **private key offline**: on an encrypted USB stick or an offline signing host, never on central, never in CI that also publishes. Whoever holds it can update every self-updating agent. Losing it means building agents with a new key and installing them once by hand. The download URL needs no secrecy: `upgrade_url` may point at any mirror.
 
-**Cutting a release.**
+**Your own builds.** Official releases are built and signed as described in [Releasing](#releasing). To run agents of your own build that update themselves, with your own key and download host:
 
 ```sh
 # Once, on the offline signing host: make the key pair. Keep release.key there (mode 0600).
@@ -1742,7 +1782,7 @@ go run ./cmd/uptight-release verify -pub <base64 public key> bin/agents/uptight-
 
 `sign` refuses a binary whose file name does not match its embedded OS and architecture or the version, one that is not `cmd/uptight-agent`, one built as another version (`-X main.Version`: read from the build settings when they record it, else by running `<binary> version` when it is for the signing host's OS and architecture, else at least the version string must be in it), and (with `-pub`, as `release-agents` passes it) one that was not built with that public key, since it could never update itself again.
 
-**Hosting the files.** Publish both files of every platform under one directory per version, on any static HTTPS host (S3, a web server, a GitHub release whose tag is the bare version):
+**Hosting the files.** Official releases are at `https://downloads.uptight.io/uptight-agent/<version>/`, and mirrored on the GitHub release of the bare-version tag (so `upgrade_url: https://github.com/uptight-io/uptight/releases/download` works as a mirror). For your own builds, publish both files of every platform under one directory per version, on any static HTTPS host (S3, a web server, a GitHub release whose tag is the bare version):
 
 ```
 https://downloads.example.com/uptight-agent/0.10.1/uptight-agent-0.10.1-linux-amd64
@@ -3167,6 +3207,32 @@ Agents use `POST /agent/v1/enroll` (enrollment token) and `POST /agent/v1/push` 
 ## Ping privileges
 
 Unprivileged ICMP needs the process group inside `net.ipv4.ping_group_range`. Docker's default allows this, so the compose setup uses `ping_privileged: false`. On hosts where the uptight group is excluded (for example RHEL/Rocky 8), set `ping_privileged: true`; the systemd unit grants `CAP_NET_RAW` for that.
+
+## Releasing
+
+Releases are built by GitHub Actions from a tag, and signed only by the maintainer, offline, after rebuilding everything locally and comparing it with CI's output. CI never holds a signing key: a compromised workflow can delay a release, but cannot get anything signed. The one-time setup (keys, buckets, GitHub settings) is in [deploy/GO-LIVE.md](deploy/GO-LIVE.md).
+
+**What a release publishes.**
+
+| Where | What |
+|---|---|
+| `https://apt.uptight.io` (`stable`, components `main` and `pro`) | `uptight`, `uptight-agent`, `uptight-web`, `uptight-archive-keyring` (main); Pro `uptight` and `uptight-web` (pro). amd64, arm64, armhf; `InRelease` signed with the archive key |
+| `https://downloads.uptight.io/uptight-agent/<v>/` | the 10 agent builds and their `.sig` (the self-update URL); `LATEST`, for information only |
+| `https://downloads.uptight.io/uptight/<v>/` | central and web tarballs, the agent's service files, `install.ps1`, `agent.example.yaml`, `THIRD_PARTY_NOTICES`, `SHA256SUMS` and `SHA256SUMS.asc` |
+| `https://downloads.uptight.io/pro/<v>/` | the Pro tarballs, under the EULA |
+| `ghcr.io/uptight-io/uptight`, `uptight-web` | `<v>`, `<minor>`, `latest` and the `-pro` variants; linux/amd64 and arm64; cosign keyless signatures; the per-platform digests in `SHA256SUMS`. Tags can be moved by any workflow of the repository, so pin by digest: the published compose.yaml does |
+| GitHub release `<v>` | the Community files and signatures, published last |
+| `https://uptight.io` | `install-agent.sh`, `install-agent.ps1`, `compose.yaml` (its images pinned to the signed digests), `uptight-archive-keyring.gpg` (`.asc`), `release-ed25519.pub` |
+
+**Steps** (tags are bare `x.y.z`):
+
+1. A pull request bumps `VERSION` in the Makefile, `web/package.json` and its lock. After it merges, tag uptight-pro `<v>` and push it, then tag uptight `<v>` and push it.
+2. `release.yml` (environment `release`, approved by the maintainer) checks the versions and tests, then runs `scripts/release/build-binaries.sh` (agents with the release key list and `https://downloads.uptight.io/uptight-agent` built in, central and web tarballs, extras, notices), `scripts/release/build-debs.sh` in `ubuntu:18.04` (amd64 by `dpkg-buildpackage`, the other architectures and the Pro packages by `scripts/release/repack-deb.sh`), waits for uptight-pro's own `release.yml` to stage the Pro build, builds the images from the same binaries (`deploy/release/Dockerfile.*`, pushed by digest only), builds the unsigned apt index from the previous signed one, and leaves everything on a **draft** GitHub release.
+3. The maintainer runs `scripts/release-sign.sh <v>` (`--first-release` the very first time) on the offline Mac, with the key volume detached: the rebuild runs npm build tooling, so the script asks for the volume only after every check passed. It rebuilds every binary, package, web tree and the Pro build from the tags with the same scripts and Go 1.27.1, compares them with the draft (binaries byte for byte; packages by a manifest of control fields and every file's path, mode, owner and SHA-256; images: each digest must be one single-platform image of its platform, its binary or tree must be the rebuild's, every file `apk add` wrote must be that of an Alpine package verified with the base image's keys, and nothing else may differ from the digest-pinned base image), checks that every apt index entry is a verified package or carried over from the previous signed index and that `Release` holds exactly the fields the index script writes, then signs its *own* files: the agents' `.sig` (`uptight-release sign`), `InRelease` and `Release.gpg`, and `SHA256SUMS.asc`. Nothing downloaded is ever executed. It uploads the signatures and starts `publish.yml`.
+4. `publish.yml` (approved again) verifies every signature against the public keys at the tag, uploads exactly the files `SHA256SUMS` lists (downloads), then the apt pool, then the index with `InRelease` last, smoke-tests `apt install` on Ubuntu 18.04 to 26.04 and Debian 12 and 13, promotes the images to their tags (after checking each signed digest is a single-platform image, and each new index holds exactly the signed digests) and signs them with cosign, and publishes the GitHub release last, holding the signed files only. Central images therefore never move before the agents they order are downloadable.
+5. The maintainer runs `deploy/cloudflare-pages/deploy.sh`: it downloads the release's `SHA256SUMS`, checks `SHA256SUMS.asc` with `gpgv` against `dist/keys/uptight-archive-keyring.gpg`, fills the agent SHA-256s into the installers (`deploy/install/fill-release-data.sh`), pins compose.yaml's images (both editions) to the indexes that hold exactly the signed digests, and deploys the site. A missing gpgv, a bad signature or an image tag naming anything else stops it.
+
+**Checking it all locally.** `scripts/check-installer.sh` (installers, fill-in and deploy.sh, with throwaway keys and a local test server), `scripts/check-compose.sh` (the compose file), and the dry run of `release.yml` (throwaway Ed25519 and GPG keys, a test bucket) exercise the pipeline without publishing anything.
 
 ## Public demo and website (Fly.io)
 

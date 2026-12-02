@@ -48,6 +48,7 @@
 
 <div class="cards">
   <a href="install-central.html"><b>Install central</b><span>The server, its database and the web UI.</span></a>
+  <a href="downloads.html"><b>Downloads</b><span>apt, Docker images, binaries, signatures and the Pro channel.</span></a>
   <a href="agent-linux.html"><b>Install the agent</b><span>Linux, macOS, Windows or FreeBSD.</span></a>
   <a href="using-uptight.html"><b>Use the web UI</b><span>Dashboard, servers, incidents, security, settings and MCP.</span></a>
   <a href="users-and-roles.html"><b>Users and roles</b><span>Who can do what, tokens and service accounts.</span></a>
@@ -68,6 +69,14 @@
 </tbody>
 </table>
 
+<h2 id="quick">Quick start</h2>
+<pre><code>mkdir uptight &amp;&amp; cd uptight &amp;&amp; curl -fsSLO https://uptight.io/compose.yaml
+docker compose up -d
+docker compose logs uptight | grep setup_url     # open it to make the first admin</code></pre>
+<p>Then, on each server to monitor:</p>
+<pre><code>curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- --central https://&lt;central&gt; --token-file &lt;file&gt;</code></pre>
+<p>For production, use the <a href="install-central.html#ubuntu">apt packages</a> or Docker with the https profile. Every download is <a href="downloads.html">signed</a>.</p>
+
 <h2 id="flow">From install to alert</h2>
 <ol>
 <li><a href="install-central.html">Install central</a> and the web UI, with a PostgreSQL database.</li>
@@ -77,7 +86,7 @@
 </ol>
 
 <h2 id="editions">Community and paid plans</h2>
-<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform, the push data source, and <a href="users-and-roles.html">users and roles</a> with <a href="sign-in.html">built-in sign-in</a> (local accounts with two-factor). The paid plans run the Pro build, a drop-in build of the same program, with a licence key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial licence and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
+<p>The Community edition is open source (AGPL-3.0) and has everything above, including the agent on every platform, the push data source, and <a href="users-and-roles.html">users and roles</a> with <a href="sign-in.html">built-in sign-in</a> (local accounts with two-factor). The paid plans run the Pro build, a drop-in build of the same program published as its own <a href="downloads.html#editions">public channel</a> and unlocked by a licence key: <b>Team</b> (up to 50 hosts), <b>Business</b> (up to 250 hosts, adding a commercial licence and priority support) and <b>Enterprise</b>. Team adds escalation and on-call rotations, the audit log viewer, high availability, vulnerability detection with how-to-fix steps, Fix now (vulnerability remediation, with an optional automatic policy), staged agent upgrades, unlimited status pages (Community serves one) and the polled data sources (Prometheus, InfluxDB, SNMP, SSH, Netdata, Glances). Features marked <span class="pro">Team</span> in these docs need Team or above. Going over a plan's hosts never stops anything: see the <a href="faq.html#hosts">FAQ</a>.</p>
 
 <h2 id="ports">Ports at a glance</h2>
 <table>

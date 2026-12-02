@@ -21,6 +21,7 @@ restore() {
 	rm -f "$backup"
 }
 trap 'restore; exit 1' INT TERM HUP
+# shellcheck disable=SC2154 # status is set inside the trap string
 trap 'status=$?; if [ "$status" != 0 ]; then restore; else rm -f "$backup"; fi' EXIT
 
 # set_hash <name in flake.nix> <hash>: rewrites the single '<name> = "…";' line

@@ -43,29 +43,36 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Getting started</p>
 <h1>Install central</h1>
-<p class="lead">Central is one Go binary and a PostgreSQL 16+ database. The web UI is a small Node app next to it. Pick Docker to try it, the Ubuntu packages or the NixOS modules for production.</p>
+<p class="lead">Central is one Go binary and a PostgreSQL 16+ database. The web UI is a small Node app next to it. Pick Docker to try it, the apt packages or the NixOS modules for production. Every download is signed: see <a href="downloads.html">downloads and verification</a>.</p>
 
 <h2 id="docker">Try it with Docker</h2>
-<pre><code>git clone https://github.com/uptight-io/uptight
-cd uptight
-make up</code></pre>
-<p>This starts PostgreSQL, central with the example config, and the web UI on <code>http://localhost:8091</code>, with <a href="sign-in.html">built-in sign-in</a>. Central logs a one-time setup link for the first admin, <code>admin</code>; open it:</p>
-<pre><code>docker compose -f deploy/docker-compose.yaml logs uptight | grep setup_url</code></pre>
-<p>Choose a password and set up two-factor, then sign in as <code>admin</code>. For another name: <code>docker compose -f deploy/docker-compose.yaml exec uptight uptight users setup-link --admin me</code>. <code>make down</code> removes it all. The stack is for trying Uptight only: its secret key and relay token are fixed, public dev values, and it lets the dev API token open the API (<code>auth.api_token_access: admin</code>), which real installs leave off.</p>
+<p>Docker with the compose plugin, on Linux or macOS, amd64 or arm64:</p>
+<pre><code>mkdir uptight &amp;&amp; cd uptight &amp;&amp; curl -fsSLO https://uptight.io/compose.yaml
+docker compose up -d
+docker compose logs uptight | grep setup_url</code></pre>
+<p>This starts PostgreSQL, central and the web UI on <code>http://localhost:8091</code>, with <a href="sign-in.html">built-in sign-in</a>. The first start writes server.yaml, the web UI's settings, the database password and every token and secret key into the <code>etc</code> volume; later starts never change them. Open the <code>setup_url</code> within the hour to make the first admin, <code>admin</code>: choose a password and set up two-factor. For another name, or once the hour is over: <code>docker compose exec uptight uptight users setup-link --admin &lt;your-name&gt;</code>. From another machine: <code>ssh -L 8091:localhost:8091 &lt;this host&gt;</code>.</p>
+<ul>
+<li><b>Other machines on your network</b>: before the first <code>up</code>, put <code>UPTIGHT_PUBLIC_URL=https://&lt;this host's address&gt;:8091</code> and <code>UPTIGHT_WEB_BIND=0.0.0.0</code> in a <code>.env</code> file next to compose.yaml. uptight-web then serves https itself with a self-signed certificate and logs its fingerprint (<code>docker compose logs web | grep sha256</code>).</li>
+<li><b>Production</b>: <code>COMPOSE_PROFILES=https</code>, <code>UPTIGHT_DOMAIN=uptight.example.com</code> and <code>UPTIGHT_PUBLIC_URL=https://uptight.example.com</code> in <code>.env</code> before the first <code>up</code> add Caddy in front, with a Let's Encrypt certificate, for people and agents alike.</li>
+<li><b>Agents</b>: the enrollment token is in server.yaml: <code>docker compose exec uptight grep -A3 enrollment_tokens /etc/uptight/server.yaml</code>. With the https profile, agents use <code>https://&lt;domain&gt;</code>. Port 8090 directly is plain http, so agents need <code>--insecure-http</code> there (fine for a trial, not for production).</li>
+<li><b>Upgrades</b>: compose.yaml pins one release's images by digest, the ones the maintainer signed (an image tag could be moved, a digest cannot). To upgrade, download the new one and restart: <code>curl -fsSLO https://uptight.io/compose.yaml &amp;&amp; docker compose up -d</code>. Back up first: <code>docker compose exec db pg_dump -U uptight uptight &gt; backup.sql</code>, and the <code>etc</code> volume. Database migrations only go forward.</li>
+</ul>
+<p>From a checkout of the repository, <code>make up</code> starts a development stack instead, with fixed, public dev secrets: for hacking on Uptight only.</p>
 
-<h2 id="ubuntu">Ubuntu packages</h2>
-<h3 id="packages">Where the packages come from</h3>
-<p>There is no public apt repository. Build the packages from the repository and publish them in your own apt repository, so your hosts can <code>apt install</code> them:</p>
-<pre><code>make clean &amp;&amp; make uptight &amp;&amp; make distclean
-make ubuntu SIGN=no PKGVER=&lt;PKGVER&gt; DISTROVER=&lt;release&gt;          # uptight and uptight-agent
-make web &amp;&amp; make web-test
-make ubuntu-web SIGN=no PKGVER=&lt;PKGVER&gt; DISTROVER=&lt;release&gt;      # uptight-web</code></pre>
-<p>Releases are Ubuntu 24.04, 22.04, 20.04 and 18.04; uptight-web is built for 24.04 (noble) and 22.04 (jammy) only. The files are <code>uptight_&lt;VERSION&gt;-0uptight&lt;PKGVER&gt;~&lt;release&gt;_&lt;arch&gt;.deb</code>, <code>uptight-agent_…</code> and <code>uptight-web_…_all.deb</code>. Packages are built for the build host's architecture. Agents installed from the deb upgrade through apt, so they need your apt source: a <code>dpkg -i</code> install without it ends in <code>not_in_repo</code>.</p>
+<h2 id="ubuntu">Ubuntu and Debian packages</h2>
+<h3 id="packages">The apt repository</h3>
+<p>apt.uptight.io serves one package per architecture for every Ubuntu (18.04 and later) and Debian (12 and later) release: <code>uptight</code> and <code>uptight-agent</code> for amd64 and arm64 (the agent also for armhf), <code>uptight-web</code> for all. apt checks every package against the repository's signed index.</p>
+<pre><code>sudo install -d -m 0755 /usr/share/keyrings
+curl -fsSL https://uptight.io/uptight-archive-keyring.gpg | sudo tee /usr/share/keyrings/uptight-archive-keyring.gpg &gt;/dev/null
+echo "deb [signed-by=/usr/share/keyrings/uptight-archive-keyring.gpg] https://apt.uptight.io stable main" | sudo tee /etc/apt/sources.list.d/uptight.list
+sudo apt update</code></pre>
+<p>The packages depend on <code>uptight-archive-keyring</code>, which then owns that key file and keeps it current. Agents installed from the package upgrade through apt, from this source.</p>
+<p>To build the packages yourself instead (for your own apt repository): <code>make ubuntu SIGN=no</code> and <code>make ubuntu-web SIGN=no</code>; see the README.</p>
 <h3 id="install">Install</h3>
 <p>As root:</p>
 <pre><code>apt install postgresql
 sudo -u postgres createuser -P uptight &amp;&amp; sudo -u postgres createdb -O uptight uptight
-apt install uptight</code></pre>
+apt install uptight uptight-web</code></pre>
 <p>Set <code>database_url</code> in <code>/etc/uptight/server.yaml</code>, then check the config and start:</p>
 <pre><code>uptight validate --secrets-file /etc/uptight/secrets.yaml /etc/uptight/config
 systemctl restart uptight
@@ -74,9 +81,8 @@ timeout 60 sh -c 'until curl -sf localhost:8090/healthz; do sleep 1; done'   # o
 <p><code>public_url</code> in server.yaml is uptight-web's address as the browser shows it; uptight-web reads it, and how people sign in, from central. A new install has <code>http://localhost:8091</code>, which works on that host and through an SSH tunnel. Alert and sign-in links point at it.</p>
 
 <h3 id="web">The web UI</h3>
-<p>uptight-web runs on Ubuntu 22.04 or 24.04 and needs Node 18.19 or later. 24.04 ships a new enough Node; on 22.04, install Node 18.19 or later from NodeSource first (22.04's own <code>nodejs</code> is 12).</p>
-<pre><code>apt install uptight-web
-systemctl restart uptight-web
+<p>uptight-web needs Node 18.19 or later. Ubuntu 24.04 and later and Debian 12 and later ship a new enough Node; on Ubuntu 22.04, install Node 18.19 or later from NodeSource first (22.04's own <code>nodejs</code> is 12).</p>
+<pre><code>systemctl restart uptight-web
 timeout 30 sh -c 'until curl -sf localhost:8091/healthz; do sleep 1; done'    # ok once central has answered
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8091/   # 303 to the sign-in page</code></pre>
 <p><code>/etc/uptight/web.env</code> has two keys: <code>UPTIGHT_API_URL</code> (central's API) and <code>UPTIGHT_WEB_TOKEN</code>, uptight-web's relay token. On the same host as central the package fills the token in for you. On another host, set both. The relay token reads only the sign-in endpoints and the public status pages on its own, so the web host holds no admin credential. Everything about sign-in (<code>auth.mode</code>, <code>public_url</code>, the proxy's settings) is in central's server.yaml: uptight-web reads it from central and follows a change within a minute. Until central answers, uptight-web shows a "starting" page and its log says why.</p>
@@ -153,7 +159,19 @@ sudo uptight-hub users setup-link --admin &lt;your-name&gt;</code></pre>
 <p>For the agent module, see <a href="agent-linux.html#nixos">the agent on NixOS</a>.</p>
 
 <h2 id="pro">Upgrading to a paid plan</h2>
-<p>Team, Business and Enterprise run the Pro build, a separate build that replaces the <code>uptight</code> binary and the web UI in place, with the same server.yaml and database. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
+<p>Team, Business and Enterprise run the Pro build of central and the web UI: a separate, public build that replaces <code>uptight</code> and <code>uptight-web</code> in place, with the same server.yaml, database and agents. It is published under the Uptight commercial licence and unlocked by your licence key (<a href="downloads.html#editions">the Pro channel</a>).</p>
+<p><b>apt</b>: add the <code>pro</code> component, install, and put the key in place:</p>
+<pre><code>sudo sed -i 's/ stable main$/ stable main pro/' /etc/apt/sources.list.d/uptight.list
+sudo apt update &amp;&amp; sudo apt install uptight uptight-web
+sudo install -m 0640 -o root -g uptight license.key /etc/uptight/license.key
+sudo systemctl restart uptight uptight-web</code></pre>
+<p>The Pro packages (<code>&lt;version&gt;-0uptight1+pro1</code>) win over Community's of the same version, and upgrade with <code>apt upgrade</code> as before. To go back, take <code>pro</code> out of the source first (otherwise the next <code>apt upgrade</code> installs Pro again), then downgrade:</p>
+<pre><code>sudo sed -i 's/ stable main pro$/ stable main/' /etc/apt/sources.list.d/uptight.list
+sudo apt update &amp;&amp; sudo apt install --allow-downgrades uptight=&lt;version&gt;-0uptight1 uptight-web=&lt;version&gt;-0uptight1</code></pre>
+<p><b>Docker</b>: set <code>UPTIGHT_EDITION=-pro</code> in <code>.env</code> (compose.yaml then runs the Pro images of the same release, also pinned to their signed digests), store the key, and restart:</p>
+<pre><code>docker compose run --rm -T init set-license &lt; license.key
+docker compose up -d</code></pre>
+<p><b>Elsewhere</b>: the Pro tarballs are at <code>https://downloads.uptight.io/pro/&lt;version&gt;/</code>. Put the licence key in <code>UPTIGHT_LICENSE</code>, a file named by <code>UPTIGHT_LICENSE_FILE</code>, or <code>/etc/uptight/license.key</code> (looked up in that order), then restart.</p>
 <p>A missing, invalid or expired licence never stops the server: it runs as the Community edition and says why in central's log (<code>journalctl -u uptight</code>) and in <code>GET /api/v1/edition</code>, and the web UI shows a notice. An expired licence keeps working for 14 days. The licence is checked again every day, so a renewed key takes effect without a restart (high availability and vulnerability scanning change at the next restart).</p>
 </main>
 </div>

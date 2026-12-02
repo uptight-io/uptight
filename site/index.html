@@ -247,17 +247,22 @@
       <p class="kicker">How it works</p>
       <h2>Three steps from nothing to paged</h2>
       <ol class="steps">
-        <li><b>Start the server.</b> One Go binary and a Postgres database. Use Docker, the Ubuntu packages or the Nix flake.</li>
-        <li><b>Install the agent.</b> Put the agent on a Linux, macOS or Windows host (and <a class="accent" href="#agent">more</a>) with an enrollment token, or connect a data source. It enrolls itself and starts reporting.</li>
+        <li><b>Start the server.</b> One Go binary and a Postgres database. Use Docker, the apt packages for Ubuntu and Debian, or the Nix flake.</li>
+        <li><b>Install the agent.</b> One command puts the agent on a Linux, macOS or Windows host (and <a class="accent" href="#agent">more</a>) with an enrollment token, or connect a data source. It enrolls itself and starts reporting.</li>
         <li><b>Check what it found.</b> Disks, CPU, memory, IO and Java and Node processes are watched on their own. Approve the systemd units you want, point a rule at a channel, and you're covered.</li>
       </ol>
     </div>
     <div class="code" id="start">
-      <div class="code-head"><span>Try it locally</span><button type="button" class="copy" data-copy="start-cmd">Copy</button></div>
-<pre id="start-cmd"><code>git clone https://github.com/uptight-io/uptight
-cd uptight
-make up</code></pre>
-      <p class="code-note">Opens the web UI on <code>localhost:8091</code> with example checks and built-in sign-in: the first admin's one-time setup link is in central's log (<code>docker compose -f deploy/docker-compose.yaml logs uptight | grep setup_url</code>); open it. <code>make down</code> removes it. Or look around the <a class="accent" href="https://demo.uptight.io" data-demo>live demo</a> first: it is read-only, with made-up hosts.</p>
+      <div class="code-head"><span>Try it with Docker</span><button type="button" class="copy" data-copy="start-cmd">Copy</button></div>
+<pre id="start-cmd"><code>mkdir uptight &amp;&amp; cd uptight
+curl -fsSLO https://uptight.io/compose.yaml
+docker compose up -d
+docker compose logs uptight | grep setup_url</code></pre>
+      <p class="code-note">Opens the web UI on <code>localhost:8091</code> with built-in sign-in: open the one-time <code>setup_url</code> from central's log to make the first admin. For production, use the <a class="accent" href="docs/install-central.html">apt packages or Docker with https</a>. Or look around the <a class="accent" href="https://demo.uptight.io" data-demo>live demo</a> first: it is read-only, with made-up hosts.</p>
+      <div class="code-head second"><span>Then, on each server</span><button type="button" class="copy" data-copy="agent-cmd">Copy</button></div>
+<pre id="agent-cmd"><code>curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- \
+  --central https://uptight.example.com --token-file enroll.token</code></pre>
+      <p class="code-note">The installer adds the signed apt repository on Ubuntu and Debian, or installs the binary after checking its SHA-256 elsewhere. Windows: <a class="accent" href="docs/agent-windows.html#one-line">install-agent.ps1</a>. Every download is <a class="accent" href="docs/downloads.html">signed</a>.</p>
       <div class="code-head second"><span>A check, in git</span></div>
 <pre><code><span class="k">checks</span>:
   - <span class="k">name</span>: www
@@ -341,6 +346,7 @@ make up</code></pre>
         <span class="btn btn-ghost btn-off" aria-disabled="true" data-contact>Contact us</span>
       </article>
     </div>
+    <p class="roadmap"><b>Upgrading is a switch, not a migration:</b> paid plans run the Pro build, published openly next to Community. Add the <code>pro</code> component to the apt source, or use the <code>-pro</code> Docker tags, then add your licence key. Same config, same database, same agents. <a class="accent" href="docs/install-central.html#pro">How</a>.</p>
     <p class="roadmap"><b>On the roadmap:</b> Uptight Cloud, a hosted version for teams that would rather not run it.</p>
   </div>
 </section>

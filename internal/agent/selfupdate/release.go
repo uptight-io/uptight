@@ -3,15 +3,16 @@
 // FreeBSD and Linux binary installs).
 //
 // The trust anchors are compiled into the agent and never come from
-// central: ReleaseKey, the Ed25519 public key releases are signed with, and
+// central: ReleaseKey, the Ed25519 public keys releases are signed with, and
 // DefaultBaseURL, where releases are downloaded from (agent.yaml may
 // override the URL with upgrade_url, never the key). Central only names a
 // version, exactly as it does for apt upgrades. The agent downloads that
 // version's binary and its .sig file, and replaces itself only when the
-// signature verifies under the compiled-in key and names this very version,
-// OS and architecture, and the binary's SHA-256. A compromised central can
-// therefore only choose among releases signed with the offline release key,
-// and never downgrade: it cannot make a host run anything else.
+// signature verifies under one of the compiled-in keys and names this very
+// version, OS and architecture, and the binary's SHA-256. A compromised
+// central can therefore only choose among releases signed with an offline
+// release key, and never downgrade: it cannot make a host run anything
+// else.
 //
 // Before the swap the verified download is run once as `<file> selftest -c
 // <agent.yaml>` (RunSelftest), so a signed release that cannot start on
@@ -36,10 +37,15 @@ import (
 	"uptight.io/uptight/internal/agentproto"
 )
 
-// ReleaseKey is the base64 (standard encoding) Ed25519 public key that
-// release binaries are signed with. It is set at build time:
+// ReleaseKey is the list of Ed25519 public keys that release binaries may
+// be signed with: base64 (standard encoding) keys separated by commas, at
+// most MaxReleaseKeys of them. A release is accepted when its signature
+// verifies under any one of them, so the list holds the current key and
+// spares kept offline elsewhere: if the current key is lost or
+// compromised, the next release is signed with a spare (and drops the bad
+// key from the list). It is set at build time:
 //
-//	-ldflags "-X uptight.io/uptight/internal/agent/selfupdate.ReleaseKey=<base64>"
+//	-ldflags "-X uptight.io/uptight/internal/agent/selfupdate.ReleaseKey=<base64>[,<base64>...]"
 //
 // Empty (the default for development builds) means self-update is
 // unavailable: "this build has no release key".
@@ -67,6 +73,9 @@ const (
 	// rollback, to run the previous one. It is EX_TEMPFAIL from
 	// sysexits.h; 78 (EX_CONFIG) stays "fix agent.yaml, do not restart".
 	ExitRestart = 75
+
+	// MaxReleaseKeys caps the keys in a ReleaseKey list.
+	MaxReleaseKeys = 3
 )
 
 // ErrRestart is returned by the agent's Run when it stopped so that the
@@ -167,21 +176,31 @@ func ParseSig(b []byte) (Signature, error) {
 	return s, nil
 }
 
-// Verify checks the signature of s's fields under pub.
-func (s Signature) Verify(pub ed25519.PublicKey) error {
-	if len(pub) != ed25519.PublicKeySize {
-		return errors.New("the release key is not an Ed25519 public key")
+// Verify checks the signature of s's fields under any of keys.
+func (s Signature) Verify(keys []ed25519.PublicKey) error {
+	if len(keys) == 0 {
+		return errors.New("this build has no release key")
 	}
-	if !ed25519.Verify(pub, s.Release.Message(), s.Sig) {
+	for _, pub := range keys {
+		if len(pub) != ed25519.PublicKeySize {
+			return errors.New("the release key is not an Ed25519 public key")
+		}
+	}
+	for _, pub := range keys {
+		if ed25519.Verify(pub, s.Release.Message(), s.Sig) {
+			return nil
+		}
+	}
+	if len(keys) == 1 {
 		return errors.New("the signature does not verify with this build's release key")
 	}
-	return nil
+	return fmt.Errorf("the signature does not verify with any of this build's %d release keys", len(keys))
 }
 
-// Check verifies s under pub and that it names want's version, OS and
-// architecture (and SHA-256, when want has one).
-func (s Signature) Check(pub ed25519.PublicKey, want Release) error {
-	if err := s.Verify(pub); err != nil {
+// Check verifies s under any of keys and that it names want's version, OS
+// and architecture (and SHA-256, when want has one).
+func (s Signature) Check(keys []ed25519.PublicKey, want Release) error {
+	if err := s.Verify(keys); err != nil {
 		return err
 	}
 	switch {
@@ -202,6 +221,48 @@ func ParsePublicKey(s string) (ed25519.PublicKey, error) {
 		return nil, errors.New("not a base64 Ed25519 public key (32 bytes)")
 	}
 	return ed25519.PublicKey(b), nil
+}
+
+// ParsePublicKeys decodes a ReleaseKey list: one to MaxReleaseKeys base64
+// Ed25519 public keys separated by commas, with no spaces, empty entries
+// or repeats. Space around the whole list (a trailing newline) is ignored.
+func ParsePublicKeys(s string) ([]ed25519.PublicKey, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, errors.New("no release key")
+	}
+	parts := strings.Split(s, ",")
+	if len(parts) > MaxReleaseKeys {
+		return nil, fmt.Errorf("%d release keys, at most %d", len(parts), MaxReleaseKeys)
+	}
+	keys := make([]ed25519.PublicKey, 0, len(parts))
+	for i, p := range parts {
+		if p == "" || strings.TrimSpace(p) != p {
+			return nil, fmt.Errorf("release key %d of %d is empty or has spaces around it", i+1, len(parts))
+		}
+		k, err := ParsePublicKey(p)
+		if err != nil {
+			return nil, fmt.Errorf("release key %d of %d: %w", i+1, len(parts), err)
+		}
+		for _, prev := range keys {
+			if prev.Equal(k) {
+				return nil, fmt.Errorf("release key %d of %d is listed twice", i+1, len(parts))
+			}
+		}
+		keys = append(keys, k)
+	}
+	return keys, nil
+}
+
+// FormatPublicKeys is the ReleaseKey list of keys: their base64, joined
+// with commas. It is the exact string ParsePublicKeys accepts back, and
+// the one a binary built with these keys contains.
+func FormatPublicKeys(keys []ed25519.PublicKey) string {
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = base64.StdEncoding.EncodeToString(k)
+	}
+	return strings.Join(parts, ",")
 }
 
 // ValidateBaseURL checks a release base URL: https (http only when

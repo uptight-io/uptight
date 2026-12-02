@@ -43,27 +43,54 @@
 <main class="doc">
 <p class="crumbs"><a href="./">Docs</a> / Agent</p>
 <h1>Install the agent on Linux</h1>
-<p class="lead">On Ubuntu and Debian, use the package: it installs a systemd unit and upgrades through apt. Anywhere else, the static binary with the systemd unit does the same, and upgrades itself with signed releases.</p>
-<p>Builds: <code>linux-amd64</code>, <code>linux-arm64</code>, <code>linux-arm</code> (ARMv7: Raspberry Pi 2 and later on a 32-bit OS) and <code>linux-386</code>.</p>
-<p>Packages are built for the build host's architecture; on other architectures, use the binary. See <a href="install-central.html#packages">where the packages come from</a>.</p>
+<p class="lead">One command installs the agent and enrolls it: on Ubuntu and Debian from the apt repository, so it upgrades through apt; anywhere else with systemd, as a checked binary that upgrades itself with signed releases.</p>
+<p>Builds: <code>linux-amd64</code>, <code>linux-arm64</code>, <code>linux-arm</code> (ARMv7: Raspberry Pi 2 and later on a 32-bit OS) and <code>linux-386</code>. The apt repository has amd64, arm64 and armhf packages.</p>
 
-<h2 id="package">With the package (Ubuntu, Debian)</h2>
+<h2 id="one-line">One-line install</h2>
+<p>Put central's enrollment token in a file only root can read (<code>agents.enrollment_tokens</code> in central's server.yaml), then:</p>
+<pre><code>curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- \
+  --central https://uptight.example.com --token-file /root/uptight-enroll.token</code></pre>
+<p>On Ubuntu and Debian it adds the apt.uptight.io source and its key, writes <code>/etc/uptight/agent.yaml</code> (mode 0600) and installs the <code>uptight-agent</code> package of the current release. Elsewhere (Rocky, RHEL, Fedora, Amazon Linux, Arch, SUSE…) it downloads the agent binary, refuses it unless its SHA-256 is the release's (the installer carries the checksums of the release's signed <code>SHA256SUMS</code>), and installs it as <code>/usr/local/bin/uptight-agent</code> with the systemd unit. The agent enrolls on its first push.</p>
+<table>
+<thead><tr><th>Option</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>--central URL</code></td><td>Central's address (<code>central_url</code>); <code>https://</code></td></tr>
+<tr><td><code>--token-file FILE</code></td><td>The enrollment token. <code>--token TOKEN</code> works too, but shows in <code>ps</code> and your shell history; so does <code>UPTIGHT_ENROLLMENT_TOKEN</code> (with <code>sudo -E</code>)</td></tr>
+<tr><td><code>--tags role=web,team=payments</code></td><td>Static tags</td></tr>
+<tr><td><code>--ca-file /etc/uptight/ca.pem</code></td><td>Trust your own CA for central</td></tr>
+<tr><td><code>--insecure-http</code></td><td>Allow an <code>http://</code> central, such as a Docker trial's port 8090. Labs only</td></tr>
+<tr><td><code>--method apt|binary</code></td><td>Force one method (default: apt on Ubuntu and Debian)</td></tr>
+<tr><td><code>--version X.Y.Z</code></td><td>Another release than the current one. The binary method then checks its Ed25519 signature with the release keys, which needs OpenSSL 3 (<code>--skip-signature</code> installs it unchecked where there is no OpenSSL 3)</td></tr>
+<tr><td><code>--upgrade-url URL</code></td><td>Download from your mirror; also written to agent.yaml for self-updates</td></tr>
+<tr><td><code>--dry-run</code></td><td>Print what it would do, change nothing</td></tr>
+<tr><td><code>--force</code></td><td>Replace an existing agent.yaml (kept as <code>agent.yaml.bak</code>)</td></tr>
+<tr><td><code>--uninstall</code></td><td>Remove the agent; agent.yaml and the agent's key stay</td></tr>
+</tbody>
+</table>
+<p>An existing agent.yaml is never replaced without <code>--force</code>, so running the installer again upgrades the agent and keeps its settings. Read the script first if you like: <code>curl -fsSL https://uptight.io/install-agent.sh | less</code>. To roll out to many hosts, <code>deploy/ansible/uptight-agent.yml</code> in the repository adds the same apt source and key with Ansible.</p>
+
+<h2 id="package">With apt, by hand (Ubuntu, Debian)</h2>
+<p>Add the <a href="downloads.html#apt">apt repository</a>, then:</p>
 <pre><code>sudo apt install uptight-agent</code></pre>
 <p>Edit <code>/etc/uptight/agent.yaml</code> (it is created root-only, mode 0600) and set the two required keys:</p>
 <pre><code>central_url: https://uptight.example.com
 enrollment_token: "the token from central's server.yaml"</code></pre>
 <pre><code>sudo systemctl restart uptight-agent
 journalctl -u uptight-agent -f</code></pre>
-<p>Once enrolled, the agent saves its own key in <code>/var/lib/uptight-agent/agent.key</code> and no longer needs the token.</p>
+<p>Or write agent.yaml first: the package never replaces an existing file, so the agent starts enrolled. Once enrolled, the agent saves its own key in <code>/var/lib/uptight-agent/agent.key</code> and no longer needs the token.</p>
 
-<h2 id="binary">With the binary (any distribution)</h2>
-<p>Binaries are named <code>uptight-agent-&lt;version&gt;-linux-&lt;arch&gt;</code>. <code>make build-agents</code> builds every platform into <code>bin/agents/</code> with a <code>SHA256SUMS</code> file; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>.</p>
-<pre><code>sudo install -m 0755 uptight-agent-&lt;version&gt;-linux-amd64 /usr/local/bin/uptight-agent
-sudo install -d -m 0700 /etc/uptight
+<h2 id="binary">With the binary, by hand (any distribution)</h2>
+<p>Download <code>uptight-agent-&lt;version&gt;-linux-&lt;arch&gt;</code> and check it (<a href="downloads.html#verify">how</a>), then:</p>
+<pre><code>V=0.13.0
+curl -fsSLO https://downloads.uptight.io/uptight-agent/$V/uptight-agent-$V-linux-amd64
+curl -fsSLO https://downloads.uptight.io/uptight/$V/uptight-agent.service
+curl -fsSLO https://downloads.uptight.io/uptight/$V/agent.example.yaml
+sudo install -m 0755 uptight-agent-$V-linux-amd64 /usr/local/bin/uptight-agent
+sudo install -d -m 0755 /etc/uptight
 sudo install -m 0600 agent.example.yaml /etc/uptight/agent.yaml     # then edit it
 sudo install -m 0644 uptight-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agent</code></pre>
-<p><code>uptight-agent.service</code> and <code>agent.example.yaml</code> are in the repository's <code>deploy/</code> folder. To roll out to many hosts, <code>deploy/ansible/uptight-agent.yml</code> does the same with Ansible.</p>
+<p>Release binaries <a href="#upgrades">update themselves</a>. A binary you build yourself with <code>make build-agents</code> does not, unless you build it with your own release key (<code>make release-agents</code>).</p>
 <p>The unit logs to the journal (<code>journalctl -u uptight-agent</code>) and to <code>/var/log/uptight-agent/uptight-agent.log</code>. Rotate that file with logrotate's <code>copytruncate</code>; the deb ships a logrotate file that keeps 14 daily logs.</p>
 
 <h2 id="nixos">On NixOS</h2>
@@ -103,14 +130,14 @@ sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now uptight-agen
 <p>Central decides when each agent upgrades (<b>Upgrade now</b> in Settings → Fleet, or agent upgrade rings <span class="pro">Team</span>), and the order carries only a version number. <code>auto_upgrade: true</code> is the default; set it to <code>false</code> in agent.yaml to opt a host out.</p>
 <ul>
 <li><b>Package installs</b> upgrade through apt: the package's own upgrade unit installs exactly that version from the host's apt sources, with apt's signature checks. <code>apt-mark hold uptight-agent</code> also stops it.</li>
-<li><b>Binary installs</b> (agents built with a release key) upgrade by <b>signed self-update</b>: the agent downloads the new version, checks its Ed25519 signature against the release key built into it and the binary's checksum, runs it once as <code>uptight-agent selftest</code> with your agent.yaml (it starts up as far as it can without contacting or writing anything) to make sure it starts on this host and accepts your configuration, swaps it in next to itself, and exits so systemd starts the new one. The new version must reach central within 10 minutes, or the previous binary is put back automatically (only one that passed the trial run and still dies on every start before it gets that far is not: rename <code>uptight-agent.previous</code> back by hand). It never downgrades, and central cannot make it run anything that was not signed with the offline release key.</li>
+<li><b>Binary installs</b> (release binaries, and agents you built with your own release key) upgrade by <b>signed self-update</b>: the agent downloads the new version from <code>https://downloads.uptight.io/uptight-agent</code>, checks its Ed25519 signature against the release keys built into it and the binary's checksum, runs it once as <code>uptight-agent selftest</code> with your agent.yaml (it starts up as far as it can without contacting or writing anything) to make sure it starts on this host and accepts your configuration, swaps it in next to itself, and exits so systemd starts the new one. The new version must reach central within 10 minutes, or the previous binary is put back automatically (only one that passed the trial run and still dies on every start before it gets that far is not: rename <code>uptight-agent.previous</code> back by hand). It never downgrades, and central cannot make it run anything that was not signed with the offline release key.</li>
 </ul>
 <p>The shipped <code>uptight-agent.service</code> allows the agent to replace <code>/usr/local/bin/uptight-agent</code> (<code>ReadWritePaths=-/usr/local/bin</code>) and restarts it after the update (<code>Restart=always</code>). <code>sudo uptight-agent test</code> prints whether upgrades work on this host, and if not, why (Fleet shows the same reason; for a binary install, <code>test</code> run from a shell cannot check that systemd runs the agent, and says so). Agents in Docker or Kubernetes and NixOS hosts are upgraded by rebuilding the image or with Nix.</p>
 <p>A self-updating agent downloads <code>&lt;upgrade_url&gt;/&lt;version&gt;/uptight-agent-&lt;version&gt;-linux-&lt;arch&gt;</code> and the same name plus <code>.sig</code>. <code>upgrade_url</code> in agent.yaml wins over the URL the agent was built with (<code>AGENT_UPGRADE_URL</code>). Fleet shows <i>manual</i>, with the reason, when the agent cannot update itself:</p>
 <table>
 <thead><tr><th>Reason</th><th>Fix</th></tr></thead>
 <tbody>
-<tr><td><code>this build has no release key</code></td><td>Install an agent built by <code>make release-agents</code>. <code>make build-agents</code> without <code>RELEASE_PUBKEY</code> builds agents that never update themselves.</td></tr>
+<tr><td><code>this build has no release key</code></td><td>Install a release binary from downloads.uptight.io (or one built by <code>make release-agents</code>). <code>make build-agents</code> without <code>RELEASE_PUBKEY</code> builds agents that never update themselves.</td></tr>
 <tr><td><code>no upgrade_url is set and this build has none built in</code></td><td>Set <code>upgrade_url</code> in agent.yaml, or build with <code>AGENT_UPGRADE_URL</code>.</td></tr>
 <tr><td><code>not run by a service manager that restarts it (…)</code></td><td>Run it from the shipped unit. On Linux only systemd is recognised.</td></tr>
 <tr><td><code>cannot write /usr/local/bin: read-only file system (…)</code></td><td>Add <code>ReadWritePaths=-/usr/local/bin</code> to the unit (in <code>deploy/uptight-agent.service</code> from 0.10.0).</td></tr>

@@ -44,13 +44,18 @@
 <p class="crumbs"><a href="./">Docs</a> / Agent</p>
 <h1>Install the agent on Windows</h1>
 <p class="lead">The agent runs as a Windows service (LocalSystem) that starts automatically (delayed start). After a failure the service manager restarts it after 5, 30 and 60 seconds, and resets the failure count after a day without one.</p>
-<p>Binaries are named <code>uptight-agent-&lt;version&gt;-windows-amd64.exe</code> (or <code>windows-arm64.exe</code> on ARM). <code>make build-agents</code> builds every platform into <code>bin/agents/</code>; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>. Rename the file you downloaded to <code>uptight-agent.exe</code>: the install script and the steps below expect that name.</p>
+<p>Builds: <code>windows-amd64</code> and <code>windows-arm64</code>.</p>
+
+<h2 id="one-line">One-line install</h2>
+<p>Put central's enrollment token in a file only Administrators can read, then from an <b>elevated</b> PowerShell (Windows PowerShell 5.1 or PowerShell 7):</p>
+<pre><code>&amp; ([scriptblock]::Create((irm https://uptight.io/install-agent.ps1))) -CentralUrl https://uptight.example.com -TokenFile C:\uptight-enroll.token</code></pre>
+<p>It picks the build for this machine's architecture, refuses it unless its SHA-256 is the release's, copies it to <code>C:\Program Files\Uptight\</code>, restricts <code>C:\ProgramData\Uptight</code> to Administrators and SYSTEM before it writes <code>agent.yaml</code> there, installs the <code>uptight-agent</code> service and starts it. Options: <code>-Tags role=web,team=ops</code>, <code>-CaFile</code>, <code>-AllowInsecureHttp</code>, <code>-UpgradeUrl</code>, <code>-DryRun</code>, <code>-Force</code> (replace an existing agent.yaml) and <code>-Uninstall</code>. Running it again upgrades the agent and keeps agent.yaml. Another release than the current one (<code>-Version</code>) needs <code>-SkipSignature</code>, because Windows has no built-in Ed25519 check: <a href="downloads.html#verify">check its signature</a> yourself first.</p>
 
 <h2 id="script">With the install script</h2>
-<p>Put <code>uptight-agent.exe</code> and <code>install.ps1</code> (from the repository's <code>deploy/windows/</code> folder) in one folder and run, from an <b>elevated</b> PowerShell:</p>
+<p>With a binary you downloaded and <a href="downloads.html#verify">checked</a> yourself: put it, renamed <code>uptight-agent.exe</code>, next to <code>install.ps1</code> (in each release's <code>https://downloads.uptight.io/uptight/&lt;version&gt;/</code>, and the repository's <code>deploy/windows/</code>), and run, from an <b>elevated</b> PowerShell:</p>
 <pre><code>Unblock-File .\uptight-agent.exe
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptight.example.com -EnrollmentToken "the-token"</code></pre>
-<p>It copies the agent to <code>C:\Program Files\Uptight\</code>, writes <code>C:\ProgramData\Uptight\agent.yaml</code> (readable by Administrators and SYSTEM only), installs the service and starts it.</p>
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -CentralUrl https://uptight.example.com -TokenFile C:\uptight-enroll.token</code></pre>
+<p>It does the same as the one-line installer, with that exe. Release binaries <a href="#upgrades">update themselves</a>; one you build yourself does so only when built with your own release key (<code>make release-agents</code>).</p>
 
 <h2 id="manual">By hand</h2>
 <ol>

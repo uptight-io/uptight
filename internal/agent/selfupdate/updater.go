@@ -67,8 +67,10 @@ type Updater struct {
 	StateDir string // where self-update.json and self-update-status.json live
 	// BaseURL is agent.yaml upgrade_url, or DefaultBaseURL; validated on use.
 	BaseURL   string
-	AllowHTTP bool   // agent.yaml allow_insecure_http
-	Key       string // base64 Ed25519 public key: ReleaseKey
+	AllowHTTP bool // agent.yaml allow_insecure_http
+	// Key is ReleaseKey: one to MaxReleaseKeys base64 Ed25519 public keys,
+	// separated by commas; a release signed with any of them is accepted.
+	Key string
 	// Executable returns the running binary's path (os.Executable);
 	// symlinks are resolved.
 	Executable func() (string, error)
@@ -206,7 +208,7 @@ func (u *Updater) Status() Status {
 		st.Reason = ReasonNoKey
 		return st
 	}
-	if _, err := ParsePublicKey(u.Key); err != nil {
+	if _, err := ParsePublicKeys(u.Key); err != nil {
 		st.Reason = ReasonBadKey
 		return st
 	}
@@ -316,8 +318,8 @@ func (u *Updater) get(ctx context.Context, rawURL string, w io.Writer, limit int
 // a shutdown, not a failure).
 //
 // Order: the signature file is fetched and checked first (format, version,
-// OS, architecture, and the signature under the compiled-in key), so a bad
-// release is refused before 100 MiB are fetched. The binary is then
+// OS, architecture, and the signature under one of the compiled-in keys),
+// so a bad release is refused before 100 MiB are fetched. The binary is then
 // written to a temp file in the executable's own directory (so the swap is
 // a rename on one file system) while its SHA-256 is computed, and must
 // match the signed one before it is made executable.
@@ -354,7 +356,7 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 	if agentproto.CompareVersions(want, own) <= 0 {
 		return "invalid", fmt.Errorf("%s is not newer than this agent (%s)", version, u.Version)
 	}
-	pub, err := ParsePublicKey(u.Key)
+	keys, err := ParsePublicKeys(u.Key)
 	if err != nil {
 		return "", errors.New(ReasonBadKey)
 	}
@@ -383,7 +385,7 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 	if err != nil {
 		return "invalid", fmt.Errorf("%s.sig: %w", fileURL, err)
 	}
-	if err := sig.Check(pub, rel); err != nil {
+	if err := sig.Check(keys, rel); err != nil {
 		return "invalid", fmt.Errorf("%s.sig: %w", fileURL, err)
 	}
 
@@ -413,7 +415,7 @@ func (u *Updater) apply(ctx context.Context, version string) (state string, err 
 		return failState(err), err
 	}
 	rel.SHA256 = hex.EncodeToString(h.Sum(nil))
-	if err := sig.Check(pub, rel); err != nil {
+	if err := sig.Check(keys, rel); err != nil {
 		return "invalid", fmt.Errorf("%s: %w", fileURL, err)
 	}
 	if !u.windows() {

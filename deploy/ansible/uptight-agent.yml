@@ -1,18 +1,25 @@
 # Minimal play installing uptight-agent with systemd.
 #
-# From your apt repo (the default; build the uptight-agent package with
-# make ubuntu):
+# Ubuntu and Debian hosts (amd64, arm64, armhf) get the uptight-agent
+# package from apt.uptight.io (the default). The play installs the
+# repository's signing key from this checkout's
+# dist/keys/uptight-archive-keyring.gpg and the apt source, then the package:
 #   ansible-playbook -i inventory deploy/ansible/uptight-agent.yml \
 #     -e uptight_central_url=https://uptight.example.com \
 #     -e uptight_enrollment_token=... \
 #     -e '{"uptight_agent_tags": {"role": "web"}}'
 #
-# The apt repo has amd64 packages only, so arm64 hosts get the binary from
-# a local build: run make build-linux first. To use the binary everywhere, add
-#   -e uptight_agent_from_apt=false
+# Once installed, central's agent_upgrades rings upgrade the package (the
+# uptight-agent-upgrade unit runs apt), so the play installs it only when it
+# is missing. Pin a version with -e uptight_agent_version=0.13.0; it is
+# installed (an upgrade or a downgrade) on every run.
 #
+# Other Linux hosts get a binary you downloaded and checked (see
+# https://uptight.io/docs/downloads.html): put it at
+# bin/uptight-agent-linux-<arch> (or set uptight_agent_binary), and set
+#   -e uptight_agent_from_apt=false
 # In binary mode every run copies that binary again, which undoes a signed
-# self-update to a newer version: rebuild bin/ for each release, or set
+# self-update to a newer version: refresh bin/ for each release, or set
 # auto_upgrade: false and let the play upgrade.
 #
 # Keep the enrollment token in Ansible Vault.
@@ -23,15 +30,44 @@
     uptight_central_url: https://uptight.example.com
     uptight_enrollment_token: ""
     uptight_agent_tags: {}
-    uptight_agent_from_apt: "{{ ansible_architecture in ['x86_64', 'amd64'] }}"
-    uptight_agent_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+    uptight_agent_version: ""
+    uptight_apt_url: https://apt.uptight.io
+    uptight_agent_from_apt: "{{ ansible_os_family == 'Debian' and ansible_architecture in ['x86_64', 'amd64', 'aarch64', 'arm64', 'armv7l'] }}"
+    uptight_agent_arches: {x86_64: amd64, amd64: amd64, aarch64: arm64, arm64: arm64, armv7l: arm, i386: "386", i686: "386"}
+    uptight_agent_arch: "{{ uptight_agent_arches[ansible_architecture] | default('amd64') }}"
     uptight_agent_binary: "{{ playbook_dir }}/../../bin/uptight-agent-linux-{{ uptight_agent_arch }}"
+    uptight_archive_keyring: "{{ playbook_dir }}/../../dist/keys/uptight-archive-keyring.gpg"
   tasks:
     - name: Check the enrollment token is set
       ansible.builtin.assert:
         that: uptight_enrollment_token | length >= 16
         fail_msg: "set -e uptight_enrollment_token=… (at least 16 characters, as configured on central)"
         quiet: true
+
+    # agent.yaml goes in place before the package: its postinst keeps an
+    # existing file, so the agent starts enrolled.
+    - name: Create /etc/uptight
+      ansible.builtin.file:
+        path: /etc/uptight
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write agent.yaml
+      ansible.builtin.copy:
+        dest: /etc/uptight/agent.yaml
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          central_url: {{ uptight_central_url | to_json }}
+          enrollment_token: {{ uptight_enrollment_token | to_json }}
+          {% if uptight_agent_tags %}
+          tags: {{ uptight_agent_tags | to_json }}
+          {% endif %}
+      no_log: true
+      notify: Restart uptight-agent
 
     # A unit in /etc/systemd/system (left by binary mode) would override the
     # packaged unit and keep running the old /usr/local/bin binary.
@@ -57,10 +93,47 @@
       when: uptight_agent_from_apt | bool and uptight_etc_unit.stat.exists
       notify: Restart uptight-agent
 
+    # Only when missing: the uptight-archive-keyring package replaces this
+    # file later and keeps the key current.
+    - name: Install the Uptight archive key
+      ansible.builtin.copy:
+        src: "{{ uptight_archive_keyring }}"
+        dest: /usr/share/keyrings/uptight-archive-keyring.gpg
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+      when: uptight_agent_from_apt | bool
+
+    # An existing source that already names this repository's "stable main"
+    # is kept as it is: a central host switched to Pro has "stable main pro"
+    # there, and rewriting it would let the next Community release replace
+    # its Pro packages (install-agent.sh keeps it the same way).
+    - name: Read the existing apt.uptight.io source
+      ansible.builtin.slurp:
+        src: /etc/apt/sources.list.d/uptight.list
+      register: uptight_list
+      failed_when: false
+      when: uptight_agent_from_apt | bool
+
+    - name: Add the apt.uptight.io source
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/uptight.list
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          deb [signed-by=/usr/share/keyrings/uptight-archive-keyring.gpg] {{ uptight_apt_url }} stable main
+      when: >-
+        uptight_agent_from_apt | bool and not (
+        (uptight_list.content | default('') | b64decode)
+        is search('(?m)^deb (\\[[^]]*\\] )?' ~ (uptight_apt_url | regex_escape) ~ '/? stable main( |$)'))
+
     - name: Install the uptight-agent package
       ansible.builtin.apt:
-        name: uptight-agent
-        state: latest
+        name: "uptight-agent{{ ('=' ~ uptight_agent_version ~ '-0uptight1') if uptight_agent_version else '' }}"
+        state: present
+        allow_downgrade: "{{ uptight_agent_version | length > 0 }}"
         update_cache: true
       when: uptight_agent_from_apt | bool
       notify: Restart uptight-agent
@@ -73,29 +146,6 @@
         owner: root
         group: root
         mode: "0755"
-      notify: Restart uptight-agent
-
-    - name: Create /etc/uptight
-      ansible.builtin.file:
-        path: /etc/uptight
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-
-    - name: Write agent.yaml
-      ansible.builtin.copy:
-        dest: /etc/uptight/agent.yaml
-        owner: root
-        group: root
-        mode: "0600"
-        content: |
-          central_url: {{ uptight_central_url | to_json }}
-          enrollment_token: {{ uptight_enrollment_token | to_json }}
-          {% if uptight_agent_tags %}
-          tags: {{ uptight_agent_tags | to_json }}
-          {% endif %}
-      no_log: true
       notify: Restart uptight-agent
 
     - name: Install the systemd unit

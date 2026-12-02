@@ -1,0 +1,14 @@
+# Keeps the workflows' actions current. Every action is pinned by commit
+# SHA with its version in a comment; Dependabot updates both, in a pull
+# request the owner reviews (CODEOWNERS covers .github/).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: CI

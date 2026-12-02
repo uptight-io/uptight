@@ -45,18 +45,28 @@
 <h1>Install the agent on macOS</h1>
 <p class="lead">The agent runs as a launchd daemon, as root, and starts at boot. Use <code>darwin-arm64</code> on Apple silicon and <code>darwin-amd64</code> on Intel Macs.</p>
 
-<h2 id="install">Install</h2>
-<p>Binaries are named <code>uptight-agent-&lt;version&gt;-darwin-&lt;arch&gt;</code>. <code>make build-agents</code> builds every platform into <code>bin/agents/</code>; <code>make release-agents</code> also signs them. Only a binary built with a release key (<code>make release-agents</code>) <a href="#upgrades">updates itself</a>.</p>
-<pre><code>sudo install -m 0755 uptight-agent-&lt;version&gt;-darwin-arm64 /usr/local/bin/uptight-agent
+<h2 id="one-line">One-line install</h2>
+<p>Put central's enrollment token in a file only root can read, then:</p>
+<pre><code>curl -fsSL https://uptight.io/install-agent.sh | sudo sh -s -- \
+  --central https://uptight.example.com --token-file /var/root/uptight-enroll.token</code></pre>
+<p>It downloads the agent for your Mac, refuses it unless its SHA-256 is the release's, installs it as <code>/usr/local/bin/uptight-agent</code>, writes <code>/Library/Application Support/Uptight/agent.yaml</code> (mode 0600) and loads the launchd daemon. The options are the same as on <a href="agent-linux.html#one-line">Linux</a> (<code>--tags</code>, <code>--ca-file</code>, <code>--dry-run</code>, <code>--uninstall</code>…). Release binaries are ad-hoc signed and downloaded with curl, so Gatekeeper does not quarantine them.</p>
+
+<h2 id="install">By hand</h2>
+<p>Download <code>uptight-agent-&lt;version&gt;-darwin-&lt;arch&gt;</code> and its launchd plist, and <a href="downloads.html#verify">check them</a>:</p>
+<pre><code>V=0.13.0
+curl -fsSLO https://downloads.uptight.io/uptight-agent/$V/uptight-agent-$V-darwin-arm64
+curl -fsSLO https://downloads.uptight.io/uptight/$V/com.uptight.agent.plist
+sudo install -m 0755 uptight-agent-$V-darwin-arm64 /usr/local/bin/uptight-agent
 sudo xattr -d com.apple.quarantine /usr/local/bin/uptight-agent 2&gt;/dev/null || true
 sudo mkdir -p "/Library/Application Support/Uptight" /Library/Logs/Uptight
 sudo chmod 0700 "/Library/Application Support/Uptight"</code></pre>
 <p>Create <code>/Library/Application Support/Uptight/agent.yaml</code>:</p>
 <pre><code>central_url: https://uptight.example.com
 enrollment_token: "the token from central's server.yaml"</code></pre>
-<p>Then install and load the daemon (<code>com.uptight.agent.plist</code> is in the repository's <code>deploy/macos/</code> folder):</p>
+<p>Then install and load the daemon:</p>
 <pre><code>sudo cp com.uptight.agent.plist /Library/LaunchDaemons/
 sudo launchctl bootstrap system /Library/LaunchDaemons/com.uptight.agent.plist</code></pre>
+<p>Release binaries <a href="#upgrades">update themselves</a>; a binary you build yourself does so only when built with your own release key (<code>make release-agents</code>).</p>
 
 <h2 id="manage">Manage it</h2>
 <table>
