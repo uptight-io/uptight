@@ -406,8 +406,8 @@ done
 # The apt index: CI's Release, checked in step 5.
 mkdir -p "$OUT/apt/dists/stable"
 cp "$INDEX/dists/stable/Release" "$OUT/apt/dists/stable/Release"
-gpg --batch --yes --local-user "$FPR!" --digest-algo SHA512 --clearsign -o "$OUT/apt/dists/stable/InRelease" "$OUT/apt/dists/stable/Release"
-gpg --batch --yes --local-user "$FPR!" --digest-algo SHA512 --armor --detach-sign -o "$OUT/apt/dists/stable/Release.gpg" "$OUT/apt/dists/stable/Release"
+gpg --batch --yes --local-user "$FPR" --digest-algo SHA512 --clearsign -o "$OUT/apt/dists/stable/InRelease" "$OUT/apt/dists/stable/Release"
+gpg --batch --yes --local-user "$FPR" --digest-algo SHA512 --armor --detach-sign -o "$OUT/apt/dists/stable/Release.gpg" "$OUT/apt/dists/stable/Release"
 rm "$OUT/apt/dists/stable/Release"
 python3 -I - "$OUT/apt" "$OUT/apt-signatures-$VERSION.tar" <<'PY'
 import sys, tarfile
@@ -423,7 +423,7 @@ with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as tf:
             tf.addfile(ti, f)
 PY
 rm -rf "$OUT/apt"
-gpg --batch --yes --local-user "$FPR!" --digest-algo SHA512 --armor --detach-sign -o "$OUT/SHA256SUMS.asc" "$OUT/SHA256SUMS"
+gpg --batch --yes --local-user "$FPR" --digest-algo SHA512 --armor --detach-sign -o "$OUT/SHA256SUMS.asc" "$OUT/SHA256SUMS"
 
 # publish.yml's own checks, on exactly what it will download.
 step "7b. publish.yml's checks on the signed release"
