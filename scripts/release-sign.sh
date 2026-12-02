@@ -195,7 +195,8 @@ fetch_previous() {
 	*) die "cannot fetch $url/dists/stable/InRelease (HTTP $code)" ;;
 	esac
 	rel=$(mktemp)
-	gpgv --keyring "$KEYRING" --output "$rel" "$dir/dists/stable/InRelease" 2>/dev/null ||
+	# --output - : GnuPG 2.5 writes "--output FILE" to FILE.part.
+	gpgv --keyring "$KEYRING" --output - "$dir/dists/stable/InRelease" >"$rel" 2>/dev/null ||
 		{ rm -f "$rel"; die "the live InRelease does not verify with $KEYRING"; }
 	awk '/^SHA256:/ { on = 1; next } /^[^ ]/ { on = 0 } on && $3 ~ /^[a-z0-9-]+\/binary-[a-z0-9]+\/Packages(\.gz|\.xz)?$/ { print $3 }' "$rel" >"$rel.list"
 	while read -r f; do

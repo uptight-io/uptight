@@ -102,11 +102,13 @@ def signed_release(dists, keyring, label):
     inrel = os.path.join(dists, "InRelease")
     if not os.path.isfile(inrel):
         raise Bad("%s: no InRelease" % label)
-    with tempfile.TemporaryDirectory() as t:
-        out = os.path.join(t, "Release")
-        if not gpgv(keyring, "--output", out, inrel):
-            raise Bad("%s: InRelease does not verify with %s" % (label, keyring))
-        return open(out, "rb").read()
+    # --output - (stdout): GnuPG 2.5 writes "--output FILE" to FILE.part,
+    # so a file name is not portable across gpgv versions.
+    r = subprocess.run(["gpgv", "--keyring", keyring, "--output", "-", inrel], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    sys.stderr.write("".join("  " + l + "\n" for l in r.stderr.decode("utf-8", "replace").splitlines()))
+    if r.returncode != 0:
+        raise Bad("%s: InRelease does not verify with %s" % (label, keyring))
+    return r.stdout
 
 def parse_release(data, label):
     paras = parse_paragraphs(data.decode("utf-8"), label + " Release")

@@ -86,7 +86,8 @@ if [ -n "$PREV" ]; then
 	command -v gpgv >/dev/null 2>&1 || die "gpgv is needed (or --docker)"
 	[ -f "$KEYRING" ] || die "no keyring at $KEYRING"
 	[ -f "$PREV/InRelease" ] || die "$PREV/InRelease does not exist"
-	gpgv --keyring "$KEYRING" --output "$TMP/prev.Release" "$PREV/InRelease" 2>"$TMP/gpgv.log" ||
+	# --output - : GnuPG 2.5 writes "--output FILE" to FILE.part.
+	gpgv --keyring "$KEYRING" --output - "$PREV/InRelease" >"$TMP/prev.Release" 2>"$TMP/gpgv.log" ||
 		{ cat "$TMP/gpgv.log" >&2; die "$PREV/InRelease is not signed by $KEYRING"; }
 	grep -qx "Suite: $SUITE" "$TMP/prev.Release" || die "the published Release is not suite $SUITE"
 	# The SHA256 section: " <hash> <size> <path>".
