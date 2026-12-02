@@ -77,6 +77,19 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 cp -R "$ROOT/site/." "$OUT/"
 
+# Stamp every page's stylesheet and script URLs with their content hash
+# (site.css?v=…). Cloudflare can keep CSS and JS in browsers for hours
+# whatever _headers says, while the HTML is fetched again within minutes;
+# without the stamp a returning visitor gets new HTML with old CSS.
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-10; }
+for f in site.css docs/docs.css docs/docs.js; do
+	[ -f "$OUT/$f" ] || continue
+	v=$(sha "$OUT/$f")
+	b=$(printf '%s' "${f##*/}" | sed 's/\./\\./g')
+	find "$OUT" -name '*.html' -exec sed -i.stamp -E "s#((href|src)=\"[^\"?]*/?$b)\"#\\1?v=$v\"#g" {} +
+done
+find "$OUT" -name '*.stamp' -exec rm -f {} +
+
 if [ "$NO_RELEASE" = 0 ] && ! is_openpgp "$KEYRING"; then
 	echo "dist/keys/uptight-archive-keyring.gpg is not a real key yet: publishing the site without installers"
 	NO_RELEASE=1
