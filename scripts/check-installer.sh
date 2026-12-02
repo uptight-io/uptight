@@ -291,6 +291,21 @@ if [ -f deploy/release/compose.yaml ]; then
 			fail "deploy.sh did not pin $k to the signed indexes ($c, $p)"
 	done
 	! grep -q 'UPTIGHT_VERSION:-' "$T/compose.yaml" || fail "the published compose.yaml still follows a tag"
+	# Compose itself must accept the published file with no .env at all
+	# (a nested ${X:?} guard once broke every plain "docker compose up"),
+	# and with the Pro edition and a leftover UPTIGHT_VERSION.
+	if docker compose version >/dev/null 2>&1; then
+		for envs in "" "UPTIGHT_EDITION=-pro" "UPTIGHT_VERSION=0.1"; do
+			# shellcheck disable=SC2086 # $envs is one VAR=value or nothing
+			imgs=$(cd "$T" && env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="${DOCKER_HOST:-}" $envs docker compose -f compose.yaml config --images 2>&1) ||
+				{ echo "$imgs" && fail "docker compose rejects the published compose.yaml (${envs:-no .env})"; }
+			want=$V1; [ "$envs" != "UPTIGHT_EDITION=-pro" ] || want=$V1-pro
+			echo "$imgs" | grep -q "/uptight:$want@sha256:" || { echo "$imgs" && fail "compose.yaml (${envs:-no .env}) does not resolve uptight:$want by digest"; }
+		done
+		ok "docker compose accepts the published compose.yaml: no .env, Pro, a leftover UPTIGHT_VERSION"
+	else
+		echo "skip: no docker compose here to check the published compose.yaml (CI has it)"
+	fi
 	docker exec -e UPTIGHT_SUMS_DIR=/srv/sums -e UPTIGHT_REGISTRY_API=http://127.0.0.1:8000/bad-registry "$SRVC" \
 		sh /repo/deploy/cloudflare-pages/deploy.sh --release $V1 --build-only /out-badindex >"$T/out" 2>&1 &&
 		fail "deploy.sh pinned an index holding an unsigned platform"
