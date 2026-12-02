@@ -71,6 +71,14 @@ jobs:
       DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
       REPO: ${{ github.repository }}
     steps:
+      - name: Free disk space
+        # The hosted runner keeps about 14 GB free; exporting release images
+        # several times needs more. Drop preinstalled toolchains this job
+        # does not use.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null 2>&1 || true
+          df -h /
       - name: Version
         run: |
           set -eu
