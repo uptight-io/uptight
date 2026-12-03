@@ -46,10 +46,10 @@
 <thead><tr><th>What</th><th>Where</th></tr></thead>
 <tbody>
 <tr><td>apt repository (Ubuntu 18.04 and later, Debian 12 and later)</td><td><code>https://apt.uptight.io stable main</code>: <code>uptight</code>, <code>uptight-web</code>, <code>uptight-agent</code> and <code>uptight-archive-keyring</code>, for amd64, arm64 and armhf (the agent) and all (the web UI). One universal package per architecture serves every release of Ubuntu and Debian.</td></tr>
-<tr><td>Docker images</td><td><code>ghcr.io/uptight-io/uptight</code> and <code>ghcr.io/uptight-io/uptight-web</code>, linux/amd64 and linux/arm64. Tags <code>0.13.0</code>, <code>0.13</code> (follows patch releases) and <code>latest</code>, but a tag can be moved: pin the digest (below). The <a href="install-central.html#docker">compose file</a> at <code>https://uptight.io/compose.yaml</code> pins both editions to the digests the release signed.</td></tr>
+<tr><td>Docker images</td><td><code>ghcr.io/uptight-io/uptight</code> and <code>ghcr.io/uptight-io/uptight-web</code>, linux/amd64 and linux/arm64. Tags <code>0.14.0</code>, <code>0.14</code> (follows patch releases) and <code>latest</code>, but a tag can be moved: pin the digest (below). The <a href="install-central.html#docker">compose file</a> at <code>https://uptight.io/compose.yaml</code> pins both editions to the digests the release signed.</td></tr>
 <tr><td>Agent binaries</td><td><code>https://downloads.uptight.io/uptight-agent/&lt;version&gt;/uptight-agent-&lt;version&gt;-&lt;os&gt;-&lt;arch&gt;</code> (<code>.exe</code> on Windows), each with a <code>.sig</code>. This is also where agents download <a href="agent-linux.html#upgrades">signed self-updates</a> from.</td></tr>
 <tr><td>Central and web tarballs, service files</td><td><code>https://downloads.uptight.io/uptight/&lt;version&gt;/</code>: <code>uptight-&lt;version&gt;-linux-{amd64,arm64}.tar.gz</code>, <code>uptight-web-&lt;version&gt;.tar.gz</code>, the agent's unit, launchd plist, rc.d script, <code>install.ps1</code> and <code>agent.example.yaml</code>, <code>THIRD_PARTY_NOTICES</code>, and <code>SHA256SUMS</code> with its signature <code>SHA256SUMS.asc</code>.</td></tr>
-<tr><td>GitHub releases</td><td><a href="https://github.com/uptight-io/uptight/releases">github.com/uptight-io/uptight/releases</a>: the same Community files and signatures. Tags are bare versions (<code>0.13.0</code>), so a release's download URL works as an agent <code>upgrade_url</code> mirror.</td></tr>
+<tr><td>GitHub releases</td><td><a href="https://github.com/uptight-io/uptight/releases">github.com/uptight-io/uptight/releases</a>: the same Community files and signatures. Tags are bare versions (<code>0.14.0</code>), so a release's download URL works as an agent <code>upgrade_url</code> mirror.</td></tr>
 <tr><td>One-line installers</td><td><code>https://uptight.io/install-agent.sh</code> (Linux, macOS, FreeBSD) and <code>https://uptight.io/install-agent.ps1</code> (Windows). Each embeds the SHA-256 of every agent build of the current release, taken from the signed <code>SHA256SUMS</code>.</td></tr>
 </tbody>
 </table>
@@ -65,7 +65,7 @@ sudo apt update</code></pre>
 
 <h2 id="verify">Check a download</h2>
 <p><code>SHA256SUMS</code> lists every file of a release, and the digests of the Docker images. It is signed with the same OpenPGP key as the apt repository:</p>
-<pre><code>V=0.13.0
+<pre><code>V=0.14.0
 curl -fsSLO https://uptight.io/uptight-archive-keyring.gpg
 curl -fsSLO https://downloads.uptight.io/uptight/$V/SHA256SUMS
 curl -fsSLO https://downloads.uptight.io/uptight/$V/SHA256SUMS.asc
@@ -103,7 +103,7 @@ grep image: SHA256SUMS</code></pre>
 <thead><tr><th></th><th>Community</th><th>Pro</th></tr></thead>
 <tbody>
 <tr><td>apt</td><td><code>stable main</code></td><td><code>stable main pro</code>: the <code>pro</code> component's <code>uptight</code> and <code>uptight-web</code> (<code>&lt;version&gt;-0uptight1+pro1</code>) win over Community's</td></tr>
-<tr><td>Docker</td><td><code>0.13.0</code>, <code>0.13</code>, <code>latest</code></td><td><code>0.13.0-pro</code>, <code>0.13-pro</code>, <code>latest-pro</code> (<code>UPTIGHT_EDITION=-pro</code> in compose, which pins the Pro digests)</td></tr>
+<tr><td>Docker</td><td><code>0.14.0</code>, <code>0.14</code>, <code>latest</code></td><td><code>0.14.0-pro</code>, <code>0.14-pro</code>, <code>latest-pro</code> (<code>UPTIGHT_EDITION=-pro</code> in compose, which pins the Pro digests)</td></tr>
 <tr><td>Tarballs</td><td><code>downloads.uptight.io/uptight/&lt;version&gt;/</code>, GitHub releases</td><td><code>downloads.uptight.io/pro/&lt;version&gt;/</code></td></tr>
 <tr><td>License</td><td>AGPL-3.0-only</td><td>Uptight commercial license (<a href="../eula">EULA</a>), in each package and image</td></tr>
 </tbody>
