@@ -12,9 +12,10 @@
 const { ApiError } = require('../api');
 const view = require('../view');
 const { serverHref, usableId } = require('./servers');
+const { forecastCell } = require('../forecast');
 
 // SORTS are the API's sorts; the first is its default (most used first).
-const SORTS = ['used', 'free', 'host', 'mount'];
+const SORTS = ['used', 'fill', 'free', 'host', 'mount'];
 const STATUSES = ['down', 'warning', 'unknown', 'up'];
 const STATUS_TEXT = { down: 'Down / Critical', warning: 'Warning', unknown: 'Unknown', up: 'Up' };
 const PAGE = /^\d{1,7}$/;
@@ -195,6 +196,7 @@ async function disks(req, res, api) {
     statuses: STATUSES, rows: [], note: '', total: 0, matched: 0, counts: {}, pager: '',
     sortHeader: (key, title) => sortHeader(req, sort, key, title),
     statusCell, hostCell, mountCell, usageCell, inodesCell, freeCell, thresholdsCell,
+    forecastCell: row => forecastCell(row.forecast),
   };
   let data;
   try {

@@ -51,6 +51,9 @@ type CheckStatus struct {
 	History24h string `json:"history_24h,omitempty"`
 	// RunFrom names a run_from check's locations; absent for other checks.
 	RunFrom *RunFromHint `json:"run_from,omitempty"`
+	// DiskForecast is a disk check's forecast summary ("full in about 3
+	// days") while it is filling; absent otherwise.
+	DiskForecast string `json:"disk_forecast,omitempty"`
 }
 
 // RunFromHint is where a run_from check runs.

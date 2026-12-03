@@ -16,6 +16,7 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/forecast"
 )
 
 func TestParseDisksQuery(t *testing.T) {
@@ -224,7 +225,7 @@ func TestDiskRowJSON(t *testing.T) {
 	require.JSONEq(t, `{"check":"web1:disk:root","host":"","server_id":"","source":"","mount":"","fstype":"",
 		"device":"","status":"","status_label":"","message":"","last_result_at":null,"used_pct":null,
 		"inodes_used_pct":null,"size_bytes":null,"used_bytes":null,"avail_bytes":null,"thresholds":null,
-		"threshold_source":"default","threshold_name":"","threshold_file":""}`, string(b))
+		"threshold_source":"default","threshold_name":"","threshold_file":"","forecast":null}`, string(b))
 	b, err = json.Marshal(buildDisks(nil, DisksQuery{Sort: "used", Page: 1, PerPage: 50}))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"sort":"used","page":1,"per_page":50,"total":0,"matched":0,
@@ -241,8 +242,14 @@ func sortFixture() []DiskRow {
 		mk("b", "/var", new(50), new(uint64(10)), "up", "up"),
 		mk("a", "/", new(90), new(uint64(500)), "down", "critical"),
 		mk("c", "/data", nil, nil, "unknown", "unknown"),
-		mk("a", "/var", new(50), nil, "warning", "warning"),
+		withFill(mk("a", "/var", new(50), nil, "warning", "warning"), 48),
 	}
+}
+
+// withFill gives r a filling forecast reaching critical in hours.
+func withFill(r DiskRow, hours int) DiskRow {
+	r.Forecast = &forecast.Disk{State: forecast.Filling, CriticalInHours: &hours}
+	return r
 }
 
 func TestBuildDisksSorts(t *testing.T) {
@@ -250,7 +257,9 @@ func TestBuildDisksSorts(t *testing.T) {
 		// Most used first; a tie falls back to host; no measurement last.
 		"used": {"a:disk:/", "a:disk:/var", "b:disk:/var", "c:disk:/data"},
 		// Fewest free bytes first; disks without sizes last.
-		"free":  {"b:disk:/var", "a:disk:/", "a:disk:/var", "c:disk:/data"},
+		"free": {"b:disk:/var", "a:disk:/", "a:disk:/var", "c:disk:/data"},
+		// Filling disks soonest first, then the rest by used %.
+		"fill":  {"a:disk:/var", "a:disk:/", "b:disk:/var", "c:disk:/data"},
 		"host":  {"a:disk:/", "a:disk:/var", "b:disk:/var", "c:disk:/data"},
 		"mount": {"a:disk:/", "c:disk:/data", "a:disk:/var", "b:disk:/var"},
 	} {

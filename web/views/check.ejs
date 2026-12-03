@@ -168,7 +168,7 @@ Vulnerability alert · owned by central
 <% } -%>
 <% } -%>
 <% if (d.disk) { -%>
-<%- include('partials/disk', { view, disk: d.disk }) %>
+<%- include('partials/disk', { view, disk: d.disk, forecast, forecastLines }) %>
 <% } -%>
 <% if (d.host) { -%>
 <%- include('partials/host', { view, host: d.host, type: c.type }) %>
@@ -189,6 +189,9 @@ Vulnerability alert · owned by central
 </p>
 <% if (usage) { -%>
 <%- include('partials/disk-usage', { usage, subject: usageSubject, range }) %>
+<% } -%>
+<% if (forecast) { -%>
+<p data-forecast><strong>Forecast:</strong> <%= forecast.summary || 'no estimate yet' %><% forecastLines.forEach(line => { %><br><span class="help-text"><%= line %></span><% }) %></p>
 <% } -%>
 <% if (latencyChart) { -%>
 <%- include('partials/latency-chart', { chart: latencyChart }) %>
@@ -274,6 +277,9 @@ Vulnerability alert · owned by central
 <li>Recoveries to clear: <%= st.recovery_threshold %></li>
 <% if (Number.isInteger(st.cert_warn_days) && st.cert_warn_days > 0) { -%>
 <li>Certificate warning: <%= st.cert_warn_days %> days before expiry</li>
+<% } -%>
+<% if (Number.isInteger(st.forecast_warn_days) && st.forecast_warn_days > 0) { -%>
+<li data-forecast-warn>Forecast warning: when critical is <%= st.forecast_warn_days %> <%= st.forecast_warn_days === 1 ? 'day' : 'days' %> away or less<% if (typeof st.forecast_warn_days_not_running === 'string' && st.forecast_warn_days_not_running) { %> (not running: <%= st.forecast_warn_days_not_running %>)<% } %></li>
 <% } -%>
 <% if (degradedAfter !== '') { -%>
 <% if (c.type === 'http-flow') { -%>

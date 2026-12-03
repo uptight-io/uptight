@@ -1135,6 +1135,33 @@ async function withDisk(t, state = {}, extra = {}) {
   return { ...r, state: s };
 }
 
+test('a disk check page shows its forecast', async t => {
+  const disk_forecast = {
+    state: 'filling', resource: 'space', critical_in_hours: 66, full_in_hours: 109, summary: 'full in about 5 days',
+    space: { state: 'filling', method: 'hourly', rate_pct_per_day: 2.9, now_pct: 87, critical_pct: 95, critical_in_hours: 66,
+      full_in_hours: 109, critical_in: 'about 3 days', full_in: 'about 5 days' },
+    inodes: { state: 'not_filling', reason: 'flat', method: 'hourly', rate_pct_per_day: 0, now_pct: 4, critical_pct: 95,
+      critical_in_hours: null, full_in_hours: null },
+  };
+  const settings = { interval_ms: 60000, timeout_ms: 10000, fail_threshold: 2, recovery_threshold: 2, forecast_warn_days: 7,
+    forecast_warn_days_not_running: 'disk forecast warnings (forecast_warn_days) need an Uptight Team license' };
+  const { app } = await withDisk(t, { detail: diskDetail({ disk_spec: SPEC, disk_forecast, settings }) });
+  const { status, body } = await get(app, '/checks/app-01%3Adisk%3Avar');
+  assert.equal(status, 200);
+  const latest = section(body, 'tab-latest');
+  assert.match(latest, /<tr data-forecast-row><th>Forecast<\/th><td><span class="uptight-forecast soon">full in about 5 days<\/span>/);
+  assert.ok(latest.includes('Space: critical (95%) in about 3 days, full in about 5 days (+2.9 points a day over the last week).'), latest);
+  assert.ok(latest.includes('Inodes: not filling (flat over the last week).'), latest);
+  const hist = section(body, 'tab-history');
+  assert.match(hist, /<p data-forecast><strong>Forecast:<\/strong> full in about 5 days/);
+  assert.ok(body.includes('<li data-forecast-warn>Forecast warning: when critical is 7 days away or less (not running: disk forecast warnings (forecast_warn_days) need an Uptight Team license)</li>'));
+
+  // An older central sends no forecast: no row.
+  const old = await withDisk(t, { detail: diskDetail({ disk_spec: SPEC }) });
+  const page = await get(old.app, '/checks/app-01%3Adisk%3Avar');
+  assert.ok(!page.body.includes('data-forecast'));
+});
+
 test('check detail shows disk usage', async t => {
   const { app } = await withDisk(t, { results: [result({ status: 'warning', message: '/var 91% used (45.2 of 50.0 GiB, 4.8 GiB free)' })] });
   const { status, body } = await get(app, '/checks/app-01%3Adisk%3Avar');

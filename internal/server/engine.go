@@ -11,13 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"uptight.io/uptight/internal/agents"
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/eval"
+	"uptight.io/uptight/internal/forecast"
 	"uptight.io/uptight/internal/secrets"
 	"uptight.io/uptight/internal/store"
 )
@@ -180,6 +183,11 @@ type Engine struct {
 	// central finds a live central-owned check (a vulnerability alert);
 	// nil means none.
 	central func(name string) (liveCheck, bool)
+
+	// forecasts is each disk check's latest fill-time forecast, by check
+	// name (forecast.go); nil until the first refresh. Memory only and
+	// leader only: each leader term computes its own.
+	forecasts atomic.Pointer[map[string]forecast.Disk]
 }
 
 // NewEngine returns an Engine reading the live runtime from rt and the live
@@ -309,6 +317,41 @@ func (e *Engine) LatestDisk(name string) (check.DiskInfo, bool) {
 	defer e.mu.Unlock()
 	d, ok := e.disks[name]
 	return d, ok
+}
+
+// DiskForecast returns disk check name's latest fill-time forecast.
+func (e *Engine) DiskForecast(name string) (forecast.Disk, bool) {
+	m := e.forecasts.Load()
+	if m == nil {
+		return forecast.Disk{}, false
+	}
+	d, ok := (*m)[name]
+	return d, ok
+}
+
+// SetForecasts replaces every disk forecast.
+func (e *Engine) SetForecasts(m map[string]forecast.Disk) { e.forecasts.Store(&m) }
+
+// forecastWarning returns er as a warning when er is an up disk result
+// whose forecast expects a critical threshold within days (the check's
+// forecast_warn_days; 0 is off), with the estimate added to its message.
+// It needs edition.DiskForecastWarnings. Like a cert hold, it changes the
+// evaluated result only: the stored history keeps the raw one.
+func (e *Engine) forecastWarning(name string, days int, er check.Result) check.Result {
+	if days <= 0 || er.Status != check.StatusUp || er.Disk == nil || !edition.Has(edition.DiskForecastWarnings) {
+		return er
+	}
+	fc, ok := e.DiskForecast(name)
+	if !ok {
+		return er
+	}
+	msg, ok := fc.WarnWithin(days, er.Disk.UsedPct, er.Disk.InodesUsedPct)
+	if !ok {
+		return er
+	}
+	er.Status = check.StatusWarning
+	er.Message += ", " + msg
+	return er
 }
 
 // LatestHost returns the latest cpu, memory or io measurement of check
@@ -572,6 +615,7 @@ func (e *Engine) HandleResult(ctx context.Context, name string, r check.Result) 
 	// applies): the same value the checker evaluated the certificate with.
 	warnDays := set.CertWarnDays
 	er, hold := eval.ApplyCertHold(prev, cleanCertHosts(rt, r), warnDays, eval.CertHoldFor(set.Interval, set.Timeout))
+	er = e.forecastWarning(name, set.ForecastWarnDays, er)
 
 	spec := eval.IntermittentSpec(set.Intermittent)
 	im := func(st eval.State) (eval.IntermittentInput, []check.StepResult) {

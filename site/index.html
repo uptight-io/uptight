@@ -78,7 +78,7 @@
         <div class="rows">
           <div class="row head"><span>Status</span><span>Check</span><span>Detail</span><span>Last 24 h</span></div>
           <div class="row live"><span class="swap"><span class="pill ok s-up">Up</span><span class="pill bad s-down">Down</span></span><span><b>portal-orders</b><i>http-flow · prod</i></span><span class="swap"><span class="s-up">200 in 212 ms</span><span class="s-down">step 2: status 502</span></span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w fw"></i><i class="b fb"></i><i class="b fb"></i></span></div>
-          <div class="row"><span class="pill warn">Warning</span><span><b>app-02: /var</b><i>disk · agent</i></span><span>87% used, warning at 85%</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i></span></div>
+          <div class="row"><span class="pill warn">Warning</span><span><b>app-02: /var</b><i>disk · agent</i></span><span>87% used<br><i>full in about 3 days</i></span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i><i class="w"></i></span></div>
           <div class="row"><span class="pill ok">Up</span><span><b>www</b><i>http · prod</i></span><span>200 in 184 ms</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
           <div class="row"><span class="pill ok">Up</span><span><b>app-01: nginx.service</b><i>systemd · agent</i></span><span>active, 41 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
           <div class="row"><span class="pill ok">Up</span><span><b>shop.example.com</b><i>cert · prod</i></span><span>expires in 62 days</span><span class="spark"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
@@ -137,7 +137,7 @@
       <div class="feat"><h3>Servers inventory</h3><p>Every server with its facts, its checks and its open incidents on one page, whether an agent or a data source reports it.</p></div>
       <div class="feat"><h3>Docker containers</h3><p>Containers set to restart <code>always</code> or <code>unless-stopped</code> become checks that alert when they exit, turn unhealthy, crash-loop or run out of memory; the rest wait for your approval. The Docker daemon gets a check too, and redeploying to a new image tag doesn't page anyone.</p></div>
       <div class="feat"><h3>Vulnerabilities <em class="tag">Team</em></h3><p>Matches installed packages on Ubuntu and NixOS servers against public CVE feeds, shows which hosts need a fix, and says exactly what to run on each one, including a kernel that needs a reboot.</p></div>
-      <div class="feat"><h3>Ask your AI assistant</h3><p>A read-only MCP server lets Claude, or any MCP client, answer what's down, who's on call and which servers or disks need attention, from live data.</p></div>
+      <div class="feat"><h3>Ask your AI assistant</h3><p>A read-only MCP server lets Claude, or any MCP client, answer what's down, who's on call, which servers need attention and which disks will fill up first, from live data.</p></div>
       <div class="feat"><h3>Status pages</h3><p>Public pages on their own listener, so the internet never touches the admin interface.</p></div>
       <div class="feat"><h3>Dead-man's switch</h3><p>Uptight pings an outside heartbeat, so you find out when the monitoring itself has stopped.</p></div>
     </div>
@@ -145,7 +145,7 @@
       <summary>Everything else</summary>
       <div class="grid">
         <div class="feat"><h3>How this check works</h3><p>Each check's page says where its results come from, how often, and after how many results in a row it opens or resolves an incident, with the settings that apply.</p></div>
-        <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page, fullest first, with its warning and critical thresholds and where they come from: a default, a discovery rule, an agent check or a data source.</p></div>
+        <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page with a forecast of when it fills, such as "full in about 3 days" (log rotation and cleanups don't fool it), and its warning and critical thresholds and where they come from. On <em class="tag">Team</em>, a disk can warn days before it reaches critical.</p></div>
         <div class="feat"><h3>Checks from inside</h3><p>Run an outside check from an agent to reach things the central server can't, such as a private load balancer.</p></div>
         <div class="feat"><h3>Java inventory</h3><p>Every Java process with its vendor and version, such as Eclipse Temurin or Azul Zulu, read from the JDK's release file or guessed from its install path.</p></div>
         <div class="feat"><h3>Issues by type</h3><p>Problems-by-type chips and a By issue type tab show how many disk, CPU or HTTP problems you have, on how many hosts. Filter incidents by type and host, and sort them by newest, oldest, level, duration or live value.</p></div>
@@ -287,7 +287,7 @@ docker compose logs uptight | grep setup_url</code></pre>
         <ul>
           <li>Unlimited hosts and checks</li>
           <li>Agent for Linux, macOS, Windows and more</li>
-          <li>Inventory: servers, disks, Java, packages and containers</li>
+          <li>Inventory: servers, disks with fill-time forecasts, Java, packages and containers</li>
           <li>Discovery and the push data source</li>
           <li>Incidents, alert rules and every alert channel</li>
           <li>One public status page</li>
@@ -316,6 +316,7 @@ docker compose logs uptight | grep setup_url</code></pre>
           <li>Vulnerabilities with how-to-fix steps, and opt-in Fix now</li>
           <li>Prometheus, InfluxDB, SNMP, SSH, Netdata and Glances data sources</li>
           <li>Unlimited status pages</li>
+          <li>Disk fill warnings, days before a disk is full</li>
           <li>Roles from your identity provider's groups <em>planned</em></li>
         </ul>
         <a class="btn btn-primary" href="mailto:sales@uptight.io?subject=Uptight%20Team" data-buy="team">Contact sales</a>

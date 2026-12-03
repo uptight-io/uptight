@@ -114,6 +114,24 @@ test('disks list: usage, inodes, free space, thresholds and links', async t => {
   assert.equal(call.query.get('q'), null);
 });
 
+test('the Forecast column, and sorting by it', async t => {
+  const fc = {
+    state: 'filling', resource: 'space', critical_in_hours: 50, full_in_hours: 90, summary: 'full in about 4 days',
+    space: { state: 'filling', method: 'hourly', rate_pct_per_day: 3, now_pct: 86, critical_pct: 90, critical_in_hours: 50,
+      full_in_hours: 90, critical_in: 'about 2 days', full_in: 'about 4 days' },
+    inodes: null,
+  };
+  const { api, app } = await withApp(t, { list: [200, listBody([disk({ forecast: fc }), sourceDisk({ forecast: null })])] });
+  const { body } = await get(app, '/inventory/disks?sort=fill');
+  assert.match(body, /<a href="[^"]*"[^>]*class="active">Forecast ▾<\/a>/);
+  const row = rowOf(body, 'web1:disk:data');
+  assert.match(row, /<span class="uptight-forecast soon"[^>]*>full in about 4 days<\/span>/);
+  assert.match(row, /critical in about 2 days/);
+  assert.match(rowOf(body, 'db-01:disk:srv'), /No forecast yet/);
+  const call = api.calls.find(c => c.path === '/api/v1/inventory/disks');
+  assert.equal(call.query.get('sort'), 'fill');
+});
+
 test('filters, sort and page are passed to the API and kept in links', async t => {
   const { app, api } = await withApp(t, {
     list: [200, listBody([disk()], { sort: 'free', page: 2, matched: 120, total: 130 })],

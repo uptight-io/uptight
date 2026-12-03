@@ -82,7 +82,7 @@
 <tr data-id="<%= c.name %>">
 <td class="nowrap"><%- view.statusBadge(view.statusLabel(c.status_label, c.type, c.status)) %><%- view.stateBadges(c) %></td>
 <td class="nowrap"><a href="<%= view.checkHref(c.name) %>"><%= c.name %></a> <span class="badge designation"><%= checkKinds.typeLabel(c.type) %></span></td>
-<td class="word-break"><%= c.message %></td>
+<td class="word-break"><%= c.message %><% if (typeof c.disk_forecast === "string" && c.disk_forecast) { %> · <%= c.disk_forecast %><% } %></td>
 <td class="nowrap"><%- view.historyBar(c.history_24h) %></td>
 <td class="nowrap"><%= c.since ? view.ago(c.since, now) : '' %></td>
 </tr>

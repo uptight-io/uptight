@@ -35,6 +35,49 @@ func notRunning(f edition.Feature) string {
 // running edition does not run. They are warnings, never problems: a
 // license lapse or a downgrade must not stop a config from loading.
 func editionWarnings(cfg *config.Config) []string {
+	return append(escalationWarnings(cfg), forecastWarnings(cfg)...)
+}
+
+// forecastWarnings is the warning of a config that sets forecast_warn_days
+// in an edition without disk forecast warnings: the forecast is still
+// shown, but no disk turns warning.
+func forecastWarnings(cfg *config.Config) []string {
+	if edition.Has(edition.DiskForecastWarnings) || !setsForecastWarn(cfg) {
+		return nil
+	}
+	return []string{"defaults: forecast_warn_days is accepted but not running: " +
+		edition.Needs(edition.DiskForecastWarnings) + ". Disk forecasts are still shown."}
+}
+
+// setsForecastWarn reports whether any defaults level or agent check of cfg
+// sets forecast_warn_days above 0.
+func setsForecastWarn(cfg *config.Config) bool {
+	on := func(p config.SettingsPatch) bool { return p.ForecastWarnDays != nil && *p.ForecastWarnDays > 0 }
+	d := cfg.Defaults
+	if on(d.SettingsPatch) {
+		return true
+	}
+	for _, p := range d.ByType {
+		if on(p) {
+			return true
+		}
+	}
+	for _, o := range d.Overrides {
+		if on(o.SettingsPatch) {
+			return true
+		}
+	}
+	for _, ac := range cfg.AgentChecks {
+		if on(ac.SettingsPatch) {
+			return true
+		}
+	}
+	return false
+}
+
+// escalationWarnings is the warning of escalation and on-call config the
+// running edition does not run.
+func escalationWarnings(cfg *config.Config) []string {
 	if edition.Has(edition.Escalations) || (len(cfg.Escalations) == 0 && len(cfg.OnCall) == 0) {
 		return nil
 	}
@@ -97,7 +140,7 @@ func (s *Server) noteEscalationEdition(cfg *config.Config, rev string) {
 			"escalations", len(cfg.Escalations), "oncall", len(cfg.OnCall))
 		return
 	}
-	for _, w := range editionWarnings(cfg) {
+	for _, w := range escalationWarnings(cfg) {
 		slog.Warn("config warning", "revision", rev, "warning", w)
 	}
 }

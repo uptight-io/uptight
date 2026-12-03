@@ -10,6 +10,7 @@ import (
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/eval"
+	"uptight.io/uptight/internal/forecast"
 	"uptight.io/uptight/internal/store"
 )
 
@@ -210,6 +211,11 @@ func (s *Server) liveRows(silent map[string]bool, open map[string]store.Incident
 			r.Acked, r.Held = inc.AckedAt != nil, inc.HeldEvent != ""
 		}
 		r.RunFrom = s.runFromHint(lc)
+		if isDiskCheck(lc) {
+			if fc, ok := s.engine.DiskForecast(lc.Name); ok && fc.State == forecast.Filling {
+				r.DiskForecast = fc.Summary
+			}
+		}
 		rows[i] = r
 	}
 	return lcs, rows
