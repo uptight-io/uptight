@@ -87,6 +87,18 @@ type Runtime struct {
 	Sources map[string]config.Source
 }
 
+// RouteCheck computes rt's alert route for c at level.
+func (rt *Runtime) RouteCheck(c config.Check, level check.Status) alert.Route {
+	if rt == nil || rt.Router == nil {
+		return alert.Route{}
+	}
+	subj := alert.Subject{
+		Check: c.Name, Type: c.Type, Env: c.Env, Severity: c.Severity,
+		Tags: c.Tags, Services: rt.Services.Of(c), Level: level,
+	}
+	return rt.Router.Route(subj, c.ExtraChannels)
+}
+
 // certHoldEntry is a check's sticky cert warning and the target it was
 // made for (Judgment call g).
 type certHoldEntry struct {
@@ -183,6 +195,9 @@ type Engine struct {
 	// central finds a live central-owned check (a vulnerability alert);
 	// nil means none.
 	central func(name string) (liveCheck, bool)
+	// agentTags returns the effective tags of agentID for stored-check
+	// fallback routing when a check is no longer in Registry. nil means none.
+	agentTags func(ctx context.Context, agentID string) map[string]string
 
 	// forecasts is each disk check's latest fill-time forecast, by check
 	// name (forecast.go); nil until the first refresh. Memory only and
@@ -441,6 +456,67 @@ func (e *Engine) lookup(rt *Runtime, name string) (liveCheck, bool) {
 		return e.central(name)
 	}
 	return liveCheck{}, false
+}
+
+func (e *Engine) liveRoute(name string, level check.Status, fallback *config.Check) *alert.Route {
+	rt := e.rt()
+	if rt == nil {
+		return nil
+	}
+	if lc, ok := e.lookup(rt, name); ok {
+		r := rt.RouteCheck(lc.check, level)
+		return &r
+	}
+	if fallback != nil {
+		r := rt.RouteCheck(*fallback, level)
+		return &r
+	}
+	return nil
+}
+
+// storedCheck reconstructs a check's routing config from the checks table when
+// it is no longer present in the live runtime, agent Registry, or central sets.
+func (e *Engine) storedCheck(ctx context.Context, rt *Runtime, name string) (config.Check, bool) {
+	sc, ok, err := e.st.CheckSpec(ctx, name)
+	if err != nil || !ok {
+		return config.Check{}, false
+	}
+	if sc.Owner == "agent" {
+		c := config.Check{Name: sc.Name, Type: sc.Type, Env: sc.Env, Severity: sc.Severity}
+		var ss agents.StoredSpec
+		_ = json.Unmarshal(sc.Spec, &ss)
+		var tags map[string]string
+		if e.agentTags != nil && sc.AgentID != "" {
+			tags = e.agentTags(ctx, sc.AgentID)
+		}
+		if ss.Source == "discovered" && len(ss.ItemTags) > 0 {
+			tags = agents.MergeStoredItemTags(tags, ss.Kind, ss.ItemTags)
+		}
+		c.Tags = tags
+		c.Env = sc.Env
+		if ss.Source == "agent_check" && rt != nil && rt.Config != nil && tags["host"] != "" {
+			for _, ac := range rt.Config.AgentChecks {
+				if ac.Kind == ss.Kind && agents.AgentCheckName(tags["host"], ac.Name) == sc.Name {
+					c.ExtraChannels = slices.Clone(ac.ExtraChannels)
+					break
+				}
+			}
+		}
+		return c, true
+	}
+	var c config.Check
+	_ = json.Unmarshal(sc.Spec, &c)
+	c.Name = sc.Name
+	if c.Type == "" {
+		c.Type = sc.Type
+	}
+	if c.Env == "" {
+		c.Env = sc.Env
+	}
+	if c.Severity == "" {
+		c.Severity = sc.Severity
+	}
+	return c, true
 }
 
 // storeResult scrubs r, stores it as check id's history row and returns the
@@ -754,17 +830,29 @@ func (e *Engine) commit(ctx context.Context, rt *Runtime, name string, c config.
 		subj.Level = check.StatusWarning
 	}
 	var route alert.Route
+	hasRoute := false
 	muted := false
 	if changed || edge != eval.FlapNone || iedge != eval.IntermittentNone {
 		// Services only matter for routing and mutes, which only a state
 		// change, a flapping start or end, or an intermittent edge needs.
 		subj.Services = rt.Services.Of(c)
-		route = rt.Router.Route(subj, c.ExtraChannels)
 		muted = e.muted != nil && e.muted(name, c, subj.Services, er.At)
+		// When flapping ends with no open incident and no action, the check is
+		// UP so subj.Level would miss level-scoped rules (e.g. level: [down]);
+		// leave hasRoute false so flapEnd uses alert_groups.channels, which
+		// syncOpenIncidentRoutes maintains at the group's level.
+		if open.id != 0 || act.Kind != eval.ActNone || edge != eval.FlapEnd {
+			routeSubj := subj
+			if (act.Kind == eval.ActResolve || act.Kind == eval.ActNone) && open.id != 0 {
+				routeSubj.Level = open.level
+			}
+			route = rt.Router.Route(routeSubj, c.ExtraChannels)
+			hasRoute = true
+		}
 	}
 	ev := store.Evaluation{
 		Subject: subj, State: state, Action: act, At: er.At, Message: msg,
-		Steps: steps, ResolveReason: reason, Route: route, Link: e.link(name), Muted: muted, Fence: fence,
+		Steps: steps, ResolveReason: reason, Route: route, HasRoute: hasRoute, Link: e.link(name), Muted: muted, Fence: fence,
 		GroupLink: e.groupLink(), Flap: edge, Intermittent: intermittent, Supersede: supersede,
 	}
 	apply := func() (inc *store.Incident, err error) {
@@ -990,13 +1078,14 @@ func (e *Engine) Release(ctx context.Context, name string, at time.Time) error {
 	defer lock.Unlock()
 
 	e.mu.Lock()
-	openID := e.open[name].id
+	open := e.open[name]
 	e.mu.Unlock()
-	if openID == 0 {
+	if open.id == 0 {
 		return nil
 	}
+	liveRoute := e.liveRoute(name, open.level, nil)
 	return withDB(ctx, func(ctx context.Context) error {
-		_, err := e.st.ReleaseIncident(ctx, openID, at, e.link(name), e.groupLink(), fence)
+		_, err := e.st.ReleaseIncidentRouted(ctx, open.id, at, e.link(name), e.groupLink(), liveRoute, fence)
 		return err
 	})
 }
@@ -1013,8 +1102,12 @@ func (e *Engine) AnnounceFlapping(ctx context.Context, name string, at time.Time
 	lock := e.lockFor(name)
 	lock.Lock()
 	defer lock.Unlock()
+	e.mu.Lock()
+	open := e.open[name]
+	e.mu.Unlock()
+	liveRoute := e.liveRoute(name, open.level, nil)
 	return withDB(ctx, func(ctx context.Context) error {
-		_, err := e.st.AnnounceFlapping(ctx, name, at, e.groupLink(), fence)
+		_, err := e.st.AnnounceFlappingRouted(ctx, name, at, e.groupLink(), liveRoute, fence)
 		return err
 	})
 }
@@ -1044,7 +1137,7 @@ func (e *Engine) Resolve(ctx context.Context, name, reason string, at time.Time,
 // check's lock held. It leaves the run_from locations alone.
 func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time.Time, c *config.Check, fence *store.Fence) error {
 	e.mu.Lock()
-	_, isOpen := e.open[name]
+	open, isOpen := e.open[name]
 	e.mu.Unlock()
 
 	act := eval.Action{Kind: eval.ActNone}
@@ -1057,11 +1150,29 @@ func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time
 	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dbTimeout)
 	defer cancel()
+	var route alert.Route
+	hasRoute := false
+	if isOpen {
+		cfgCopy := c
+		if cfgCopy == nil {
+			if rt := e.rt(); rt != nil {
+				if lc, ok := e.lookup(rt, name); ok {
+					cfgCopy = &lc.check
+				} else if parsed, ok := e.storedCheck(dctx, rt, name); ok {
+					cfgCopy = &parsed
+				}
+			}
+		}
+		if r := e.liveRoute(name, open.level, cfgCopy); r != nil {
+			route, hasRoute = *r, true
+		}
+	}
 	// Forgetting the state also ends any flapping: FlapEnd resolves the
 	// check's flapping group and tells receivers that heard "flapping" (it
 	// does nothing when the check has no unresolved flapping group).
 	if _, err := e.st.ApplyEvaluation(dctx, store.Evaluation{
-		Subject: subj, State: eval.State{}, Action: act, At: at, ResolveReason: reason, Fence: fence,
+		Subject: subj, State: eval.State{}, Action: act, At: at, ResolveReason: reason,
+		Route: route, HasRoute: hasRoute, Fence: fence,
 		GroupLink: e.groupLink(), Flap: eval.FlapEnd,
 	}); err != nil {
 		if !errors.Is(err, store.ErrNotLeader) {

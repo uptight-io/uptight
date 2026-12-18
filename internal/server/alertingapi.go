@@ -253,9 +253,9 @@ func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
 				}
 				paged = paged || pager[ch]
 			}
-			if len(route.Channels) == 0 {
+			if len(route.Channels) == 0 && len(rules) == 0 {
 				unrouted = append(unrouted, lc.Name)
-			} else if hasPager && lc.Check.Severity == "critical" && !paged {
+			} else if len(route.Channels) > 0 && hasPager && lc.Check.Severity == "critical" && !paged {
 				notPaged = append(notPaged, lc.Name)
 			}
 		}
@@ -380,8 +380,11 @@ func previewRule(rt *Runtime, lcs []LiveCheck, spec []byte) RulePreview {
 	if draft.Name == "" {
 		p.Problems = append(p.Problems, "name is required")
 	}
-	if len(draft.Channels) == 0 {
+	if len(draft.Channels) == 0 && !draft.Replace {
 		p.Problems = append(p.Problems, "channels: at least one channel is required")
+	}
+	if len(draft.Channels) == 0 && draft.Escalation != "" {
+		p.Problems = append(p.Problems, "escalation: cannot set an escalation on a silence rule (channels is empty)")
 	}
 	var all []string
 	for _, ch := range rt.Config.Channels {
@@ -408,12 +411,12 @@ func previewRule(rt *Runtime, lcs []LiveCheck, spec []byte) RulePreview {
 		matched, changed := false, false
 		for _, level := range alertLevels {
 			subj := routeSubject(lc, level)
-			// The uptight-config check is routed only by rules with an empty match.
-			if lc.Check.Type != "internal" || draft.Match.IsEmpty() {
+			// The uptight-config check is routed only by non-silence rules with an empty match.
+			if lc.Check.Type != "internal" || (draft.Match.IsEmpty() && !alert.IsSilenceRule(draft)) {
 				matched = matched || alert.Matches(draft.Match, subj)
 			}
 			was, now := rt.Router.Route(subj, lc.Check.ExtraChannels), next.Route(subj, lc.Check.ExtraChannels)
-			changed = changed || !slices.Equal(was.Channels, now.Channels) || was.RemindEvery != now.RemindEvery
+			changed = changed || !slices.Equal(was.Channels, now.Channels) || was.RemindEvery != now.RemindEvery || !slices.Equal(was.Escalations, now.Escalations)
 		}
 		if matched {
 			p.Matches++

@@ -423,6 +423,14 @@ func (sw *escalationSweep) decideIncident(inc escIncident, chains map[string]*ch
 			out = append(out, d)
 		}
 	}
+	for name, existing := range chains {
+		if existing.doneAt != nil || slices.Contains(inc.escalations, name) {
+			continue
+		}
+		c := *existing
+		c.stop(stopRemoved, "", sw.now)
+		out = append(out, chainDecision{c: &c, write: true})
+	}
 	return out, nil
 }
 
@@ -838,7 +846,7 @@ func (s *Store) EnqueueEscalations(ctx context.Context, now time.Time, plan Esca
 	s.warnBadOverrides(bad)
 
 	// Decide without locks.
-	incs, err := readEscIncidents(ctx, tx, `i.resolved_at IS NULL AND i.acked_at IS NULL AND i.escalations <> '{}'`)
+	incs, err := readEscIncidents(ctx, tx, `i.resolved_at IS NULL AND i.acked_at IS NULL AND (i.escalations <> '{}' OR EXISTS (SELECT 1 FROM escalation_chains c WHERE c.incident_id = i.id AND c.done_at IS NULL))`)
 	if err != nil {
 		return 0, err
 	}

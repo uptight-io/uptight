@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/secrets"
 	"uptight.io/uptight/internal/store"
 )
@@ -96,6 +97,9 @@ type Dispatcher struct {
 	// SkipReminder reports whether a check's reminders are held back (it is
 	// muted); nil skips none.
 	SkipReminder func(check string) bool
+	// ReminderRoute resolves live alert rules for open incidents before sending
+	// a reminder (nil uses the route stored on the incident).
+	ReminderRoute func(check string, level check.Status) (alert.Route, bool)
 	// EscalationInterval is how often Escalate runs; default 10s.
 	EscalationInterval time.Duration
 	// Escalate advances the escalation chains at now under fence f (the
@@ -298,7 +302,7 @@ func (d *Dispatcher) Run(ctx context.Context) {
 			if !ok {
 				continue
 			}
-			if _, err := d.Store.EnqueueReminders(ctx, d.now(), d.SkipReminder, f); err != nil && ctx.Err() == nil {
+			if _, err := d.Store.EnqueueRemindersRouted(ctx, d.now(), d.SkipReminder, d.ReminderRoute, f); err != nil && ctx.Err() == nil {
 				slog.Error("enqueue reminders failed", "error", err)
 			}
 		case <-etick.C:

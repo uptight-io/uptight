@@ -401,6 +401,77 @@ func TestEngineFlappingAlertsOnce(t *testing.T) {
 	require.Empty(t, state.Changes)
 }
 
+func TestEngineFlapEndLevelScopedRulesSendStable(t *testing.T) {
+	t.Run("after recovery under level down rule", func(t *testing.T) {
+		st := openStore(t, testutil.NewDB(t))
+		rt := engineRuntime(t, st, nil)
+		rt.Router = alert.NewRouter([]config.AlertRule{{
+			Name:     "prod-down",
+			Match:    config.Match{Env: []string{"prod"}, Level: []string{"down"}},
+			Channels: []string{"hook"},
+		}}, []string{"hook"})
+		rt.Settings["site"] = config.Settings{FailThreshold: 1, RecoveryThreshold: 1}
+		e := NewEngine(st, func() *Runtime { return rt }, nil, "")
+		ctx := context.Background()
+		require.NoError(t, e.Load(ctx))
+
+		t0 := time.Now().UTC().Truncate(time.Second)
+		statuses := []check.Status{
+			check.StatusDown, check.StatusUp, check.StatusDown, check.StatusUp,
+			check.StatusDown, check.StatusUp,
+		}
+		for i, status := range statuses {
+			e.HandleResult(ctx, "site", result(status, t0.Add(time.Duration(i)*time.Minute)))
+		}
+		state, open, ok := e.Snapshot("site")
+		require.True(t, ok)
+		require.Zero(t, open)
+		require.False(t, state.FlappingSince.IsZero())
+		require.Len(t, outboxEvents(t, st, "site", alert.EventFlapping), 1)
+
+		// Stay UP past FlapQuiet (30m): FlapEnd fires with open.id == 0 and ActNone.
+		e.HandleResult(ctx, "site", result(check.StatusUp, t0.Add(36*time.Minute)))
+		stable := outboxEvents(t, st, "site", alert.EventStable)
+		require.Len(t, stable, 1)
+		require.Equal(t, check.StatusUp, stable[0].Level)
+	})
+
+	t.Run("while still down under level down rule", func(t *testing.T) {
+		st := openStore(t, testutil.NewDB(t))
+		rt := engineRuntime(t, st, nil)
+		rt.Router = alert.NewRouter([]config.AlertRule{{
+			Name:     "prod-down",
+			Match:    config.Match{Env: []string{"prod"}, Level: []string{"down"}},
+			Channels: []string{"hook"},
+		}}, []string{"hook"})
+		rt.Settings["site"] = config.Settings{FailThreshold: 1, RecoveryThreshold: 1}
+		e := NewEngine(st, func() *Runtime { return rt }, nil, "")
+		ctx := context.Background()
+		require.NoError(t, e.Load(ctx))
+
+		t0 := time.Now().UTC().Truncate(time.Second)
+		statuses := []check.Status{
+			check.StatusDown, check.StatusUp, check.StatusDown, check.StatusUp,
+			check.StatusDown,
+		}
+		for i, status := range statuses {
+			e.HandleResult(ctx, "site", result(status, t0.Add(time.Duration(i)*time.Minute)))
+		}
+		state, open, ok := e.Snapshot("site")
+		require.True(t, ok)
+		require.NotZero(t, open)
+		require.Equal(t, check.StatusDown, state.Status)
+		require.False(t, state.FlappingSince.IsZero())
+		require.Len(t, outboxEvents(t, st, "site", alert.EventFlapping), 1)
+
+		// Stay DOWN past FlapQuiet: FlapEnd fires with open.id != 0 and sends stable at DOWN.
+		e.HandleResult(ctx, "site", result(check.StatusDown, t0.Add(35*time.Minute)))
+		stable := outboxEvents(t, st, "site", alert.EventStable)
+		require.Len(t, stable, 1)
+		require.Equal(t, check.StatusDown, stable[0].Level)
+	})
+}
+
 func nonZero(m map[alert.Event]int) map[alert.Event]int {
 	for k, v := range m {
 		if v == 0 {

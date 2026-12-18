@@ -682,3 +682,188 @@ func TestAckStopsActiveStormGroupChains(t *testing.T) {
 	require.Equal(t, "acknowledged by alice", lastErr)
 	requireLive(t, s, memberChain)
 }
+
+func TestSyncIncidentRoutesAndLiveRemindersReleaseResolve(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("sync updates routes and stops removed chains", func(t *testing.T) {
+		s := newStore(t)
+		syncRows(t, s, row("api"))
+		ev := openEv("api", t0, check.StatusDown, "old")
+		ev.Route.Escalations = []string{"e1", "e2"}
+		inc := apply(t, s, ev)
+		c1 := insertChain(t, s, inc.ID, 0, "e1", 1, "pager")
+		c2 := insertChain(t, s, inc.ID, 0, "e2", 1)
+
+		err := s.SyncIncidentRoutes(ctx, []store.IncidentRouteUpdate{{
+			ID: inc.ID, Level: check.StatusDown, Channels: []string{"new"},
+			RemindEvery: 15 * time.Minute, Escalations: []string{"e2"},
+		}}, nil, t0.Add(time.Minute), nil)
+		require.NoError(t, err)
+
+		open, err := s.OpenIncidents(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"new"}, open["api"].Channels)
+		require.Equal(t, 15*time.Minute, open["api"].RemindEvery)
+		require.Equal(t, []string{"e2"}, open["api"].Escalations)
+		requireStopped(t, s, c1, "removed", "", t0.Add(time.Minute))
+		requireLive(t, s, c2)
+
+		// Level guard skips stale update when incident level has moved.
+		err = s.SyncIncidentRoutes(ctx, []store.IncidentRouteUpdate{{
+			ID: inc.ID, Level: check.StatusWarning, Channels: []string{"stale"},
+		}}, nil, t0.Add(2*time.Minute), nil)
+		require.NoError(t, err)
+		open, err = s.OpenIncidents(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"new"}, open["api"].Channels)
+	})
+
+	t.Run("live reminders follow moved and silenced rules", func(t *testing.T) {
+		s := newStore(t)
+		syncRows(t, s, row("web"))
+		openNoRemind := openEv("web", t0, check.StatusDown, "old")
+		openNoRemind.Route.RemindEvery = 0
+		apply(t, s, openNoRemind)
+
+		// Newly added remind_every and moved channel fire even though row started with 0.
+		n, err := s.EnqueueRemindersRouted(ctx, t0.Add(15*time.Minute), nil,
+			func(name string, lvl check.Status) (alert.Route, bool) {
+				if name != "web" {
+					return alert.Route{}, false
+				}
+				return alert.Route{Channels: []string{"live"}, RemindEvery: 15 * time.Minute}, true
+			}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		rows := outboxRows(t, s)
+		require.Len(t, rows, 2) // opened(old) + reminder(live)
+		require.Equal(t, "reminder", rows[len(rows)-1].Event)
+		require.Equal(t, "live", rows[len(rows)-1].Channel)
+
+		// Silenced rule suppresses further reminders.
+		n, err = s.EnqueueRemindersRouted(ctx, t0.Add(45*time.Minute), nil,
+			func(name string, lvl check.Status) (alert.Route, bool) {
+				return alert.Route{}, true
+			}, nil)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.Len(t, outboxRows(t, s), 2)
+	})
+
+	t.Run("release and resolve with HasRoute use live rules", func(t *testing.T) {
+		s := newStore(t)
+		syncRows(t, s, row("muted"))
+		inc := apply(t, s, muted(openEv("muted", t0, check.StatusWarning, "old")))
+		require.Equal(t, "opened", inc.HeldEvent)
+
+		live := &alert.Route{Channels: []string{"released-new"}, RemindEvery: 10 * time.Minute}
+		ok, err := s.ReleaseIncidentRouted(ctx, inc.ID, t0.Add(time.Minute), "https://w/checks/muted", "", live, nil)
+		require.NoError(t, err)
+		require.True(t, ok)
+		rows := outboxRows(t, s)
+		require.Len(t, rows, 1)
+		require.Equal(t, "released-new", rows[len(rows)-1].Channel)
+
+		esc := escEv("muted", t0.Add(2*time.Minute), check.StatusDown, "esc-new")
+		esc.HasRoute = true
+		inc = apply(t, s, esc)
+		require.Equal(t, []string{"esc-new"}, inc.Channels, "HasRoute replaces stored channels at escalate")
+		rows = outboxRows(t, s)
+		require.Equal(t, "esc-new", rows[len(rows)-1].Channel)
+
+		de := deEv("muted", t0.Add(3*time.Minute), check.StatusWarning, "warn-new")
+		de.HasRoute = true
+		inc = apply(t, s, de)
+		require.Equal(t, []string{"warn-new"}, inc.Channels, "HasRoute updates stored channels at deescalate")
+
+		// Resolving when live rule silenced the check emits no resolved notification.
+		res := resEv("muted", t0.Add(4*time.Minute))
+		res.Route = alert.Route{}
+		res.HasRoute = true
+		beforeResolve := len(outboxRows(t, s))
+		apply(t, s, res)
+		require.Len(t, outboxRows(t, s), beforeResolve)
+	})
+
+	t.Run("flapping group preserves escalation chain channels and enforces level guard", func(t *testing.T) {
+		s := newStore(t)
+		syncRows(t, s, row("flap-esc"))
+		inc := apply(t, s, openEv("flap-esc", t0, check.StatusDown, "old"))
+		insertOutboxRow(t, s, inc.ID, 0, "pager-a", "escalation", "sent")
+
+		start := openEv("flap-esc", t0.Add(time.Minute), check.StatusDown, "old")
+		start.Action = eval.Action{Kind: eval.ActNone}
+		start.Flap = eval.FlapStart
+		start.State.FlappingSince = start.At
+		applyNone(t, s, start)
+
+		flaps, err := s.OpenFlapGroups(ctx)
+		require.NoError(t, err)
+		require.Len(t, flaps, 1)
+		gid := flaps[0].ID
+
+		// Stale level update (warning != down) is ignored.
+		err = s.SyncIncidentRoutes(ctx, nil, []store.FlapGroupTarget{{
+			ID: gid, Check: "flap-esc", Level: check.StatusWarning, Channels: []string{"stale"},
+		}}, t0.Add(2*time.Minute), nil)
+		require.NoError(t, err)
+		flaps, err = s.OpenFlapGroups(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"old", "pager-a"}, flaps[0].Channels)
+
+		// Matching level updates rule channels while preserving escalation-reached pager-a.
+		err = s.SyncIncidentRoutes(ctx, nil, []store.FlapGroupTarget{{
+			ID: gid, Check: "flap-esc", Level: check.StatusDown, Channels: []string{"new"},
+		}}, t0.Add(3*time.Minute), nil)
+		require.NoError(t, err)
+		flaps, err = s.OpenFlapGroups(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"new", "pager-a"}, flaps[0].Channels)
+
+		// Member resolves while flapping, then flapping ends -> stable reaches new + pager-a.
+		res := resEv("flap-esc", t0.Add(4*time.Minute))
+		res.State.FlappingSince = start.At
+		apply(t, s, res)
+		end := store.Evaluation{
+			Subject: subject("flap-esc"), At: t0.Add(35 * time.Minute), Message: "still",
+			State: eval.State{Status: check.StatusUp, Candidate: check.StatusUp, LastResultAt: t0.Add(35 * time.Minute)},
+			Action: eval.Action{Kind: eval.ActNone}, Flap: eval.FlapEnd,
+		}
+		_, err = s.ApplyEvaluation(ctx, end)
+		require.NoError(t, err)
+		var stable []string
+		for _, r := range outboxRows(t, s) {
+			if r.Event == "stable" {
+				stable = append(stable, r.Channel)
+			}
+		}
+		require.ElementsMatch(t, []string{"new", "pager-a"}, stable)
+	})
+
+	t.Run("silencing storm suppresses resolved even with escalation sends", func(t *testing.T) {
+		s := newStore(t)
+		names := agentNames(t, s, 10)
+		ids := formStorm(t, s, names)
+		gid, _ := incidentGroup(t, s, ids[0])
+		insertOutboxRow(t, s, 0, gid, "pager-a", "escalation", "sent")
+
+		var updates []store.IncidentRouteUpdate
+		for _, id := range ids {
+			updates = append(updates, store.IncidentRouteUpdate{ID: id, Level: check.StatusDown})
+		}
+		require.NoError(t, s.SyncIncidentRoutes(ctx, updates, nil, t0.Add(time.Minute), nil))
+
+		var groupChans []string
+		require.NoError(t, s.Pool().QueryRow(ctx, `SELECT channels FROM alert_groups WHERE id = $1`, gid).Scan(&groupChans))
+		require.Empty(t, groupChans)
+
+		before := len(outboxRows(t, s))
+		for _, name := range names {
+			apply(t, s, resEv(name, t0.Add(2*time.Minute)))
+		}
+		for _, r := range outboxRows(t, s)[before:] {
+			require.NotEqual(t, "resolved", r.Event)
+		}
+	})
+}

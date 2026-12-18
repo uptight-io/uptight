@@ -231,6 +231,33 @@ func (s *Store) OwnedChecks(ctx context.Context, owner string) ([]CentralCheck, 
 	})
 }
 
+// StoredCheck describes a check row from the checks table (retired included).
+type StoredCheck struct {
+	Name, Type, Env, Severity, Owner, AgentID string
+	Spec                                      json.RawMessage
+}
+
+// CheckSpec returns check name's stored check row (retired checks included),
+// or false when no row exists.
+func (s *Store) CheckSpec(ctx context.Context, name string) (StoredCheck, bool, error) {
+	var c StoredCheck
+	var aid *string
+	var spec []byte
+	err := s.pool.QueryRow(ctx, `SELECT name, type, env, severity, owner, agent_id, spec FROM checks WHERE name = $1`, name).
+		Scan(&c.Name, &c.Type, &c.Env, &c.Severity, &c.Owner, &aid, &spec)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return StoredCheck{}, false, nil
+	}
+	if err != nil {
+		return StoredCheck{}, false, fmt.Errorf("read check spec %q: %w", name, err)
+	}
+	if aid != nil {
+		c.AgentID = *aid
+	}
+	c.Spec = json.RawMessage(spec)
+	return c, true, nil
+}
+
 // ResultRow is one check execution result.
 type ResultRow struct {
 	Time      time.Time

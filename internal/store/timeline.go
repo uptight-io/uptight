@@ -352,6 +352,12 @@ func (s *Store) HeldIncidents(ctx context.Context) ([]Incident, error) {
 // maintenance window held back over a whole dc do not page one by one when it
 // ends.
 func (s *Store) ReleaseIncident(ctx context.Context, id int64, at time.Time, link, groupLink string, f *Fence) (bool, error) {
+	return s.ReleaseIncidentRouted(ctx, id, at, link, groupLink, nil, f)
+}
+
+// ReleaseIncidentRouted is ReleaseIncident using route (when non-nil) as the
+// live alert route instead of the channels stored when the incident opened.
+func (s *Store) ReleaseIncidentRouted(ctx context.Context, id int64, at time.Time, link, groupLink string, route *alert.Route, f *Fence) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -371,9 +377,22 @@ func (s *Store) ReleaseIncident(ctx context.Context, id int64, at time.Time, lin
 	}
 	ev := Evaluation{Subject: alert.Subject{Check: inc.Check}, At: at, Link: link, GroupLink: groupLink}
 	held := inc.HeldEvent
-	if inc, err = scanIncident(tx.QueryRow(ctx, `UPDATE incidents SET held_event = NULL, last_notified_at = $2,
-		announced_at = CASE WHEN held_event = 'opened' THEN $2 ELSE announced_at END
-		WHERE id = $1 RETURNING `+incidentCols, id, at)); err != nil {
+	if route != nil {
+		chans := nonNilStrings(route.Channels)
+		escs := nonNilStrings(route.Escalations)
+		inc, err = scanIncident(tx.QueryRow(ctx, `UPDATE incidents SET held_event = NULL, last_notified_at = $2,
+			announced_at = CASE WHEN held_event = 'opened' THEN $2 ELSE announced_at END,
+			channels = $3, remind_every = $4, escalations = $5
+			WHERE id = $1 RETURNING `+incidentCols, id, at, chans, intervalOf(route.RemindEvery), escs))
+		if err == nil {
+			err = stopRemovedChains(ctx, tx, inc.ID, escs, at)
+		}
+	} else {
+		inc, err = scanIncident(tx.QueryRow(ctx, `UPDATE incidents SET held_event = NULL, last_notified_at = $2,
+			announced_at = CASE WHEN held_event = 'opened' THEN $2 ELSE announced_at END
+			WHERE id = $1 RETURNING `+incidentCols, id, at))
+	}
+	if err != nil {
 		return false, err
 	}
 	grouped := false
