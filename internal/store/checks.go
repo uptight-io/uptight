@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -269,6 +270,9 @@ type ResultRow struct {
 	// Value and Value2 are a disk check's used % and inode used %;
 	// nil when not measured. Stored for every status.
 	Value, Value2 *int
+	// Timing is an HTTP check's phase durations (ms) and body bytes; nil
+	// when not measured. Stored for every status.
+	Timing *check.HTTPTiming
 	// KeepDetail stores Detail on an up row too (a run_from location's
 	// {"location":...}); otherwise an up row has no detail.
 	KeepDetail bool
@@ -287,10 +291,22 @@ func pctValue(p *int) *int16 {
 	return &v
 }
 
+func timingCols(t *check.HTTPTiming) (dns, conn, tls, wait, dl *int32, bodyBytes *int64) {
+	if t == nil {
+		return nil, nil, nil, nil, nil, nil
+	}
+	clamp32 := func(v int) *int32 {
+		c := int32(min(max(0, v), math.MaxInt32))
+		return &c
+	}
+	b := max(0, t.Bytes)
+	return clamp32(t.DNSMS), clamp32(t.ConnectMS), clamp32(t.TLSMS), clamp32(t.WaitMS), clamp32(t.DownloadMS), &b
+}
+
 // InsertResult stores a result. Message and detail are kept only when the
-// status is not up; Value and Value2 are kept for every status (NULL when nil
-// or outside 0..100). A missing partition is created and the insert retried
-// once.
+// status is not up; Value, Value2 and Timing are kept for every status (NULL
+// when nil or out of range). A missing partition is created and the insert
+// retried once.
 func (s *Store) InsertResult(ctx context.Context, r ResultRow) error {
 	var msg *string
 	var detail []byte
@@ -302,9 +318,12 @@ func (s *Store) InsertResult(ctx context.Context, r ResultRow) error {
 		detail = r.Detail
 	}
 	value, value2 := pctValue(r.Value), pctValue(r.Value2)
-	const q = `INSERT INTO results (time, check_id, status, latency_ms, message, detail, value, value2) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+	dns, conn, tls, wait, dl, bodyBytes := timingCols(r.Timing)
+	const q = `INSERT INTO results (time, check_id, status, latency_ms, message, detail, value, value2, dns_ms, connect_ms, tls_ms, wait_ms, download_ms, body_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`
 	insert := func() error {
-		_, err := s.pool.Exec(ctx, q, r.Time, r.CheckID, int16(r.Status), r.LatencyMS, msg, detail, value, value2)
+		_, err := s.pool.Exec(ctx, q, r.Time, r.CheckID, int16(r.Status), r.LatencyMS, msg, detail, value, value2,
+			dns, conn, tls, wait, dl, bodyBytes)
 		return err
 	}
 	err := insert()

@@ -69,7 +69,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 19
+const latestMigration = 20
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -784,4 +784,98 @@ func TestMigration00019LockTimeout(t *testing.T) {
 	require.NoError(t, tx.Rollback(ctx))
 	require.NoError(t, s.Migrate(ctx))
 	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+func httpColsOf(t *testing.T, s *store.Store, parent string, cols ...string) map[string][]string {
+	t.Helper()
+	ctx := context.Background()
+	tables := append([]string{parent}, partitionsOf(t, s, parent)...)
+	out := make(map[string][]string, len(tables))
+	for _, tbl := range tables {
+		rows, err := s.Pool().Query(ctx,
+			`SELECT column_name FROM information_schema.columns
+			  WHERE table_schema = current_schema() AND table_name = $1
+			    AND column_name = ANY($2) AND data_type IN ('integer', 'bigint') AND is_nullable = 'YES'`,
+			tbl, cols)
+		require.NoError(t, err)
+		found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		order := make(map[string]int, len(cols))
+		for i, c := range cols {
+			order[c] = i
+		}
+		sort.Slice(found, func(i, j int) bool { return order[found[i]] < order[found[j]] })
+		if found == nil {
+			found = []string{}
+		}
+		out[tbl] = found
+	}
+	return out
+}
+
+func TestMigration00020AddsHTTPColumnsToEveryPartition(t *testing.T) {
+	rawCols := []string{"dns_ms", "connect_ms", "tls_ms", "wait_ms", "download_ms", "body_bytes"}
+	hourlyCols := []string{"avg_dns_ms", "avg_connect_ms", "avg_tls_ms", "avg_wait_ms", "avg_download_ms", "avg_body_bytes"}
+	for _, img := range []string{"postgres:16-alpine", "postgres:17-alpine"} {
+		t.Run(img, func(t *testing.T) {
+			ctx := context.Background()
+			s := openStore(t, testutil.NewDBImage(t, img))
+			require.NoError(t, store.MigrateTo(ctx, s, 19))
+
+			now := time.Date(2026, 11, 10, 12, 30, 0, 0, time.UTC)
+			require.NoError(t, store.EnsurePartitions(ctx, s, now))
+			ret := store.Retention{Raw: 720 * time.Hour, Hourly: 9600 * time.Hour}
+			before := partitionsOf(t, s, "results")
+			hourlyBefore := partitionsOf(t, s, "results_hourly")
+
+			// Pre-upgrade insert shape (migration 19 binary).
+			_, err := s.Pool().Exec(ctx,
+				`INSERT INTO results (time, check_id, status, latency_ms, message, detail, value, value2) VALUES ($1, 1, 1, 42, NULL, NULL, NULL, NULL)`, now)
+			require.NoError(t, err)
+
+			require.NoError(t, store.MigrateTo(ctx, s, 20))
+			require.EqualValues(t, 20, appliedVersion(t, s))
+
+			got := httpColsOf(t, s, "results", rawCols...)
+			requireAllHave(t, got, rawCols)
+			for _, p := range before {
+				require.Contains(t, got, p)
+			}
+			gotHourly := httpColsOf(t, s, "results_hourly", hourlyCols...)
+			requireAllHave(t, gotHourly, hourlyCols)
+			for _, p := range hourlyBefore {
+				require.Contains(t, gotHourly, p)
+			}
+
+			// Future partitions inherit the columns too.
+			require.NoError(t, s.Maintain(ctx, now.AddDate(0, 0, 5), ret))
+			got = httpColsOf(t, s, "results", rawCols...)
+			requireAllHave(t, got, rawCols)
+			require.Contains(t, got, "results_p20261117")
+			requireAllHave(t, httpColsOf(t, s, "results_hourly", hourlyCols...), hourlyCols)
+
+			// Old insert shape still succeeds after migration 20 (mixed-version HA).
+			_, err = s.Pool().Exec(ctx,
+				`INSERT INTO results (time, check_id, status, latency_ms, message, detail, value, value2) VALUES ($1, 1, 3, 5, 'boom', NULL, NULL, NULL)`,
+				now.Add(time.Minute))
+			require.NoError(t, err)
+
+			var dns *int
+			var bytes *int64
+			require.NoError(t, s.Pool().QueryRow(ctx, `SELECT dns_ms, body_bytes FROM results WHERE time = $1`, now).Scan(&dns, &bytes))
+			require.Nil(t, dns)
+			require.Nil(t, bytes)
+
+			// Round trip down and back up.
+			require.NoError(t, store.MigrateDownTo(ctx, s, 19))
+			require.EqualValues(t, 19, appliedVersion(t, s))
+			requireAllHave(t, httpColsOf(t, s, "results", rawCols...), []string{})
+			requireAllHave(t, httpColsOf(t, s, "results_hourly", hourlyCols...), []string{})
+
+			require.NoError(t, store.MigrateTo(ctx, s, 20))
+			require.EqualValues(t, 20, appliedVersion(t, s))
+			requireAllHave(t, httpColsOf(t, s, "results", rawCols...), rawCols)
+			requireAllHave(t, httpColsOf(t, s, "results_hourly", hourlyCols...), hourlyCols)
+		})
+	}
 }

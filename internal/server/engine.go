@@ -534,7 +534,9 @@ func (e *Engine) storeResult(ctx context.Context, rt *Runtime, name string, id i
 		s := &r.Steps[i]
 		s.Message, s.Body, s.URL = clean(s.Message), clean(s.Body), clean(s.URL)
 		s.Name, s.Method = check.CleanText(s.Name), check.CleanText(s.Method)
+		s.Timing = s.Timing.Sanitized()
 	}
+	r.Timing = r.Timing.Sanitized()
 	if r.Disk != nil {
 		d := *r.Disk
 		d.Mount, d.FSType, d.Device = clean(d.Mount), clean(d.FSType), clean(d.Device)
@@ -560,6 +562,7 @@ func (e *Engine) storeResult(ctx context.Context, rt *Runtime, name string, id i
 	row := store.ResultRow{
 		Time: r.At, CheckID: id, Status: r.Status,
 		LatencyMS: int(r.Latency / time.Millisecond), Message: r.Message,
+		Timing: r.Timing,
 	}
 	if loc != "" {
 		row.Message = "[" + loc + "] " + r.Message

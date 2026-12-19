@@ -94,7 +94,15 @@ func (s *Store) Maintain(ctx context.Context, now time.Time, ret Retention) erro
 		if _, err := tx.Exec(ctx, maintainLock); err != nil {
 			return fmt.Errorf("maintain lock: %w", err)
 		}
-		_, err := tx.Exec(ctx, `
+		var httpCols int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_attribute
+			WHERE NOT attisdropped AND (
+				(attrelid = 'results'::regclass AND attname = 'dns_ms') OR
+				(attrelid = 'results_hourly'::regclass AND attname = 'avg_dns_ms')
+			)`).Scan(&httpCols); err != nil {
+			return fmt.Errorf("roll up results: %w", err)
+		}
+		q := `
 		INSERT INTO results_hourly (bucket, check_id, total, up, warning, down, avg_ms, min_ms, max_ms, max_value, max_value2)
 		SELECT date_trunc('hour', time), check_id, count(*),
 			count(*) FILTER (WHERE status = 1), count(*) FILTER (WHERE status = 2), count(*) FILTER (WHERE status = 3),
@@ -104,9 +112,27 @@ func (s *Store) Maintain(ctx context.Context, now time.Time, ret Retention) erro
 		ON CONFLICT (check_id, bucket) DO UPDATE SET total = EXCLUDED.total, up = EXCLUDED.up,
 			warning = EXCLUDED.warning, down = EXCLUDED.down, avg_ms = EXCLUDED.avg_ms,
 			min_ms = EXCLUDED.min_ms, max_ms = EXCLUDED.max_ms,
-			max_value = EXCLUDED.max_value, max_value2 = EXCLUDED.max_value2`,
-			hour.Add(-3*time.Hour), hour)
-		if err != nil {
+			max_value = EXCLUDED.max_value, max_value2 = EXCLUDED.max_value2`
+		if httpCols == 2 {
+			q = `
+		INSERT INTO results_hourly (bucket, check_id, total, up, warning, down, avg_ms, min_ms, max_ms, max_value, max_value2,
+			avg_dns_ms, avg_connect_ms, avg_tls_ms, avg_wait_ms, avg_download_ms, avg_body_bytes)
+		SELECT date_trunc('hour', time), check_id, count(*),
+			count(*) FILTER (WHERE status = 1), count(*) FILTER (WHERE status = 2), count(*) FILTER (WHERE status = 3),
+			round(avg(latency_ms))::int, min(latency_ms), max(latency_ms), max(value), max(value2),
+			round(avg(dns_ms))::int, round(avg(connect_ms))::int, round(avg(tls_ms))::int,
+			round(avg(wait_ms))::int, round(avg(download_ms))::int, round(avg(body_bytes))::bigint
+		FROM results WHERE time >= $1 AND time < $2
+		GROUP BY date_trunc('hour', time), check_id
+		ON CONFLICT (check_id, bucket) DO UPDATE SET total = EXCLUDED.total, up = EXCLUDED.up,
+			warning = EXCLUDED.warning, down = EXCLUDED.down, avg_ms = EXCLUDED.avg_ms,
+			min_ms = EXCLUDED.min_ms, max_ms = EXCLUDED.max_ms,
+			max_value = EXCLUDED.max_value, max_value2 = EXCLUDED.max_value2,
+			avg_dns_ms = EXCLUDED.avg_dns_ms, avg_connect_ms = EXCLUDED.avg_connect_ms,
+			avg_tls_ms = EXCLUDED.avg_tls_ms, avg_wait_ms = EXCLUDED.avg_wait_ms,
+			avg_download_ms = EXCLUDED.avg_download_ms, avg_body_bytes = EXCLUDED.avg_body_bytes`
+		}
+		if _, err := tx.Exec(ctx, q, hour.Add(-3*time.Hour), hour); err != nil {
 			return fmt.Errorf("roll up results: %w", err)
 		}
 		return nil

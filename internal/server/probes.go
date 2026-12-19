@@ -35,6 +35,7 @@ type probeLoc struct {
 	hold      certHoldEntry
 	lastAt    time.Time // At of the newest result
 	latency   time.Duration
+	timing    *check.HTTPTiming
 	message   string             // the latest result's message after the cert hold, scrubbed, without the [loc] prefix
 	steps     []check.StepResult // the latest result's steps
 	firstSeen time.Time          // when the location entered the set (engine clock)
@@ -112,8 +113,9 @@ type LocationView struct {
 	Status       check.Status `json:"status"`
 	Since        *time.Time   `json:"since"`
 	LastResultAt *time.Time   `json:"last_result_at"`
-	LatencyMS    int64        `json:"latency_ms"`
-	Message      string       `json:"message"`
+	LatencyMS    int64             `json:"latency_ms"`
+	Timing       *check.HTTPTiming `json:"timing,omitempty"`
+	Message      string            `json:"message"`
 	Stale        bool         `json:"stale"`
 	// Steps are the latest steps when the location is not up; [] otherwise.
 	Steps []check.StepResult `json:"steps"`
@@ -188,7 +190,7 @@ func (e *Engine) HandleProbeResult(ctx context.Context, name string, loc agents.
 	if r.At.After(l.lastAt) {
 		l.lastAt = r.At
 	}
-	l.latency, l.message, l.steps = r.Latency, er.Message, er.Steps
+	l.latency, l.timing, l.message, l.steps = r.Latency, r.Timing.Sanitized(), er.Message, er.Steps
 	// The raw result (not the cert-held one): only a down run failed.
 	l.win = l.win.Push(eval.RunOf(r.Status, r.Message, r.At))
 
@@ -412,7 +414,7 @@ func (e *Engine) classify(l agents.Location, pl *probeLoc, set config.Settings, 
 	v := LocationView{Name: l.Name, Status: check.StatusUnknown, Steps: []check.StepResult{}}
 	if !pl.lastAt.IsZero() {
 		at := pl.lastAt.UTC()
-		v.LastResultAt, v.LatencyMS = &at, pl.latency.Milliseconds()
+		v.LastResultAt, v.LatencyMS, v.Timing = &at, pl.latency.Milliseconds(), pl.timing.Sanitized()
 	}
 	confirmed := !pl.state.Since.IsZero()
 	fresh := !pl.lastAt.IsZero() && now.Sub(pl.lastAt) <= staleAfter
@@ -469,7 +471,7 @@ func (e *Engine) Locations(name string, c config.Check, set config.Settings) (vi
 					Steps: []check.StepResult{}}
 				if !l.lastAt.IsZero() {
 					at := l.lastAt.UTC()
-					v.LastResultAt, v.LatencyMS = &at, l.latency.Milliseconds()
+					v.LastResultAt, v.LatencyMS, v.Timing = &at, l.latency.Milliseconds(), l.timing.Sanitized()
 				}
 				views = append(views, v)
 			}

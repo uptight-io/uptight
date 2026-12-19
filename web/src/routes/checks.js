@@ -9,6 +9,7 @@ const { diskUsage } = require('../diskusage');
 const { forecastOf, checkLines } = require('../forecast');
 const { LATENCY_TYPES, slotBuckets, statusBar, summaryLine, resultWindow, incidentMarkers } = require('../history');
 const { latencyChart } = require('../latency');
+const { httpTimingCharts } = require('../httptiming');
 const { howCheckWorks } = require('../howcheck');
 const javaRuntime = require('../javaruntime');
 const checkKinds = require('../checkkinds');
@@ -290,6 +291,8 @@ async function detail(req, res, api, name) {
     markers,
     // The Response time chart, for checks whose latency is a response time.
     latencyChart: latency ? latencyChart({ sb, markers, checkName: c.name, range }) : null,
+    // Stacked HTTP phase timings and download size charts, when buckets carry them.
+    httpTimingChart: httpTimingCharts({ sb, buckets, markers, checkName: c.name, range }),
     // historySummary, not summary: res.locals.summary feeds the nav badges.
     historySummary: summaryLine({ sb, latency, p95Ms: summary.p95_ms, incidentsOpened: summary.incidents_opened, downWord }),
     resultsWindow: win && !windowUnsupported ? win : null,

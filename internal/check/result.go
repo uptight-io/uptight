@@ -73,6 +73,45 @@ func Worst(a, b Status) Status {
 	return a
 }
 
+// HTTPTiming records HTTP request phase durations (in milliseconds) and the
+// downloaded response body size (in bytes).
+type HTTPTiming struct {
+	DNSMS      int   `json:"dns_ms"`
+	ConnectMS  int   `json:"connect_ms"`
+	TLSMS      int   `json:"tls_ms"`
+	WaitMS     int   `json:"wait_ms"`
+	DownloadMS int   `json:"download_ms"`
+	Bytes      int64 `json:"bytes"`
+}
+
+// Sanitized returns a non-negative copy of t, or nil when t is nil.
+func (t *HTTPTiming) Sanitized() *HTTPTiming {
+	if t == nil {
+		return nil
+	}
+	return &HTTPTiming{
+		DNSMS:      max(0, t.DNSMS),
+		ConnectMS:  max(0, t.ConnectMS),
+		TLSMS:      max(0, t.TLSMS),
+		WaitMS:     max(0, t.WaitMS),
+		DownloadMS: max(0, t.DownloadMS),
+		Bytes:      max(0, t.Bytes),
+	}
+}
+
+// Add adds other's non-negative phase timings and bytes to t.
+func (t *HTTPTiming) Add(other *HTTPTiming) {
+	if t == nil || other == nil {
+		return
+	}
+	t.DNSMS += max(0, other.DNSMS)
+	t.ConnectMS += max(0, other.ConnectMS)
+	t.TLSMS += max(0, other.TLSMS)
+	t.WaitMS += max(0, other.WaitMS)
+	t.DownloadMS += max(0, other.DownloadMS)
+	t.Bytes += max(0, other.Bytes)
+}
+
 // StepResult is the outcome of one step of an http-flow check.
 // Index is 1-based, matching step labels.
 type StepResult struct {
@@ -85,22 +124,24 @@ type StepResult struct {
 	Latency    time.Duration
 	Message    string
 	Body       string
+	Timing     *HTTPTiming
 }
 
 type stepJSON struct {
-	Index      int    `json:"index"`
-	Name       string `json:"name,omitempty"`
-	Method     string `json:"method"`
-	URL        string `json:"url"`
-	HTTPStatus int    `json:"http_status"`
-	Status     Status `json:"status"`
-	LatencyMS  int64  `json:"latency_ms"`
-	Message    string `json:"message"`
-	Body       string `json:"body,omitempty"`
+	Index      int         `json:"index"`
+	Name       string      `json:"name,omitempty"`
+	Method     string      `json:"method"`
+	URL        string      `json:"url"`
+	HTTPStatus int         `json:"http_status"`
+	Status     Status      `json:"status"`
+	LatencyMS  int64       `json:"latency_ms"`
+	Message    string      `json:"message"`
+	Body       string      `json:"body,omitempty"`
+	Timing     *HTTPTiming `json:"timing,omitempty"`
 }
 
 func (s StepResult) MarshalJSON() ([]byte, error) {
-	return json.Marshal(stepJSON{s.Index, s.Name, s.Method, s.URL, s.HTTPStatus, s.Status, s.Latency.Milliseconds(), s.Message, s.Body})
+	return json.Marshal(stepJSON{s.Index, s.Name, s.Method, s.URL, s.HTTPStatus, s.Status, s.Latency.Milliseconds(), s.Message, s.Body, s.Timing})
 }
 
 func (s *StepResult) UnmarshalJSON(b []byte) error {
@@ -108,7 +149,7 @@ func (s *StepResult) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
-	*s = StepResult{j.Index, j.Name, j.Method, j.URL, j.HTTPStatus, j.Status, time.Duration(j.LatencyMS) * time.Millisecond, j.Message, j.Body}
+	*s = StepResult{j.Index, j.Name, j.Method, j.URL, j.HTTPStatus, j.Status, time.Duration(j.LatencyMS) * time.Millisecond, j.Message, j.Body, j.Timing}
 	return nil
 }
 
@@ -160,7 +201,9 @@ type Result struct {
 	Host    *HostInfo // set by cpu, memory and io checks
 	// Container is set by container and container-runtime checks.
 	Container *ContainerInfo
-	At        time.Time
+	// Timing is the HTTP phase durations and download size when measured.
+	Timing *HTTPTiming
+	At     time.Time
 }
 
 // Values are the numbers a result keeps in its history: a disk's used %

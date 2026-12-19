@@ -43,6 +43,7 @@ type TestResultView struct {
 	Status    check.Status       `json:"status"`
 	Message   string             `json:"message"`
 	LatencyMS int64              `json:"latency_ms"`
+	Timing    *check.HTTPTiming  `json:"timing,omitempty"`
 	At        time.Time          `json:"at"`
 	Steps     []check.StepResult `json:"steps"`
 	Certs     []check.CertInfo   `json:"certs"`
@@ -384,7 +385,7 @@ func (s *Server) testView(ctx context.Context, rt *Runtime, d config.Defaults, c
 		return check.CleanText(v)
 	}
 	view := TestResultView{Status: out.Status, Message: clean(out.Message), LatencyMS: out.Latency.Milliseconds(),
-		At: out.At.UTC(), Steps: slices.Clone(out.Steps), Certs: out.Certs}
+		Timing: out.Timing.Sanitized(), At: out.At.UTC(), Steps: slices.Clone(out.Steps), Certs: out.Certs}
 	if view.Steps == nil {
 		view.Steps = []check.StepResult{}
 	}

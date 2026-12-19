@@ -829,3 +829,65 @@ func TestFlowZipValidation(t *testing.T) {
 		require.Contains(t, goodSlow.Message, "took ")
 	})
 }
+
+func TestHTTPPhaseTimingsAndSize(t *testing.T) {
+	t.Run("measures wait, download, body bytes, and TLS", func(t *testing.T) {
+		payload := bytes.Repeat([]byte("a"), 2048)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(25 * time.Millisecond)
+			w.WriteHeader(200)
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			time.Sleep(25 * time.Millisecond)
+			_, _ = w.Write(payload)
+		}))
+		defer srv.Close()
+
+		res := run(t, []config.Step{{Method: "GET", URL: srv.URL}}, Options{InsecureSkipVerify: true})
+		require.Equal(t, check.StatusUp, res.Status)
+		require.NotNil(t, res.Timing)
+		require.NotNil(t, res.Steps[0].Timing)
+		require.Equal(t, res.Timing, res.Steps[0].Timing)
+		require.EqualValues(t, len(payload), res.Timing.Bytes)
+		require.GreaterOrEqual(t, res.Timing.WaitMS, 15)
+		require.GreaterOrEqual(t, res.Timing.DownloadMS, 15)
+		require.GreaterOrEqual(t, res.Timing.TLSMS, 0)
+	})
+
+	t.Run("multi-step flow sums phase timings and bytes across steps", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/one" {
+				_, _ = w.Write([]byte("12345"))
+				return
+			}
+			_, _ = w.Write([]byte("1234567890"))
+		}))
+		defer srv.Close()
+
+		res := run(t, []config.Step{
+			{Method: "GET", URL: srv.URL + "/one"},
+			{Method: "GET", URL: srv.URL + "/two"},
+		}, Options{})
+		require.Equal(t, check.StatusUp, res.Status)
+		require.Len(t, res.Steps, 2)
+		require.NotNil(t, res.Timing)
+		require.EqualValues(t, 5, res.Steps[0].Timing.Bytes)
+		require.EqualValues(t, 10, res.Steps[1].Timing.Bytes)
+		require.EqualValues(t, 15, res.Timing.Bytes)
+	})
+
+	t.Run("oversized Content-Length zip check reports zero downloaded bytes", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "4096")
+			w.WriteHeader(200)
+		}))
+		defer srv.Close()
+
+		res := run(t, []config.Step{{Method: "GET", URL: srv.URL, Expect: config.Expect{Zip: true}}}, Options{ZipMaxBytes: 1024})
+		require.Equal(t, check.StatusDown, res.Status)
+		require.NotNil(t, res.Timing)
+		require.EqualValues(t, 0, res.Timing.Bytes)
+		require.Equal(t, 0, res.Timing.DownloadMS)
+	})
+}

@@ -7,6 +7,9 @@
 <% } else if (locals.result) { const r = result; -%>
 <div class="frame frame-section margin-bottom uptight-test-result">
 <p class="no-margin-top"><strong>Test result</strong> <%- view.statusBadge(r.status) %> <%= `${Number(r.latency_ms) || 0} ms` %> · <%= r.message || '' %></p>
+<% const testTiming = view.httpTimingLine(r.timing); if (testTiming) { -%>
+<p class="help-text uptight-timing-line" data-http-timing><%= testTiming %></p>
+<% } -%>
 <% if (Array.isArray(r.steps) && r.steps.length) { -%>
 <%- include('steps', { steps: r.steps }) %>
 <% } -%>

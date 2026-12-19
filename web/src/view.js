@@ -185,6 +185,28 @@ function bytes(n) {
   return `${v.toFixed(1)} ${IEC[i]}`;
 }
 
+function msText(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 100000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, '')} s`;
+  return `${Math.round(ms / 1000)} s`;
+}
+
+// httpTimingLine formats an HTTP result's phase timings and download size as
+// plain text ("DNS 5 ms · connect 8 ms · TLS 12 ms · wait 24 ms · download
+// 6 ms · size 4.0 KiB"), or '' when absent or invalid.
+function httpTimingLine(t) {
+  if (!t || typeof t !== 'object') return '';
+  const parts = [];
+  for (const [k, label] of [['dns_ms', 'DNS'], ['connect_ms', 'connect'], ['tls_ms', 'TLS'], ['wait_ms', 'wait'], ['download_ms', 'download']]) {
+    const text = msText(t[k]);
+    if (text) parts.push(`${label} ${text}`);
+  }
+  const sz = bytes(t.bytes);
+  if (sz) parts.push(`size ${sz}`);
+  return parts.join(' · ');
+}
+
 function shortRev(rev) {
   return esc(String(rev || '').slice(0, 7));
 }
@@ -419,4 +441,4 @@ function groupHeader(group, req, nowMs, csrf = '', canMute = true) {
   return out.join('');
 }
 
-module.exports = { esc, enc, checkHref, RESOURCE_TYPES, LABELS, levelLabel, statusLabel, statusBadge, stateBadges, publicBadge, dayBar, pct, historyBar, RANGES, bucketsHistory, ago, duration, bytes, fmtTime, clock, shortRev, qs, selfURL, countText, groupHeader, FACT_KEYS, osLabel, platformLabel, ipLabel, publicIPLabel, otherIPsLabel, ipsTitle };
+module.exports = { esc, enc, checkHref, RESOURCE_TYPES, LABELS, levelLabel, statusLabel, statusBadge, stateBadges, publicBadge, dayBar, pct, historyBar, RANGES, bucketsHistory, ago, duration, bytes, httpTimingLine, fmtTime, clock, shortRev, qs, selfURL, countText, groupHeader, FACT_KEYS, osLabel, platformLabel, ipLabel, publicIPLabel, otherIPsLabel, ipsTitle };

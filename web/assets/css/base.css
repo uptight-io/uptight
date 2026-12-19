@@ -948,6 +948,21 @@ details > summary { cursor: pointer; }
 .uptight-key-inc { background: var(--down); height: 4px; }
 
 .uptight-latency-chart { display: block; min-width: 540px; }
+.uptight-timing-chart,
+.uptight-size-chart { display: block; min-width: 540px; }
+.uptight-phase-dns { fill: var(--phase-dns); }
+.uptight-phase-connect { fill: var(--phase-connect); }
+.uptight-phase-tls { fill: var(--phase-tls); }
+.uptight-phase-wait { fill: var(--phase-wait); }
+.uptight-phase-download { fill: var(--phase-download); }
+.uptight-key-dns { background: var(--phase-dns); }
+.uptight-key-connect { background: var(--phase-connect); }
+.uptight-key-tls { background: var(--phase-tls); }
+.uptight-key-wait { background: var(--phase-wait); }
+.uptight-key-download { background: var(--phase-download); }
+.uptight-size-line { stroke: var(--accent); stroke-width: 2; fill: none; }
+.uptight-size-dot { fill: var(--accent); }
+.uptight-timing-line { margin-top: -4px; }
 .uptight-lat-band { fill: var(--accent); fill-opacity: .15; stroke: none; }
 .uptight-lat-avg { stroke: var(--accent); stroke-width: 2; fill: none; }
 .uptight-lat-dot { fill: var(--accent); }

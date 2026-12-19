@@ -1,0 +1,64 @@
+<%# HTTP phase timings (stacked) and download size charts of a check's History tab (locals chart). Every dynamic value is escaped output; hover texts use SVG <title> elements and incident markers use plain links, so no script is needed. -%>
+<% if (chart.phases) { const ph = chart.phases; const p = ph.plot; -%>
+<section class="uptight-http-timing" aria-labelledby="http-timing-h"><h3 id="http-timing-h">Response phases</h3>
+<div class="scroll-x">
+<svg class="uptight-timing-chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 <%= ph.width %> <%= ph.height %>" width="100%" role="img" aria-labelledby="http-timing-t">
+<title id="http-timing-t"><%= ph.title %></title>
+<% ph.yTicks.forEach(t => { -%>
+<line class="uptight-usage-grid" stroke="currentColor" x1="<%= p.left %>" x2="<%= p.right %>" y1="<%= t.y %>" y2="<%= t.y %>"></line>
+<% }) -%>
+<% ph.yTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>" dominant-baseline="middle"><%= t.label %></text>
+<% }) -%>
+<% ph.xTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>"><%= t.label %></text>
+<% }) -%>
+<% ph.spans.forEach(s => { -%>
+<rect class="uptight-inc-span-<%= s.level %>" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"></rect>
+<% }) -%>
+<% ph.bars.forEach(b => { -%>
+<rect class="uptight-phase-<%= b.cls %>" fill="currentColor" x="<%= b.x %>" y="<%= b.y %>" width="<%= b.width %>" height="<%= b.height %>"></rect>
+<% }) -%>
+<% ph.slots.forEach(s => { -%>
+<rect class="uptight-usage-hit" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"><title><%= s.title %></title></rect>
+<% }) -%>
+<% ph.lane.forEach(m => { -%>
+<a href="<%= m.href %>"><rect class="uptight-inc uptight-inc-<%= m.level %>" fill="currentColor" x="<%= m.x %>" y="<%= m.y %>" width="<%= m.width %>" height="<%= m.h %>"><title><%= m.title %></title></rect></a>
+<% }) -%>
+</svg></div>
+<p class="help-text uptight-phase-legend"><% ph.phases.forEach((item, i) => { %><%= i ? ' ' : '' %><i class="uptight-key uptight-key-<%= item.cls %>"></i> <%= item.label %><% }) %> · <%= ph.unitNote %></p>
+</section>
+<% } -%>
+<% if (chart.size) { const sz = chart.size; const p = sz.plot; -%>
+<section class="uptight-http-size" aria-labelledby="http-size-h"><h3 id="http-size-h">Download size</h3>
+<div class="scroll-x">
+<svg class="uptight-size-chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 <%= sz.width %> <%= sz.height %>" width="100%" role="img" aria-labelledby="http-size-t">
+<title id="http-size-t"><%= sz.title %></title>
+<% sz.yTicks.forEach(t => { -%>
+<line class="uptight-usage-grid" stroke="currentColor" x1="<%= p.left %>" x2="<%= p.right %>" y1="<%= t.y %>" y2="<%= t.y %>"></line>
+<% }) -%>
+<% sz.yTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>" dominant-baseline="middle"><%= t.label %></text>
+<% }) -%>
+<% sz.xTicks.forEach(t => { -%>
+<text class="uptight-usage-axis" x="<%= t.x %>" y="<%= t.y %>" text-anchor="<%= t.anchor %>"><%= t.label %></text>
+<% }) -%>
+<% sz.spans.forEach(s => { -%>
+<rect class="uptight-inc-span-<%= s.level %>" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"></rect>
+<% }) -%>
+<% sz.paths.forEach(d => { -%>
+<path class="uptight-size-line" fill="none" stroke="currentColor" d="<%= d %>"></path>
+<% }) -%>
+<% sz.dots.forEach(dot => { -%>
+<circle class="uptight-size-dot" fill="currentColor" r="2.5" cx="<%= dot.x %>" cy="<%= dot.y %>"></circle>
+<% }) -%>
+<% sz.slots.forEach(s => { -%>
+<rect class="uptight-usage-hit" fill="transparent" x="<%= s.x %>" y="<%= p.top %>" width="<%= s.width %>" height="<%= p.bottom - p.top %>"><title><%= s.title %></title></rect>
+<% }) -%>
+<% sz.lane.forEach(m => { -%>
+<a href="<%= m.href %>"><rect class="uptight-inc uptight-inc-<%= m.level %>" fill="currentColor" x="<%= m.x %>" y="<%= m.y %>" width="<%= m.width %>" height="<%= m.h %>"><title><%= m.title %></title></rect></a>
+<% }) -%>
+</svg></div>
+<p class="help-text"><%= sz.legend %></p>
+</section>
+<% } -%>

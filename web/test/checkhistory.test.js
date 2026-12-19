@@ -472,3 +472,40 @@ test('history tab says critical for a resource check', async t => {
   assert.ok(hist.includes('· 1 critical'), 'cell title');
   assert.match(hist, /data-history-summary>[^<]*% critical/);
 });
+
+test('stacked HTTP phase timings and download size charts render aligned with status bar and theme colours', async t => {
+  const b1 = bucket(hourStart - HOUR, {
+    avg_ms: 100, min_ms: 80, max_ms: 120,
+    avg_dns_ms: 10, avg_connect_ms: 20, avg_tls_ms: 30, avg_wait_ms: 30, avg_download_ms: 10, avg_bytes: 2048,
+  });
+  const b2 = bucket(hourStart, {
+    avg_ms: 150, min_ms: 120, max_ms: 200,
+    avg_dns_ms: 5, avg_connect_ms: 15, avg_tls_ms: 25, avg_wait_ms: 85, avg_download_ms: 20, avg_bytes: 4096,
+  });
+  const name = 'x</title><script>alert(1)</script>';
+  const seg = encodeURIComponent(name);
+  const s = {
+    detail: detail({ check: { name, type: 'http' } }),
+    results: [],
+    nextCursor: null,
+    buckets: [b1, b2],
+    history: range => history(range, [b1, b2]),
+  };
+  const { app } = await withApp(t, {}, checkApi(seg, s));
+  const { status, body } = await get(app, `/checks/${seg}?range=24h`);
+  assert.equal(status, 200);
+  const hist = section(body, 'tab-history');
+  assert.ok(hist.includes('<section class="uptight-http-timing" aria-labelledby="http-timing-h"><h3 id="http-timing-h">Response phases</h3>'), hist);
+  assert.ok(hist.includes('<section class="uptight-http-size" aria-labelledby="http-size-h"><h3 id="http-size-h">Download size</h3>'), hist);
+  assert.ok(hist.includes('<title id="http-timing-t">HTTP phase timings of x&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;, last 24h</title>'), hist);
+  assert.ok(hist.includes('<title id="http-size-t">Download size of x&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;, last 24h</title>'), hist);
+  assert.ok(!body.includes('<script>alert'));
+  assert.ok(!/<script|\son\w+=|\sstyle=/i.test(hist), 'no script, handler or style');
+
+  const boxes = [...hist.matchAll(/<svg class="(uptight-latency-chart|uptight-timing-chart|uptight-size-chart|uptight-hbar)"[^>]*viewBox="0 0 (\d+) \d+"/g)];
+  assert.equal(boxes.length, 4, hist);
+  for (const m of boxes) assert.equal(m[2], '720', m[1]);
+  for (const cls of ['uptight-phase-dns', 'uptight-phase-connect', 'uptight-phase-tls', 'uptight-phase-wait', 'uptight-phase-download', 'uptight-size-line']) {
+    assert.ok(hist.includes(`class="${cls}"`), cls);
+  }
+});

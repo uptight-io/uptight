@@ -300,6 +300,7 @@ func BuildChecker(spec agentproto.CheckSpec, o *Observer, res secrets.Resolver, 
 				res.Message = msg + " · " + hr.Message
 				res.Steps = hr.Steps
 				res.Certs = hr.Certs
+				res.Timing = hr.Timing
 			}
 			res.Latency = time.Since(start)
 			return res
