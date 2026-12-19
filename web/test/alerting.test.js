@@ -154,6 +154,18 @@ test('who gets told explains one check at a level', async t => {
   assert.match(ex, /about 1m/);
   assert.match(ex, /every 20s, 3 failures in a row/);
   assert.match(ex, /every 30m/);
+
+  const retryApp = await withApp(t, {
+    'GET /api/v1/alerting/explain': () => [200, {
+      check: 'shop.example.com', type: 'http', env: 'prod', severity: 'critical', owner: 'git', services: ['shop'], level: 'down',
+      rules: ['prod'], channels: ['pushover-oncall'], remind_every_ms: 0,
+      interval_ms: 300000, retry_interval_ms: 30000, fail_threshold: 2, alert_after_ms: 330000,
+    }],
+  });
+  const retryRes = await get(retryApp.app, '/settings?tab=alerting&check=shop.example.com&level=down');
+  const retryEx = section(retryRes.body, 'alerting-explain');
+  assert.match(retryEx, /about 5m/);
+  assert.match(retryEx, /every 5m \(30s retry while down\), 2 failures in a row/);
 });
 
 test('who gets told reports an unknown check without failing the page', async t => {

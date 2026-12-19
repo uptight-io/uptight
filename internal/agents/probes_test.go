@@ -538,6 +538,14 @@ func TestProbeSpecForWithoutMaxMSUnchanged(t *testing.T) {
 	require.Equal(t, want, string(spec.Probe.Check))
 	require.NotContains(t, string(spec.Probe.Check), `"MaxMS":null`)
 	require.NotContains(t, string(spec.Probe.Check), `"Zip"`)
+	require.Zero(t, spec.RetryIntervalMS)
+
+	c2 := config.Check{Name: "p", Type: "http", URL: "https://a/",
+		SettingsPatch: config.SettingsPatch{RetryInterval: &config.Duration{Duration: 15 * time.Second}}}
+	spec2, err := ProbeSpecFor(c2, config.Effective(config.Defaults{}, c2))
+	require.NoError(t, err)
+	require.Equal(t, 15000, spec2.RetryIntervalMS)
+	require.Equal(t, want, string(spec2.Probe.Check), "probe JSON strips settings including retry_interval")
 
 	zc := config.Check{Name: "z", Type: "http", URL: "https://a/bundle.zip", Expect: config.Expect{Zip: true}}
 	zspec, err := ProbeSpecFor(zc, config.Effective(config.Defaults{}, zc))

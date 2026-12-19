@@ -99,8 +99,8 @@
 <h2 id="checks">Checks and the check page</h2>
 <p>The Checks list shows every check with its owner, type, env, severity and interval. Click one to open its page.</p>
 <h3 id="how-it-works">How this check works</h3>
-<p>A box at the top says where the check's results come from (central, an agent, its <code>run_from</code> locations or a data source), how often, and after how many results in a row an incident opens and resolves.</p>
-<p>The <b>Settings</b> list shows the effective interval, timeout and thresholds, so you can see which default or override applied. The same values are <code>settings</code> in <code>GET /api/v1/checks/{name}</code> (including <code>settings.zip</code> when enabled). For <code>http</code> and <code>http-flow</code> checks with <code>expect.zip: true</code>, Latest run and Recent results also keep the zip file count and download size on passing runs.</p>
+<p>A box at the top says where the check's results come from (central, an agent, its <code>run_from</code> locations or a data source), how often, whether <code>retry_interval</code> reruns <code>down</code> checks faster (warnings keep the normal interval), and after how many results in a row an incident opens and resolves.</p>
+<p>The <b>Settings</b> list shows the effective interval, retry interval (while down, when set), timeout and thresholds, so you can see which default or override applied. The same values are <code>settings</code> in <code>GET /api/v1/checks/{name}</code> (including <code>settings.zip</code> when enabled). For <code>http</code> and <code>http-flow</code> checks with <code>expect.zip: true</code>, Latest run and Recent results also keep the zip file count and download size on passing runs.</p>
 <h3 id="history">History</h3>
 <ul>
 <li>Ranges are <b>24h · 7d · 30d · 90d</b>, all in UTC: one bucket per hour for 24h and 7d, one per UTC day for 30d and 90d.</li>
@@ -253,7 +253,7 @@
 <table>
 <thead><tr><th>Tab</th><th>What it shows</th></tr></thead>
 <tbody>
-<tr><td>Alerting</td><td>The live routing: channels with their reach and delivery health, rules in order with how many checks each matches (including silence rules with <code>replace: true</code> and empty channels), and "Who gets told?" for one check. Reloading rules updates open incidents' reminders, releases, and resolves too. Its rule draft previews what it would match and gives the YAML; it saves nothing.</td></tr>
+<tr><td>Alerting</td><td>The live routing: channels with their reach and delivery health, rules in order with how many checks each matches (including silence rules with <code>replace: true</code> and empty channels), and "Who gets told?" for one check (showing how fast a failure alerts, including <code>retry_interval</code> for <code>down</code>). Reloading rules updates open incidents' reminders, releases, and resolves too. Its rule draft previews what it would match and gives the YAML; it saves nothing.</td></tr>
 <tr><td>Channels</td><td>Each channel with <b>Send test</b> and its delivery health.</td></tr>
 <tr><td>Maintenance</td><td>Config windows and deploy windows, with <b>End now</b> and a <b>Start maintenance window</b> form.</td></tr>
 <tr><td>Fleet</td><td>Every agent: hostname, OS, platform, tags, version, last seen and actionable vulnerabilities, with Revoke, Retire, Reset key and Upgrade now.</td></tr>

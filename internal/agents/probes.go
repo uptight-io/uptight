@@ -149,8 +149,9 @@ func ProbeSpecFor(c config.Check, st config.Settings) (agentproto.CheckSpec, err
 	}
 	return agentproto.CheckSpec{
 		Name: c.Name, Kind: probeKind,
-		IntervalMS: int(st.Interval.Milliseconds()), TimeoutMS: int(st.Timeout.Milliseconds()),
-		Probe: &agentproto.ProbeSpec{Check: b, MaxRedirects: st.MaxRedirects, CertWarnDays: st.CertWarnDays},
+		IntervalMS: int(st.Interval.Milliseconds()), RetryIntervalMS: retryIntervalMS(st),
+		TimeoutMS: int(st.Timeout.Milliseconds()),
+		Probe:     &agentproto.ProbeSpec{Check: b, MaxRedirects: st.MaxRedirects, CertWarnDays: st.CertWarnDays},
 	}, nil
 }
 

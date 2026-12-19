@@ -115,6 +115,7 @@ type CheckOwnership struct {
 // CheckSettings are a check's effective settings.
 type CheckSettings struct {
 	IntervalMS        int64 `json:"interval_ms"`
+	RetryIntervalMS   int64 `json:"retry_interval_ms,omitempty"`
 	TimeoutMS         int64 `json:"timeout_ms"`
 	FailThreshold     int   `json:"fail_threshold"`
 	RecoveryThreshold int   `json:"recovery_threshold"`
@@ -154,6 +155,17 @@ func detailMaxMS(c config.Check, s config.Settings) int {
 		return 0
 	}
 	return s.MaxMS
+}
+
+func detailRetryIntervalMS(lc LiveCheck) int64 {
+	if lc.Source == "heartbeat" || lc.Source == sourceCheckSource ||
+		lc.Check.Type == "internal" || lc.Check.Type == config.VulnerabilityCheckType {
+		return 0
+	}
+	if lc.Settings.RetryInterval <= 0 || lc.Settings.RetryInterval >= lc.Settings.Interval {
+		return 0
+	}
+	return lc.Settings.RetryInterval.Milliseconds()
 }
 
 // certWarnTypes are the hub check types that evaluate certificates.
@@ -441,6 +453,7 @@ func (s *Server) handleCheckDetail(w http.ResponseWriter, r *http.Request) {
 		Check: row, OpenIncidentID: row.OpenIncidentID, Services: []CheckService{},
 		Ownership: CheckOwnership{Owner: lc.Owner, File: lc.File},
 		Settings: CheckSettings{IntervalMS: lc.Settings.Interval.Milliseconds(),
+			RetryIntervalMS: detailRetryIntervalMS(lc),
 			TimeoutMS: lc.Settings.Timeout.Milliseconds(), FailThreshold: lc.Settings.FailThreshold,
 			RecoveryThreshold: lc.Settings.RecoveryThreshold, MaxMS: detailMaxMS(lc.Check, lc.Settings),
 			Zip:          lc.Check.HasZipExpect(),

@@ -355,7 +355,8 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 		if err != nil {
 			return fmt.Errorf("check %q: %w", raw.Name, err)
 		}
-		jobs = append(jobs, scheduler.Job{Name: raw.Name, Interval: set.Interval, Timeout: set.Timeout,
+		jobs = append(jobs, scheduler.Job{Name: raw.Name, Interval: set.Interval,
+			RetryInterval: set.RetryInterval, Timeout: set.Timeout,
 			Checker: checker, Version: version})
 	}
 

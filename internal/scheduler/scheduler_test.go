@@ -272,3 +272,105 @@ func TestSchedulerRunNowAfterStop(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	require.Equal(t, 0, col.len())
 }
+
+type seqChecker struct {
+	mu      sync.Mutex
+	results []check.Result
+	times   []time.Time
+}
+
+func (c *seqChecker) Run(context.Context) check.Result {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.times = append(c.times, time.Now())
+	if len(c.results) == 0 {
+		return check.Result{Status: check.StatusUp}
+	}
+	r := c.results[0]
+	if len(c.results) > 1 {
+		c.results = c.results[1:]
+	}
+	return r
+}
+
+func TestSchedulerRetryInterval(t *testing.T) {
+	t.Run("down retries faster and recovers to interval", func(t *testing.T) {
+		// "fast" has fnv32a("fast") % 240ms == ~43ms or <= 240ms; use short interval + retry.
+		c := &seqChecker{results: []check.Result{
+			{Status: check.StatusDown, Message: "down 1"},
+			{Status: check.StatusDown, Message: "down 2"},
+			{Status: check.StatusDown, Message: "down 3"},
+			{Status: check.StatusUp},
+		}}
+		s := New(func(string, check.Result) {}, 0)
+		defer s.Stop()
+		s.Update([]Job{{
+			Name:          "fast",
+			Interval:      250 * time.Millisecond,
+			RetryInterval: 40 * time.Millisecond,
+			Timeout:       time.Second,
+			Checker:       c,
+			Version:       "v1",
+		}})
+
+		require.Eventually(t, func() bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return len(c.times) >= 5
+		}, 3*time.Second, 5*time.Millisecond)
+
+		c.mu.Lock()
+		ts := append([]time.Time(nil), c.times...)
+		c.mu.Unlock()
+
+		// Runs 0->1, 1->2, 2->3 followed StatusDown -> ~40ms retry gaps (well under 250ms).
+		for i := 1; i <= 3; i++ {
+			require.Less(t, ts[i].Sub(ts[i-1]), 140*time.Millisecond, "down retry gap %d", i)
+		}
+		// Run 3 returned StatusUp -> run 3->4 waited normal ~250ms interval.
+		require.GreaterOrEqual(t, ts[4].Sub(ts[3]), 180*time.Millisecond, "recovered interval gap")
+	})
+
+	t.Run("warning and unknown never trigger retry_interval", func(t *testing.T) {
+		c := &seqChecker{results: []check.Result{
+			{Status: check.StatusWarning, Message: "slow"},
+			{Status: check.StatusUnknown, Message: "no data"},
+			{Status: check.StatusUp},
+		}}
+		s := New(func(string, check.Result) {}, 0)
+		defer s.Stop()
+		s.Update([]Job{{
+			Name:          "fast",
+			Interval:      180 * time.Millisecond,
+			RetryInterval: 30 * time.Millisecond,
+			Timeout:       time.Second,
+			Checker:       c,
+			Version:       "v1",
+		}})
+
+		require.Eventually(t, func() bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return len(c.times) >= 3
+		}, 3*time.Second, 5*time.Millisecond)
+
+		c.mu.Lock()
+		ts := append([]time.Time(nil), c.times...)
+		c.mu.Unlock()
+		require.GreaterOrEqual(t, ts[1].Sub(ts[0]), 130*time.Millisecond, "warning keeps interval")
+		require.GreaterOrEqual(t, ts[2].Sub(ts[1]), 130*time.Millisecond, "unknown keeps interval")
+	})
+
+	t.Run("update restarts job when retry_interval changes", func(t *testing.T) {
+		f1, f2 := &fakeChecker{}, &fakeChecker{}
+		s := New(func(string, check.Result) {}, 0)
+		defer s.Stop()
+		s.Update([]Job{{Name: "a", Interval: 50 * time.Millisecond, RetryInterval: 20 * time.Millisecond, Timeout: time.Second, Checker: f1, Version: "v1"}})
+		require.Eventually(t, func() bool { return f1.calls.Load() >= 1 }, time.Second, 5*time.Millisecond)
+
+		s.Update([]Job{{Name: "a", Interval: 50 * time.Millisecond, RetryInterval: 10 * time.Millisecond, Timeout: time.Second, Checker: f2, Version: "v1"}})
+		oldCalls := f1.calls.Load()
+		require.Eventually(t, func() bool { return f2.calls.Load() >= 1 }, time.Second, 5*time.Millisecond)
+		require.Equal(t, oldCalls, f1.calls.Load(), "old job stopped on RetryInterval change")
+	})
+}
