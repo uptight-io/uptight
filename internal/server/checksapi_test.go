@@ -1357,3 +1357,60 @@ func TestResultViewStatusLabel(t *testing.T) {
 	require.Equal(t, "down", resultView(store.ResultRecord{Status: check.StatusDown}, "http").StatusLabel)
 	require.Equal(t, "up", resultView(store.ResultRecord{Status: check.StatusUp}, "disk").StatusLabel)
 }
+
+func TestCheckDetailAndResultsZipSetting(t *testing.T) {
+	st := openStore(t, testutil.NewDB(t))
+	tg := newTarget(t, http.StatusOK)
+	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+	ctx := context.Background()
+	raw := `channels:
+  - name: hook
+    type: webhook
+    url: http://127.0.0.1:1/hook
+alert_rules:
+  - name: all
+    match: {}
+    channels: [hook]
+checks:
+  - name: plain
+    type: http
+    env: prod
+    severity: info
+    url: ` + tg.URL + `/plain
+  - name: zip-bundle
+    type: http
+    env: prod
+    severity: info
+    url: ` + tg.URL + `/bundle.zip
+    expect:
+      status: 200
+      zip: true
+`
+	require.NoError(t, s.Apply(ctx, loadConfig(t, raw), "rev1"))
+	hs := httptest.NewServer(s.Handler())
+	t.Cleanup(hs.Close)
+
+	code, body := get(t, hs.URL+"/api/v1/checks/plain", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	var plainDet CheckDetail
+	require.NoError(t, json.Unmarshal([]byte(body), &plainDet))
+	require.False(t, plainDet.Settings.Zip)
+	require.NotContains(t, body, `"zip":`)
+
+	code, body = get(t, hs.URL+"/api/v1/checks/zip-bundle", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	var zipDet CheckDetail
+	require.NoError(t, json.Unmarshal([]byte(body), &zipDet))
+	require.True(t, zipDet.Settings.Zip)
+
+	now := time.Now().Truncate(time.Millisecond)
+	s.engine.HandleResult(ctx, "zip-bundle", check.Result{
+		Status:  check.StatusUp,
+		Message: "200 · 14ms · 2 files, 512 B",
+		Latency: 14 * time.Millisecond,
+		At:      now,
+	})
+	code, body = get(t, hs.URL+"/api/v1/checks/zip-bundle/results", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"message":"200 · 14ms · 2 files, 512 B"`)
+}

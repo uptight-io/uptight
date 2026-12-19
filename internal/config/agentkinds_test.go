@@ -201,6 +201,8 @@ func TestValidateAgentKinds(t *testing.T) {
 		{"health_url systemd ok", acKind("systemd", "nginx.service", "    health_url: http://127.0.0.1/h\n"), ``},
 		{"agent expect regex", ac("    expect: {body_regex: x}\n"), `expect.body_regex is not supported for agent checks`},
 		{"agent expect json", ac("    expect: {json: {\"$.a\": 1}}\n"), `expect.json is not supported for agent checks`},
+		{"agent expect zip", ac("    expect: {zip: true}\n"), `expect.zip is not supported for agent checks`},
+		{"discovery expect zip", rule("      action: watch\n      expect: {zip: true}\n"), `expect.zip is not supported for agent checks`},
 		{"agent expect ok", ac("    expect: {status: 200, body_contains: x, max_ms: 5}\n"), ``},
 		{"agent malformed target secret", acKind("http", `"http://h/${foo}"`, ""), `target: malformed secret reference, want ${secret:name}`},
 		{"agent secret target ok", acKind("http", `"http://h/${secret:foo}"`, ""), ``},

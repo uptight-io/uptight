@@ -108,11 +108,12 @@ type Expect struct {
 	Headers         map[string]string `yaml:"headers,omitempty"`
 	MaxMS           int               `yaml:"max_ms,omitempty"`
 	Values          []string          `yaml:"values,omitempty"`
+	Zip             bool              `yaml:"zip,omitempty" json:",omitempty"`
 }
 
 func (e *Expect) UnmarshalYAML(n *yaml.Node) error {
 	if err := checkKeys(n, "status", "body_contains", "body_not_contains", "body_regex",
-		"json", "headers", "max_ms", "values"); err != nil {
+		"json", "headers", "max_ms", "values", "zip"); err != nil {
 		return err
 	}
 	type plain Expect
@@ -290,6 +291,14 @@ func (r *RunFrom) UnmarshalYAML(n *yaml.Node) error {
 // AgentsOnly reports whether c runs only on agents: run_from set and
 // central false.
 func (c Check) AgentsOnly() bool { return c.RunFrom != nil && !c.RunFrom.Central }
+
+// HasZipExpect reports whether c or any of its http-flow steps validates a zip download.
+func (c Check) HasZipExpect() bool {
+	if c.Type == "http-flow" {
+		return slices.ContainsFunc(c.Steps, func(st Step) bool { return st.Expect.Zip })
+	}
+	return c.Expect.Zip
+}
 
 // HTTPSteps returns the steps an http or http-flow check runs. Each step
 // carries the basic_auth it sends: its own, else the check's.

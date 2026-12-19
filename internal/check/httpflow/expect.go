@@ -1,6 +1,8 @@
 package httpflow
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,26 +26,32 @@ type response struct {
 	latency time.Duration
 }
 
+type zipStats struct {
+	files int
+	bytes int64
+}
+
 // evaluate checks e against resp in the documented order and returns the first
-// failure: down for everything except max_ms, which is a warning.
-func evaluate(e config.Expect, resp *response) (check.Status, string) {
+// failure: down for everything except max_ms, which is a warning. On Up with
+// zip validation enabled, it returns the formatted zip summary and zip stats.
+func evaluate(e config.Expect, resp *response) (check.Status, string, *zipStats) {
 	if !e.Status.Contains(resp.status) {
-		return check.StatusDown, fmt.Sprintf("%s returned %d (expected %s)", resp.label, resp.status, e.Status.String())
+		return check.StatusDown, fmt.Sprintf("%s returned %d (expected %s)", resp.label, resp.status, e.Status.String()), nil
 	}
 	body := string(resp.body)
 	if e.BodyContains != "" && !strings.Contains(body, e.BodyContains) {
-		return check.StatusDown, fmt.Sprintf("%s body does not contain %q", resp.label, e.BodyContains)
+		return check.StatusDown, fmt.Sprintf("%s body does not contain %q", resp.label, e.BodyContains), nil
 	}
 	if e.BodyNotContains != "" && strings.Contains(body, e.BodyNotContains) {
-		return check.StatusDown, fmt.Sprintf("%s body contains %q", resp.label, e.BodyNotContains)
+		return check.StatusDown, fmt.Sprintf("%s body contains %q", resp.label, e.BodyNotContains), nil
 	}
 	if e.BodyRegex != "" {
 		re, err := regexp.Compile(e.BodyRegex)
 		if err != nil {
-			return check.StatusDown, fmt.Sprintf("%s body_regex is invalid: %v", resp.label, err)
+			return check.StatusDown, fmt.Sprintf("%s body_regex is invalid: %v", resp.label, err), nil
 		}
 		if !re.MatchString(body) {
-			return check.StatusDown, fmt.Sprintf("%s body does not match /%s/", resp.label, e.BodyRegex)
+			return check.StatusDown, fmt.Sprintf("%s body does not match /%s/", resp.label, e.BodyRegex), nil
 		}
 	}
 	names := make([]string, 0, len(e.Headers))
@@ -54,25 +62,89 @@ func evaluate(e config.Expect, resp *response) (check.Status, string) {
 	for _, n := range names {
 		got := resp.headers.Values(n)
 		if len(got) == 0 {
-			return check.StatusDown, fmt.Sprintf("%s header %s missing", resp.label, n)
+			return check.StatusDown, fmt.Sprintf("%s header %s missing", resp.label, n), nil
 		}
 		if got[0] != e.Headers[n] {
-			return check.StatusDown, fmt.Sprintf("%s header %s = %q (expected %q)", resp.label, n, got[0], e.Headers[n])
+			return check.StatusDown, fmt.Sprintf("%s header %s = %q (expected %q)", resp.label, n, got[0], e.Headers[n]), nil
 		}
 	}
 	if len(e.JSON) > 0 {
 		if st, msg := evalJSON(e.JSON, resp); st != check.StatusUp {
-			return st, msg
+			return st, msg, nil
 		}
+	}
+	var z *zipStats
+	if e.Zip {
+		zs, msg := evalZip(resp.label, resp.body)
+		if zs == nil {
+			return check.StatusDown, msg, nil
+		}
+		z = zs
 	}
 	if e.MaxMS > 0 {
 		limit := time.Duration(e.MaxMS) * time.Millisecond
 		if resp.latency > limit {
 			return check.StatusWarning, fmt.Sprintf("%s took %s (limit %s)", resp.label,
-				resp.latency.Round(100*time.Millisecond), limit.Round(100*time.Millisecond))
+				resp.latency.Round(100*time.Millisecond), limit.Round(100*time.Millisecond)), nil
 		}
 	}
-	return check.StatusUp, ""
+	if z != nil {
+		return check.StatusUp, formatZipSummary(z.files, z.bytes), z
+	}
+	return check.StatusUp, "", nil
+}
+
+// evalZip opens body as a zip archive and checks each entry's local header
+// without decompressing entry payloads (avoiding zip-bomb expansion).
+func evalZip(label string, body []byte) (*zipStats, string) {
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return nil, fmt.Sprintf("%s is not a valid zip: %v", label, err)
+	}
+	files := 0
+	for _, f := range zr.File {
+		if _, err := f.DataOffset(); err != nil {
+			return nil, fmt.Sprintf("%s zip entry %q is invalid: %v", label, cleanZipName(f.Name), err)
+		}
+		if !f.FileInfo().IsDir() {
+			files++
+		}
+	}
+	return &zipStats{files: files, bytes: int64(len(body))}, ""
+}
+
+func cleanZipName(name string) string {
+	const maxLen = 120
+	clean := check.CleanText(name)
+	r := []rune(clean)
+	if len(r) > maxLen {
+		return string(r[:maxLen]) + "..."
+	}
+	return clean
+}
+
+func formatZipSummary(files int, sizeBytes int64) string {
+	unit := "files"
+	if files == 1 {
+		unit = "file"
+	}
+	return fmt.Sprintf("%d %s, %s", files, unit, formatBytes(sizeBytes))
+}
+
+// formatBytes matches web/src/view.js bytes(): "<n> B" below 1024, else one
+// decimal in IEC units (KiB, MiB, GiB, TiB, PiB).
+func formatBytes(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := [...]string{"KiB", "MiB", "GiB", "TiB", "PiB"}
+	v := float64(n) / 1024
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	return fmt.Sprintf("%.1f %s", v, units[i])
 }
 
 // evalJSON checks every path -> expected pair (sorted by path) against the body.

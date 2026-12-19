@@ -1172,3 +1172,42 @@ func TestEngineOOMAfterWarmUp(t *testing.T) {
 	require.Contains(t, open, name)
 	require.Equal(t, check.StatusWarning, open[name].Level)
 }
+
+func TestEngineUpZipKeepsMessagePlainDoesNot(t *testing.T) {
+	st := openStore(t, testutil.NewDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Millisecond)
+	plain := config.Check{Name: "plain", Type: "http", Env: "prod", Severity: "info", URL: "https://example.com/"}
+	zipChk := config.Check{Name: "bundle", Type: "http", Env: "prod", Severity: "info", URL: "https://example.com/b.zip",
+		Expect: config.Expect{Zip: true}}
+	synced, err := st.SyncChecks(ctx, []store.CheckRow{
+		{Name: "plain", Type: "http", Env: "prod", Severity: "info", Spec: json.RawMessage(`{}`)},
+		{Name: "bundle", Type: "http", Env: "prod", Severity: "info", Spec: json.RawMessage(`{}`)},
+	}, now)
+	require.NoError(t, err)
+	rt := &Runtime{
+		Config: &config.Config{},
+		Checks: map[string]config.Check{"plain": plain, "bundle": zipChk},
+		Settings: map[string]config.Settings{
+			"plain":  {FailThreshold: 2, RecoveryThreshold: 2},
+			"bundle": {FailThreshold: 2, RecoveryThreshold: 2},
+		},
+		CheckIDs: synced.IDs,
+		Router:   alert.NewRouter(nil, nil),
+	}
+	e := NewEngine(st, func() *Runtime { return rt }, nil, "")
+	require.NoError(t, e.Load(ctx))
+
+	e.HandleResult(ctx, "plain", check.Result{Status: check.StatusUp, Message: "200 · 10ms", Latency: 10 * time.Millisecond, At: now})
+	e.HandleResult(ctx, "bundle", check.Result{Status: check.StatusUp, Message: "200 · 18ms · 3 files, 1.4 KiB", Latency: 18 * time.Millisecond, At: now})
+
+	plainRows, err := st.RecentResults(ctx, synced.IDs["plain"], time.Time{}, 10, false)
+	require.NoError(t, err)
+	require.Len(t, plainRows, 1)
+	require.Empty(t, plainRows[0].Message)
+
+	zipRows, err := st.RecentResults(ctx, synced.IDs["bundle"], time.Time{}, 10, false)
+	require.NoError(t, err)
+	require.Len(t, zipRows, 1)
+	require.Equal(t, "200 · 18ms · 3 files, 1.4 KiB", zipRows[0].Message)
+}

@@ -48,6 +48,8 @@ checks:
           max_ms: 1500
       - get: https://portal.example.com/account/settings
         expect: { status: 200, body_contains: "Account Settings" }
+      - get: https://portal.example.com/exports/orders.zip
+        expect: { status: 200, zip: true }
     cert: { warn_days: 21 }                # the check's own warn_days wins over defaults
 
   - name: legacy-cert

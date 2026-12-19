@@ -2252,3 +2252,23 @@ test('check page explains how the check works; data source checks offer no Test 
   assert.ok(!body.includes('<th>Filesystem</th>'));
   assert.match(body, /<tr><th>Used %<\/th><td>96%<\/td><\/tr>/);
 });
+
+test('zip download check keeps file count and size on up runs and shows setting', async t => {
+  const d = detail({
+    check: { type: 'http', status: 'up', message: '200 · 42ms · 3 files, 1.2 KiB' },
+    settings: { interval_ms: 60000, timeout_ms: 10000, fail_threshold: 2, recovery_threshold: 2, zip: true },
+  });
+  const { app } = await withApp(t, {
+    detail: d,
+    results: [result({ status: 'up', message: '200 · 42ms · 3 files, 1.2 KiB <script>x</script>' })],
+  });
+  const { body } = await get(app, '/checks/portal');
+  const latest = section(body, 'tab-latest');
+  assert.ok(latest.includes('200 · 42ms · 3 files, 1.2 KiB &lt;script&gt;x&lt;/script&gt;'));
+  assert.ok(!latest.includes('All steps passed'));
+  assert.ok(!latest.includes('<script>x'));
+  const results = section(body, 'tab-results');
+  assert.ok(results.includes('200 · 42ms · 3 files, 1.2 KiB &lt;script&gt;x&lt;/script&gt;'));
+  const cfg = section(body, 'tab-config');
+  assert.ok(cfg.includes('<li>Zip download: verified (must open)</li>'));
+});
