@@ -62,6 +62,7 @@ func (s *Store) ClaimOutbox(ctx context.Context, now time.Time, limit int, f *Fe
 			AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.channel = o.channel AND p.status = 'pending' AND p.id < o.id
 				AND (p.incident_id = o.incident_id OR p.group_id = o.group_id
 					OR p.maintenance_window_id = o.maintenance_window_id
+					OR p.digest_id = o.digest_id
 					OR (o.group_id IS NOT NULL AND p.incident_id IN (SELECT id FROM incidents WHERE group_id = o.group_id))
 					OR (o.incident_id IS NOT NULL AND p.group_id = (SELECT group_id FROM incidents WHERE id = o.incident_id))))
 			ORDER BY o.id LIMIT $2 FOR UPDATE SKIP LOCKED)

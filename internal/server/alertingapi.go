@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -75,14 +76,35 @@ type AlertingFacets struct {
 	Services []string `json:"services"`
 }
 
+// AlertingDigestRun is the latest recorded daily digest run.
+type AlertingDigestRun struct {
+	Date         string    `json:"date"`
+	SentAt       time.Time `json:"sent_at"`
+	Incidents    int       `json:"incidents"`
+	SourceErrors int       `json:"source_errors"`
+	Channels     []string  `json:"channels"`
+}
+
+// AlertingDigest is the configured daily digest schedule and latest run.
+type AlertingDigest struct {
+	Enabled  bool               `json:"enabled"`
+	At       string             `json:"at"`
+	Timezone string             `json:"timezone"`
+	Channels []string           `json:"channels"`
+	File     string             `json:"file"`
+	NextAt   *time.Time         `json:"next_at,omitempty"`
+	Last     *AlertingDigestRun `json:"last,omitempty"`
+}
+
 // AlertingView is the GET /api/v1/alerting response.
 type AlertingView struct {
-	Revision string             `json:"revision"`
-	Checks   int                `json:"checks"`
-	Facets   AlertingFacets     `json:"facets"`
-	Channels []AlertingChannel  `json:"channels"`
-	Rules    []AlertingRule     `json:"rules"`
-	Coverage []AlertingCoverage `json:"coverage"`
+	Revision    string             `json:"revision"`
+	Checks      int                `json:"checks"`
+	Facets      AlertingFacets     `json:"facets"`
+	Channels    []AlertingChannel  `json:"channels"`
+	Rules       []AlertingRule     `json:"rules"`
+	Coverage    []AlertingCoverage `json:"coverage"`
+	DailyDigest *AlertingDigest    `json:"daily_digest,omitempty"`
 }
 
 // RouteExplanation is the GET /api/v1/alerting/explain response: where one
@@ -199,6 +221,10 @@ func isPager(ch config.Channel) bool { return ch.Type == "pushover" || ch.Type =
 
 // buildAlerting computes the view for rt's rules and channels over lcs.
 func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
+	return buildAlertingAt(rt, lcs, time.Now())
+}
+
+func buildAlertingAt(rt *Runtime, lcs []LiveCheck, now time.Time) AlertingView {
 	v := AlertingView{Revision: rt.Revision, Checks: len(lcs), Channels: []AlertingChannel{}, Rules: []AlertingRule{},
 		Coverage: []AlertingCoverage{}}
 	ruleIdx := map[string]int{}
@@ -271,9 +297,33 @@ func buildAlerting(rt *Runtime, lcs []LiveCheck) AlertingView {
 			noMatch = append(noMatch, r.Name)
 		}
 	}
-	// A channel that only hears deploy window announcements is in use.
+	// A channel that only hears deploy window announcements or the daily
+	// digest is in use.
 	for _, ch := range rt.MaintenanceAnnounce {
 		extraUse[ch] = true
+	}
+	if rt.Config != nil && rt.Config.DailyDigest != nil {
+		dd := rt.Config.DailyDigest
+		ad := &AlertingDigest{
+			Enabled:  dd.On(),
+			At:       dd.At,
+			Timezone: dd.ZoneName(),
+			Channels: slices.Clone([]string(dd.Channels)),
+			File:     dd.File,
+		}
+		if ad.Channels == nil {
+			ad.Channels = []string{}
+		}
+		if dd.On() {
+			if next, ok := dd.Next(now); ok {
+				nextUTC := next.UTC()
+				ad.NextAt = &nextUTC
+			}
+			for _, ch := range dd.Channels {
+				extraUse[ch] = true
+			}
+		}
+		v.DailyDigest = ad
 	}
 	for _, ch := range v.Channels {
 		if len(ch.Rules) == 0 && !extraUse[ch.Name] {
@@ -457,12 +507,31 @@ func (s *Server) alertingRuntime(w http.ResponseWriter) (*Runtime, bool) {
 	return rt, true
 }
 
-func (s *Server) handleAlerting(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleAlerting(w http.ResponseWriter, r *http.Request) {
 	rt, ok := s.alertingRuntime(w)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, buildAlerting(rt, s.liveChecks()))
+	v := buildAlerting(rt, s.liveChecks())
+	if v.DailyDigest != nil && s.st != nil {
+		last, err := s.st.LatestDailyDigest(r.Context())
+		if err != nil {
+			slog.Warn("load latest daily digest", "error", err)
+		} else if last != nil {
+			chans := last.Channels
+			if chans == nil {
+				chans = []string{}
+			}
+			v.DailyDigest.Last = &AlertingDigestRun{
+				Date:         last.Date,
+				SentAt:       last.CreatedAt.UTC(),
+				Incidents:    last.Incidents,
+				SourceErrors: last.SourceErrors,
+				Channels:     chans,
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (s *Server) handleAlertingExplain(w http.ResponseWriter, r *http.Request) {

@@ -236,6 +236,7 @@ async function alertingTab(req, res, api, { deliveryCell }) {
       revision: a.revision || '',
       checks: Number(a.checks) || 0,
       coverage: coverageLines(Array.isArray(a.coverage) ? a.coverage : []),
+      dailyDigest: a.daily_digest && typeof a.daily_digest === 'object' ? a.daily_digest : null,
       channelNames: channels.map(c => c.name),
       facets: {
         envs: [].concat(facets.envs || []), types: [].concat(facets.types || []), services: [].concat(facets.services || []),

@@ -26,6 +26,8 @@ func (s *slackSender) Send(ctx context.Context, n Notification) error {
 	}
 	emoji := ":red_circle:"
 	switch {
+	case n.Event == EventDigest:
+		emoji = ":clipboard:"
 	case n.Event == EventTest:
 		emoji = ":large_blue_circle:"
 	case n.Event == EventResolved, n.Event == EventStable && n.Level == check.StatusUp:

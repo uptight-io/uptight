@@ -44,6 +44,32 @@
 <%- ui.table(rulesTable()) %>
 </div>
 
+<div id="alerting-digest" class="frame frame-section margin-bottom">
+<h3 class="no-margin-top">Daily digest</h3>
+<% if (!a.dailyDigest) { -%>
+<p class="help-text no-margin">Off. Add <code>daily_digest:</code> to the config directory to send a once-a-day summary of open down incidents (including storm, flapping, muted, silenced and unacknowledged) and open source errors.</p>
+<% } else if (!a.dailyDigest.enabled) { -%>
+<p class="no-margin"><span class="badge designation">disabled</span><% if (a.dailyDigest.file) { %> <span class="badge designation">git · <%= a.dailyDigest.file %></span><% } %></p>
+<% } else { const dd = a.dailyDigest; const chans = Array.isArray(dd.channels) ? dd.channels : []; -%>
+<dl class="uptight-dl">
+<dt>Schedule</dt>
+<dd><strong><%= dd.at %> <%= dd.timezone || 'UTC' %></strong><% if (dd.file) { %> <span class="badge designation">git · <%= dd.file %></span><% } %></dd>
+<dt>Sends to</dt>
+<dd><% if (chans.length) { chans.forEach(c => { %><span class="badge actionable"><%= c %></span> <% }) } else { %><span class="help-text">none</span><% } %></dd>
+<% if (dd.next_at) { -%>
+<dt>Next run</dt>
+<dd><%= view.fmtTime(dd.next_at) %></dd>
+<% } -%>
+<dt>Last run</dt>
+<% if (dd.last) { const incN = Number(dd.last.incidents) || 0; const srcN = Number(dd.last.source_errors) || 0; -%>
+<dd><%= dd.last.date %> (<%= view.ago(dd.last.sent_at, now) %>) · <%= incN %> down, <%= srcN %> <%= srcN === 1 ? 'source error' : 'source errors' %><% if (incN === 0 && srcN === 0) { %> <span class="help-text">(nothing sent)</span><% } %></dd>
+<% } else { -%>
+<dd><span class="help-text">not run yet</span></dd>
+<% } -%>
+</dl>
+<% } -%>
+</div>
+
 <div id="alerting-explain" class="frame frame-section margin-bottom">
 <h3 class="no-margin-top">Who gets told?</h3>
 <form method="get" action="/settings" class="margin-bottom">

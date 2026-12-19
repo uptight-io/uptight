@@ -69,7 +69,7 @@ function lastCall(api, method, path) {
   return api.calls.filter(c => c.method === method && c.path === path).at(-1);
 }
 
-const SECTIONS = ['alerting-coverage', 'alerting-channels', 'alerting-rules', 'alerting-explain', 'alerting-rule-panel'];
+const SECTIONS = ['alerting-coverage', 'alerting-channels', 'alerting-rules', 'alerting-digest', 'alerting-explain', 'alerting-rule-panel'];
 
 // section returns the part of body from the page section with id up to the
 // next page section.
@@ -360,4 +360,40 @@ test('who gets told distinguishes a silenced check from an unrouted check', asyn
   });
   const exUnrouted = section((await get(unroutedApp, '/settings?tab=alerting&check=orphan')).body, 'alerting-explain');
   assert.match(exUnrouted, /<strong class="uptight-failed">nobody<\/strong>/);
+});
+
+test('daily digest shows off, disabled, and configured schedule with last run escaped', async t => {
+  const { app: offApp } = await withApp(t);
+  const offSec = section((await get(offApp, '/settings?tab=alerting')).body, 'alerting-digest');
+  assert.match(offSec, /Off\. Add <code>daily_digest:<\/code>/);
+
+  const { app: disabledApp } = await withApp(t, {
+    'GET /api/v1/alerting': () => [200, alerting({
+      daily_digest: { enabled: false, at: '09:00', timezone: 'UTC', channels: [], file: 'alerting.yaml' },
+    })],
+  });
+  const disSec = section((await get(disabledApp, '/settings?tab=alerting')).body, 'alerting-digest');
+  assert.match(disSec, /badge designation">disabled<\/span>/);
+  assert.ok(disSec.includes('git · alerting.yaml'));
+
+  const { app: onApp } = await withApp(t, {
+    'GET /api/v1/alerting': () => [200, alerting({
+      daily_digest: {
+        enabled: true,
+        at: '09:00',
+        timezone: 'America/Los_Angeles',
+        channels: ['slack-uptight', '<bad>'],
+        file: 'alerting.yaml',
+        next_at: '2026-12-20T17:00:00Z',
+        last: { date: '2026-12-19', sent_at: MIN_AGO, incidents: 2, source_errors: 1, channels: ['slack-uptight'] },
+      },
+    })],
+  });
+  const onSec = section((await get(onApp, '/settings?tab=alerting')).body, 'alerting-digest');
+  assert.ok(onSec.includes('09:00 America/Los_Angeles'));
+  assert.ok(onSec.includes('2026-12-20 17:00:00 UTC'));
+  assert.ok(onSec.includes('2026-12-19'));
+  assert.ok(onSec.includes('2 down, 1 source error'));
+  assert.ok(onSec.includes('&lt;bad&gt;'));
+  assert.ok(!onSec.includes('<bad>'));
 });

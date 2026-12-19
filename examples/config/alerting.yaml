@@ -93,6 +93,16 @@ alert_rules:
 #     start: 2026-11-16
 #     rotation: [email-ops, pushover-oncall]
 
+# Daily digest: once a day at `at` in `timezone`, send one summary of every
+# incident still open at `down` (storm, flapping, muted, silenced and unacked
+# included) plus open data source and config errors. Off unless present with
+# enabled != false; commit only once every central node supports it.
+# daily_digest:
+#   enabled: true
+#   at: "09:00"
+#   timezone: America/Los_Angeles
+#   channels: [slack-alerts, email-ops]
+
 # Vulnerability alerts (0.9.0): one central-owned check per actionable CVE
 # and environment, vuln:<env>:<CVE>. Leaving the key out is also off. Commit
 # it with enabled: true (or as {}) only after every central node and the

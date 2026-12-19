@@ -32,6 +32,8 @@ func (s *pushoverSender) Send(ctx context.Context, n Notification) error {
 		prio = -1
 	case s.ch.Priority != nil:
 		prio = *s.ch.Priority
+	case n.Event == EventDigest:
+		prio = 0
 	case n.Severity == "critical" && n.Level == check.StatusDown && n.Event != EventResolved:
 		prio = 1
 	}
@@ -66,6 +68,23 @@ func limitedBody(n Notification, fits func(string) bool, cut func(string) string
 	body := Body(n)
 	if fits(body) {
 		return body
+	}
+	if n.Digest != nil {
+		d := *n.Digest
+		d.IncidentsTotal = max(d.IncidentsTotal, len(d.Incidents))
+		d.SourceErrorsTotal = max(d.SourceErrorsTotal, len(d.SourceErrors))
+		d.Incidents = d.Incidents[:min(len(d.Incidents), MaxDigestItems)]
+		d.SourceErrors = d.SourceErrors[:min(len(d.SourceErrors), MaxDigestItems)]
+		n.Digest = &d
+		for len(d.SourceErrors) > 0 && !fits(body) {
+			d.SourceErrors = d.SourceErrors[:len(d.SourceErrors)-1]
+			body = Body(n)
+		}
+		for len(d.Incidents) > 0 && !fits(body) {
+			d.Incidents = d.Incidents[:len(d.Incidents)-1]
+			body = Body(n)
+		}
+		return cut(body)
 	}
 	if n.Group != nil {
 		g := *n.Group

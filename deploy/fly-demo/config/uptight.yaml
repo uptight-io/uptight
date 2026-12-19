@@ -58,6 +58,11 @@ alert_rules:
   - name: everything
     channels: [on-call]
 
+daily_digest:
+  at: "09:00"
+  timezone: UTC
+  channels: [on-call]
+
 sources:
   - name: fleet
     type: push

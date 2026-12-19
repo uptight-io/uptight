@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/store"
@@ -69,7 +70,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 20
+const latestMigration = 21
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -878,4 +879,82 @@ func TestMigration00020AddsHTTPColumnsToEveryPartition(t *testing.T) {
 			requireAllHave(t, httpColsOf(t, s, "results_hourly", hourlyCols...), hourlyCols)
 		})
 	}
+}
+
+func TestMigration00021(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a"))
+
+	var did int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `INSERT INTO daily_digests (digest_date, timezone, scheduled_at, created_at, incidents, source_errors, channels)
+		VALUES ('2026-12-19', 'UTC', $1, $1, 1, 0, '{slack}') RETURNING id`, t0).Scan(&did))
+
+	insert := func(incident, digest *int64) error {
+		_, err := s.Pool().Exec(ctx, `INSERT INTO outbox (incident_id, digest_id, channel, event, payload,
+			next_attempt_at, created_at) VALUES ($1, $2, 'c', 'digest', '{}', $3, $3)`, incident, digest, t0)
+		return err
+	}
+	requireConstraint(t, insert(&inc.ID, &did), "outbox_one_owner")
+	requireConstraint(t, insert(nil, nil), "outbox_one_owner")
+	require.NoError(t, insert(nil, &did))
+	requireFK(t, insert(nil, new(int64(did+1000))), "outbox_digest_fk")
+}
+
+func TestMigration00021DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a"))
+	var incRow int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT id FROM outbox WHERE incident_id = $1`, inc.ID).Scan(&incRow))
+
+	_, did, err := s.RecordAndEnqueueDigest(ctx, store.DailyDigestRecord{
+		Date: "2026-12-19", Timezone: "UTC", ScheduledAt: t0, CreatedAt: t0, Incidents: 1,
+	}, alert.Notification{Event: alert.EventDigest, At: t0}, []string{"slack"}, nil)
+	require.NoError(t, err)
+	require.Positive(t, did)
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 20))
+	require.EqualValues(t, 20, appliedVersion(t, s))
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n))
+	require.Equal(t, 1, n)
+	st, _ := outboxRowState(t, s, incRow)
+	require.Equal(t, "pending", st)
+	require.Empty(t, existingTables(t, s, []string{"daily_digests"}))
+	_, err = s.Pool().Exec(ctx, `INSERT INTO outbox (channel, event, payload, next_attempt_at, created_at)
+		VALUES ('c', 'opened', '{}', $1, $1)`, t0)
+	requireConstraint(t, err, "outbox_one_owner")
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	require.Equal(t, []string{"daily_digests"}, existingTables(t, s, []string{"daily_digests"}))
+}
+
+func TestMigration00021LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 20))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE outbox IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 20, appliedVersion(t, s))
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
 }

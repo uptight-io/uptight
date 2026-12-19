@@ -146,6 +146,7 @@
       <div class="grid">
         <div class="feat"><h3>How this check works</h3><p>Each check's page says where its results come from, how often, and after how many results in a row it opens or resolves an incident, with the settings that apply.</p></div>
         <div class="feat"><h3>Faster failing rechecks</h3><p>With <code>retry_interval</code>, a check returning down reruns sooner so outages confirm and recover fast without polling healthy checks every few seconds; warnings keep the normal interval.</p></div>
+        <div class="feat"><h3>Daily digest</h3><p>Once a day at a set time and time zone, send one summary of every incident still open at <code>down</code> (storm, flapping, muted, silenced and unacknowledged included) and open source or config errors.</p></div>
         <div class="feat"><h3>HTTP phase timings</h3><p>Every HTTP check and flow records DNS, connect, TLS, wait and download timings plus download size on each run and stacks them in History charts.</p></div>
         <div class="feat"><h3>Disks across the fleet</h3><p>Every disk on one page with a forecast of when it fills, such as "full in about 3 days" (log rotation and cleanups don't fool it), and its warning and critical thresholds and where they come from. On <em class="tag">Team</em>, a disk can warn days before it reaches critical.</p></div>
         <div class="feat"><h3>Checks from inside</h3><p>Run an outside check from an agent to reach things the central server can't, such as a private load balancer.</p></div>
