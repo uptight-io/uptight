@@ -103,6 +103,9 @@ type Notification struct {
 	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
 	// Digest is set for EventDigest (the scheduled daily summary).
 	Digest *DigestInfo `json:"digest,omitempty"`
+	// QuietResolve is set when EventResolved summarizes multiple incidents
+	// resolved together by an operator or configuration change.
+	QuietResolve *QuietResolveInfo `json:"quiet_resolve,omitempty"`
 	// Intermittent marks a notification about an intermittent-failure
 	// incident (a check that keeps failing some runs without confirming
 	// down).
@@ -189,6 +192,9 @@ func Title(n Notification) string {
 	if n.Event == EventDigest && n.Digest != nil {
 		return DigestTitle(*n.Digest)
 	}
+	if n.Event == EventResolved && n.QuietResolve != nil {
+		return QuietResolveTitle(*n.QuietResolve)
+	}
 	if n.Event == EventMaintenance && n.Maintenance != nil {
 		return MaintenanceTitle(*n.Maintenance)
 	}
@@ -269,6 +275,8 @@ func Body(n Notification) string {
 		return n.Message
 	case n.Event == EventDigest:
 		return DigestBody(n)
+	case n.Event == EventResolved && n.QuietResolve != nil:
+		return QuietResolveBody(n)
 	case n.Event == EventMaintenance:
 		return withLink(n.Message, n.Link)
 	case isStorm(n) && n.Event == EventGrouped:

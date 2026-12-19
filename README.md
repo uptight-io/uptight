@@ -165,6 +165,7 @@ Central sees the same outage as the `<host>:agent` heartbeat check going down ("
 - **API and MCP.** `GET /api/v1/inventory/disks` rows have `forecast` and accept `sort=fill`; `GET /api/v1/checks/{name}` has `disk_forecast`; dashboard and server rows of a filling disk have `disk_forecast` (the summary). An older uptight-web ignores them. No migration.
 - **Daily digest.** Migration `00021` adds `daily_digests` and a nullable `digest_id` column on `outbox`. Commit `daily_digest:` only after every central node runs this version (older nodes reject the key).
 - **Service alert grouping.** Migration `00022` extends `alert_groups` for `kind = 'service'`. Upgrade every central node before setting `group_alerts: true` on a service (older nodes reject the key).
+- **Quiet grouped resolves.** Migration `00023` adds `quiet_resolves`, nullable `quiet_resolve_id` columns on `incidents` and `outbox`, and updates `outbox_one_owner` (`NOT VALID`) with a 5s lock timeout. Upgrade every central node so failovers handle resolve summaries consistently; rolling back to an older node requires running down to migration 22 (`outbox` rows with `quiet_resolve_id IS NOT NULL` are rejected by older binaries).
 
 ### Upgrading to 0.13
 
@@ -2495,6 +2496,17 @@ defaults:
     cert: { config_quiet: 0s }   # certificate checks alert straight away
 ```
 
+### Quiet grouped resolves
+
+When one config reload or operator action closes two or more open incidents (including storm, flapping, or service alert group incidents) that route to the same channel, Uptight batches them into one resolved summary (`RESOLVED: N incidents …`) per channel instead of sending a burst of individual resolve alerts. A channel that would receive only one resolve in the batch still gets its normal individual resolved alert.
+
+- **What batches resolves:**
+  - **Config reloads:** checks removed from config or retired, and open `disk`, `cpu`, `memory`, or `io` incidents whose latest measurement is already healthy under relaxed thresholds (higher `warn_pct`, `crit_pct`, `inode_warn_pct`, `inode_crit_pct`, or `pressure_warn_pct`, or a lower/cleared `forecast_warn_days`) in the new config.
+  - **Discovery ignores:** ignoring or clicking **Stop monitoring** on a discovered item (`cause: ignore`).
+  - **Agent lifecycle:** retiring (`cause: retire`) or revoking (`cause: revoke`) an agent, or removing checks from an agent's assignment (`cause: removed`).
+  - **Data sources:** reloading or removing a [data source](#hosts-without-the-agent-data-sources) (`cause: source`).
+- **What receivers get:** Slack, email, Pushover, and ntfy receive the summary title, up to 50 listed checks (`+N more` when larger), and a link to Incidents. Webhooks receive `"event":"resolved"` with a `quiet_resolve` object (`cause`, optional `target`, `count`, optional `reason`, and up to 50 `items` with `incident_id`, `check`, optional `type`, `env`, `severity`, and `reason`). Every affected incident's timeline and deliveries remain visible on its incident page.
+
 ### Deploy windows (Jenkins)
 
 A deploy job can hold the alerts of a group of checks while it deploys, and announce it to Slack. It opens a maintenance window through central's API before the deploy and ends it afterwards. While the window is open, its checks are held exactly as under a [maintenance window](#maintenance-windows) or a [mute](#mutes): results are stored and incidents open, but nothing is sent, reminders wait and escalations pause. When the window ends, every covered incident still open is announced once. A window **expires on its own** at its end, so a job that dies, or a `finally` that never runs, never leaves alerts off.
@@ -2676,7 +2688,7 @@ Watched, Ignored and the check page:
 - **Ignored** lists each ignore decision with **Watch again** (a watch decision at the same scope) and **Un-ignore**. Un-ignore removes the decision: systemd units go back to Waiting, and pm2, java, node and disk items are watched again by default (unless a rule or another decision decides them). Items ignored by a rule name the rule (with an edit link for UI-owned rules), and build-tool daemons say so; neither has buttons. An item with many per-server ignores shows the first 10 and a **show all** link.
 - A decision beats discovery rules. So a **Watch again** on all servers also overrides rules that ignore the item; **Un-ignore**, not Watch again, returns to the rule-driven behavior.
 - A check page of a discovered item says why it is watched (approved on this server or on all servers, by whom and when; a discovery rule; or by default) and has **Stop monitoring on `<host>`**, a per-server ignore for that check's server. It moves the item to Ignored on that server, removes its check and resolves its incident, and it never returns to Waiting by itself. To stop an all-servers approval, use **Stop on all N servers** in the Watched tab; `clear_server_watches` in the API also removes per-server approvals. Checks defined in config and heartbeats have no Stop button.
-- Stopping monitoring sends a resolve notification for each open incident, with the reason `check removed from assignment`; the audit log names who stopped it.
+- Stopping monitoring sends a resolve notification for open incidents with the reason `check removed from assignment` (batched into one quiet grouped resolve per channel when two or more open incidents resolve together); the audit log names who stopped it.
 - Watch again normally brings back the same check and its history; items whose names collide (two identities with the same check name) may get a new name.
 - Every decision create, change and delete is in the audit log with its user (`discovery.decide`, with `previous_action`, and `discovery.undecide`).
 

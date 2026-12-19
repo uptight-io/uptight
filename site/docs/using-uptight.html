@@ -122,6 +122,7 @@
 <li><b>Acknowledge</b> records who acked an open incident and stops its reminders and escalation. The first acker is kept. There is no unacknowledge.</li>
 <li><b>Mute</b> a check, a server (<b>Mute server</b>), a service, or a tag selector (<b>Mute by tag…</b> on Incidents) for 1 minute to 30 days. Results are stored and incidents open as usual, but notifications are held. An incident still open when the mute ends is sent once.</li>
 <li><b>Quiet after a config change</b>: a check that a config reload adds or changes holds its alerts for <code>config_quiet</code>, 5 minutes by default (<code>0s</code> to <code>1h</code>; set it in <code>defaults</code>, <code>defaults.by_type</code>, <code>defaults.overrides</code> or on the check). The page shows "Alerts held until …" and the dashboard counts the check as muted. Only reloads count, not a server start.</li>
+<li><b>Quiet grouped resolves</b>: removing checks, relaxing disk or host thresholds in config, ignoring discovered items, retiring or revoking agents, or reloading data sources batches two or more resolves headed to the same channel into one <code>RESOLVED: N incidents …</code> summary; single-incident resolves still go out individually.</li>
 </ul>
 <h3 id="owners">Who owns a check</h3>
 <p>A check from git is read-only in the UI: its page says "managed in git" and names the file. A UI check has a YAML editor with Validate, Test now and Export (YAML ready to commit). A discovered check's page says why it is watched and has <b>Stop monitoring on <code>&lt;host&gt;</code></b>.</p>

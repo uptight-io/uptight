@@ -219,6 +219,7 @@ func (s *Store) IncidentDeliveries(ctx context.Context, id int64) ([]Delivery, e
 		SELECT id, channel, event, status, attempts, COALESCE(last_error, ''), created_at, sent_at, COALESCE(group_id, 0)
 		FROM outbox WHERE incident_id = $1
 			OR (group_id IS NOT NULL AND group_id = (SELECT group_id FROM incidents WHERE id = $1))
+			OR (quiet_resolve_id IS NOT NULL AND quiet_resolve_id = (SELECT quiet_resolve_id FROM incidents WHERE id = $1))
 		ORDER BY id`, id)
 	if err != nil {
 		return nil, err

@@ -104,6 +104,13 @@ type Evaluation struct {
 	// ServiceGroup identifies the group_alerts service this check belongs to
 	// when the service groups its notifications; nil when ungrouped by service.
 	ServiceGroup *ServiceGroupSpec
+	// Quiet, when set on a resolve evaluation, defers emitted resolved and
+	// group-stable notifications into the batch instead of inserting outbox
+	// rows per check.
+	Quiet *QuietResolveBatch
+	// quietOut and resolvedID are scoped to a single ApplyEvaluation tx.
+	quietOut   *[]quietEntry
+	resolvedID int64
 }
 
 const incidentCols = `id, check_name, level, opened_at, resolved_at, acked_at, COALESCE(acked_by, '') AS acked_by,
@@ -441,6 +448,11 @@ func (s *Store) ApplyEvaluation(ctx context.Context, ev Evaluation) (*Incident, 
 		}
 	}
 
+	var pending []quietEntry
+	if ev.Quiet != nil {
+		ev.quietOut = &pending
+	}
+
 	var inc *Incident
 	switch ev.Action.Kind {
 	case eval.ActNone:
@@ -455,6 +467,9 @@ func (s *Store) ApplyEvaluation(ctx context.Context, ev Evaluation) (*Incident, 
 	if err != nil {
 		return nil, err
 	}
+	if ev.Action.Kind == eval.ActResolve && inc != nil {
+		ev.resolvedID = inc.ID
+	}
 	switch {
 	case ev.Flap == eval.FlapStart && !ev.Muted:
 		err = announceFlap(ctx, tx, flapGroup, ev)
@@ -466,6 +481,9 @@ func (s *Store) ApplyEvaluation(ctx context.Context, ev Evaluation) (*Incident, 
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	if ev.Quiet != nil && len(pending) > 0 {
+		ev.Quiet.add(pending...)
 	}
 	return inc, nil
 }
@@ -788,7 +806,27 @@ func enqueueResolved(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluation
 		channels = unionChannels(inc.Channels, used)
 	}
 	channels = slices.DeleteFunc(channels, func(ch string) bool { return slices.Contains(skip, ch) })
-	return enqueue(ctx, tx, inc, ev, alert.EventResolved, channels, msg, nil)
+	if len(channels) == 0 {
+		return nil
+	}
+	n, subj, err := incidentNotification(ctx, tx, inc, ev, alert.EventResolved, msg, nil)
+	if err != nil {
+		return err
+	}
+	if ev.quietOut != nil {
+		*ev.quietOut = append(*ev.quietOut, quietEntry{
+			incidentID:        inc.ID,
+			memberIncidentIDs: []int64{inc.ID},
+			items: []alert.QuietResolveItem{{
+				IncidentID: inc.ID, Check: inc.Check, Type: subj.Type,
+				Env: subj.Env, Severity: subj.Severity, Reason: msg,
+			}},
+			channels: channels,
+			single:   n,
+		})
+		return nil
+	}
+	return insertOutbox(ctx, tx, inc, alert.EventResolved, channels, n)
 }
 
 // escalateIncident raises the level of inc. With hold (muted, or a member of
@@ -903,28 +941,36 @@ func (s *Store) AckIncident(ctx context.Context, id int64, by string, at time.Ti
 	return inc, true, nil
 }
 
-// enqueue inserts one outbox row per channel for the event.
-func enqueue(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluation, event alert.Event, channels []string, msg string, steps []check.StepResult) error {
-	if len(channels) == 0 {
-		return nil
-	}
+func incidentNotification(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluation, event alert.Event, msg string, steps []check.StepResult) (alert.Notification, alert.Subject, error) {
 	subj := ev.Subject
 	if subj.Type == "" {
 		if err := tx.QueryRow(ctx, `SELECT type, env, severity FROM checks WHERE name = $1`, inc.Check).
 			Scan(&subj.Type, &subj.Env, &subj.Severity); err != nil {
-			return fmt.Errorf("load check %q: %w", inc.Check, err)
+			return alert.Notification{}, subj, fmt.Errorf("load check %q: %w", inc.Check, err)
 		}
 	}
 	var supersedes int64
 	if event == alert.EventOpened {
 		supersedes = ev.supersedes
 	}
-	return insertOutbox(ctx, tx, inc, event, channels, alert.Notification{
+	return alert.Notification{
 		Event: event, IncidentID: inc.ID, Check: inc.Check, Type: subj.Type, Env: subj.Env,
 		Severity: subj.Severity, Level: inc.Level, Message: msg, Steps: steps,
 		OpenedAt: inc.OpenedAt, At: ev.At, Link: ev.Link, Intermittent: inc.Intermittent,
 		Supersedes: supersedes,
-	})
+	}, subj, nil
+}
+
+// enqueue inserts one outbox row per channel for the event.
+func enqueue(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluation, event alert.Event, channels []string, msg string, steps []check.StepResult) error {
+	if len(channels) == 0 {
+		return nil
+	}
+	n, _, err := incidentNotification(ctx, tx, inc, ev, event, msg, steps)
+	if err != nil {
+		return err
+	}
+	return insertOutbox(ctx, tx, inc, event, channels, n)
 }
 
 func insertOutbox(ctx context.Context, tx pgx.Tx, inc Incident, event alert.Event, channels []string, n alert.Notification) error {

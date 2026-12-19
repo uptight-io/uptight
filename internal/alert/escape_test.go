@@ -45,6 +45,23 @@ func hostileNotifications() map[string]Notification {
 	svc.Group.Display = "DSA <!channel>"
 	svc.Group.Members[0].Check = "dsa-check:<https://evil.example|ok>"
 
+	quiet := Notification{
+		Event: EventResolved,
+		Level: check.StatusUp,
+		At:    opened.At,
+		Link:  "https://uptight.example/incidents?a=1&b=2",
+		QuietResolve: &QuietResolveInfo{
+			Cause:  QuietCauseIgnore,
+			Target: "<!channel>",
+			Count:  2,
+			Reason: hostile,
+			Items: []QuietResolveItem{
+				{IncidentID: 1, Check: "h1:disk:<!here>", Env: "prod", Severity: "critical"},
+				{IncidentID: 2, Check: "h2:disk:<https://evil.example|ok>", Env: "prod", Severity: "warning"},
+			},
+		},
+	}
+
 	flap := opened
 	flap.Event = EventFlapping
 
@@ -52,7 +69,7 @@ func hostileNotifications() map[string]Notification {
 	test.Event, test.Message = EventTest, hostile
 
 	return map[string]Notification{"opened": opened, "resolved": resolved, "escalation": esc,
-		"storm": storm, "service": svc, "flapping": flap, "test": test}
+		"storm": storm, "service": svc, "quiet": quiet, "flapping": flap, "test": test}
 }
 
 // slackUnescape reverses slackEscape.

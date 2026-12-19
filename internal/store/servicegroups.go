@@ -164,6 +164,16 @@ func serviceSyncAndNotify(ctx context.Context, tx pgx.Tx, gid int64, ev Evaluati
 			return err
 		}
 		n.Level = check.StatusUp
+		if ev.quietOut != nil {
+			ids, items, err := groupQuietItems(ctx, tx, gid)
+			if err != nil {
+				return err
+			}
+			*ev.quietOut = append(*ev.quietOut, quietEntry{
+				groupID: gid, memberIncidentIDs: ids, items: items, channels: channels, single: n,
+			})
+			return nil
+		}
 		return insertGroupOutbox(ctx, tx, gid, alert.EventResolved, channels, n, ev.At)
 	}
 

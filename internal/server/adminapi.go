@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"uptight.io/uptight/internal/agents"
+	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/kinds"
 	"uptight.io/uptight/internal/store"
@@ -488,14 +489,20 @@ func (s *Server) reportingCounts(ctx context.Context) (map[[2]string]int, error)
 }
 
 // recomputeAgents applies a decision change to every agent's checks.
-func (s *Server) recomputeAgents(ctx context.Context) {
-	if err := s.manager.RecomputeAll(ctx); err != nil {
+func (s *Server) recomputeAgents(ctx context.Context, cause, target string) {
+	bctx, flush := s.engine.WithResolveBatch(ctx, cause, target, time.Now())
+	defer func() {
+		if err := flush(); err != nil {
+			slog.Error("flush quiet resolve notifications", "cause", cause, "error", err)
+		}
+	}()
+	if err := s.manager.RecomputeAll(bctx); err != nil {
 		slog.Error("recompute agents after decision change", "error", err)
 		return
 	}
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	s.syncOpenIncidentRoutes(ctx, s.runtime(), time.Now())
+	s.syncOpenIncidentRoutes(bctx, s.runtime(), time.Now())
 }
 
 func (s *Server) handlePutDecision(w http.ResponseWriter, r *http.Request) {
@@ -549,7 +556,11 @@ func (s *Server) handlePutDecision(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
-	s.recomputeAgents(ctx)
+	cause := alert.QuietCauseConfig
+	if req.Action == "ignore" {
+		cause = alert.QuietCauseIgnore
+	}
+	s.recomputeAgents(ctx, cause, req.Identity)
 	id := strconv.FormatInt(d.ID, 10)
 	s.audit(ctx, r, "discovery.decide", "decision", id, map[string]string{
 		"agent_id": d.AgentID, "kind": d.Kind, "identity": d.Identity, "action": d.Action,
@@ -592,7 +603,11 @@ func (s *Server) handleDeleteDecision(w http.ResponseWriter, r *http.Request) {
 		writeAdminError(w, r, err)
 		return
 	}
-	s.recomputeAgents(ctx)
+	cause := alert.QuietCauseConfig
+	if d.Action == "watch" {
+		cause = alert.QuietCauseIgnore
+	}
+	s.recomputeAgents(ctx, cause, d.Identity)
 	s.audit(ctx, r, "discovery.undecide", "decision", strconv.FormatInt(id, 10), map[string]string{
 		"agent_id": d.AgentID, "kind": d.Kind, "identity": d.Identity, "action": d.Action})
 	w.WriteHeader(http.StatusNoContent)

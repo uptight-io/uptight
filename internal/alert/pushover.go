@@ -86,6 +86,17 @@ func limitedBody(n Notification, fits func(string) bool, cut func(string) string
 		}
 		return cut(body)
 	}
+	if n.QuietResolve != nil {
+		q := *n.QuietResolve
+		q.Count = max(q.Count, len(q.Items))
+		q.Items = q.Items[:min(len(q.Items), MaxQuietResolveItems)]
+		n.QuietResolve = &q
+		for len(q.Items) > 0 && !fits(body) {
+			q.Items = q.Items[:len(q.Items)-1]
+			body = Body(n)
+		}
+		return cut(body)
+	}
 	if n.Group != nil {
 		g := *n.Group
 		g.Count = groupCount(&g)
