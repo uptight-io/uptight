@@ -178,6 +178,22 @@ func TestDefaultHostSpec(t *testing.T) {
 	require.Equal(t, []string{"cpu", "memory", "io"}, HostKinds)
 }
 
+func TestNormalizeAndEvalDiskHostSpecs(t *testing.T) {
+	require.Equal(t, DefaultDiskSpec, NormalizeDiskSpec(nil))
+	require.Equal(t, DefaultDiskSpec, NormalizeDiskSpec(&DiskSpec{WarnPct: 95, CritPct: 90, InodeWarnPct: 0, InodeCritPct: 105}))
+	ds := NormalizeDiskSpec(&DiskSpec{WarnPct: 90, CritPct: 95, InodeWarnPct: 80, InodeCritPct: 90})
+	require.Equal(t, check.StatusUp, EvalDiskStatus(check.DiskInfo{UsedPct: 89, InodesUsedPct: new(79)}, ds))
+	require.Equal(t, check.StatusWarning, EvalDiskStatus(check.DiskInfo{UsedPct: 90, InodesUsedPct: new(79)}, ds))
+	require.Equal(t, check.StatusDown, EvalDiskStatus(check.DiskInfo{UsedPct: 85, InodesUsedPct: new(90)}, ds))
+
+	require.Equal(t, DefaultHostSpec("cpu"), NormalizeHostSpec("cpu", nil))
+	require.Equal(t, DefaultHostSpec("memory"), NormalizeHostSpec("memory", &HostSpec{WarnPct: 95, CritPct: 90, WindowS: 10, PressureWarnPct: 105}))
+	hs := NormalizeHostSpec("cpu", &HostSpec{WarnPct: 85, CritPct: 92, WindowS: 300, PressureWarnPct: 40})
+	require.Equal(t, check.StatusUp, EvalHostStatus(check.HostInfo{Pct: new(84), PressurePct: new(39)}, hs))
+	require.Equal(t, check.StatusWarning, EvalHostStatus(check.HostInfo{Pct: new(85), PressurePct: new(10)}, hs))
+	require.Equal(t, check.StatusDown, EvalHostStatus(check.HostInfo{Pct: new(92)}, hs))
+}
+
 func splitCamel(s string) []string {
 	var out []string
 	var cur []rune

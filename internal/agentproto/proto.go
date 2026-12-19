@@ -341,6 +341,43 @@ type DiskSpec struct {
 // DefaultDiskSpec are the built-in disk thresholds.
 var DefaultDiskSpec = DiskSpec{WarnPct: 85, CritPct: 95, InodeWarnPct: 85, InodeCritPct: 95}
 
+// NormalizeDiskSpec returns s with invalid or absent threshold pairs replaced
+// by DefaultDiskSpec.
+func NormalizeDiskSpec(s *DiskSpec) DiskSpec {
+	def := DefaultDiskSpec
+	if s == nil {
+		return def
+	}
+	out := *s
+	valid := func(w, c int) bool { return 1 <= w && w < c && c <= 100 }
+	if !valid(out.WarnPct, out.CritPct) {
+		out.WarnPct, out.CritPct = def.WarnPct, def.CritPct
+	}
+	if !valid(out.InodeWarnPct, out.InodeCritPct) {
+		out.InodeWarnPct, out.InodeCritPct = def.InodeWarnPct, def.InodeCritPct
+	}
+	return out
+}
+
+func pctLevel(pct, warn, crit int) check.Status {
+	switch {
+	case pct >= crit:
+		return check.StatusDown
+	case pct >= warn:
+		return check.StatusWarning
+	}
+	return check.StatusUp
+}
+
+// EvalDiskStatus evaluates d against th.
+func EvalDiskStatus(d check.DiskInfo, th DiskSpec) check.Status {
+	status := pctLevel(d.UsedPct, th.WarnPct, th.CritPct)
+	if d.InodesUsedPct != nil {
+		status = check.Worst(status, pctLevel(*d.InodesUsedPct, th.InodeWarnPct, th.InodeCritPct))
+	}
+	return status
+}
+
 // HostKinds are the host resource check kinds; an item's Identity equals
 // its Kind.
 var HostKinds = []string{"cpu", "memory", "io"}
@@ -358,6 +395,38 @@ type HostSpec struct {
 	CritPct         int `json:"crit_pct"`
 	WindowS         int `json:"window_s"`
 	PressureWarnPct int `json:"pressure_warn_pct"`
+}
+
+// NormalizeHostSpec returns s for kind with invalid fields replaced by
+// DefaultHostSpec(kind).
+func NormalizeHostSpec(kind string, s *HostSpec) HostSpec {
+	def := DefaultHostSpec(kind)
+	if s == nil {
+		return def
+	}
+	out := *s
+	if !(1 <= out.WarnPct && out.WarnPct < out.CritPct && out.CritPct <= 100) {
+		out.WarnPct, out.CritPct = def.WarnPct, def.CritPct
+	}
+	if out.WindowS < 60 || out.WindowS > 1800 {
+		out.WindowS = def.WindowS
+	}
+	if out.PressureWarnPct < 0 || out.PressureWarnPct > 100 {
+		out.PressureWarnPct = def.PressureWarnPct
+	}
+	return out
+}
+
+// EvalHostStatus evaluates h against sp (ignoring OOMKills and warm-up).
+func EvalHostStatus(h check.HostInfo, sp HostSpec) check.Status {
+	status := check.StatusUp
+	if h.Pct != nil && !h.HostDevice {
+		status = pctLevel(*h.Pct, sp.WarnPct, sp.CritPct)
+	}
+	if h.PressurePct != nil && sp.PressureWarnPct > 0 && *h.PressurePct >= sp.PressureWarnPct {
+		status = check.Worst(status, check.StatusWarning)
+	}
+	return status
 }
 
 // DefaultHostSpec is the built-in spec of kind (cpu, memory and io all

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/edition"
@@ -283,17 +284,25 @@ func (s *Server) syncSourcesLocked(ctx context.Context, rt *Runtime, now time.Ti
 		}
 	}
 	s.sourceChecks.Store(set)
-	for _, name := range res.Retired {
-		reason := reasonSourceForgot
-		var c *config.Check
-		if sc, ok := old.Get(name); ok {
-			c = &sc.Check
-			if _, still := rt.Sources[sc.Source]; !still {
-				reason = reasonSourceRemoved
+	if len(res.Retired) > 0 {
+		bctx, flush := s.engine.WithResolveBatch(ctx, alert.QuietCauseSource, "", now)
+		defer func() {
+			if err := flush(); err != nil {
+				slog.Error("flush quiet resolve notifications", "cause", alert.QuietCauseSource, "error", err)
 			}
-		}
-		if err := s.engine.Resolve(ctx, name, reason, now, c); err != nil && !errors.Is(err, store.ErrNotLeader) {
-			slog.Error("resolve data source check", "check", name, "error", err)
+		}()
+		for _, name := range res.Retired {
+			reason := reasonSourceForgot
+			var c *config.Check
+			if sc, ok := old.Get(name); ok {
+				c = &sc.Check
+				if _, still := rt.Sources[sc.Source]; !still {
+					reason = reasonSourceRemoved
+				}
+			}
+			if err := s.engine.Resolve(bctx, name, reason, now, c); err != nil && !errors.Is(err, store.ErrNotLeader) {
+				slog.Error("resolve data source check", "check", name, "error", err)
+			}
 		}
 	}
 }

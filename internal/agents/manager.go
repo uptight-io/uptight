@@ -96,6 +96,36 @@ type Sink interface {
 	Resolve(ctx context.Context, name, reason string, at time.Time, c *config.Check) error
 }
 
+// resolveBatcher is optionally implemented by Sink to coalesce multiple Resolve
+// calls into one quiet summary per channel.
+type resolveBatcher interface {
+	WithResolveBatch(ctx context.Context, cause, target string, at time.Time) (context.Context, func() error)
+}
+
+func (m *Manager) withResolveBatch(ctx context.Context, cause, target string, at time.Time) (context.Context, func()) {
+	if rb, ok := m.sink.(resolveBatcher); ok {
+		bctx, flush := rb.WithResolveBatch(ctx, cause, target, at)
+		return bctx, func() {
+			if err := flush(); err != nil {
+				slog.Error("flush quiet resolve notifications", "cause", cause, "error", err)
+			}
+		}
+	}
+	return ctx, func() {}
+}
+
+func agentHostFromEntries(entries map[string]CheckInfo) string {
+	for name, ci := range entries {
+		if h := ci.Check.Tags["host"]; h != "" {
+			return h
+		}
+		if ci.Source == "heartbeat" {
+			return strings.TrimSuffix(name, ":agent")
+		}
+	}
+	return ""
+}
+
 // Store is the database the Manager uses. *store.Store satisfies it; tests
 // wrap it to inject failures or count calls.
 type Store interface {
@@ -789,18 +819,24 @@ func (m *Manager) sync(ctx context.Context, a store.Agent, out Output, old map[s
 	}
 	m.mu.Unlock()
 
-	for _, name := range res.Retired {
-		var c *config.Check
-		if oc, ok := old[name]; ok {
-			c = &oc
-		}
-		reason := ReasonRemoved
-		if r, ok := out.Expired[name]; ok {
-			reason = r // retired by its kind's missing-item policy
-		}
-		if err := m.sink.Resolve(ctx, name, reason, now, c); err != nil {
-			slog.Error("resolve removed agent check", "agent", a.ID, "check", name, "error", err)
-		}
+	if len(res.Retired) > 0 {
+		func() {
+			rctx, flush := m.withResolveBatch(ctx, alert.QuietCauseRemoved, a.DisplayHost, now)
+			defer flush()
+			for _, name := range res.Retired {
+				var c *config.Check
+				if oc, ok := old[name]; ok {
+					c = &oc
+				}
+				reason := ReasonRemoved
+				if r, ok := out.Expired[name]; ok {
+					reason = r // retired by its kind's missing-item policy
+				}
+				if err := m.sink.Resolve(rctx, name, reason, now, c); err != nil {
+					slog.Error("resolve removed agent check", "agent", a.ID, "check", name, "error", err)
+				}
+			}
+		}()
 	}
 	if out.Assignment.Version != a.AssignmentVersion {
 		if err := m.st.SetAssignmentVersion(ctx, a.ID, out.Assignment.Version); err != nil {
@@ -1427,7 +1463,8 @@ func (m *Manager) Push(ctx context.Context, key string, req agentproto.PushReque
 	// 5. results, then 6. heartbeat. A failed sync still ingests the results
 	// of the checks the agent already has, and reports the heartbeat down so
 	// a permanent failure pages instead of hiding behind a fresh last_seen_at.
-	if err := m.ingest(ctx, a, entries, out.Probes, req.Results, skew, now); err != nil {
+	staleAssignment := req.AssignmentVersion != "" && req.AssignmentVersion != out.Assignment.Version
+	if err := m.ingestResults(ctx, a, entries, out.Probes, req.Results, staleAssignment, skew, now); err != nil {
 		// The request deadline passed: fail so the agent keeps the batch.
 		return agentproto.PushResponse{}, err
 	}
@@ -1511,6 +1548,11 @@ func (m *Manager) reportHeartbeat(ctx context.Context, id, name string, r check.
 // no longer store anything.
 func (m *Manager) ingest(ctx context.Context, a store.Agent, entries map[string]CheckInfo, probes []string,
 	results []agentproto.ResultMsg, skew time.Duration, now time.Time) error {
+	return m.ingestResults(ctx, a, entries, probes, results, false, skew, now)
+}
+
+func (m *Manager) ingestResults(ctx context.Context, a store.Agent, entries map[string]CheckInfo, probes []string,
+	results []agentproto.ResultMsg, staleAssignment bool, skew time.Duration, now time.Time) error {
 	ps, hasProbeSink := m.sink.(ProbeSink)
 	type timed struct {
 		r    agentproto.ResultMsg
@@ -1597,6 +1639,19 @@ func (m *Manager) ingest(ctx context.Context, a store.Agent, entries map[string]
 			Latency: time.Duration(t.r.LatencyMS) * time.Millisecond, Steps: steps,
 			Disk: disk, Host: sanitizeHost(t.kind, t.r.Host),
 			Timing: sanitizeHTTPTiming(t.kind, t.r.Timing), At: t.at}
+		// If the agent evaluated under a superseded assignment, re-score
+		// thresholded disk/host readings against central's current thresholds
+		// so a stale push cannot re-open a threshold-resolved incident.
+		if staleAssignment && res.Status != check.StatusUnknown {
+			ci := entries[t.r.Check]
+			switch {
+			case t.kind == "disk" && res.Disk != nil:
+				res.Status = agentproto.EvalDiskStatus(*res.Disk, agentproto.NormalizeDiskSpec(ci.Spec.Disk))
+			case agentproto.IsHostKind(t.kind) && res.Host != nil && !res.Host.WarmingUp && !res.Host.HostDevice &&
+				(res.Host.OOMKills == nil || *res.Host.OOMKills == 0) && res.Host.Pct != nil:
+				res.Status = agentproto.EvalHostStatus(*res.Host, agentproto.NormalizeHostSpec(t.kind, ci.Spec.Host))
+			}
+		}
 		// A hooked kind copies its own payload, sanitised; only its own
 		// checks' results carry one.
 		if h, _ := hooksFor(t.kind); h.Result != nil {
@@ -1635,6 +1690,8 @@ func (m *Manager) Retire(ctx context.Context, id string) error {
 		return err
 	}
 	cur := agentEntries(m.Registry(), id)
+	rctx, flush := m.withResolveBatch(ctx, alert.QuietCauseRetire, agentHostFromEntries(cur), now)
+	defer flush()
 	for _, name := range names {
 		var c *config.Check
 		if ci, ok := cur[name]; ok {
@@ -1642,7 +1699,7 @@ func (m *Manager) Retire(ctx context.Context, id string) error {
 		}
 		// A failed resolve is retried by the server's orphan pass: the
 		// retire itself is done.
-		if err := m.sink.Resolve(ctx, name, reasonRetired, now, c); err != nil {
+		if err := m.sink.Resolve(rctx, name, reasonRetired, now, c); err != nil {
 			slog.Error("resolve retired agent check", "agent", id, "check", name, "error", err)
 		}
 	}
@@ -1674,9 +1731,12 @@ func (m *Manager) Revoke(ctx context.Context, id string) error {
 		return err
 	}
 	// Every Registry entry has a checks row, so the resolve's FK holds.
-	for name, ci := range agentEntries(m.Registry(), id) {
+	cur := agentEntries(m.Registry(), id)
+	rctx, flush := m.withResolveBatch(ctx, alert.QuietCauseRevoke, agentHostFromEntries(cur), now)
+	defer flush()
+	for name, ci := range cur {
 		// The revoke itself is done; a failed resolve is only logged.
-		if err := m.sink.Resolve(ctx, name, reasonRevoked, now, &ci.Check); err != nil {
+		if err := m.sink.Resolve(rctx, name, reasonRevoked, now, &ci.Check); err != nil {
 			slog.Error("resolve revoked agent check", "agent", id, "check", name, "error", err)
 		}
 	}

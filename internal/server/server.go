@@ -395,6 +395,7 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 	rt.CheckIDs = synced.IDs
 	// The caller holds applyMu, so the live runtime is the one this apply
 	// replaces.
+	prevThresholds := s.snapshotOpenThresholds(s.runtime())
 	rt.ChangedAt = carryChanges(s.runtime(), rt.Fingerprints, now)
 
 	old := s.rt.Swap(rt)
@@ -404,21 +405,28 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 	// Agent checks follow the new config before resolveRetired, which skips
 	// every name the Manager owns.
 	actx := context.WithoutCancel(ctx)
+	bctx, flushQuiet := s.engine.WithResolveBatch(actx, alert.QuietCauseConfig, "", now)
+	defer func() {
+		if err := flushQuiet(); err != nil {
+			slog.Error("flush quiet resolve notifications", "cause", alert.QuietCauseConfig, "error", err)
+		}
+	}()
 	if !s.agentsLoaded {
-		if err := s.manager.Load(actx); err != nil {
+		if err := s.manager.Load(bctx); err != nil {
 			slog.Error("load agents", "error", err)
 			return nil
 		}
 		s.agentsLoaded = true
-	} else if err := s.manager.RecomputeAll(actx); err != nil {
+	} else if err := s.manager.RecomputeAll(bctx); err != nil {
 		slog.Error("recompute agents", "error", err)
 	}
 	// Sync live alert rules onto open incidents and active alert groups before
 	// resolving retired checks so any retired/silenced flapping groups suppress
 	// stale recovery notices.
-	s.syncOpenIncidentRoutes(actx, rt, now)
-	s.resolveRetired(ctx, rt, old, synced.Retired, now)
-	s.sourcesApplied(context.WithoutCancel(ctx), rt, old, now)
+	s.syncOpenIncidentRoutes(bctx, rt, now)
+	s.resolveRetired(bctx, rt, old, synced.Retired, now)
+	s.sourcesApplied(bctx, rt, old, now)
+	s.resolveRelaxedThresholds(bctx, rt, prevThresholds, now)
 	slog.Info("config applied", "revision", revision, "checks", len(jobs))
 	return nil
 }
@@ -578,6 +586,12 @@ func (s *Server) resolveOrphans(ctx context.Context, rt *Runtime, now time.Time)
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
+	bctx, flush := s.engine.WithResolveBatch(ctx, alert.QuietCauseConfig, "", now)
+	defer func() {
+		if err := flush(); err != nil {
+			slog.Error("flush quiet resolve notifications", "cause", alert.QuietCauseConfig, "error", err)
+		}
+	}()
 	names := s.engine.OpenChecks()
 	slices.Sort(names)
 	for _, name := range names {
@@ -600,7 +614,7 @@ func (s *Server) resolveOrphans(ctx context.Context, rt *Runtime, now time.Time)
 		if s.manager.Owns(name) {
 			reason = agents.ReasonRemoved
 		}
-		if err := s.engine.Resolve(ctx, name, reason, now, nil); err != nil {
+		if err := s.engine.Resolve(bctx, name, reason, now, nil); err != nil {
 			slog.Error("resolve orphaned check", "check", name, "error", err)
 		}
 	}

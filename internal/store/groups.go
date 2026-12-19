@@ -347,6 +347,19 @@ func resolveStormMember(ctx context.Context, tx pgx.Tx, gid int64, ev Evaluation
 	if err != nil {
 		return err
 	}
+	if ev.quietOut != nil {
+		if len(channels) == 0 {
+			return nil
+		}
+		ids, items, err := groupQuietItems(ctx, tx, gid)
+		if err != nil {
+			return err
+		}
+		*ev.quietOut = append(*ev.quietOut, quietEntry{
+			groupID: gid, memberIncidentIDs: ids, items: items, channels: channels, single: n,
+		})
+		return nil
+	}
 	return insertGroupOutbox(ctx, tx, gid, alert.EventResolved, channels, n, ev.At)
 }
 
@@ -639,6 +652,26 @@ func flapEnd(ctx context.Context, tx pgx.Tx, ev Evaluation) error {
 		n, err := flapNotification(ctx, tx, gid, alert.EventStable, ev, level, msg)
 		if err != nil {
 			return err
+		}
+		if ev.quietOut != nil {
+			if len(channels) == 0 {
+				return nil
+			}
+			var ids []int64
+			if ev.resolvedID > 0 {
+				ids = []int64{ev.resolvedID}
+			}
+			*ev.quietOut = append(*ev.quietOut, quietEntry{
+				groupID:           gid,
+				memberIncidentIDs: ids,
+				items: []alert.QuietResolveItem{{
+					IncidentID: ev.resolvedID, Check: n.Check, Type: n.Type,
+					Env: n.Env, Severity: n.Severity, Reason: msg,
+				}},
+				channels: channels,
+				single:   n,
+			})
+			return nil
 		}
 		return insertGroupOutbox(ctx, tx, gid, alert.EventStable, channels, n, ev.At)
 	case ev.Muted:

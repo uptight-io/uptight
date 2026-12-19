@@ -63,8 +63,11 @@ func (s *Store) ClaimOutbox(ctx context.Context, now time.Time, limit int, f *Fe
 				AND (p.incident_id = o.incident_id OR p.group_id = o.group_id
 					OR p.maintenance_window_id = o.maintenance_window_id
 					OR p.digest_id = o.digest_id
+					OR p.quiet_resolve_id = o.quiet_resolve_id
 					OR (o.group_id IS NOT NULL AND p.incident_id IN (SELECT id FROM incidents WHERE group_id = o.group_id))
-					OR (o.incident_id IS NOT NULL AND p.group_id = (SELECT group_id FROM incidents WHERE id = o.incident_id))))
+					OR (o.incident_id IS NOT NULL AND p.group_id = (SELECT group_id FROM incidents WHERE id = o.incident_id))
+					OR (o.quiet_resolve_id IS NOT NULL AND p.incident_id IN (SELECT id FROM incidents WHERE quiet_resolve_id = o.quiet_resolve_id))
+					OR (o.quiet_resolve_id IS NOT NULL AND p.group_id IN (SELECT group_id FROM incidents WHERE quiet_resolve_id = o.quiet_resolve_id AND group_id IS NOT NULL))))
 			ORDER BY o.id LIMIT $2 FOR UPDATE SKIP LOCKED)
 		RETURNING id, channel, attempts, payload, claim_epoch, event, COALESCE(group_id, 0)`, now, limit, epoch)
 	if err != nil {

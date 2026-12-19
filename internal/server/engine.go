@@ -318,6 +318,13 @@ func (e *Engine) OpenChecks() []string {
 	return names
 }
 
+func (e *Engine) openInfo(name string) (openIncident, check.Status, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	open, ok := e.open[name]
+	return open, e.states[name].Status, ok
+}
+
 // leaderFence is the fence for incident writes; (nil, true) when unfenced.
 func (e *Engine) leaderFence() (*store.Fence, bool) {
 	if e.fence == nil {
@@ -1236,6 +1243,7 @@ func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time
 		Subject: subj, State: eval.State{}, Action: act, At: at, ResolveReason: reason,
 		Route: route, HasRoute: hasRoute, Fence: fence,
 		GroupLink: e.groupLink(), Flap: eval.FlapEnd, ServiceGroup: svcGroup,
+		Quiet: store.QuietResolveFrom(ctx),
 	}); err != nil {
 		if !errors.Is(err, store.ErrNotLeader) {
 			e.resync(dctx, name)

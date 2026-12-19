@@ -14,6 +14,7 @@ import (
 	"uptight.io/uptight/internal/alert"
 	"uptight.io/uptight/internal/authz"
 	"uptight.io/uptight/internal/check"
+	"uptight.io/uptight/internal/eval"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -70,7 +71,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 22
+const latestMigration = 23
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -1041,6 +1042,111 @@ func TestMigration00022LockTimeout(t *testing.T) {
 	require.ErrorContains(t, err, "lock timeout")
 	require.Less(t, time.Since(start), 20*time.Second)
 	require.EqualValues(t, 21, appliedVersion(t, s))
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+
+func TestMigration00023(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	syncOne(t, s, "api", t0)
+	inc := apply(t, s, openEv("api", t0, check.StatusDown, "a"))
+
+	var qrid int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `INSERT INTO quiet_resolves (cause, target, created_at, count, channels)
+		VALUES ('config', '', $1, 2, '{slack}') RETURNING id`, t0).Scan(&qrid))
+	require.Positive(t, qrid)
+
+	// Negative count rejected.
+	_, err := s.Pool().Exec(ctx, `INSERT INTO quiet_resolves (cause, created_at, count) VALUES ('config', $1, -1)`, t0)
+	requireConstraint(t, err, "quiet_resolves_count_check")
+
+	// outbox_one_owner allows quiet_resolve_id alone and rejects multi-owner or zero-owner rows.
+	insert := func(incident, quiet *int64) error {
+		_, err := s.Pool().Exec(ctx, `INSERT INTO outbox (incident_id, quiet_resolve_id, channel, event, payload,
+			next_attempt_at, created_at) VALUES ($1, $2, 'slack', 'resolved', '{}', $3, $3)`, incident, quiet, t0)
+		return err
+	}
+	requireConstraint(t, insert(&inc.ID, &qrid), "outbox_one_owner")
+	requireConstraint(t, insert(nil, nil), "outbox_one_owner")
+	require.NoError(t, insert(nil, &qrid))
+	requireFK(t, insert(nil, new(int64(qrid+1000))), "outbox_quiet_resolve_fk")
+	_, err = s.Pool().Exec(ctx, `UPDATE incidents SET quiet_resolve_id = $1 WHERE id = $2`, qrid+1000, inc.ID)
+	requireFK(t, err, "incidents_quiet_resolve_fk")
+}
+
+func TestMigration00023DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	syncOne(t, s, "a", t0)
+	syncOne(t, s, "b", t0)
+	syncOne(t, s, "c", t0)
+
+	incA := apply(t, s, openEv("a", t0, check.StatusDown, "slack"))
+	apply(t, s, openEv("b", t0, check.StatusDown, "slack"))
+	apply(t, s, openEv("c", t0, check.StatusDown, "slack"))
+	var cRow int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT id FROM outbox WHERE incident_id IS NOT NULL ORDER BY id DESC LIMIT 1`).Scan(&cRow))
+
+	batch := store.NewQuietResolveBatch(alert.QuietCauseConfig, "", t0.Add(time.Minute), "https://u/incidents")
+	for _, n := range []string{"a", "b"} {
+		_, err := s.ApplyEvaluation(ctx, store.Evaluation{
+			Subject:       subject(n),
+			State:         eval.State{},
+			Action:        eval.Action{Kind: eval.ActResolve},
+			At:            t0.Add(time.Minute),
+			ResolveReason: "check removed from config",
+			Quiet:         batch,
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, s.FlushQuietResolves(ctx, batch, nil))
+
+	var qr *int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT quiet_resolve_id FROM incidents WHERE id = $1`, incA.ID).Scan(&qr))
+	require.NotNil(t, qr)
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 22))
+	require.EqualValues(t, 22, appliedVersion(t, s))
+	require.False(t, columnExists(t, s, "incidents", "quiet_resolve_id"))
+	require.False(t, columnExists(t, s, "outbox", "quiet_resolve_id"))
+	require.Empty(t, existingTables(t, s, []string{"quiet_resolves"}))
+	st, _ := outboxRowState(t, s, cRow)
+	require.Equal(t, "pending", st)
+	_, err := s.Pool().Exec(ctx, `INSERT INTO outbox (channel, event, payload, next_attempt_at, created_at)
+		VALUES ('slack', 'opened', '{}', $1, $1)`, t0)
+	requireConstraint(t, err, "outbox_one_owner")
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	require.True(t, columnExists(t, s, "incidents", "quiet_resolve_id"))
+	require.True(t, columnExists(t, s, "outbox", "quiet_resolve_id"))
+	require.Equal(t, []string{"quiet_resolves"}, existingTables(t, s, []string{"quiet_resolves"}))
+}
+
+func TestMigration00023LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 22))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE outbox IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 22, appliedVersion(t, s))
 
 	require.NoError(t, tx.Rollback(ctx))
 	require.NoError(t, s.Migrate(ctx))
