@@ -96,6 +96,11 @@ type Evaluation struct {
 	// supersedes is the intermittent incident the opened notification
 	// names (set by ApplyEvaluation for enqueue).
 	supersedes int64
+	// HasRoute reports whether Route came from live alert rules (true even
+	// when Route.Channels is empty due to a silence rule). When false,
+	// escalation, deescalation and resolve preserve the incident's stored
+	// channels as store-only unit tests expect.
+	HasRoute bool
 }
 
 const incidentCols = `id, check_name, level, opened_at, resolved_at, acked_at, COALESCE(acked_by, '') AS acked_by,
@@ -201,6 +206,53 @@ func (s *Store) loadStates(ctx context.Context, where string, args ...any) (map[
 	return out, rows.Err()
 }
 
+func intervalOf(d time.Duration) pgtype.Interval {
+	return pgtype.Interval{Microseconds: d.Microseconds(), Valid: true}
+}
+
+func durationOf(iv pgtype.Interval) time.Duration {
+	if !iv.Valid {
+		return 0
+	}
+	return time.Duration(iv.Microseconds)*time.Microsecond + time.Duration(iv.Days)*24*time.Hour
+}
+
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+func stopRemovedChains(ctx context.Context, tx pgx.Tx, incidentID int64, escalations []string, at time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE escalation_chains SET done_at = $2, stop_reason = $3,
+			paused_at = NULL, pause_reason = NULL
+		WHERE incident_id = $1 AND done_at IS NULL AND escalation <> ALL($4)`,
+		incidentID, at, stopRemoved, nonNilStrings(escalations)); err != nil {
+		return fmt.Errorf("stop removed chains for incident %d: %w", incidentID, err)
+	}
+	return nil
+}
+
+// IncidentRouteUpdate updates an open incident's live routing if it is still
+// unresolved and at Level.
+type IncidentRouteUpdate struct {
+	ID          int64
+	Level       check.Status
+	Channels    []string
+	RemindEvery time.Duration
+	Escalations []string
+}
+
+// FlapGroupTarget is an unresolved flapping alert group whose channels come
+// from its check's live alert rules at Level.
+type FlapGroupTarget struct {
+	ID       int64
+	Check    string
+	Level    check.Status
+	Channels []string
+}
+
 // OpenIncidents returns the unresolved incident of each check, keyed by check name.
 func (s *Store) OpenIncidents(ctx context.Context) (map[string]Incident, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+incidentCols+` FROM incidents WHERE resolved_at IS NULL`)
@@ -217,6 +269,117 @@ func (s *Store) OpenIncidents(ctx context.Context) (map[string]Incident, error) 
 		out[inc.Check] = inc
 	}
 	return out, rows.Err()
+}
+
+// OpenFlapGroups returns the unresolved flapping alert groups.
+func (s *Store) OpenFlapGroups(ctx context.Context) ([]FlapGroupTarget, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, COALESCE(check_name, ''), level, channels
+		FROM alert_groups WHERE kind = 'flapping' AND resolved_at IS NULL AND check_name IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FlapGroupTarget
+	for rows.Next() {
+		var g FlapGroupTarget
+		var level int16
+		if err := rows.Scan(&g.ID, &g.Check, &level, &g.Channels); err != nil {
+			return nil, err
+		}
+		g.Level = check.Status(level)
+		g.Channels = nonNilStrings(g.Channels)
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// SyncIncidentRoutes updates open incidents and active alert groups to their
+// live alert routes under fence f, and stops live escalation chains that the
+// updated rules no longer attach to an incident.
+func (s *Store) SyncIncidentRoutes(ctx context.Context, updates []IncidentRouteUpdate, flaps []FlapGroupTarget, at time.Time, f *Fence) error {
+	if len(updates) == 0 && len(flaps) == 0 {
+		return nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := checkFence(ctx, tx, f); err != nil {
+		return err
+	}
+	for _, u := range updates {
+		chans := nonNilStrings(u.Channels)
+		escs := nonNilStrings(u.Escalations)
+		var updated int64
+		err := tx.QueryRow(ctx, `UPDATE incidents SET channels = $2, remind_every = $3, escalations = $4
+			WHERE id = $1 AND resolved_at IS NULL AND level = $5 RETURNING id`,
+			u.ID, chans, intervalOf(u.RemindEvery), escs, int16(u.Level)).Scan(&updated)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("sync incident %d route: %w", u.ID, err)
+		}
+		if err := stopRemovedChains(ctx, tx, u.ID, escs, at); err != nil {
+			return err
+		}
+	}
+	for _, g := range flaps {
+		chans := nonNilStrings(g.Channels)
+		if len(chans) > 0 {
+			used, err := groupChainChannels(ctx, tx, g.ID, false)
+			if err != nil {
+				return err
+			}
+			chans = unionChannels(chans, used)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE alert_groups SET channels = $2
+			WHERE id = $1 AND kind = 'flapping' AND resolved_at IS NULL AND level = $3 AND channels IS DISTINCT FROM $2`,
+			g.ID, chans, int16(g.Level)); err != nil {
+			return fmt.Errorf("sync flapping group %d channels: %w", g.ID, err)
+		}
+	}
+	grows, err := tx.Query(ctx, `SELECT id FROM alert_groups WHERE kind = 'storm' AND resolved_at IS NULL ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("list unresolved storms: %w", err)
+	}
+	gids, err := pgx.CollectRows(grows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("list unresolved storms: %w", err)
+	}
+	for _, gid := range gids {
+		if err := syncStormGroupChannels(ctx, tx, gid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func syncStormGroupChannels(ctx context.Context, tx pgx.Tx, gid int64) error {
+	crows, err := tx.Query(ctx, `SELECT DISTINCT c FROM incidents i, unnest(i.channels) AS c
+		WHERE i.group_id = $1 AND i.resolved_at IS NULL ORDER BY c`, gid)
+	if err != nil {
+		return fmt.Errorf("read storm %d member channels: %w", gid, err)
+	}
+	chans, err := pgx.CollectRows(crows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("read storm %d member channels: %w", gid, err)
+	}
+	chans = nonNilStrings(chans)
+	if len(chans) > 0 {
+		used, err := groupChainChannels(ctx, tx, gid, true)
+		if err != nil {
+			return err
+		}
+		chans = unionChannels(chans, used)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE alert_groups SET channels = $2
+		WHERE id = $1 AND kind = 'storm' AND resolved_at IS NULL AND channels IS DISTINCT FROM $2`,
+		gid, chans); err != nil {
+		return fmt.Errorf("sync storm group %d channels: %w", gid, err)
+	}
+	return nil
 }
 
 // ApplyEvaluation persists the check state and applies the incident action and
@@ -339,7 +502,7 @@ func openSuperseding(ctx context.Context, tx pgx.Tx, ev Evaluation) (*Incident, 
 	if announced {
 		covered = inc.Channels
 	}
-	if err := enqueueResolved(ctx, tx, old, ev, old.Message, covered); err != nil {
+	if err := enqueueResolved(ctx, tx, old, ev, old.Message, covered, false); err != nil {
 		return nil, err
 	}
 	return inc, nil
@@ -473,11 +636,24 @@ func changeIncident(ctx context.Context, tx pgx.Tx, ev Evaluation) (*Incident, e
 	case eval.ActDeescalate:
 		// An unannounced escalation is moot once the level drops again:
 		// receivers last saw the current level. A held "opened" stays held.
-		inc, err = scanIncident(tx.QueryRow(ctx, `
-			UPDATE incidents SET level = $2, message = $3,
-				held_event = CASE WHEN held_event = 'escalated' THEN NULL ELSE held_event END
-			WHERE id = $1 RETURNING `+incidentCols,
-			inc.ID, int16(ev.Action.Level), eval.StatusMessage(ev.Message)))
+		if ev.HasRoute {
+			chans := nonNilStrings(ev.Route.Channels)
+			escs := nonNilStrings(ev.Route.Escalations)
+			inc, err = scanIncident(tx.QueryRow(ctx, `
+				UPDATE incidents SET level = $2, message = $3, channels = $4, remind_every = $5, escalations = $6,
+					held_event = CASE WHEN held_event = 'escalated' THEN NULL ELSE held_event END
+				WHERE id = $1 RETURNING `+incidentCols,
+				inc.ID, int16(ev.Action.Level), eval.StatusMessage(ev.Message), chans, intervalOf(ev.Route.RemindEvery), escs))
+			if err == nil {
+				err = stopRemovedChains(ctx, tx, inc.ID, escs, ev.At)
+			}
+		} else {
+			inc, err = scanIncident(tx.QueryRow(ctx, `
+				UPDATE incidents SET level = $2, message = $3,
+					held_event = CASE WHEN held_event = 'escalated' THEN NULL ELSE held_event END
+				WHERE id = $1 RETURNING `+incidentCols,
+				inc.ID, int16(ev.Action.Level), eval.StatusMessage(ev.Message)))
+		}
 		if err == nil {
 			err = insertEvent(ctx, tx, inc.ID, ev.At, "deescalated", inc.Level, inc.Message, "")
 		}
@@ -556,22 +732,29 @@ func resolveIncident(ctx context.Context, tx pgx.Tx, inc Incident, groupKind str
 	case quiet:
 		return inc, true, nil
 	default:
-		err = enqueueResolved(ctx, tx, inc, ev, msg, nil)
+		err = enqueueResolved(ctx, tx, inc, ev, msg, nil, ev.HasRoute && ev.Action.Kind == eval.ActResolve)
 	}
 	return inc, false, err
 }
 
 // enqueueResolved enqueues inc's "resolved" with msg on its channels and
-// every channel an escalation step reached, except those in skip. An open
-// that was never announced resolves silently on the rule's channels (its
-// chain cannot have sent while held). Callers stop inc's chains first.
-func enqueueResolved(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluation, msg string, skip []string) error {
+// every channel an escalation step reached, except those in skip. When
+// useLive is true, live rule channels in ev.Route replace the incident's stored
+// channels (and an empty live channel list means a silence rule suppresses the
+// resolve). Callers stop inc's chains first.
+func enqueueResolved(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluation, msg string, skip []string, useLive bool) error {
 	used, err := chainChannels(ctx, tx, inc.ID, 0)
 	if err != nil {
 		return err
 	}
 	channels := used
-	if inc.HeldEvent != string(alert.EventOpened) {
+	if useLive {
+		if len(ev.Route.Channels) == 0 {
+			channels = nil
+		} else if inc.HeldEvent != string(alert.EventOpened) {
+			channels = unionChannels(ev.Route.Channels, used)
+		}
+	} else if inc.HeldEvent != string(alert.EventOpened) {
 		channels = unionChannels(inc.Channels, used)
 	}
 	channels = slices.DeleteFunc(channels, func(ch string) bool { return slices.Contains(skip, ch) })
@@ -587,6 +770,12 @@ func escalateIncident(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluatio
 	// slice is NULL, which incidents.channels (NOT NULL) refuses.
 	channels := unionChannels(inc.Channels, ev.Route.Channels)
 	escalations := unionChannels(inc.Escalations, ev.Route.Escalations)
+	remind := intervalOf(inc.RemindEvery)
+	if ev.HasRoute {
+		channels = nonNilStrings(ev.Route.Channels)
+		escalations = nonNilStrings(ev.Route.Escalations)
+		remind = intervalOf(ev.Route.RemindEvery)
+	}
 	event := alert.EventEscalated
 	if inc.HeldEvent != "" {
 		event = alert.Event(inc.HeldEvent)
@@ -595,18 +784,23 @@ func escalateIncident(ctx context.Context, tx pgx.Tx, inc Incident, ev Evaluatio
 	var err error
 	if hold {
 		inc, err = scanIncident(tx.QueryRow(ctx, `
-			UPDATE incidents SET level = $2, message = $3, channels = $4, held_event = $5, escalations = $6
+			UPDATE incidents SET level = $2, message = $3, channels = $4, held_event = $5, escalations = $6, remind_every = $7
 			WHERE id = $1 RETURNING `+incidentCols, inc.ID, int16(ev.Action.Level), msg, channels, string(event),
-			escalations))
+			escalations, remind))
 	} else {
 		inc, err = scanIncident(tx.QueryRow(ctx, `
 			UPDATE incidents SET level = $2, message = $3, last_notified_at = $4, channels = $5, held_event = NULL,
-				announced_at = CASE WHEN held_event = 'opened' THEN $4 ELSE announced_at END, escalations = $6
+				announced_at = CASE WHEN held_event = 'opened' THEN $4 ELSE announced_at END, escalations = $6, remind_every = $7
 			WHERE id = $1 RETURNING `+incidentCols, inc.ID, int16(ev.Action.Level), msg, ev.At, channels,
-			escalations))
+			escalations, remind))
 	}
 	if err != nil {
 		return inc, err
+	}
+	if ev.HasRoute {
+		if err := stopRemovedChains(ctx, tx, inc.ID, escalations, ev.At); err != nil {
+			return inc, err
+		}
 	}
 	if err := insertEvent(ctx, tx, inc.ID, ev.At, "escalated", inc.Level, inc.Message, ""); err != nil {
 		return inc, err
@@ -770,6 +964,35 @@ func chainChannels(ctx context.Context, q dbtx, incidentID, groupID int64) ([]st
 		return nil, fmt.Errorf("read escalation channels: %w", err)
 	}
 	return out, nil
+}
+
+// groupChainChannels returns the sorted escalation-reached channels across
+// every incident in group gid, and optionally the group's own chains.
+func groupChainChannels(ctx context.Context, q dbtx, gid int64, includeGroup bool) ([]string, error) {
+	var channels []string
+	if includeGroup {
+		used, err := chainChannels(ctx, q, 0, gid)
+		if err != nil {
+			return nil, err
+		}
+		channels = used
+	}
+	members, err := q.Query(ctx, `SELECT id FROM incidents WHERE group_id = $1 ORDER BY id`, gid)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(members, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("read members of group %d: %w", gid, err)
+	}
+	for _, id := range ids {
+		used, err := chainChannels(ctx, q, id, 0)
+		if err != nil {
+			return nil, err
+		}
+		channels = unionChannels(channels, used)
+	}
+	return channels, nil
 }
 
 // unionChannels returns the sorted, deduplicated union of a and b, never nil

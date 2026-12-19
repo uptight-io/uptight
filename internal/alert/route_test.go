@@ -107,3 +107,38 @@ func TestRouteEscalations(t *testing.T) {
 	r = NewRouter([]config.AlertRule{{Name: "a", Channels: []string{"s"}}}, all)
 	require.Nil(t, r.Route(Subject{Env: "prod"}, nil).Escalations)
 }
+
+func TestSilenceRules(t *testing.T) {
+	rules := []config.AlertRule{
+		{Name: "default", Channels: []string{"s"}, RemindEvery: config.Duration{Duration: time.Hour}},
+		{Name: "prod", Match: config.Match{Env: config.StringList{"prod"}}, Channels: []string{"e"},
+			RemindEvery: config.Duration{Duration: 30 * time.Minute}, Escalation: "e1"},
+		{Name: "silence-info", Match: config.Match{Severity: config.StringList{"info"}}, Replace: true,
+			RemindEvery: config.Duration{Duration: 10 * time.Minute}},
+		{Name: "silence-all", Replace: true},
+	}
+	r := NewRouter(rules[:3], []string{"e", "s"})
+
+	matched, got := r.Explain(Subject{Env: "prod", Severity: "critical"}, nil)
+	require.Equal(t, []string{"default", "prod"}, matched)
+	require.Equal(t, []string{"e", "s"}, got.Channels)
+	require.Equal(t, 30*time.Minute, got.RemindEvery)
+	require.Equal(t, []string{"e1"}, got.Escalations)
+
+	matched, got = r.Explain(Subject{Env: "prod", Severity: "info"}, nil)
+	require.Equal(t, []string{"silence-info"}, matched)
+	require.Empty(t, got.Channels)
+	require.Zero(t, got.RemindEvery, "silence clears reminder interval when no channel receives it")
+	require.Nil(t, got.Escalations)
+
+	// Per-check extra_channels still receive notifications when present.
+	matched, got = r.Explain(Subject{Env: "prod", Severity: "info"}, []string{"extra"})
+	require.Equal(t, []string{"silence-info"}, matched)
+	require.Equal(t, []string{"extra"}, got.Channels)
+
+	// Internal alerts are never silenced, even by an empty-match silence rule.
+	rInternal := NewRouter(rules, []string{"e", "s"})
+	matched, got = rInternal.Explain(Subject{Type: "internal", Env: "uptight"}, nil)
+	require.Equal(t, []string{"default"}, matched)
+	require.Equal(t, []string{"s"}, got.Channels)
+}

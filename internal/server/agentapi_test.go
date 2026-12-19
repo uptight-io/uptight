@@ -26,6 +26,7 @@ import (
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/eval"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -797,4 +798,105 @@ func TestPushAuthenticatesBeforeReadingBody(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"error":"unknown agent key"}`, rec.Body.String())
 	require.Less(t, body.n, int64(64<<10), "the body is not decoded for an unknown key")
+}
+
+func TestResolveOrphanAgentCheckUsesStoredMetadataAndTags(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, testutil.NewDB(t))
+	rcHook := newReceiver(t)
+	rcProdPM2 := newReceiver(t)
+	dir := t.TempDir()
+	cfgYAML := fmt.Sprintf(`channels:
+  - name: hook
+    type: webhook
+    url: %s
+  - name: prod-pm2
+    type: webhook
+    url: %s
+alert_rules:
+  - name: all
+    match: {}
+    channels: [hook]
+  - name: payments-pm2
+    match: { env: [prod], type: [pm2], tags: { team: [payments] } }
+    channels: [prod-pm2]
+    replace: true
+  - name: silence-prod-disk
+    match: { env: [prod], type: [disk] }
+    channels: []
+    replace: true
+`, rcHook.URL, rcProdPM2.URL)
+	writeConfig(t, dir, cfgYAML)
+
+	aid := agentID(1)
+	_, err := st.EnrollAgent(ctx, store.Agent{
+		ID: aid, Hostname: "app1", KeyHash: "hash", Version: "0.7.4",
+		TokenName: "default", ReportedTags: map[string]string{"role": "api"}, EnrolledAt: time.Now(),
+	})
+	require.NoError(t, err)
+
+	pm2Spec, err := json.Marshal(agents.StoredSpec{
+		Source: "discovered", Kind: "pm2", Identity: "worker",
+		ItemTags: map[string]string{"team": "payments"},
+		Spec:     &agentproto.CheckSpec{Name: "app1:pm2:worker", Kind: "pm2", Target: "worker"},
+	})
+	require.NoError(t, err)
+	diskSpec, err := json.Marshal(agents.StoredSpec{
+		Source: "discovered", Kind: "disk", Identity: "/var",
+		Spec: &agentproto.CheckSpec{Name: "app1:disk:var", Kind: "disk", Target: "/var"},
+	})
+	require.NoError(t, err)
+	_, err = st.SyncAgentChecks(ctx, aid, []store.AgentCheckRow{
+		{Name: "app1:pm2:worker", Type: "pm2", Env: "prod", Severity: "critical", Spec: pm2Spec},
+		{Name: "app1:disk:var", Type: "disk", Env: "prod", Severity: "warning", Spec: diskSpec},
+	}, time.Now())
+	require.NoError(t, err)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name, typ, ch string
+		lvl           check.Status
+	}{
+		{"app1:pm2:worker", "pm2", "prod-pm2", check.StatusDown},
+		{"app1:disk:var", "disk", "hook", check.StatusWarning},
+	} {
+		_, err := st.ApplyEvaluation(ctx, store.Evaluation{
+			Subject: alert.Subject{Check: tc.name, Type: tc.typ, Env: "prod", Severity: "critical"},
+			State:   eval.State{Status: tc.lvl, Candidate: tc.lvl, Since: now, LastResultAt: now},
+			Action:  eval.Action{Kind: eval.ActOpen, Level: tc.lvl},
+			At:      now, Message: "down",
+			Route:   alert.Route{Channels: []string{tc.ch}},
+		})
+		require.NoError(t, err)
+	}
+
+	// Start server after agent checks were orphaned/retired so they are absent from Registry.
+	_, err = st.Pool().Exec(ctx, `UPDATE checks SET retired_at = $1 WHERE owner = 'agent'`, now)
+	require.NoError(t, err)
+	sc := agentServerConfig()
+	s := New(sc, st, configsrc.Dir{Path: dir})
+	require.NoError(t, s.Apply(ctx, loadConfig(t, cfgYAML), "rev1"))
+	require.NoError(t, s.engine.Load(ctx))
+	s.resolveOrphans(ctx, s.runtime(), now.Add(time.Minute))
+
+	open, err := st.OpenIncidents(ctx)
+	require.NoError(t, err)
+	require.Empty(t, open)
+
+	var pm2Resolved, diskResolved []string
+	rows, err := st.Pool().Query(ctx, `SELECT channel, payload->>'check' FROM outbox WHERE event = 'resolved' ORDER BY id`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var ch, chk string
+		require.NoError(t, rows.Scan(&ch, &chk))
+		if chk == "app1:pm2:worker" {
+			pm2Resolved = append(pm2Resolved, ch)
+		} else if chk == "app1:disk:var" {
+			diskResolved = append(diskResolved, ch)
+		}
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{"prod-pm2"}, pm2Resolved, "resolved uses Type/Env/ItemTags on orphaned agent check")
+	require.Empty(t, diskResolved, "env:prod + type:disk silence rule suppresses orphan resolve")
 }

@@ -149,6 +149,54 @@ func TestPreviewRule(t *testing.T) {
 
 	p = previewRule(rt, lcs, []byte("name: bad\nmatch: {colour: red}\nchannels: [slack-uptight]\n"))
 	require.NotEmpty(t, p.Problems, "strict decoding")
+
+	p = previewRule(rt, lcs, []byte("name: silence-staging\nmatch: {env: staging}\nchannels: []\nreplace: true\n"))
+	require.Empty(t, p.Problems)
+	require.Equal(t, 1, p.Matches)
+	require.Equal(t, []string{"c"}, p.Sample)
+	require.Equal(t, 1, p.Changed, "c is silenced instead of reaching slack-uptight")
+
+	p = previewRule(rt, lcs, []byte("name: quiet-no-replace\nmatch: {env: staging}\nchannels: []\n"))
+	require.Equal(t, []string{"channels: at least one channel is required"}, p.Problems)
+
+	p = previewRule(rt, lcs, []byte("name: quiet-esc\nmatch: {env: staging}\nchannels: []\nreplace: true\nescalation: prod-critical\n"))
+	require.Equal(t, []string{"escalation: cannot set an escalation on a silence rule (channels is empty)"}, p.Problems)
+
+	withInternal := append(append([]LiveCheck(nil), lcs...), LiveCheck{
+		Name: "uptight-config", Owner: "git", Source: "internal", Services: []string{},
+		Check: config.Check{Name: "uptight-config", Type: "internal", Severity: "critical"},
+	})
+	p = previewRule(rt, withInternal, []byte("name: quiet-all\nmatch: {}\nchannels: []\nreplace: true\n"))
+	require.Empty(t, p.Problems)
+	require.Equal(t, len(lcs), p.Matches, "catch-all silence rule must not match uptight-config")
+	require.NotContains(t, p.Sample, "uptight-config")
+	require.Equal(t, len(lcs), p.Changed)
+}
+
+func TestBuildAlertingSilenceRule(t *testing.T) {
+	rt, lcs := alertingFixture()
+	rt.Config.AlertRules = append(rt.Config.AlertRules, config.AlertRule{
+		Name: "silence-staging", Match: config.Match{Env: config.StringList{"staging"}}, Replace: true,
+	})
+	rt.Router = alert.NewRouter(rt.Config.AlertRules, []string{"pushover-oncall", "slack-uptight", "slack-incidents", "unused-hook"})
+
+	v := buildAlerting(rt, lcs)
+	cov := map[string][]string{}
+	for _, c := range v.Coverage {
+		cov[c.Kind] = c.Items
+	}
+	require.NotContains(t, cov, "unrouted", "silenced checks are not reported as unrouted")
+	require.NotContains(t, cov, "critical_not_paged", "silenced critical check does not warn about missing pager")
+	silencedRule := v.Rules[len(v.Rules)-1]
+	require.Equal(t, "silence-staging", silencedRule.Name)
+	require.Equal(t, 1, silencedRule.ChecksDown)
+	require.Equal(t, 1, silencedRule.ChecksWarning)
+
+	ex, ok := explainRoute(rt, lcs, "c", check.StatusDown, nil)
+	require.True(t, ok)
+	require.Equal(t, []string{"silence-staging"}, ex.Rules)
+	require.Empty(t, ex.Channels)
+	require.Zero(t, ex.RemindEveryMS)
 }
 
 func TestAlertingAPI(t *testing.T) {

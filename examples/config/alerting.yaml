@@ -43,6 +43,11 @@ alert_rules:
     match: { env: staging }
     channels: [slack-staging]
     replace: true
+  # To silence matching checks completely while keeping them monitored:
+  # - name: dev-silence
+  #   match: { env: dev }
+  #   channels: []
+  #   replace: true
   # Vulnerability alerts (vuln:<env>:<CVE> checks, type vulnerability) can be
   # kept off the pager by routing them to their own channel:
   # - name: vulnerabilities

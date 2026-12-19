@@ -251,6 +251,7 @@ func TestObjectSummary(t *testing.T) {
 		{"alert_rule", config.AlertRule{Match: config.Match{Env: []string{"prod"}, Severity: []string{"critical"}},
 			Channels: []string{"hook"}}, "env=prod · severity=critical → hook"},
 		{"alert_rule", config.AlertRule{Channels: []string{"a", "b"}, Replace: true}, "* → a, b (replace)"},
+		{"alert_rule", config.AlertRule{Match: config.Match{Env: []string{"dev"}}, Replace: true}, "env=dev → silence (replace)"},
 		{"alert_rule", config.AlertRule{Match: config.Match{Service: []string{"shop"}, Check: []string{"x", "y"},
 			Tags: map[string]config.StringList{"team": {"ops"}, "role": {"web", "db"}}, Level: []string{"down"}, Type: []string{"http"}},
 			Channels: []string{"hook"}}, "type=http · level=down · check=x,y · service=shop · tag.role=web,db · tag.team=ops → hook"},

@@ -139,16 +139,20 @@ function rulesTable(rules) {
       { title: 'Checks' },
       { title: 'Owner', modifiers: { cellValueSafe: true } },
     ],
-    data: rules.map((r, i) => [
-      String(i),
-      String(i + 1),
-      `<strong>${view.esc(r.name)}</strong>${r.replace ? ` ${badge('replace', 'designation')}` : ''}`,
-      matchCell(r.match || {}),
-      [].concat(r.channels || []).map(c => badge(c, 'actionable')).join(' '),
-      Number(r.remind_every_ms) > 0 ? `every ${view.duration(r.remind_every_ms)}` : '–',
-      `${Number(r.checks_down) || 0} down · ${Number(r.checks_warning) || 0} warning`,
-      ownerCell(r),
-    ]),
+    data: rules.map((r, i) => {
+      const chans = [].concat(r.channels || []);
+      const sendsTo = chans.length ? chans.map(c => badge(c, 'actionable')).join(' ') : (r.replace ? badge('silenced') : '');
+      return [
+        String(i),
+        String(i + 1),
+        `<strong>${view.esc(r.name)}</strong>${r.replace ? ` ${badge('replace', 'designation')}` : ''}`,
+        matchCell(r.match || {}),
+        sendsTo,
+        Number(r.remind_every_ms) > 0 ? `every ${view.duration(r.remind_every_ms)}` : '–',
+        `${Number(r.checks_down) || 0} down · ${Number(r.checks_warning) || 0} warning`,
+        ownerCell(r),
+      ];
+    }),
     settings: { currentUrl: '/settings?tab=alerting', emptyMessage: 'No alert rules: nothing is sent anywhere' },
   };
 }

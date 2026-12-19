@@ -21,8 +21,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 	"uptight.io/uptight/internal/configsrc"
+	"uptight.io/uptight/internal/eval"
 	"uptight.io/uptight/internal/store"
 	"uptight.io/uptight/internal/testutil"
 )
@@ -861,4 +863,262 @@ func TestApplyAgentsOnlyNoJob(t *testing.T) {
 	err := s.Apply(ctx, loadConfig(t, probe("      central: true\n")), "rev2")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing")
+}
+
+func TestLiveAlertRuleUpdatesOpenIncidents(t *testing.T) {
+	twoChannelYAML := func(tgURL, rcOldURL, rcNewURL, rules string, withCheck bool) string {
+		chks := ""
+		if withCheck {
+			chks = checkYAML("site", tgURL)
+		}
+		return fmt.Sprintf(`%schannels:
+  - name: old
+    type: webhook
+    url: %s
+  - name: new
+    type: webhook
+    url: %s
+alert_rules:
+%s
+checks:
+%s`, noQuiet, rcOldURL, rcNewURL, rules, chks)
+	}
+
+	outboxByChannel := func(t *testing.T, st *store.Store, ch string, ev alert.Event) []alert.Notification {
+		t.Helper()
+		rs, err := st.Pool().Query(context.Background(),
+			`SELECT payload FROM outbox WHERE channel = $1 AND event = $2 ORDER BY id`, ch, string(ev))
+		require.NoError(t, err)
+		defer rs.Close()
+		var out []alert.Notification
+		for rs.Next() {
+			var raw []byte
+			require.NoError(t, rs.Scan(&raw))
+			var n alert.Notification
+			require.NoError(t, json.Unmarshal(raw, &n))
+			out = append(out, n)
+		}
+		require.NoError(t, rs.Err())
+		return out
+	}
+
+	t.Run("moving channel moves reminders and resolve off old rule", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusInternalServerError)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		dir := t.TempDir()
+		rulesOld := "  - name: down-rule\n    match: { level: [down] }\n    channels: [old]\n    remind_every: 100ms\n"
+		writeConfig(t, dir, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesOld, true))
+		s := New(serverConfig(), st, configsrc.Dir{Path: dir})
+		s.DispatchInterval = 25 * time.Millisecond
+		s.ReminderInterval = 40 * time.Millisecond
+		s.SweepInterval = 50 * time.Millisecond
+		startRun(t, s)
+		require.Eventually(t, s.serving, waitFor, tick)
+
+		require.Eventually(t, func() bool { return rcOld.count("site", alert.EventOpened) == 1 }, waitFor, tick)
+		require.Eventually(t, func() bool { return rcOld.count("site", alert.EventReminder) >= 1 }, waitFor, tick)
+
+		rulesNew := "  - name: down-rule\n    match: { level: [down] }\n    channels: [new]\n    remind_every: 100ms\n"
+		writeConfig(t, dir, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesNew, true))
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesNew, true)), "rev2"))
+
+		require.Eventually(t, func() bool {
+			open, err := st.OpenIncidents(ctx)
+			return err == nil && len(open["site"].Channels) == 1 && open["site"].Channels[0] == "new"
+		}, waitFor, tick)
+
+		oldCountAfterReload := rcOld.count("site", alert.EventReminder)
+		require.Eventually(t, func() bool { return rcNew.count("site", alert.EventReminder) >= 1 }, waitFor, tick)
+		require.Equal(t, oldCountAfterReload, rcOld.count("site", alert.EventReminder), "old channel receives no more reminders")
+
+		tg.code.Store(http.StatusOK)
+		require.Eventually(t, func() bool { return rcNew.count("site", alert.EventResolved) == 1 }, waitFor, tick)
+		time.Sleep(settle)
+		require.Zero(t, rcOld.count("site", alert.EventResolved), "resolve goes onto new rule channel only")
+	})
+
+	t.Run("adding silence rule stops reminders and resolve", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusInternalServerError)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		dir := t.TempDir()
+		rulesV1 := "  - name: all\n    match: {}\n    channels: [old]\n    remind_every: 100ms\n"
+		writeConfig(t, dir, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesV1, true))
+		s := New(serverConfig(), st, configsrc.Dir{Path: dir})
+		s.DispatchInterval = 25 * time.Millisecond
+		s.ReminderInterval = 40 * time.Millisecond
+		s.SweepInterval = 50 * time.Millisecond
+		startRun(t, s)
+		require.Eventually(t, s.serving, waitFor, tick)
+		require.Eventually(t, func() bool { return rcOld.count("site", alert.EventOpened) == 1 }, waitFor, tick)
+
+		rulesSilenced := rulesV1 + "  - name: quiet-site\n    match: { check: [site] }\n    replace: true\n"
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesSilenced, true)), "rev2"))
+
+		open, err := st.OpenIncidents(ctx)
+		require.NoError(t, err)
+		require.Empty(t, open["site"].Channels)
+		require.Zero(t, open["site"].RemindEvery)
+		remBefore := len(outboxByChannel(t, st, "old", alert.EventReminder))
+
+		tg.code.Store(http.StatusOK)
+		require.Eventually(t, func() bool {
+			open, err := st.OpenIncidents(ctx)
+			return err == nil && len(open) == 0
+		}, waitFor, tick)
+		time.Sleep(settle)
+		require.Len(t, outboxByChannel(t, st, "old", alert.EventReminder), remBefore)
+		require.Empty(t, outboxByChannel(t, st, "old", alert.EventResolved))
+	})
+
+	t.Run("held mute released onto live rules", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusOK)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		dir := t.TempDir()
+		rulesV1 := "  - name: all\n    match: {}\n    channels: [old]\n"
+		writeConfig(t, dir, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesV1, true))
+		s := New(serverConfig(), st, configsrc.Dir{Path: dir})
+		s.DispatchInterval = 25 * time.Millisecond
+		s.SweepInterval = 50 * time.Millisecond
+		startRun(t, s)
+		require.Eventually(t, s.serving, waitFor, tick)
+		hs := httptest.NewServer(s.Handler())
+		t.Cleanup(hs.Close)
+
+		v := createMute(t, hs.URL, `{"kind":"check","target":"site","duration":"1h"}`)
+		tg.code.Store(http.StatusInternalServerError)
+		require.Eventually(t, func() bool { ev, ok := heldEvent(t, st, "site"); return ok && ev == "opened" }, waitFor, tick)
+
+		rulesMoved := "  - name: all\n    match: {}\n    channels: [new]\n"
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesMoved, true)), "rev2"))
+
+		endMute(t, hs.URL, v.ID)
+		require.Eventually(t, func() bool { return rcNew.count("site", alert.EventOpened) == 1 }, waitFor, tick)
+		require.Zero(t, rcOld.count("site", alert.EventOpened))
+	})
+
+	t.Run("retire in same commit as silence suppresses resolve", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusInternalServerError)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+
+		rulesV1 := "  - name: all\n    match: {}\n    channels: [old]\n"
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesV1, true)), "rev1"))
+		require.Eventually(t, func() bool { return len(outboxByChannel(t, st, "old", alert.EventOpened)) == 1 }, waitFor, tick)
+
+		rulesSilenced := rulesV1 + "  - name: quiet-site\n    match: { check: [site] }\n    replace: true\n"
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesSilenced, false)), "rev2"))
+		open, err := st.OpenIncidents(ctx)
+		require.NoError(t, err)
+		require.Empty(t, open)
+		require.Empty(t, outboxByChannel(t, st, "old", alert.EventResolved))
+	})
+
+	t.Run("retire in same commit as silence suppresses announced flapping stable", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusOK)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+
+		rulesV1 := "  - name: all\n    match: {}\n    channels: [old]\n"
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesV1, true)), "rev1"))
+		now := time.Now().UTC().Truncate(time.Second)
+		_, err := st.ApplyEvaluation(ctx, store.Evaluation{
+			Subject: alert.Subject{Check: "site", Type: "http", Env: "prod", Severity: "critical"},
+			State:   eval.State{Status: check.StatusUp, Candidate: check.StatusUp, LastResultAt: now, FlappingSince: now},
+			Action:  eval.Action{Kind: eval.ActNone},
+			Flap:    eval.FlapStart,
+			At:      now,
+			Route:   alert.Route{Channels: []string{"old"}},
+		})
+		require.NoError(t, err)
+		require.Len(t, outboxByChannel(t, st, "old", alert.EventFlapping), 1)
+
+		rulesSilenced := rulesV1 + "  - name: quiet-site\n    match: { check: [site] }\n    replace: true\n"
+		require.NoError(t, s.Apply(ctx, loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesSilenced, false)), "rev2"))
+		require.Empty(t, outboxByChannel(t, st, "old", alert.EventStable))
+	})
+
+	t.Run("silencing after recovery while flapping suppresses stable", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusOK)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+
+		rulesV1 := "  - name: down-only\n    match: { level: [down] }\n    channels: [old]\n"
+		cfg := loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesV1, true))
+		cfg.Checks[0].FailThreshold = new(1)
+		cfg.Checks[0].RecoveryThreshold = new(1)
+		require.NoError(t, s.Apply(ctx, cfg, "rev1"))
+
+		now := time.Now().UTC().Truncate(time.Second).Add(-40 * time.Minute)
+		statuses := []check.Status{
+			check.StatusDown, check.StatusUp, check.StatusDown, check.StatusUp,
+			check.StatusDown, check.StatusUp,
+		}
+		for i, status := range statuses {
+			r := check.Result{Status: status, At: now.Add(time.Duration(i) * time.Minute)}
+			if status != check.StatusUp {
+				r.Message = "down"
+			}
+			s.engine.HandleResult(ctx, "site", r)
+		}
+		require.Len(t, outboxByChannel(t, st, "old", alert.EventFlapping), 1)
+
+		rulesSilenced := rulesV1 + "  - name: quiet-site\n    match: { check: [site] }\n    replace: true\n"
+		cfgSilenced := loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesSilenced, true))
+		cfgSilenced.Checks[0].FailThreshold = new(1)
+		cfgSilenced.Checks[0].RecoveryThreshold = new(1)
+		require.NoError(t, s.Apply(ctx, cfgSilenced, "rev2"))
+
+		s.engine.HandleResult(ctx, "site", check.Result{Status: check.StatusUp, At: now.Add(37 * time.Minute)})
+		require.Empty(t, outboxByChannel(t, st, "old", alert.EventStable))
+	})
+
+	t.Run("moving level-down channel after recovery while flapping delivers stable to new channel", func(t *testing.T) {
+		ctx := context.Background()
+		st := openStore(t, testutil.NewDB(t))
+		tg := newTarget(t, http.StatusOK)
+		rcOld, rcNew := newReceiver(t), newReceiver(t)
+		s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+
+		rulesV1 := "  - name: down-only\n    match: { level: [down] }\n    channels: [old]\n"
+		cfg := loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesV1, true))
+		cfg.Checks[0].FailThreshold = new(1)
+		cfg.Checks[0].RecoveryThreshold = new(1)
+		require.NoError(t, s.Apply(ctx, cfg, "rev1"))
+
+		now := time.Now().UTC().Truncate(time.Second).Add(-40 * time.Minute)
+		statuses := []check.Status{
+			check.StatusDown, check.StatusUp, check.StatusDown, check.StatusUp,
+			check.StatusDown, check.StatusUp,
+		}
+		for i, status := range statuses {
+			r := check.Result{Status: status, At: now.Add(time.Duration(i) * time.Minute)}
+			if status != check.StatusUp {
+				r.Message = "down"
+			}
+			s.engine.HandleResult(ctx, "site", r)
+		}
+		require.Len(t, outboxByChannel(t, st, "old", alert.EventFlapping), 1)
+
+		rulesMoved := "  - name: down-only\n    match: { level: [down] }\n    channels: [new]\n"
+		cfgMoved := loadConfig(t, twoChannelYAML(tg.URL, rcOld.URL, rcNew.URL, rulesMoved, true))
+		cfgMoved.Checks[0].FailThreshold = new(1)
+		cfgMoved.Checks[0].RecoveryThreshold = new(1)
+		require.NoError(t, s.Apply(ctx, cfgMoved, "rev2"))
+
+		s.engine.HandleResult(ctx, "site", check.Result{Status: check.StatusUp, At: now.Add(37 * time.Minute)})
+		require.Empty(t, outboxByChannel(t, st, "old", alert.EventStable))
+		require.Len(t, outboxByChannel(t, st, "new", alert.EventStable), 1)
+	})
 }

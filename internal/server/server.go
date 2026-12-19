@@ -240,6 +240,7 @@ func New(sc *config.ServerConfig, st *store.Store, src configsrc.Source) *Server
 		sc, ok := s.sourceChecks.Load().Get(n)
 		return liveCheck{check: sc.Check, settings: sc.Settings, id: sc.ID}, ok
 	}
+	s.engine.agentTags = s.manager.AgentTags
 	s.sched = scheduler.New(func(name string, r check.Result) {
 		s.engine.HandleResult(context.Background(), name, r)
 	}, sc.Concurrency)
@@ -407,10 +408,72 @@ func (s *Server) apply(ctx context.Context, cfg *config.Config, revision string,
 	} else if err := s.manager.RecomputeAll(actx); err != nil {
 		slog.Error("recompute agents", "error", err)
 	}
+	// Sync live alert rules onto open incidents and active alert groups before
+	// resolving retired checks so any retired/silenced flapping groups suppress
+	// stale recovery notices.
+	s.syncOpenIncidentRoutes(actx, rt, now)
 	s.resolveRetired(ctx, rt, old, synced.Retired, now)
 	s.sourcesApplied(context.WithoutCancel(ctx), rt, old, now)
 	slog.Info("config applied", "revision", revision, "checks", len(jobs))
 	return nil
+}
+
+// syncOpenIncidentRoutes refreshes open incidents and unresolved flapping/storm
+// alert groups from the live routing rules in rt, stopping any escalation
+// chains no longer matched.
+func (s *Server) syncOpenIncidentRoutes(ctx context.Context, rt *Runtime, now time.Time) {
+	if rt == nil {
+		return
+	}
+	incs, err := s.st.OpenIncidents(ctx)
+	if err != nil {
+		slog.Error("load open incidents for route sync", "error", err)
+		return
+	}
+	flaps, err := s.st.OpenFlapGroups(ctx)
+	if err != nil {
+		slog.Error("load open flapping groups for route sync", "error", err)
+		return
+	}
+	if len(incs) == 0 && len(flaps) == 0 {
+		return
+	}
+	checkConfig := func(name string) (config.Check, bool) {
+		if lc, ok := s.engine.lookup(rt, name); ok {
+			return lc.check, true
+		}
+		return s.engine.storedCheck(ctx, rt, name)
+	}
+	var updates []store.IncidentRouteUpdate
+	for _, inc := range incs {
+		c, ok := checkConfig(inc.Check)
+		if !ok {
+			continue
+		}
+		r := rt.RouteCheck(c, inc.Level)
+		updates = append(updates, store.IncidentRouteUpdate{
+			ID: inc.ID, Level: inc.Level, Channels: r.Channels,
+			RemindEvery: r.RemindEvery, Escalations: r.Escalations,
+		})
+	}
+	var flapUpdates []store.FlapGroupTarget
+	for _, g := range flaps {
+		c, ok := checkConfig(g.Check)
+		if !ok {
+			continue
+		}
+		r := rt.RouteCheck(c, g.Level)
+		flapUpdates = append(flapUpdates, store.FlapGroupTarget{
+			ID: g.ID, Check: g.Check, Level: g.Level, Channels: r.Channels,
+		})
+	}
+	fence, ok := s.leaderFence()
+	if !ok {
+		return
+	}
+	if err := s.st.SyncIncidentRoutes(ctx, updates, flapUpdates, now, fence); err != nil && !errors.Is(err, store.ErrNotLeader) {
+		slog.Error("sync open incident routes", "error", err)
+	}
 }
 
 // resolveRetired resolves the incidents of checks that are not in rt: every

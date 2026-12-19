@@ -29,6 +29,7 @@ function alerting(o = {}) {
         match: { env: ['prod'], severity: ['critical'], level: ['down'], tags: { role: ['lb', '<b>x</b>'] } },
         channels: ['pushover-oncall'], replace: false, remind_every_ms: 1800000, checks_down: 46, checks_warning: 0,
       },
+      { name: 'silence-dev', owner: 'git', file: 'uptight.yaml', match: { env: ['dev'] }, channels: [], replace: true, remind_every_ms: 0, checks_down: 3, checks_warning: 2 },
     ],
     coverage: [
       { kind: 'critical_not_paged', count: 2, items: ['app.stage', 'aws-lb<script>'] },
@@ -105,6 +106,7 @@ test('rules are listed in order with their match, channels and reach', async t =
   assert.ok(rules.includes('every 30m'));
   assert.match(rules, /46 down/);
   assert.match(rules, /git · uptight\.yaml/);
+  assert.match(rules, /silence-dev[\s\S]*badge designation">replace<\/span>[\s\S]*<span class="badge">silenced<\/span>/);
 });
 
 test('channels show type, target, reach, delivery health and send test', async t => {
@@ -335,4 +337,27 @@ test('who gets told says the last step repeats when the chain runs', async t => 
   });
   const ex = section((await get(app, '/settings?tab=alerting&check=site&level=down')).body, 'alerting-explain');
   assert.match(ex, /The last step repeats every 30m until acknowledged or resolved\./);
+});
+
+test('who gets told distinguishes a silenced check from an unrouted check', async t => {
+  const { app: silencedApp } = await withApp(t, {
+    'GET /api/v1/alerting/explain': () => [200, {
+      check: 'dev-api', type: 'http', env: 'dev', severity: 'info', owner: 'git', services: [], level: 'down',
+      rules: ['silence-dev'], channels: [], remind_every_ms: 0, interval_ms: 60000, fail_threshold: 3, alert_after_ms: 180000,
+      escalations: [],
+    }],
+  });
+  const exSilenced = section((await get(silencedApp, '/settings?tab=alerting&check=dev-api')).body, 'alerting-explain');
+  assert.match(exSilenced, /Notifies<\/dt>\s*<dd><span class="badge">silenced<\/span>/);
+  assert.ok(!exSilenced.includes('nobody'));
+
+  const { app: unroutedApp } = await withApp(t, {
+    'GET /api/v1/alerting/explain': () => [200, {
+      check: 'orphan', type: 'http', env: 'qa', severity: 'info', owner: 'git', services: [], level: 'down',
+      rules: [], channels: [], remind_every_ms: 0, interval_ms: 60000, fail_threshold: 3, alert_after_ms: 180000,
+      escalations: [],
+    }],
+  });
+  const exUnrouted = section((await get(unroutedApp, '/settings?tab=alerting&check=orphan')).body, 'alerting-explain');
+  assert.match(exUnrouted, /<strong class="uptight-failed">nobody<\/strong>/);
 });

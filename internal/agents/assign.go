@@ -223,22 +223,23 @@ func runsMatch(m config.TagMatch, items []agentproto.InventoryItem) bool {
 	return false
 }
 
-// Compute derives an agent's effective tags, checks and assignment.
-func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
+// computeTags computes an agent's effective tags in precedence order: facts,
+// token tags, AWS tags, tag_rules (when cfg is non-nil), static reported tags,
+// then host and agent.
+func computeTags(cfg *config.Config, in AgentInput) map[string]string {
 	host := in.DisplayHost
-
-	// 1. tags, lowest precedence first: facts, token tags, AWS tags,
-	// tag_rules, the other reported tags, then host and agent.
 	tags := map[string]string{}
 	for _, m := range []map[string]string{in.Facts, in.TokenTags, in.AWSTags} {
 		for k, v := range m {
 			tags[k] = v
 		}
 	}
-	for _, r := range cfg.TagRules {
-		if r.Match.Selector().Matches(host, tags) && (len(r.Match.Runs) == 0 || runsMatch(r.Match, in.Inventory)) {
-			for k, v := range r.Tags {
-				tags[k] = v
+	if cfg != nil {
+		for _, r := range cfg.TagRules {
+			if r.Match.Selector().Matches(host, tags) && (len(r.Match.Runs) == 0 || runsMatch(r.Match, in.Inventory)) {
+				for k, v := range r.Tags {
+					tags[k] = v
+				}
 			}
 		}
 	}
@@ -246,6 +247,16 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		tags[k] = v
 	}
 	tags["host"], tags["agent"] = host, in.ID
+	return tags
+}
+
+// Compute derives an agent's effective tags, checks and assignment.
+func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
+	host := in.DisplayHost
+
+	// 1. tags, lowest precedence first: facts, token tags, AWS tags,
+	// tag_rules, the other reported tags, then host and agent.
+	tags := computeTags(cfg, in)
 
 	// 2. env
 	env := tags["env"]
