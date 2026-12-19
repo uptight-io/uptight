@@ -91,6 +91,11 @@ function howCheckWorks(d) {
   if (c.type !== 'internal' && Number.isInteger(fail) && fail > 0 && Number.isInteger(rec) && rec > 0) {
     lines.push(`An incident opens after ${times(fail, 'failed result', 'failed results in a row')} and resolves after ${times(rec, 'good result', 'good results in a row')}.`);
   }
+  if (c.type !== 'internal' && c.type !== 'vulnerability' && c.source !== 'data_source' && c.source !== 'heartbeat' &&
+      Number.isInteger(s.retry_interval_ms) && s.retry_interval_ms > 0 && iv) {
+    const retry = s.retry_interval_ms >= 1000 ? view.duration(s.retry_interval_ms) : `${s.retry_interval_ms}ms`;
+    lines.push(`While down, it retries every ${retry} instead of waiting ${iv} (warnings keep ${iv}).`);
+  }
   if (['disk', 'cpu', 'memory', 'io'].includes(c.type)) {
     lines.push('Above the warning threshold the check is a warning; above the critical threshold it is down (shown as critical).');
   }

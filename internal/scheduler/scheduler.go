@@ -20,11 +20,19 @@ const defaultConcurrency = 256
 // interpolated check plus its Settings; it is held in memory only and never
 // stored or logged. A change in it restarts the job.
 type Job struct {
-	Name     string
-	Interval time.Duration
-	Timeout  time.Duration
-	Checker  check.Checker
-	Version  string
+	Name          string
+	Interval      time.Duration
+	RetryInterval time.Duration
+	Timeout       time.Duration
+	Checker       check.Checker
+	Version       string
+}
+
+func (j Job) nextInterval(status check.Status) time.Duration {
+	if status == check.StatusDown && j.RetryInterval > 0 && j.RetryInterval < j.Interval {
+		return j.RetryInterval
+	}
+	return j.Interval
 }
 
 type entry struct {
@@ -60,8 +68,9 @@ func New(handle func(name string, r check.Result), concurrency int) *Scheduler {
 }
 
 // Update starts new jobs, stops removed ones and restarts jobs whose Version,
-// Interval or Timeout changed. Unchanged jobs keep their timing. It waits for
-// in-flight runs of removed or restarted jobs before returning.
+// Interval, RetryInterval or Timeout changed. Unchanged jobs keep their
+// timing. It waits for in-flight runs of removed or restarted jobs before
+// returning.
 func (s *Scheduler) Update(jobs []Job) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -73,7 +82,8 @@ func (s *Scheduler) Update(jobs []Job) {
 	var stopped []*entry
 	for name, e := range s.jobs {
 		j, ok := want[name]
-		if ok && j.Version == e.job.Version && j.Interval == e.job.Interval && j.Timeout == e.job.Timeout {
+		if ok && j.Version == e.job.Version && j.Interval == e.job.Interval &&
+			j.RetryInterval == e.job.RetryInterval && j.Timeout == e.job.Timeout {
 			continue
 		}
 		e.cancel()
@@ -158,6 +168,7 @@ func (s *Scheduler) loop(ctx context.Context, e *entry) {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	firstRun := true
+	lastStatus := check.StatusUp
 wait:
 	for {
 		select {
@@ -166,7 +177,9 @@ wait:
 		case <-timer.C:
 			break wait
 		case <-e.trigger:
-			s.run(ctx, e)
+			if st, ok := s.run(ctx, e); ok {
+				lastStatus = st
+			}
 			if ctx.Err() != nil {
 				return
 			}
@@ -181,10 +194,21 @@ wait:
 		}
 	}
 
-	ticker := time.NewTicker(j.Interval)
+	curWait := j.Interval
+	if !firstRun {
+		curWait = j.nextInterval(lastStatus)
+	}
+	ticker := time.NewTicker(curWait)
 	defer ticker.Stop()
 	if firstRun {
-		s.run(ctx, e)
+		st, ok := s.run(ctx, e)
+		if !ok {
+			return
+		}
+		if nextWait := j.nextInterval(st); nextWait != curWait {
+			curWait = nextWait
+			ticker.Reset(curWait)
+		}
 	}
 	for {
 		// A tick that fired while the run was in progress is skipped. A
@@ -200,11 +224,18 @@ wait:
 		case <-ticker.C:
 		case <-e.trigger:
 		}
-		s.run(ctx, e)
+		st, ok := s.run(ctx, e)
+		if !ok {
+			return
+		}
+		if nextWait := j.nextInterval(st); nextWait != curWait {
+			curWait = nextWait
+			ticker.Reset(curWait)
+		}
 	}
 }
 
-func (s *Scheduler) run(ctx context.Context, e *entry) {
+func (s *Scheduler) run(ctx context.Context, e *entry) (check.Status, bool) {
 	j := e.job
 	e.busy.Store(true)
 	defer e.busy.Store(false)
@@ -216,7 +247,7 @@ func (s *Scheduler) run(ctx context.Context, e *entry) {
 	select {
 	case s.sem <- struct{}{}:
 	case <-ctx.Done():
-		return
+		return 0, false
 	}
 	defer func() { <-s.sem }()
 
@@ -226,12 +257,13 @@ func (s *Scheduler) run(ctx context.Context, e *entry) {
 
 	res := safeRun(rctx, j.Checker)
 	if ctx.Err() != nil {
-		return // job was stopped; the result is not meaningful
+		return 0, false // job was stopped; the result is not meaningful
 	}
 	if res.At.IsZero() {
 		res.At = time.Now()
 	}
 	s.handle(j.Name, res)
+	return res.Status, true
 }
 
 func safeRun(ctx context.Context, c check.Checker) (res check.Result) {

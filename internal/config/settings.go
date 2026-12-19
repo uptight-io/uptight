@@ -32,6 +32,9 @@ type Settings struct {
 	// ForecastWarnDays is the disk forecast warning's horizon in days; 0
 	// is off (the default). Only disk checks act on it.
 	ForecastWarnDays int
+	// RetryInterval is how often a failing (down) check reruns instead of
+	// waiting for Interval; 0 is off (the default).
+	RetryInterval time.Duration
 }
 
 // Intermittent is a check's effective intermittent-failure detection.
@@ -125,6 +128,9 @@ func (s *Settings) apply(p SettingsPatch) {
 	}
 	if p.ForecastWarnDays != nil && *p.ForecastWarnDays >= 0 && *p.ForecastWarnDays <= MaxForecastWarnDays {
 		s.ForecastWarnDays = *p.ForecastWarnDays
+	}
+	if p.RetryInterval != nil && p.RetryInterval.Duration >= 0 {
+		s.RetryInterval = p.RetryInterval.Duration
 	}
 }
 

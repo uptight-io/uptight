@@ -67,7 +67,7 @@
 <dt>Check</dt>
 <dd><a href="<%= view.checkHref(e.check) %>"><strong><%= e.check %></strong></a> <span class="badge"><%= e.type %></span> <span class="badge"><%= e.env %></span> <span class="badge"><%= e.severity %></span></dd>
 <dt>Alerts after</dt>
-<dd>about <%= view.duration(e.alert_after_ms) %> <span class="help-text">every <%= view.duration(e.interval_ms) %>, <%= e.fail_threshold %> <%= Number(e.fail_threshold) === 1 ? 'failure' : 'failures in a row' %></span></dd>
+<dd>about <%= view.duration(e.alert_after_ms) %> <span class="help-text">every <%= view.duration(e.interval_ms) %><% if (Number.isInteger(e.retry_interval_ms) && e.retry_interval_ms > 0) { %> (<%= e.retry_interval_ms >= 1000 ? view.duration(e.retry_interval_ms) : `${e.retry_interval_ms}ms` %> retry while down)<% } %>, <%= e.fail_threshold %> <%= Number(e.fail_threshold) === 1 ? 'failure' : 'failures in a row' %></span></dd>
 <dt>Matched rules</dt>
 <dd><% if ((e.rules || []).length) { %><%= e.rules.join(' → ') %><% } else { %><span class="help-text">none</span><% } %></dd>
 <dt>Notifies</dt>

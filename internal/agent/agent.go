@@ -239,8 +239,10 @@ type Agent struct {
 	diskSeen    map[string]diskSeen // by mount point: the settle delay
 	diskPrimed  bool                // the first disk selection is done
 
-	runNowWait  map[string]time.Time // check name → when its run-now was started
-	runNowKinds map[string]string    // check name → kind, of the current assignment
+	runNowWait   map[string]time.Time     // check name → when its run-now was started
+	runNowKinds  map[string]string        // check name → kind, of the current assignment
+	retrySpecs   map[string]time.Duration // check name → effective retry interval when shorter than interval
+	retryingDown map[string]bool          // check name → last result was StatusDown while retry_interval is active
 
 	// redetectHost asks the next observe pass to detect the host
 	// measurement source again (set by every discovery pass).
@@ -794,9 +796,29 @@ func (a *Agent) handleResult(name string, r check.Result) {
 		slog.Error("buffer result", "check", name, "error", err)
 		return
 	}
-	if a.buf.Len() >= pushSignalAt || a.takeRunNowWait(name) {
+	if a.buf.Len() >= pushSignalAt || a.takeRunNowWait(name) || a.shouldPushRetry(name, r.Status) {
 		a.signalPush()
 	}
+}
+
+func (a *Agent) shouldPushRetry(name string, status check.Status) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	retry, ok := a.retrySpecs[name]
+	if !ok {
+		return false
+	}
+	wasDown := a.retryingDown[name]
+	isDown := status == check.StatusDown
+	if isDown {
+		if a.retryingDown == nil {
+			a.retryingDown = map[string]bool{}
+		}
+		a.retryingDown[name] = true
+	} else if wasDown {
+		delete(a.retryingDown, name)
+	}
+	return (isDown && retry < a.pushEvery) || isDown != wasDown
 }
 
 // signalPush asks the push loop to push now (coalesced).
@@ -937,11 +959,30 @@ func (a *Agent) applyAssignment(as agentproto.Assignment) {
 		}
 		kinds[c.Name] = c.Kind
 	}
-	a.sched.Update(a.buildJobs(as))
+	jobs := a.buildJobs(as)
+	retrySpecs := map[string]time.Duration{}
+	for _, j := range jobs {
+		if j.RetryInterval > 0 && j.RetryInterval < j.Interval {
+			retrySpecs[j.Name] = j.RetryInterval
+		}
+	}
+	a.mu.Lock()
+	if a.retrySpecs == nil {
+		a.retrySpecs = map[string]time.Duration{}
+	}
+	maps.Copy(a.retrySpecs, retrySpecs)
+	a.mu.Unlock()
+	a.sched.Update(jobs)
 	a.mu.Lock()
 	a.assignVer = as.Version
 	a.diskTargets = targets
 	a.runNowKinds = kinds
+	a.retrySpecs = retrySpecs
+	for name := range a.retryingDown {
+		if _, ok := retrySpecs[name]; !ok {
+			delete(a.retryingDown, name)
+		}
+	}
 	a.mu.Unlock()
 }
 
@@ -956,12 +997,18 @@ func (a *Agent) buildJobs(as agentproto.Assignment) []scheduler.Job {
 		}
 		raw, _ := json.Marshal(spec)
 		sum := sha256.Sum256(raw)
+		iv := centralInterval(spec.IntervalMS, defaultCheckInterval)
+		var retry time.Duration
+		if spec.RetryIntervalMS > 0 {
+			retry = centralInterval(spec.RetryIntervalMS, 0)
+		}
 		jobs = append(jobs, scheduler.Job{
-			Name:     spec.Name,
-			Interval: centralInterval(spec.IntervalMS, defaultCheckInterval),
-			Timeout:  positive(time.Duration(spec.TimeoutMS)*time.Millisecond, defaultCheckTimeout),
-			Checker:  c,
-			Version:  hex.EncodeToString(sum[:]),
+			Name:          spec.Name,
+			Interval:      iv,
+			RetryInterval: retry,
+			Timeout:       positive(time.Duration(spec.TimeoutMS)*time.Millisecond, defaultCheckTimeout),
+			Checker:       c,
+			Version:       hex.EncodeToString(sum[:]),
 		})
 	}
 	return jobs

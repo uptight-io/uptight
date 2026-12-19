@@ -272,6 +272,9 @@ Vulnerability alert · owned by central
 <% const st = d.settings || {}; -%>
 <ul class="list compact">
 <li>Interval: <%= view.duration(st.interval_ms) %></li>
+<% if (Number.isInteger(st.retry_interval_ms) && st.retry_interval_ms > 0) { -%>
+<li>Retry interval (while down): <%= st.retry_interval_ms >= 1000 ? view.duration(st.retry_interval_ms) : `${st.retry_interval_ms}ms` %></li>
+<% } -%>
 <li>Timeout: <%= view.duration(st.timeout_ms) %></li>
 <li>Fails before alert: <%= st.fail_threshold %></li>
 <li>Recoveries to clear: <%= st.recovery_threshold %></li>

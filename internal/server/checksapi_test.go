@@ -1357,3 +1357,65 @@ func TestResultViewStatusLabel(t *testing.T) {
 	require.Equal(t, "down", resultView(store.ResultRecord{Status: check.StatusDown}, "http").StatusLabel)
 	require.Equal(t, "up", resultView(store.ResultRecord{Status: check.StatusUp}, "disk").StatusLabel)
 }
+
+func TestCheckDetailRetryInterval(t *testing.T) {
+	st := openStore(t, testutil.NewDB(t))
+	tg := newTarget(t, http.StatusOK)
+	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+	ctx := context.Background()
+	raw := `channels:
+  - name: hook
+    type: webhook
+    url: http://127.0.0.1:1
+alert_rules:
+  - name: all
+    channels: [hook]
+defaults:
+  retry_interval: 15s
+checks:
+  - name: site
+    type: http
+    env: prod
+    severity: critical
+    url: ` + tg.URL + `
+  - name: fast
+    type: http
+    env: prod
+    severity: critical
+    interval: 10s
+    url: ` + tg.URL + `
+  - name: optout
+    type: http
+    env: prod
+    severity: critical
+    retry_interval: 0s
+    url: ` + tg.URL + `
+`
+	require.NoError(t, s.Apply(ctx, loadConfig(t, raw), "rev1"))
+	hs := httptest.NewServer(s.Handler())
+	t.Cleanup(hs.Close)
+
+	var d CheckDetail
+	code, body := get(t, hs.URL+"/api/v1/checks/site", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &d))
+	require.Equal(t, int64(15000), d.Settings.RetryIntervalMS)
+
+	d = CheckDetail{}
+	code, body = get(t, hs.URL+"/api/v1/checks/fast", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &d))
+	require.Zero(t, d.Settings.RetryIntervalMS, "retry_interval >= interval is omitted")
+
+	d = CheckDetail{}
+	code, body = get(t, hs.URL+"/api/v1/checks/optout", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &d))
+	require.Zero(t, d.Settings.RetryIntervalMS, "0s opts out")
+
+	d = CheckDetail{}
+	code, body = get(t, hs.URL+"/api/v1/checks/uptight-config", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &d))
+	require.Zero(t, d.Settings.RetryIntervalMS, "internal check omits retry_interval_ms")
+}

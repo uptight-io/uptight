@@ -765,6 +765,24 @@ test('check page shows max_ms of a flow as a step default', async t => {
   assert.ok(!cfg.includes('Degraded when slower than'));
 });
 
+test('check page shows the effective retry_interval when valid', async t => {
+  const base = { interval_ms: 60000, timeout_ms: 10000, fail_threshold: 2, recovery_threshold: 2 };
+  const { app, state: s } = await withApp(t, { detail: detail({ settings: { ...base, retry_interval_ms: 15000 } }) });
+  let { body } = await get(app, '/checks/portal');
+  assert.ok(section(body, 'tab-config').includes('Retry interval (while down): 15s'));
+
+  s.detail = detail({ settings: { ...base, retry_interval_ms: 500 } });
+  ({ body } = await get(app, '/checks/portal'));
+  assert.ok(section(body, 'tab-config').includes('Retry interval (while down): 500ms'));
+
+  for (const bad of [-1, 0, 1.5, '<b>9', '15000', null]) {
+    s.detail = detail({ settings: { ...base, retry_interval_ms: bad } });
+    ({ body } = await get(app, '/checks/portal'));
+    assert.ok(!body.includes('Retry interval'), String(bad));
+    assert.ok(!body.includes('<b>9'));
+  }
+});
+
 test('check definition escapes basic_auth values', async t => {
   const { app } = await withApp(t, {
     detail: detail({

@@ -87,3 +87,25 @@ func TestValidateConfigQuiet(t *testing.T) {
 	_, err = validateYAML(t, "defaults:\n  config_quiet: -1m\n"+head, ValidateOptions{})
 	require.ErrorContains(t, err, "config_quiet must be between")
 }
+
+func TestEffectiveRetryInterval(t *testing.T) {
+	dur := func(d time.Duration) *Duration { return &Duration{d} }
+	c := Check{Name: "api", Type: "http", Env: "prod"}
+	require.Equal(t, time.Duration(0), Effective(Defaults{}, c).RetryInterval)
+
+	d := Defaults{
+		SettingsPatch: SettingsPatch{RetryInterval: dur(20 * time.Second)},
+		ByType:        map[string]SettingsPatch{"http": {RetryInterval: dur(10 * time.Second)}},
+		Overrides: []Override{{
+			Match:         Match{Env: StringList{"prod"}},
+			SettingsPatch: SettingsPatch{RetryInterval: dur(5 * time.Second)},
+		}},
+	}
+	require.Equal(t, 5*time.Second, Effective(d, c).RetryInterval)
+	require.Equal(t, 10*time.Second, Effective(d, Check{Type: "http", Env: "dev"}).RetryInterval)
+	require.Equal(t, 20*time.Second, Effective(d, Check{Type: "tcp", Env: "dev"}).RetryInterval)
+
+	own := c
+	own.RetryInterval = dur(0)
+	require.Equal(t, time.Duration(0), Effective(d, own).RetryInterval, "0s turns retry_interval off")
+}

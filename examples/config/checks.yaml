@@ -1,5 +1,6 @@
 defaults:
   interval: 60s
+  retry_interval: 15s            # rerun down checks every 15s (warnings keep interval)
   cert_warn_days: 5              # built-in default; shown for the override below
   by_type:
     http:      { timeout: 30s, max_ms: 16000 }    # slower than 16 s is degraded (0.6.1)

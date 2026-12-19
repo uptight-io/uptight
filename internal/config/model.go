@@ -43,6 +43,11 @@ type SettingsPatch struct {
 	// only and needs the Team edition. The json tag keeps the JSON of a
 	// check without the key unchanged (stored specs).
 	ForecastWarnDays *int `yaml:"forecast_warn_days,omitempty" json:",omitempty"`
+	// RetryInterval is how often a failing (down) check reruns instead of
+	// waiting for Interval (0s turns the faster retry off). Warnings and
+	// unknown results keep Interval. The json tag keeps the JSON of a check
+	// without the key unchanged (stored specs).
+	RetryInterval *Duration `yaml:"retry_interval,omitempty" json:",omitempty"`
 }
 
 // MaxForecastWarnDays is the largest forecast_warn_days: the forecast's
@@ -746,7 +751,7 @@ func (c *AgentCheck) UnmarshalYAML(n *yaml.Node) error {
 		return err
 	}
 	if err := checkKeys(n, "name", "kind", "target", "severity", "on", "interval", "timeout",
-		"fail_threshold", "recovery_threshold", "intermittent", "expect", "health_url", "extra_channels",
+		"fail_threshold", "recovery_threshold", "retry_interval", "intermittent", "expect", "health_url", "extra_channels",
 		"disk", "cpu", "memory", "io"); err != nil {
 		return err
 	}
