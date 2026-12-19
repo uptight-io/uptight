@@ -2,6 +2,10 @@
 # and a rule. Nothing here can send anything outside the machine: the one
 # channel is a webhook to a local receiver that accepts and drops it.
 # payments-api is down on purpose (a closed local port), to show an incident.
+defaults:
+  by_type:
+    http: { retry_interval: 15s }
+
 checks:
   - name: wikipedia
     type: http

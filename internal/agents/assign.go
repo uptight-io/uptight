@@ -432,8 +432,9 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		}
 		spec := agentproto.CheckSpec{
 			Name: name, Kind: ac.Kind, Target: identity,
-			IntervalMS: int(st.Interval.Milliseconds()), TimeoutMS: int(st.Timeout.Milliseconds()),
-			Expect: agentSpecExpect(ac.Expect, maxMS),
+			IntervalMS: int(st.Interval.Milliseconds()), RetryIntervalMS: retryIntervalMS(st),
+			TimeoutMS: int(st.Timeout.Milliseconds()),
+			Expect:    agentSpecExpect(ac.Expect, maxMS),
 		}
 		if ac.Kind == "http" || (processKind(ac.Kind) && ac.HealthURL != "") {
 			spec.CertWarnDays = st.CertWarnDays
@@ -519,7 +520,8 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 		st := config.Effective(cfg.Defaults, c)
 		spec := agentproto.CheckSpec{
 			Name: name, Kind: d.kind, Target: d.identity,
-			IntervalMS: int(st.Interval.Milliseconds()), TimeoutMS: int(st.Timeout.Milliseconds()),
+			IntervalMS: int(st.Interval.Milliseconds()), RetryIntervalMS: retryIntervalMS(st),
+			TimeoutMS: int(st.Timeout.Milliseconds()),
 		}
 		switch {
 		case d.kind == "disk":
@@ -590,6 +592,13 @@ func Compute(cfg *config.Config, in AgentInput, decisions []Decision) Output {
 	}
 	out.Assignment.Version = out.Assignment.ComputeVersion()
 	return out
+}
+
+func retryIntervalMS(st config.Settings) int {
+	if st.RetryInterval > 0 && st.RetryInterval < st.Interval {
+		return int(st.RetryInterval.Milliseconds())
+	}
+	return 0
 }
 
 // verdict decides one item: the agent's own decision, else the global one,

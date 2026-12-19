@@ -419,6 +419,29 @@ func TestComputeKeepsMissingDisk(t *testing.T) {
 	require.NotNil(t, d.Spec.Disk)
 }
 
+func TestComputeRetryInterval(t *testing.T) {
+	cfg := &config.Config{
+		Defaults: config.Defaults{
+			SettingsPatch: config.SettingsPatch{RetryInterval: &config.Duration{Duration: 10 * time.Second}},
+			ByType: map[string]config.SettingsPatch{
+				"disk": {RetryInterval: &config.Duration{Duration: 15 * time.Second}},
+			},
+		},
+		AgentChecks: []config.AgentCheck{
+			{Name: "redis", Kind: "tcp", Target: "127.0.0.1:6379", Severity: "critical", On: sel("app-*", nil)},
+			{Name: "no-retry", Kind: "tcp", Target: "127.0.0.1:6380", Severity: "critical", On: sel("app-*", nil),
+				SettingsPatch: config.SettingsPatch{RetryInterval: &config.Duration{Duration: 0}}},
+			{Name: "too-slow", Kind: "tcp", Target: "127.0.0.1:6381", Severity: "critical", On: sel("app-*", nil),
+				SettingsPatch: config.SettingsPatch{RetryInterval: &config.Duration{Duration: 30 * time.Second}}},
+		},
+	}
+	o := Compute(cfg, AgentInput{ID: "a1", DisplayHost: "app-01", Inventory: diskInv("/")}, nil)
+	require.Equal(t, 10000, find(t, o, "app-01:redis").Spec.RetryIntervalMS)
+	require.Zero(t, find(t, o, "app-01:no-retry").Spec.RetryIntervalMS)
+	require.Zero(t, find(t, o, "app-01:too-slow").Spec.RetryIntervalMS)
+	require.Equal(t, 15000, find(t, o, "app-01:disk:root").Spec.RetryIntervalMS)
+}
+
 func TestComputeDiskIgnoredWhileMissing(t *testing.T) {
 	prev := map[string]string{"disk|/data": "app-01:disk:data"}
 	o := Compute(&config.Config{}, AgentInput{ID: "a1", DisplayHost: "app-01", Previous: prev},

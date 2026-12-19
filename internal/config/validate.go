@@ -261,6 +261,7 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 		v.validateStatusPage(it, p, serviceNames)
 	}
 	v.warnMaxMS(cfg)
+	v.warnRetryInterval(cfg)
 	v.warnProcessTagSelectors(cfg)
 	if !hasCatchAll {
 		v.warnings = append(v.warnings, "alert_rules: no rule with an empty match; uptight's own alerts will go to every channel")
@@ -274,17 +275,29 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 
 func (v *validator) validateDefaults(d Defaults) {
 	emit := func(field, msg string) { v.problems = append(v.problems, "defaults: "+field+": "+msg) }
+	warn := func(field, msg string) { v.warnings = append(v.warnings, "defaults: "+field+": "+msg) }
+	warnBlockRetry := func(p SettingsPatch, prefix string) {
+		if p.RetryInterval != nil && p.RetryInterval.Duration > 0 && p.Interval != nil && p.Interval.Duration > 0 &&
+			p.RetryInterval.Duration >= p.Interval.Duration {
+			warn(prefix+"retry_interval", fmt.Sprintf("retry_interval %s is not below interval %s, so failing checks will keep interval",
+				p.RetryInterval.Duration, p.Interval.Duration))
+		}
+	}
 	v.patch(d.SettingsPatch, "", emit)
+	warnBlockRetry(d.SettingsPatch, "")
 	types := make([]string, 0, len(d.ByType))
 	for t := range d.ByType {
 		types = append(types, t)
 	}
 	sort.Strings(types)
-	warn := func(field, msg string) { v.warnings = append(v.warnings, "defaults: "+field+": "+msg) }
 	for _, t := range types {
 		v.patch(d.ByType[t], "by_type."+t+".", emit)
+		warnBlockRetry(d.ByType[t], "by_type."+t+".")
 		if d.ByType[t].ForecastWarnDays != nil && t != "disk" {
 			warn("by_type."+t+".forecast_warn_days", "acts on disk checks only; it does nothing here")
+		}
+		if d.ByType[t].RetryInterval != nil && t == kinds.HeartbeatType {
+			warn("by_type."+t+".retry_interval", "heartbeat checks are evaluated on central sweep, not scheduled; it does nothing here")
 		}
 		if t == "internal" {
 			warn("by_type."+t, `type "internal" (uptight-config) takes no defaults; this entry applies to nothing`)
@@ -295,13 +308,15 @@ func (v *validator) validateDefaults(d Defaults) {
 		}
 	}
 	for i, o := range d.Overrides {
-		v.patch(o.SettingsPatch, fmt.Sprintf("overrides[%d].", i), emit)
-		v.matchValues(matchDefaults, fmt.Sprintf("overrides[%d].match.", i), o.Match.Type, o.Match.Severity, nil, warn)
+		prefix := fmt.Sprintf("overrides[%d].", i)
+		v.patch(o.SettingsPatch, prefix, emit)
+		warnBlockRetry(o.SettingsPatch, prefix)
+		v.matchValues(matchDefaults, prefix+"match.", o.Match.Type, o.Match.Severity, nil, warn)
 		if len(o.Match.Service) > 0 {
-			emit(fmt.Sprintf("overrides[%d].match.service", i), "not supported here")
+			emit(prefix+"match.service", "not supported here")
 		}
 		if len(o.Match.Level) > 0 {
-			emit(fmt.Sprintf("overrides[%d].match.level", i), "not supported here")
+			emit(prefix+"match.level", "not supported here")
 		}
 	}
 }
@@ -330,6 +345,9 @@ func (v *validator) patch(p SettingsPatch, prefix string, emit func(field, msg s
 	}
 	if p.ForecastWarnDays != nil && (*p.ForecastWarnDays < 0 || *p.ForecastWarnDays > MaxForecastWarnDays) {
 		emit(prefix+"forecast_warn_days", fmt.Sprintf("forecast_warn_days must be between 0 (off) and %d", MaxForecastWarnDays))
+	}
+	if p.RetryInterval != nil && p.RetryInterval.Duration < 0 {
+		emit(prefix+"retry_interval", "retry_interval must be >= 0 (0s turns it off)")
 	}
 	if ip := p.Intermittent; ip != nil {
 		if ip.Of != nil && !validIntermittentOf(*ip.Of) {
@@ -371,15 +389,8 @@ func (v *validator) validateIntermittent(cfg *Config) {
 		check(item{c.File, "check", c.Name}, cfg.Defaults, c)
 	}
 	for _, ac := range cfg.AgentChecks {
-		typ := ac.Kind
-		switch ac.Kind {
-		case "tcp":
-			typ = "agent-tcp"
-		case "http":
-			typ = "agent-http"
-		}
 		check(item{ac.File, "agent_check", ac.Name}, cfg.Defaults,
-			Check{Name: ac.Name, Type: typ, Severity: ac.Severity, SettingsPatch: ac.SettingsPatch})
+			Check{Name: ac.Name, Type: agentCheckType(ac.Kind), Severity: ac.Severity, SettingsPatch: ac.SettingsPatch})
 	}
 }
 
@@ -1660,16 +1671,7 @@ func (v *validator) warnMaxMS(cfg *Config) {
 	// name, unknown here: evaluate them with only the overrides that do
 	// not depend on the host, and skip an object a host-dependent
 	// override could change (Judgment call g).
-	hubOnly := cfg.Defaults
-	var hostDep []Override
-	hubOnly.Overrides = nil
-	for _, o := range cfg.Defaults.Overrides {
-		if len(o.Match.Env) == 0 && len(o.Match.Tags) == 0 && len(o.Match.Check) == 0 {
-			hubOnly.Overrides = append(hubOnly.Overrides, o)
-		} else {
-			hostDep = append(hostDep, o)
-		}
-	}
+	hubOnly, hostDep := hubOnlyDefaults(cfg.Defaults)
 	agentObject := func(it item, kind int, sc Check, ownTimeout bool, own *Expect) {
 		ownMS := 0
 		if own != nil && own.MaxMS > 0 {
@@ -1703,14 +1705,8 @@ func (v *validator) warnMaxMS(cfg *Config) {
 	}
 	healthKind := func(k string) bool { return k == "pm2" || k == "java" || k == "node" || k == "systemd" }
 	for _, ac := range cfg.AgentChecks {
-		typ := ac.Kind
-		switch {
-		case ac.Kind == "http":
-			typ = "agent-http"
-		case ac.Kind == "tcp":
-			typ = "agent-tcp"
-		case healthKind(ac.Kind) && ac.HealthURL != "":
-		default:
+		typ := agentCheckType(ac.Kind)
+		if typ != "agent-http" && typ != "agent-tcp" && !(healthKind(ac.Kind) && ac.HealthURL != "") {
 			continue
 		}
 		sc := Check{Name: ac.Name, Type: typ, Severity: ac.Severity, SettingsPatch: ac.SettingsPatch}
@@ -1814,6 +1810,143 @@ func (v *validator) emitMaxMS(objs []maxMSObject) {
 			v.warnings = append(v.warnings, fmt.Sprintf("defaults: max_ms %d is not below timeout %s for %d %s (%s), %s",
 				k.ms, k.timeout, len(g), kind, names(g), maxMSHint))
 		}
+	}
+}
+
+func hubOnlyDefaults(d Defaults) (hubOnly Defaults, hostDep []Override) {
+	hubOnly = d
+	hubOnly.Overrides = nil
+	for _, o := range d.Overrides {
+		if len(o.Match.Env) == 0 && len(o.Match.Tags) == 0 && len(o.Match.Check) == 0 {
+			hubOnly.Overrides = append(hubOnly.Overrides, o)
+		} else {
+			hostDep = append(hostDep, o)
+		}
+	}
+	return hubOnly, hostDep
+}
+
+func agentCheckType(kind string) string {
+	switch kind {
+	case "tcp":
+		return "agent-tcp"
+	case "http":
+		return "agent-http"
+	}
+	return kind
+}
+
+// warnRetryInterval warns when an effective positive retry_interval is not
+// below the effective interval (so failing checks will not rerun sooner).
+func (v *validator) warnRetryInterval(cfg *Config) {
+	type retryObj struct {
+		it       item
+		kind     int // 0=checks, 1=agent checks, 2=discovery rules
+		explicit bool
+		retry    time.Duration
+		interval time.Duration
+	}
+	var objs []retryObj
+	checkOne := func(it item, kind int, explicit bool, s Settings) {
+		if s.Interval <= 0 || s.RetryInterval <= 0 || s.RetryInterval < s.Interval {
+			return
+		}
+		objs = append(objs, retryObj{it: it, kind: kind, explicit: explicit, retry: s.RetryInterval, interval: s.Interval})
+	}
+	for _, c := range cfg.Checks {
+		explicit := c.RetryInterval != nil && c.RetryInterval.Duration > 0
+		checkOne(item{c.File, "check", c.Name}, 0, explicit, Effective(cfg.Defaults, c))
+	}
+	hubOnly, hostDep := hubOnlyDefaults(cfg.Defaults)
+	agentOne := func(it item, kind int, sc Check) {
+		ownRetry := sc.RetryInterval != nil
+		ownInterval := sc.Interval != nil
+		for _, o := range hostDep {
+			if !(Match{Type: o.Match.Type, Severity: o.Match.Severity}).MatchesCheck(sc) {
+				continue
+			}
+			if (o.RetryInterval != nil && !ownRetry) || (o.Interval != nil && !ownInterval) {
+				return
+			}
+		}
+		explicit := sc.RetryInterval != nil && sc.RetryInterval.Duration > 0
+		checkOne(it, kind, explicit, Effective(hubOnly, sc))
+	}
+	for _, ac := range cfg.AgentChecks {
+		sc := Check{Name: ac.Name, Type: agentCheckType(ac.Kind), Severity: ac.Severity, SettingsPatch: ac.SettingsPatch}
+		agentOne(item{ac.File, "agent_check", ac.Name}, 1, sc)
+	}
+	for _, r := range cfg.Discovery.Rules {
+		if r.Action != "watch" {
+			continue
+		}
+		sev := r.Severity
+		if sev == "" {
+			sev = cfg.Discovery.Severity[r.Kind]
+		}
+		if sev == "" {
+			sev = "critical"
+		}
+		agentOne(item{r.File, "discovery_rule", r.Name}, 2, Check{Type: r.Kind, Severity: sev})
+	}
+
+	type key struct {
+		kind     int
+		inherit  bool
+		retry    time.Duration
+		interval time.Duration
+	}
+	groups := map[key][]retryObj{}
+	var keys []key
+	for _, o := range objs {
+		if o.it.file == UIFile || (o.explicit && o.kind != 0) {
+			v.warn(o.it, fmt.Sprintf("retry_interval %s is not below interval %s, so failing checks keep %s (set a shorter retry_interval, or 0s to turn it off)",
+				o.retry, o.interval, o.interval))
+			continue
+		}
+		k := key{o.kind, !o.explicit, o.retry, o.interval}
+		if _, ok := groups[k]; !ok {
+			keys = append(keys, k)
+		}
+		groups[k] = append(groups[k], o)
+	}
+	slices.SortFunc(keys, func(a, b key) int {
+		switch {
+		case a.kind != b.kind:
+			return a.kind - b.kind
+		case a.inherit != b.inherit:
+			if a.inherit {
+				return 1
+			}
+			return -1
+		case a.retry != b.retry:
+			return cmp.Compare(a.retry, b.retry)
+		}
+		return cmp.Compare(a.interval, b.interval)
+	})
+	for _, k := range keys {
+		g := groups[k]
+		if !k.inherit || len(g) == 1 {
+			for _, o := range g {
+				src := ""
+				if k.inherit {
+					src = " (inherited from defaults)"
+				}
+				v.warn(o.it, fmt.Sprintf("retry_interval %s%s is not below interval %s, so failing checks keep %s (set a shorter retry_interval, or 0s to turn it off)",
+					o.retry, src, o.interval, o.interval))
+			}
+			continue
+		}
+		var ns []string
+		for _, o := range g[:min(len(g), maxMSGroupMax)] {
+			ns = append(ns, o.it.name)
+		}
+		names := strings.Join(ns, ", ")
+		if len(g) > maxMSGroupMax {
+			names += fmt.Sprintf(" and %d more", len(g)-maxMSGroupMax)
+		}
+		v.warnings = append(v.warnings, fmt.Sprintf("defaults: retry_interval %s is not below interval %s for %d %s (%s), so failing checks keep %s (set a shorter retry_interval, or 0s to turn it off)",
+			k.retry, k.interval, len(g), maxMSKinds[k.kind], names, k.interval))
 	}
 }
 

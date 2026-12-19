@@ -58,3 +58,15 @@ test('internal, vulnerability and thin details', () => {
   assert.equal(howCheckWorks(null), null);
   assert.match(howCheckWorks({ check: { type: 'weird' } }).summary, /a weird check/);
 });
+
+test('howCheckWorks describes retry_interval on scheduled checks only', () => {
+  const h = howCheckWorks(d({ file: 'checks/portal.yaml' }, { settings: { ...SETTINGS, retry_interval_ms: 15000 } }));
+  assert.ok(h.lines.includes('While down, it retries every 15s instead of waiting 1m (warnings keep 1m).'));
+
+  const sub = howCheckWorks(d({ file: 'checks/portal.yaml' }, { settings: { ...SETTINGS, retry_interval_ms: 500 } }));
+  assert.ok(sub.lines.includes('While down, it retries every 500ms instead of waiting 1m (warnings keep 1m).'));
+
+  const ds = howCheckWorks(d({ type: 'disk', owner: 'source', source: 'data_source', host: 'db-01', tags: { source: 'telegraf' } },
+    { settings: { ...SETTINGS, retry_interval_ms: 15000 } }));
+  assert.ok(!ds.lines.some(l => l.includes('retries every')));
+});

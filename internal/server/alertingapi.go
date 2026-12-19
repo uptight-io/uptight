@@ -97,11 +97,12 @@ type RouteExplanation struct {
 	Level         string   `json:"level"`
 	Rules         []string `json:"rules"`
 	Channels      []string `json:"channels"`
-	RemindEveryMS int64    `json:"remind_every_ms"`
-	IntervalMS    int64    `json:"interval_ms"`
-	FailThreshold int      `json:"fail_threshold"`
-	// AlertAfterMS is interval x fail_threshold: about how long the check
-	// must keep failing before the alert goes out.
+	RemindEveryMS   int64    `json:"remind_every_ms"`
+	IntervalMS      int64    `json:"interval_ms"`
+	RetryIntervalMS int64    `json:"retry_interval_ms,omitempty"`
+	FailThreshold   int      `json:"fail_threshold"`
+	// AlertAfterMS is about how long the check must keep failing before the
+	// alert goes out (accounting for retry_interval_ms when level is down).
 	AlertAfterMS int64 `json:"alert_after_ms"`
 	// Escalations are the chains of the matched rules, in name order.
 	Escalations []ExplainEscalation `json:"escalations"`
@@ -304,6 +305,14 @@ func explainRoute(rt *Runtime, lcs []LiveCheck, name string, level check.Status,
 		RemindEveryMS: route.RemindEvery.Milliseconds(), IntervalMS: lc.Settings.Interval.Milliseconds(),
 		FailThreshold: lc.Settings.FailThreshold}
 	ex.AlertAfterMS = ex.IntervalMS * int64(ex.FailThreshold)
+	if level == check.StatusDown {
+		if retryMS := detailRetryIntervalMS(lc); retryMS > 0 {
+			ex.RetryIntervalMS = retryMS
+			if ex.FailThreshold > 1 {
+				ex.AlertAfterMS = ex.IntervalMS + int64(ex.FailThreshold-1)*retryMS
+			}
+		}
+	}
 	if ex.Rules == nil {
 		ex.Rules = []string{}
 	}

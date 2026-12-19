@@ -282,3 +282,23 @@ func TestAlertingExplainEscalationFollowsOverride(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, body)
 	require.Equal(t, []string{"c"}, explain().Escalations[0].Steps[1].NowGoesTo, "the override is who is on call now")
 }
+
+func TestExplainRouteRetryInterval(t *testing.T) {
+	rt, lcs := alertingFixture()
+	for i := range lcs {
+		if lcs[i].Name == "a" {
+			lcs[i].Settings.Interval = 5 * time.Minute
+			lcs[i].Settings.RetryInterval = 30 * time.Second
+			lcs[i].Settings.FailThreshold = 3
+		}
+	}
+	down, ok := explainRoute(rt, lcs, "a", check.StatusDown, nil)
+	require.True(t, ok)
+	require.Equal(t, int64(30000), down.RetryIntervalMS)
+	require.Equal(t, int64((5*time.Minute+2*30*time.Second)/time.Millisecond), down.AlertAfterMS)
+
+	warn, ok := explainRoute(rt, lcs, "a", check.StatusWarning, nil)
+	require.True(t, ok)
+	require.Zero(t, warn.RetryIntervalMS, "warnings never retry")
+	require.Equal(t, int64((3*5*time.Minute)/time.Millisecond), warn.AlertAfterMS)
+}

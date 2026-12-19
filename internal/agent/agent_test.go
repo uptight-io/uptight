@@ -608,3 +608,40 @@ func TestSkippedPM2DaemonChildrenNotObserved(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentRetryIntervalJobsAndFastPush(t *testing.T) {
+	captureLogs(t)
+	fx := newFixture(t, "https://127.0.0.1:1", "")
+	a := startAgent(t, fx)
+	as := agentproto.Assignment{
+		Version: "v-retry",
+		Checks: []agentproto.CheckSpec{
+			{Name: "web-1:fast", Kind: "pm2", Target: "fast", IntervalMS: 30000, RetryIntervalMS: 500, TimeoutMS: 1000},
+			{Name: "web-1:slow", Kind: "pm2", Target: "slow", IntervalMS: 60000, RetryIntervalMS: 20000, TimeoutMS: 1000},
+		},
+	}
+	jobs := a.buildJobs(as)
+	require.Len(t, jobs, 2)
+	require.Equal(t, 30*time.Second, jobs[0].Interval)
+	require.Equal(t, minCentralInterval, jobs[0].RetryInterval, "retry_interval clamps at minCentralInterval")
+	require.Equal(t, 20*time.Second, jobs[1].RetryInterval)
+
+	a.mu.Lock()
+	a.retrySpecs = map[string]time.Duration{
+		"web-1:fast": jobs[0].RetryInterval,
+		"web-1:slow": jobs[1].RetryInterval,
+	}
+	a.mu.Unlock()
+
+	// Fast retry (< pushEvery=15s) signals immediate push on StatusDown and once on recovery.
+	require.True(t, a.shouldPushRetry("web-1:fast", check.StatusDown))
+	require.True(t, a.shouldPushRetry("web-1:fast", check.StatusDown))
+	require.True(t, a.shouldPushRetry("web-1:fast", check.StatusWarning), "transition out of down signals push")
+	require.False(t, a.shouldPushRetry("web-1:fast", check.StatusWarning))
+
+	// Slow retry (>= pushEvery=15s) signals on transitions only, letting pushLoop batch repeats.
+	require.True(t, a.shouldPushRetry("web-1:slow", check.StatusDown))
+	require.False(t, a.shouldPushRetry("web-1:slow", check.StatusDown))
+	require.True(t, a.shouldPushRetry("web-1:slow", check.StatusUp))
+	require.False(t, a.shouldPushRetry("web-1:slow", check.StatusUp))
+}

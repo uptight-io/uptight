@@ -290,11 +290,12 @@ type Assignment struct {
 // container identity for container, or the runtime name for
 // container-runtime.
 type CheckSpec struct {
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"`
-	Target     string    `json:"target"`
-	IntervalMS int       `json:"interval_ms"`
-	TimeoutMS  int       `json:"timeout_ms"`
+	Name            string    `json:"name"`
+	Kind            string    `json:"kind"`
+	Target          string    `json:"target"`
+	IntervalMS      int       `json:"interval_ms"`
+	RetryIntervalMS int       `json:"retry_interval_ms,omitempty"`
+	TimeoutMS       int       `json:"timeout_ms"`
 	HealthURL  string    `json:"health_url,omitempty"`
 	Expect     *Expect   `json:"expect,omitempty"`
 	Disk       *DiskSpec `json:"disk,omitempty"`
