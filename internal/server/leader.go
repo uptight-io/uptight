@@ -307,6 +307,7 @@ func (s *Server) startLeaderLoops(f store.Fence) {
 	wg.Go(func() { s.maintainLoop(lctx) })
 	wg.Go(func() { s.forecastLoop(lctx) })
 	wg.Go(func() { s.pullSourcesLoop(lctx) })
+	wg.Go(func() { s.digestLoop(lctx, f) })
 	if s.sc.Deadman.URL != "" {
 		wg.Go(func() { s.deadmanLoop(lctx, f) })
 	}

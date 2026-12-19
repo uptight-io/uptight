@@ -410,6 +410,9 @@ type Config struct {
 	// VulnerabilityRemediation is the vulnerability_remediation key (git
 	// only, one file); nil when absent, which means off.
 	VulnerabilityRemediation *VulnerabilityRemediation
+	// DailyDigest configures a daily summary of open down incidents and
+	// source/config errors (git only, one file); nil when absent (off).
+	DailyDigest *DailyDigest
 	// Sources are the host data sources (git only; see sources.go).
 	Sources []Source
 }

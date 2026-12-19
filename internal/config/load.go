@@ -33,6 +33,8 @@ type fileDoc struct {
 
 	VulnerabilityRemediation *VulnerabilityRemediation `yaml:"vulnerability_remediation,omitempty"`
 
+	DailyDigest *DailyDigest `yaml:"daily_digest,omitempty"`
+
 	Sources []Source `yaml:"sources,omitempty"`
 }
 
@@ -66,7 +68,8 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 		Escalations: doc.Escalations, OnCall: doc.OnCall,
 		MaintenanceAnnounce: doc.MaintenanceAnnounce, AgentUpgrades: doc.AgentUpgrades,
 		VulnerabilityAlerts: doc.VulnerabilityAlerts, Sources: doc.Sources,
-		VulnerabilityRemediation: doc.VulnerabilityRemediation}
+		VulnerabilityRemediation: doc.VulnerabilityRemediation,
+		DailyDigest:              doc.DailyDigest}
 	if doc.Defaults != nil {
 		cfg.Defaults = *doc.Defaults
 	}
@@ -112,6 +115,9 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 	if cfg.VulnerabilityRemediation != nil {
 		cfg.VulnerabilityRemediation.File = rel
 	}
+	if cfg.DailyDigest != nil {
+		cfg.DailyDigest.File = rel
+	}
 	if doc.Discovery != nil {
 		cfg.Discovery = *doc.Discovery
 		for i := range cfg.Discovery.Rules {
@@ -126,7 +132,7 @@ func LoadBytes(data []byte, rel string) (*Config, bool, bool, error) {
 func LoadDir(dir string) (*Config, error) {
 	out := &Config{}
 	defaultsFile, severityFile, diskFile, announceFile, upgradesFile, vulnFile := "", "", "", "", "", ""
-	remediationFile := ""
+	remediationFile, digestFile := "", ""
 	hostFile := map[string]string{} // host kind -> the file defining discovery.<kind>
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -186,6 +192,13 @@ func LoadDir(dir string) (*Config, error) {
 			}
 			remediationFile = rel
 			out.VulnerabilityRemediation = cfg.VulnerabilityRemediation
+		}
+		if cfg.DailyDigest != nil {
+			if digestFile != "" {
+				return fmt.Errorf("daily_digest defined in both %s and %s", digestFile, rel)
+			}
+			digestFile = rel
+			out.DailyDigest = cfg.DailyDigest
 		}
 		if hasDiscovery {
 			if len(cfg.Discovery.Severity) > 0 {

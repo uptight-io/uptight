@@ -97,7 +97,7 @@ func ntfyPriority(ch config.Channel, n Notification) int {
 		return ntfyLow
 	case ch.Priority != nil:
 		return *ch.Priority
-	case n.Event == EventTest:
+	case n.Event == EventTest, n.Event == EventDigest:
 		return ntfyDefault
 	case n.Event == EventResolved, n.Event == EventStable && n.Level == check.StatusUp:
 		return ntfyLow
@@ -114,6 +114,8 @@ func ntfyTags(n Notification) []string {
 	switch {
 	case n.Event == EventMaintenance:
 		return []string{"wrench"}
+	case n.Event == EventDigest:
+		return []string{"clipboard"}
 	case n.Event == EventTest:
 		return []string{"bell"}
 	case n.Event == EventResolved, n.Event == EventStable && n.Level == check.StatusUp:

@@ -10,7 +10,7 @@
       ['downloads.html', 'Downloads and verification', 'download release apt repository packages deb docker image ghcr tags binaries tarball sha256sums gpg signature verify keys fingerprint cosign pro channel community edition eula'],
     ]],
     ['Using Uptight', [
-      ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java containers discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet retry_interval zip phase timings dns tls ttfb download size'],
+      ['using-uptight.html', 'Using the web UI', 'dashboard checks incidents servers disks java containers discovered approve ignore security fix now how to fix settings fleet upgrade data sources config on-call status pages mcp claude ai mute acknowledge test now run now config_quiet retry_interval zip phase timings dns tls ttfb download size daily digest daily_digest'],
       ['sign-in.html', 'Built-in sign-in', 'sign in login log in password two-factor 2fa mfa totp authenticator recovery codes local accounts native auth.mode setup link reset password locked lockout unlock break-glass sessions keep me signed in reauth secret key public_url https allow_http'],
       ['users-and-roles.html', 'Users and roles', 'users roles rbac permissions viewer responder editor admin none pending sso proxy header x-forwarded-user tokens api token mcp token service account ci relay token uptight_web_token auth init secrets account disable'],
     ]],

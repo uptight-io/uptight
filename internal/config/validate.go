@@ -260,6 +260,7 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 	v.validateAgentUpgrades(cfg.AgentUpgrades)
 	v.validateVulnerabilityAlerts(cfg.VulnerabilityAlerts)
 	v.validateVulnerabilityRemediation(cfg.VulnerabilityRemediation)
+	v.validateDailyDigest(cfg.DailyDigest, channelNames)
 	v.validateSources(cfg)
 	for _, m := range cfg.Maintenance {
 		it := item{m.File, "maintenance", m.Name}

@@ -73,6 +73,10 @@ type Server struct {
 	LeaseTTL, RenewInterval time.Duration
 	// DeadmanInterval overrides deadman.interval; 0 means server.yaml.
 	DeadmanInterval time.Duration
+	// DigestInterval overrides how often the leader checks whether the daily
+	// digest is due; 0 means 15s. DigestGrace overrides how late after the
+	// scheduled time a missed slot still fires; 0 means 1h.
+	DigestInterval, DigestGrace time.Duration
 	// Version is reported in cluster_nodes, /api/v1/cluster and the dead-man
 	// User-Agent; "" means "dev".
 	Version string

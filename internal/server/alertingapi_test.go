@@ -350,3 +350,38 @@ func TestExplainRouteRetryInterval(t *testing.T) {
 	require.Zero(t, warn.RetryIntervalMS, "warnings never retry")
 	require.Equal(t, int64((3*5*time.Minute)/time.Millisecond), warn.AlertAfterMS)
 }
+
+func TestBuildAlertingDailyDigestChannelIsUsed(t *testing.T) {
+	rt, lcs := alertingFixture()
+	rt.Config.DailyDigest = &config.DailyDigest{
+		At:       "09:00",
+		Timezone: "America/Los_Angeles",
+		Channels: config.StringList{"unused-hook"},
+		File:     "alerting.yaml",
+	}
+	now := time.Date(2026, 12, 19, 16, 0, 0, 0, time.UTC) // 08:00 PST
+	v := buildAlertingAt(rt, lcs, now)
+	require.NotNil(t, v.DailyDigest)
+	require.True(t, v.DailyDigest.Enabled)
+	require.Equal(t, "09:00", v.DailyDigest.At)
+	require.Equal(t, "America/Los_Angeles", v.DailyDigest.Timezone)
+	require.Equal(t, []string{"unused-hook"}, v.DailyDigest.Channels)
+	require.Equal(t, "alerting.yaml", v.DailyDigest.File)
+	require.NotNil(t, v.DailyDigest.NextAt)
+	require.Equal(t, time.Date(2026, 12, 19, 17, 0, 0, 0, time.UTC), *v.DailyDigest.NextAt)
+	for _, c := range v.Coverage {
+		require.NotEqual(t, "unused_channel", c.Kind, "a channel named in daily_digest is not unused: %v", c.Items)
+	}
+
+	// Disabled digest leaves unused-hook flagged and omits NextAt.
+	rt.Config.DailyDigest.Enabled = new(false)
+	v = buildAlertingAt(rt, lcs, now)
+	require.NotNil(t, v.DailyDigest)
+	require.False(t, v.DailyDigest.Enabled)
+	require.Nil(t, v.DailyDigest.NextAt)
+	var kinds []string
+	for _, c := range v.Coverage {
+		kinds = append(kinds, c.Kind)
+	}
+	require.Contains(t, kinds, "unused_channel")
+}

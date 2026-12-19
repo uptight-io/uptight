@@ -93,6 +93,8 @@ type Notification struct {
 	// Maintenance is set for EventMaintenance; Message then holds the
 	// rendered MaintenanceMessage, so a retry sends the same text.
 	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
+	// Digest is set for EventDigest (the scheduled daily summary).
+	Digest *DigestInfo `json:"digest,omitempty"`
 	// Intermittent marks a notification about an intermittent-failure
 	// incident (a check that keeps failing some runs without confirming
 	// down).
@@ -159,6 +161,9 @@ func escalationBase(n Notification) Notification {
 }
 
 func Title(n Notification) string {
+	if n.Event == EventDigest && n.Digest != nil {
+		return DigestTitle(*n.Digest)
+	}
 	if n.Event == EventMaintenance && n.Maintenance != nil {
 		return MaintenanceTitle(*n.Maintenance)
 	}
@@ -218,6 +223,8 @@ func Body(n Notification) string {
 		return fmt.Sprintf("Escalation %s, step %d of %d.\n%s", e.Name, e.Step, e.Steps, Body(escalationBase(n)))
 	case n.Event == EventTest:
 		return n.Message
+	case n.Event == EventDigest:
+		return DigestBody(n)
 	case n.Event == EventMaintenance:
 		return withLink(n.Message, n.Link)
 	case isStorm(n) && n.Event == EventGrouped:
