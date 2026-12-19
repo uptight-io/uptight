@@ -1,6 +1,8 @@
 package httpflow
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -612,5 +614,218 @@ func TestFlowSlowBodyEdges(t *testing.T) {
 		}, Options{Timeout: 300 * time.Millisecond})
 		require.Equal(t, check.StatusWarning, res.Status)
 		require.Contains(t, res.Message, "step 2 GET /b is slow")
+	})
+}
+
+func makeZip(t *testing.T, dirs []string, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, d := range dirs {
+		_, err := zw.Create(strings.TrimSuffix(d, "/") + "/")
+		require.NoError(t, err)
+	}
+	for name, content := range files {
+		w, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = w.Write(content)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func TestFlowZipValidation(t *testing.T) {
+	t.Run("valid multi-file zip with directory excludes dir from file count", func(t *testing.T) {
+		z := makeZip(t, []string{"docs"}, map[string][]byte{
+			"docs/readme.txt": []byte("hello"),
+			"data.json":       []byte(`{"ok":true}`),
+		})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(z)
+		}))
+		defer srv.Close()
+		res := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/bundle.zip", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusUp, res.Status, res.Message)
+		wantSummary := fmt.Sprintf("2 files, %d B", len(z))
+		require.Equal(t, wantSummary, res.Steps[0].Message)
+		require.Contains(t, res.Message, "200 · ")
+		require.True(t, strings.HasSuffix(res.Message, " · "+wantSummary), res.Message)
+	})
+
+	t.Run("single file and empty zip formatting", func(t *testing.T) {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: "only.bin", Method: zip.Store})
+		require.NoError(t, err)
+		_, err = w.Write(bytes.Repeat([]byte("a"), 1536))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		one := buf.Bytes()
+		empty := makeZip(t, nil, nil)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/one.zip" {
+				_, _ = w.Write(one)
+				return
+			}
+			_, _ = w.Write(empty)
+		}))
+		defer srv.Close()
+		r1 := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/one.zip", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusUp, r1.Status, r1.Message)
+		require.Equal(t, fmt.Sprintf("1 file, %.1f KiB", float64(len(one))/1024), r1.Steps[0].Message)
+
+		r0 := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/empty.zip", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusUp, r0.Status, r0.Message)
+		require.Equal(t, fmt.Sprintf("0 files, %d B", len(empty)), r0.Steps[0].Message)
+	})
+
+	t.Run("multi-step flow with one and multiple zips", func(t *testing.T) {
+		z1 := makeZip(t, nil, map[string][]byte{"a.txt": []byte("a")})
+		z2 := makeZip(t, nil, map[string][]byte{"b.txt": []byte("bb"), "c.txt": []byte("ccc")})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/auth":
+				_, _ = w.Write([]byte("ok"))
+			case "/1.zip":
+				_, _ = w.Write(z1)
+			case "/2.zip":
+				_, _ = w.Write(z2)
+			}
+		}))
+		defer srv.Close()
+		oneStep := run(t, []config.Step{
+			{Method: "GET", URL: srv.URL + "/auth"},
+			{Method: "GET", URL: srv.URL + "/1.zip", Expect: config.Expect{Zip: true}},
+		}, Options{})
+		require.Equal(t, check.StatusUp, oneStep.Status, oneStep.Message)
+		require.Contains(t, oneStep.Message, "2 steps · 200 · ")
+		require.Contains(t, oneStep.Message, fmt.Sprintf("1 file, %d B", len(z1)))
+
+		twoZips := run(t, []config.Step{
+			{Method: "GET", URL: srv.URL + "/1.zip", Expect: config.Expect{Zip: true}},
+			{Method: "GET", URL: srv.URL + "/2.zip", Expect: config.Expect{Zip: true}},
+		}, Options{})
+		require.Equal(t, check.StatusUp, twoZips.Status, twoZips.Message)
+		require.Contains(t, twoZips.Message, fmt.Sprintf("2 zips, 3 files, %d B", len(z1)+len(z2)))
+	})
+
+	t.Run("zip larger than default 1 MiB MaxBody succeeds up to ZipMaxBytes", func(t *testing.T) {
+		// Uncompressible-like pseudo-random payload > 1 MiB with stored mode or compressed > 1 MiB.
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		h := &zip.FileHeader{Name: "big.bin", Method: zip.Store}
+		w, err := zw.CreateHeader(h)
+		require.NoError(t, err)
+		_, err = w.Write(bytes.Repeat([]byte{0xAB}, (1<<20)+4096))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		bigZip := buf.Bytes()
+		require.Greater(t, len(bigZip), 1<<20)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(bigZip)
+		}))
+		defer srv.Close()
+		res := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/big.zip", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusUp, res.Status, res.Message)
+		require.Contains(t, res.Message, "1 file, 1.0 MiB")
+	})
+
+	t.Run("invalid zips and HTTP errors fail down", func(t *testing.T) {
+		valid := makeZip(t, nil, map[string][]byte{"a.txt": []byte("hello world")})
+		corruptHeader := append([]byte(nil), valid...)
+		corruptHeader[0] = 'X' // break local file header signature while leaving EOCD/CD intact
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/html":
+				_, _ = w.Write([]byte("<html>maintenance</html>"))
+			case "/empty":
+				w.WriteHeader(200)
+			case "/trunc":
+				_, _ = w.Write(valid[:len(valid)/2])
+			case "/corrupt-entry":
+				_, _ = w.Write(corruptHeader)
+			case "/500":
+				w.WriteHeader(500)
+				_, _ = w.Write([]byte("boom"))
+			}
+		}))
+		defer srv.Close()
+
+		rHTML := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/html", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusDown, rHTML.Status)
+		require.Contains(t, rHTML.Message, "is not a valid zip")
+		require.Equal(t, "<html>maintenance</html>", rHTML.Steps[0].Body)
+
+		rEmpty := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/empty", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusDown, rEmpty.Status)
+		require.Contains(t, rEmpty.Message, "is not a valid zip")
+
+		rTrunc := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/trunc", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusDown, rTrunc.Status)
+		require.Contains(t, rTrunc.Message, "is not a valid zip")
+		require.Contains(t, rTrunc.Steps[0].Body, "[binary body,")
+
+		rCorrupt := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/corrupt-entry", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusDown, rCorrupt.Status)
+		require.Contains(t, rCorrupt.Message, `zip entry "a.txt" is invalid`)
+
+		r500 := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/500", Expect: config.Expect{Zip: true}}}, Options{})
+		require.Equal(t, check.StatusDown, r500.Status)
+		require.Contains(t, r500.Message, "returned 500")
+	})
+
+	t.Run("oversized zip fails via Content-Length and streaming cap", func(t *testing.T) {
+		var readByServer bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/sized" {
+				w.Header().Set("Content-Length", "4096")
+				w.WriteHeader(200)
+				return
+			}
+			// Chunked (no Content-Length) exceeding ZipMaxBytes
+			fl, _ := w.(http.Flusher)
+			for range 10 {
+				if _, err := w.Write(bytes.Repeat([]byte{0x00}, 512)); err != nil {
+					return
+				}
+				if fl != nil {
+					fl.Flush()
+				}
+				readByServer = true
+			}
+		}))
+		defer srv.Close()
+
+		rSized := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/sized", Expect: config.Expect{Zip: true}}}, Options{ZipMaxBytes: 1024})
+		require.Equal(t, check.StatusDown, rSized.Status)
+		require.Contains(t, rSized.Message, "zip download is 4.0 KiB (limit 1.0 KiB)")
+
+		rChunked := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/chunked", Expect: config.Expect{Zip: true}}}, Options{ZipMaxBytes: 1024})
+		require.Equal(t, check.StatusDown, rChunked.Status)
+		require.Contains(t, rChunked.Message, "zip download exceeded 1.0 KiB limit")
+		_ = readByServer
+	})
+
+	t.Run("corrupt zip stays down even when slower than max_ms; slow valid zip warns", func(t *testing.T) {
+		valid := makeZip(t, nil, map[string][]byte{"a.txt": []byte("ok")})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(25 * time.Millisecond)
+			if r.URL.Path == "/bad" {
+				_, _ = w.Write([]byte("not a zip"))
+				return
+			}
+			_, _ = w.Write(valid)
+		}))
+		defer srv.Close()
+
+		badSlow := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/bad", Expect: config.Expect{Zip: true, MaxMS: 1}}}, Options{})
+		require.Equal(t, check.StatusDown, badSlow.Status)
+		require.Contains(t, badSlow.Message, "is not a valid zip")
+
+		goodSlow := run(t, []config.Step{{Method: "GET", URL: srv.URL + "/good", Expect: config.Expect{Zip: true, MaxMS: 1}}}, Options{})
+		require.Equal(t, check.StatusWarning, goodSlow.Status)
+		require.Contains(t, goodSlow.Message, "took ")
 	})
 }

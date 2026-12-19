@@ -272,6 +272,9 @@ type ResultRow struct {
 	// KeepDetail stores Detail on an up row too (a run_from location's
 	// {"location":...}); otherwise an up row has no detail.
 	KeepDetail bool
+	// KeepMessage stores Message on an up row too (e.g., zip download file
+	// count and size); otherwise an up row has a NULL message.
+	KeepMessage bool
 }
 
 // pctValue is a percentage for a smallint column: nil when p is nil or
@@ -291,7 +294,7 @@ func pctValue(p *int) *int16 {
 func (s *Store) InsertResult(ctx context.Context, r ResultRow) error {
 	var msg *string
 	var detail []byte
-	if r.Status != check.StatusUp {
+	if r.Status != check.StatusUp || r.KeepMessage {
 		m := check.CleanText(r.Message)
 		msg = &m
 	}

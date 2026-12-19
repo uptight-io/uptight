@@ -537,6 +537,7 @@ func TestProbeSpecForWithoutMaxMSUnchanged(t *testing.T) {
 	const want = `{"Name":"p","Type":"http","Env":"","Severity":"","Tags":null,"Services":null,"Interval":null,"Timeout":null,"FailThreshold":null,"RecoveryThreshold":null,"CertWarnDays":null,"ExtraChannels":null,"URL":"https://a/","Method":"","Headers":null,"BasicAuth":null,"Body":"","Form":null,"JSON":null,"Expect":{"Status":null,"BodyContains":"","BodyNotContains":"","BodyRegex":"","JSON":null,"Headers":null,"MaxMS":0,"Values":null},"FollowRedirects":null,"MaxRedirects":null,"InsecureSkipVerify":false,"Steps":null,"Cert":null,"Host":"","Port":0,"ServerName":"","Send":"","ExpectBanner":"","Count":0,"Record":"","Resolver":"","RunFrom":null,"File":""}`
 	require.Equal(t, want, string(spec.Probe.Check))
 	require.NotContains(t, string(spec.Probe.Check), `"MaxMS":null`)
+	require.NotContains(t, string(spec.Probe.Check), `"Zip"`)
 	require.Zero(t, spec.RetryIntervalMS)
 
 	c2 := config.Check{Name: "p", Type: "http", URL: "https://a/",
@@ -545,4 +546,11 @@ func TestProbeSpecForWithoutMaxMSUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 15000, spec2.RetryIntervalMS)
 	require.Equal(t, want, string(spec2.Probe.Check), "probe JSON strips settings including retry_interval")
+
+	zc := config.Check{Name: "z", Type: "http", URL: "https://a/bundle.zip", Expect: config.Expect{Zip: true}}
+	zspec, err := ProbeSpecFor(zc, config.Effective(config.Defaults{}, zc))
+	require.NoError(t, err)
+	var got config.Check
+	require.NoError(t, json.Unmarshal(zspec.Probe.Check, &got))
+	require.True(t, got.Expect.Zip)
 }

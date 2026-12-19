@@ -622,6 +622,7 @@ Defaults: interval 60s, retry interval off (`0s`), timeout 10s, fail threshold 2
     headers: { content-type: "text/html" }
     json: { "$.status": "ok", "$.items": "not empty" }
     max_ms: 1500
+    zip: true                  # optional: body must open as a zip archive
   follow_redirects: true
   max_redirects: 10
   insecure_skip_verify: false
@@ -641,6 +642,8 @@ defaults:
 The value is a whole number of days from 1 to 3650. Precedence: the built-in 5, then `defaults.cert_warn_days`, then `defaults.by_type[type]`, then each matching `defaults.overrides` entry in order; a check's own `cert.warn_days` always wins. Check types without certificates (`tcp`, `ping`, `dns`, disk and process checks without a health URL) ignore it, with no warning. Agent http and health-URL checks get the value from central. Agents up to 0.4.2 keep 21 days until they are upgraded, and the check page then shows 21. In `by_type` and `match.type`, agent http checks are `agent-http`, and health-URL checks use their process type (`pm2`, `java`, `node`, `systemd`). The check page's Settings list shows the effective value (`Certificate warning: N days before expiry`), so you can see which override applied.
 
 **User-Agent.** Every request names Uptight as the client: `User-Agent: Uptight (+https://uptight.io)`. Some sites (Wikipedia, some CDNs) answer Go's default `Go-http-client/1.1` with a 403. A `User-Agent` in the check's or step's `headers` replaces it.
+
+**Zip downloads (`expect.zip`).** Set `zip: true` under `expect:` on an `http` check or an `http-flow` step (not `HEAD` requests or agent checks; `run_from` checks require an agent supporting `expect.zip`) to verify that the downloaded response opens as a valid zip archive and its entry headers are intact (without decompressing zip-bomb payloads). Downloads with `expect.zip: true` allow up to 32 MiB instead of the 1 MiB plain-body cap and fail down when exceeded or corrupt (even when slower than `max_ms`). Passing runs keep the file count and download size in the status line and `Recent results` (for example `200 · 42ms · 3 files, 1.2 KiB`).
 
 **Basic authentication.** `basic_auth: { username, password }` logs in with HTTP Basic authentication. Uptight builds the `Authorization: Basic` header from `username` and `password`, so never base64 anything yourself.
 
@@ -702,6 +705,8 @@ Steps share a cookie jar and variables. `extract` fills variables (`${name}`) fr
       json: { user: "${secret:portal_user}", pass: "${secret:portal_pass}" }
     - get: https://portal.example.com/api/orders
       expect: { status: 200, json: { "$.items": "not empty" }, max_ms: 1500 }
+    - get: https://portal.example.com/exports/orders.zip
+      expect: { status: 200, zip: true }
     - get: https://portal.example.com/reports/daily   # behind HTTP Basic authentication
       basic_auth: { username: "${secret:portal_user}", password: "${secret:portal_pass}" }
 ```
@@ -2347,7 +2352,7 @@ The Dashboard, Incidents and Discovered pages refresh live by polling every 5 se
 
 A **How this check works** box at the top says where the check's results come from (central, an agent, its run_from locations or a data source), how often, and after how many results in a row it opens and resolves an incident.
 
-The **Settings** list shows the check's effective settings (interval, `Retry interval (while down)` when active, timeout, thresholds, and where they apply `Certificate warning: N days before expiry` and `Degraded when slower than: 16 s`), so you can see which default or override applied. The same values are `settings` in `GET /api/v1/checks/{name}` (`settings.retry_interval_ms` and `settings.max_ms` are omitted when unset). **How this check works** and **Alerting → Who gets told?** also factor in `retry_interval` when explaining `down` checks (warnings never retry).
+The **Settings** list shows the check's effective settings (interval, `Retry interval (while down)` when active, timeout, thresholds, and where they apply `Certificate warning: N days before expiry`, `Degraded when slower than: 16 s` and `Zip download: verified (must open)`), so you can see which default or override applied. The same values are `settings` in `GET /api/v1/checks/{name}` (`settings.retry_interval_ms` and `settings.max_ms` are omitted when unset; `settings.zip` is `true` when enabled and omitted otherwise). **How this check works** and **Alerting → Who gets told?** also factor in `retry_interval` when explaining `down` checks (warnings never retry).
 
 A check's **History** tab has range links **24h · 7d · 30d · 90d**: one bucket per hour for 24h (the last 24 clock hours, the current one included) and 7d (the last 168), one per UTC day for 30d and 90d. All times are UTC. The response-time chart, the status bar and a disk check's usage chart line up bucket for bucket.
 
@@ -3090,7 +3095,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 | `summary` | Fleet-wide health counts, open incidents, failed deliveries, config OK and the problems per check type (`by_type`); call it first | none |
 | `dashboard` | Checks grouped by server, service, check type or flat, with 24h history strings, hosts affected per group and the issues per check type (`type_counts`, and `by_type` for only the types with problems) | `view`, `sort`, `status`, `type`, `tag`, `q`, `expand`, `collapse`, `page`, `per_page` |
 | `list_checks` | Checks with status, message, owner, host, tags; a note gives the total and next offset | `status`, `type`, `env`, `owner`, `source`, `agent`, `q`, `limit`, `offset` |
-| `get_check` | One check: state, definition, ownership, settings (`retry_interval_ms`, `max_ms`), routing, mutes, 24h stats | `name` |
+| `get_check` | One check: state, definition, ownership, settings (`retry_interval_ms`, `max_ms`, `zip`), routing, mutes, 24h stats | `name` |
 | `check_results` | A check's results, newest first, with failure details | `name`, `limit`, `before`, `problems`, `from` and `to` (a time window) |
 | `check_history` | A check's uptime and latency buckets, and a disk's peak used and inode % (`max_value`, `max_value2`); a summary with p95, the latency flag and the range's incidents | `name`, `range` (24h, 7d, 30d, 90d) |
 | `list_incidents` | Incidents, newest first unless sorted, with each open disk, cpu, memory or io incident's live % (`value`) | `state`, `check`, `env`, `severity`, `type`, `host` (prefix), `sort` (newest, oldest, level, duration, value), `limit`, `before_id`, `offset` |
@@ -3202,7 +3207,7 @@ In a cluster, point the backend at any node (or the load balancer): followers fo
 API: `GET /healthz` (no auth; 200 `ok`, or 503 `db unavailable` when the database does not answer within 2s), and with the Bearer `api_token` or an API token with the role each route needs ([Users and roles](#users-and-tokens-api), which also lists `/api/v1/me`, `/api/v1/users` and `/api/v1/tokens`):
 
 - `GET /api/v1/checks` (filters `owner`, `source`, `type`, `env`, `status` as comma lists, `agent`, `q`; optional `limit` 1..1000 and `offset`, with the total in `X-Total-Count`), `POST /api/v1/config/reload`
-- `GET /api/v1/checks/{name}` (state, definition, ownership, settings (including `retry_interval_ms` when active and `max_ms`, the effective response-time limit), routing, services, mutes, 24h stats, disk thresholds (`disk_spec`) and fill-time forecast (`disk_forecast`), and for a container or container-runtime check `container`, its latest detail: replicas, image, health output, restarts, kept in memory and absent after a restart or failover until the next result); `GET /api/v1/checks/{name}/results?limit=&before=&from=&to=&problems=1` (`from` inclusive, `to` exclusive, both RFC 3339); `GET /api/v1/checks/{name}/history?range=24h|7d|30d|90d` (hourly buckets for 24h and 7d, UTC days for 30d and 90d; 7d starts 167 hours before the current hour; disk checks add `max_value` and `max_value2`; and `from`, `to`, `latency`, `monitored_since`, `retired_at`, `raw_since`, `summary` (counts, `avg_ms`, `max_ms`, `p95_ms`, `incidents_opened`), `incidents` (at most 50 overlapping the range, each with `level` and `peak_level`) and `incidents_overlapping`); `GET /api/v1/checks/{name}/incidents?limit=&before_id=`; `POST /api/v1/checks/{name}/test` (Test now; for agent checks, Run now: 202 `{queued, host, agent_id, expected_within_ms, queued_at, run_now_since}`, or 409 with the reason)
+- `GET /api/v1/checks/{name}` (state, definition, ownership, settings (including `retry_interval_ms` when active, `max_ms`, the effective response-time limit, and `zip` when zip download validation is enabled), routing, services, mutes, 24h stats, disk thresholds (`disk_spec`) and fill-time forecast (`disk_forecast`), and for a container or container-runtime check `container`, its latest detail: replicas, image, health output, restarts, kept in memory and absent after a restart or failover until the next result); `GET /api/v1/checks/{name}/results?limit=&before=&from=&to=&problems=1` (`from` inclusive, `to` exclusive, both RFC 3339); `GET /api/v1/checks/{name}/history?range=24h|7d|30d|90d` (hourly buckets for 24h and 7d, UTC days for 30d and 90d; 7d starts 167 hours before the current hour; disk checks add `max_value` and `max_value2`; and `from`, `to`, `latency`, `monitored_since`, `retired_at`, `raw_since`, `summary` (counts, `avg_ms`, `max_ms`, `p95_ms`, `incidents_opened`), `incidents` (at most 50 overlapping the range, each with `level` and `peak_level`) and `incidents_overlapping`); `GET /api/v1/checks/{name}/incidents?limit=&before_id=`; `POST /api/v1/checks/{name}/test` (Test now; for agent checks, Run now: 202 `{queued, host, agent_id, expected_within_ms, queued_at, run_now_since}`, or 409 with the reason)
 - `GET /api/v1/dashboard?view=server|service|type|all&sort=problems|name|type|change|issues|critical|warning|hosts&type=&status=&tag=k:v&q=&page=&per_page=&expand=&collapse=` (`expand` and `collapse` repeat with group keys; a `collapse` key is collapsed even with problems and is marked `hidden`, unless it is also in `expand`); `GET /api/v1/summary`
   - `view=type` groups the checks by check type: one group per type, with key `type:<type>`, kind `type` and a title such as `Disk`, `CPU`, `Memory`, `IO`, `HTTP`, `PM2`, `Container` or `Container runtime` (any other type is titled by itself).
   - Every group has `hosts_affected`: the number of distinct servers (agent id, or host for a check without an agent) with a check in the group that is not up.

@@ -27,6 +27,8 @@ import (
 
 const failBodyMax = 4096
 
+const defaultZipMaxBytes int64 = 32 << 20
+
 // UserAgent is the User-Agent every step sends unless the step sets one.
 // Go's default (Go-http-client/1.1) gets a 403 from sites such as
 // Wikipedia that refuse unnamed clients.
@@ -39,6 +41,7 @@ type Options struct {
 	InsecureSkipVerify bool
 	Scrubber           *secrets.Scrubber
 	MaxBody            int64
+	ZipMaxBytes        int64
 	MaxRedirects       int
 	// DialContext, when set, replaces the transport's dialer (the agent uses
 	// it to refuse link-local addresses).
@@ -76,6 +79,9 @@ func New(steps []config.Step, opts Options) (*Flow, error) {
 	if opts.MaxBody <= 0 {
 		opts.MaxBody = 1 << 20
 	}
+	if opts.ZipMaxBytes <= 0 {
+		opts.ZipMaxBytes = defaultZipMaxBytes
+	}
 	if opts.MaxRedirects <= 0 {
 		opts.MaxRedirects = 10
 	}
@@ -104,14 +110,18 @@ func (f *Flow) run(ctx context.Context, vars map[string]string) check.Result {
 	res := check.Result{Status: check.StatusUp, At: time.Now()}
 	var worst *check.StepResult
 	var lastHTTP int
+	var zips []zipStats
 	certs := &certSet{}
 	for i, st := range f.steps {
-		sr, stalled := f.runStep(ctx, jar, vars, certs, i+1, st)
+		sr, stalled, zipInfo := f.runStep(ctx, jar, vars, certs, i+1, st)
 		res.Steps = append(res.Steps, sr)
 		res.Latency += sr.Latency
 		res.Status = check.Worst(res.Status, sr.Status)
 		if sr.HTTPStatus != 0 {
 			lastHTTP = sr.HTTPStatus
+		}
+		if zipInfo != nil {
+			zips = append(zips, *zipInfo)
 		}
 		cur := &res.Steps[len(res.Steps)-1]
 		if sr.Status != check.StatusUp && (worst == nil || stalled || check.Worst(worst.Status, sr.Status) != worst.Status) {
@@ -142,6 +152,16 @@ func (f *Flow) run(ctx context.Context, vars map[string]string) check.Result {
 		if len(f.steps) > 1 {
 			res.Message = fmt.Sprintf("%d steps · %s", len(f.steps), res.Message)
 		}
+		if len(zips) == 1 {
+			res.Message += " · " + formatZipSummary(zips[0].files, zips[0].bytes)
+		} else if len(zips) > 1 {
+			totalFiles, totalBytes := 0, int64(0)
+			for _, z := range zips {
+				totalFiles += z.files
+				totalBytes += z.bytes
+			}
+			res.Message += fmt.Sprintf(" · %d zips, %s", len(zips), formatZipSummary(totalFiles, totalBytes))
+		}
 	} else if certWins {
 		res.Message = certMsg
 	} else if worst != nil {
@@ -156,14 +176,14 @@ func (f *Flow) run(ctx context.Context, vars map[string]string) check.Result {
 // the site is reachable but slow, so the step is a warning (degraded), not
 // down, unless the status itself is unexpected. Body, header, JSON and extract
 // checks are not evaluated on a half-loaded page.
-func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]string, certs *certSet, n int, st config.Step) (sr check.StepResult, stalled bool) {
+func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]string, certs *certSet, n int, st config.Step) (sr check.StepResult, stalled bool, zipInfo *zipStats) {
 	scrub := f.opts.Scrubber.Scrub
 	rawURL := interpolate(st.URL, vars)
 	sr = check.StepResult{Index: n, Name: st.Name, Method: st.Method, URL: scrub(rawURL)}
 	label := stepLabel(n, st, rawURL, scrub)
-	fail := func(msg string) (check.StepResult, bool) {
+	fail := func(msg string) (check.StepResult, bool, *zipStats) {
 		sr.Status, sr.Message = check.StatusDown, scrub(msg)
-		return sr, false
+		return sr, false, nil
 	}
 
 	maxRedirects := f.opts.MaxRedirects
@@ -203,8 +223,22 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 	start := time.Now()
 	resp, err := client.Do(req)
 	var body []byte
+	isZipCap := false
 	if err == nil {
-		body, err = io.ReadAll(io.LimitReader(resp.Body, f.opts.MaxBody))
+		limit := f.opts.MaxBody
+		if st.Expect.Zip && st.Expect.Status.Contains(resp.StatusCode) {
+			if resp.ContentLength > f.opts.ZipMaxBytes {
+				_ = resp.Body.Close()
+				sr.Latency = time.Since(start)
+				sr.HTTPStatus = resp.StatusCode
+				certs.add(resp.Request.URL.Host, resp.TLS)
+				return fail(fmt.Sprintf("%s zip download is %s (limit %s)",
+					label, formatBytes(resp.ContentLength), formatBytes(f.opts.ZipMaxBytes)))
+			}
+			limit = f.opts.ZipMaxBytes + 1
+			isZipCap = true
+		}
+		body, err = io.ReadAll(io.LimitReader(resp.Body, limit))
 		_ = resp.Body.Close()
 		// A deadline (the step's timeout, or the caller's budget running out
 		// first) ended a body that had started: slow, not down. A caller that
@@ -232,7 +266,7 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 		if !st.Expect.Status.Contains(resp.StatusCode) {
 			sr.Status, sr.Message = check.StatusDown,
 				scrub(fmt.Sprintf("%s returned %d (expected %s)", label, resp.StatusCode, st.Expect.Status.String()))
-			return sr, false
+			return sr, false, nil
 		}
 		within := f.opts.Timeout
 		if ctx.Err() != nil { // the caller's budget ran out before the timeout
@@ -241,9 +275,15 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 		sr.Status = check.StatusWarning
 		sr.Message = scrub(fmt.Sprintf("%s is slow: it answered %d but did not finish loading within %s",
 			label, resp.StatusCode, within))
-		return sr, true
+		return sr, true, nil
 	}
-	status, msg := evaluate(st.Expect, &response{
+	if isZipCap && int64(len(body)) > f.opts.ZipMaxBytes {
+		sr.Status = check.StatusDown
+		sr.Message = scrub(fmt.Sprintf("%s zip download exceeded %s limit", label, formatBytes(f.opts.ZipMaxBytes)))
+		sr.Body = stepFailBody(body, scrub)
+		return sr, false, nil
+	}
+	status, msg, zs := evaluate(st.Expect, &response{
 		label: label, status: resp.StatusCode, headers: resp.Header, body: body, latency: sr.Latency,
 	})
 	sr.Status, sr.Message = status, scrub(msg)
@@ -264,23 +304,28 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 			if !ok {
 				status, msg = check.StatusDown, fmt.Sprintf("%s could not extract %s (%s)", label, name, expr)
 				sr.Status, sr.Message = status, scrub(msg)
+				zs = nil
 				break
 			}
 			vars[name] = val
 		}
 	}
 	if status == check.StatusDown {
-		if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
-			sr.Body = fmt.Sprintf("[binary body, %d bytes]", len(body))
-			return sr, false
-		}
-		b := scrub(string(body))
-		if len(b) > failBodyMax {
-			b = b[:failBodyMax]
-		}
-		sr.Body = b
+		sr.Body = stepFailBody(body, scrub)
+		return sr, false, nil
 	}
-	return sr, false
+	return sr, false, zs
+}
+
+func stepFailBody(body []byte, scrub func(string) string) string {
+	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+		return fmt.Sprintf("[binary body, %d bytes]", len(body))
+	}
+	b := scrub(string(body))
+	if len(b) > failBodyMax {
+		return b[:failBodyMax]
+	}
+	return b
 }
 
 func buildRequest(ctx context.Context, st config.Step, rawURL string, vars map[string]string) (*http.Request, error) {

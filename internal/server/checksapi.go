@@ -127,6 +127,9 @@ type CheckSettings struct {
 	// degraded); for http-flow the default of steps without their own
 	// expect.max_ms. Omitted when none applies.
 	MaxMS int `json:"max_ms,omitempty"`
+	// Zip reports whether this http check (or any step of an http-flow)
+	// validates a zip download; omitted when unset.
+	Zip bool `json:"zip,omitempty"`
 	// ForecastWarnDays is a disk check's effective forecast_warn_days;
 	// omitted when off and for other checks. not_running says why it
 	// has no effect (the edition lacks it), "" when it runs.
@@ -453,6 +456,7 @@ func (s *Server) handleCheckDetail(w http.ResponseWriter, r *http.Request) {
 			RetryIntervalMS: detailRetryIntervalMS(lc),
 			TimeoutMS: lc.Settings.Timeout.Milliseconds(), FailThreshold: lc.Settings.FailThreshold,
 			RecoveryThreshold: lc.Settings.RecoveryThreshold, MaxMS: detailMaxMS(lc.Check, lc.Settings),
+			Zip:          lc.Check.HasZipExpect(),
 			Intermittent: CheckIntermittent(lc.Settings.Intermittent)},
 		Routing:     CheckRouting{Rules: []string{}, Channels: []string{}},
 		Maintenance: maintenanceRefs(s.runtime(), s.windows.Load(), name, lc.Check, lc.Services, now),

@@ -564,6 +564,11 @@ func (e *Engine) storeResult(ctx context.Context, rt *Runtime, name string, id i
 	if loc != "" {
 		row.Message = "[" + loc + "] " + r.Message
 	}
+	if r.Status == check.StatusUp && r.Message != "" && rt != nil {
+		if c, ok := rt.Checks[name]; ok && c.HasZipExpect() {
+			row.KeepMessage = true
+		}
+	}
 	// Kept for every status: the usage history (a disk's used and inode %,
 	// a host check's main and pressure %).
 	row.Value, row.Value2 = r.Values()

@@ -126,10 +126,15 @@ func TestInsertResultStoresMessageOnlyWhenNotUp(t *testing.T) {
 	require.NoError(t, s.InsertResult(ctx, store.ResultRow{Time: now.Add(time.Second), CheckID: 1, Status: check.StatusDown, LatencyMS: 5, Message: "boom", Detail: detail}))
 	// A failing-step body truncated mid-rune must still be insertable.
 	require.NoError(t, s.InsertResult(ctx, store.ResultRow{Time: now.Add(2 * time.Second), CheckID: 1, Status: check.StatusDown, LatencyMS: 5, Message: "body \xe2\x82", Detail: detail}))
+	// KeepMessage preserves up messages (such as zip download summaries).
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{Time: now.Add(3 * time.Second), CheckID: 1, Status: check.StatusUp, LatencyMS: 5, Message: "200 · 5ms · 3 files, 1.2 KiB", KeepMessage: true}))
 
 	var msg, det *string
-	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT message, detail::text FROM results WHERE status=1`).Scan(&msg, &det))
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT message, detail::text FROM results WHERE status=1 AND time=$1`, now).Scan(&msg, &det))
 	require.Nil(t, msg)
+	require.Nil(t, det)
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT message, detail::text FROM results WHERE status=1 AND time=$1`, now.Add(3*time.Second)).Scan(&msg, &det))
+	require.Equal(t, "200 · 5ms · 3 files, 1.2 KiB", *msg)
 	require.Nil(t, det)
 	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT message, detail::text FROM results WHERE status=3 AND latency_ms=5 AND time=$1`, now.Add(time.Second)).Scan(&msg, &det))
 	require.Equal(t, "boom", *msg)

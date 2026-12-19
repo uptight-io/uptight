@@ -160,7 +160,7 @@ Vulnerability alert · owned by central
 <% } else if (!latest) { -%>
 <p>No results yet.</p>
 <% } else if (latest.status === 'up') { -%>
-<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type) || checkKinds.upShowsMessage(c.type)) { %><%= c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
+<p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type) || checkKinds.upShowsMessage(c.type)) { %><%= c.message %><% } else if (d.settings && d.settings.zip && (latest.message || c.message)) { %><%= latest.message || c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
 <% } else { -%>
 <p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms · <%= latest.message %></p>
 <% if (Array.isArray(latest.steps) && latest.steps.length) { -%>
@@ -283,6 +283,9 @@ Vulnerability alert · owned by central
 <% } -%>
 <% if (Number.isInteger(st.forecast_warn_days) && st.forecast_warn_days > 0) { -%>
 <li data-forecast-warn>Forecast warning: when critical is <%= st.forecast_warn_days %> <%= st.forecast_warn_days === 1 ? 'day' : 'days' %> away or less<% if (typeof st.forecast_warn_days_not_running === 'string' && st.forecast_warn_days_not_running) { %> (not running: <%= st.forecast_warn_days_not_running %>)<% } %></li>
+<% } -%>
+<% if (st.zip) { -%>
+<li>Zip download: verified (must open)</li>
 <% } -%>
 <% if (degradedAfter !== '') { -%>
 <% if (c.type === 'http-flow') { -%>

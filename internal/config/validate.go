@@ -514,6 +514,13 @@ func (v *validator) validateCheck(it item, c Check) {
 	if c.BasicAuth != nil && c.Type != "http" && c.Type != "http-flow" {
 		v.problem(it, "basic_auth", "only http and http-flow checks support basic_auth")
 	}
+	if c.Expect.Zip && c.Type != "http" {
+		if c.Type == "http-flow" {
+			v.problem(it, "expect.zip", "set expect.zip on a step in an http-flow check")
+		} else {
+			v.problem(it, "expect.zip", "only http and http-flow checks support expect.zip")
+		}
+	}
 	switch c.Type {
 	case "http":
 		v.validateStep(it, "", c.HTTPSteps()[0], nil)
@@ -698,6 +705,9 @@ func (v *validator) validateStep(it item, prefix string, s Step, extracted map[s
 		if _, err := regexp.Compile(re); err != nil {
 			v.problem(it, prefix+"expect.body_regex", err.Error())
 		}
+	}
+	if s.Expect.Zip && strings.EqualFold(s.Method, "HEAD") {
+		v.problem(it, prefix+"expect.zip", "HEAD requests have no response body to validate as a zip")
 	}
 	keys := make([]string, 0, len(s.Expect.JSON))
 	for k := range s.Expect.JSON {
@@ -1083,6 +1093,7 @@ func (v *validator) agentExpect(it item, e *Expect) {
 		{"json", len(e.JSON) > 0},
 		{"headers", len(e.Headers) > 0},
 		{"values", len(e.Values) > 0},
+		{"zip", e.Zip},
 	} {
 		if f.set {
 			v.problem(it, "", "expect."+f.key+" is not supported for agent checks")
