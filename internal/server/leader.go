@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"uptight.io/uptight/internal/alert"
+	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/configsrc"
 	"uptight.io/uptight/internal/edition"
 	"uptight.io/uptight/internal/notify"
@@ -296,6 +297,7 @@ func (s *Server) startLeaderLoops(f store.Fence) {
 		Interval:           s.DispatchInterval,
 		ReminderInterval:   s.ReminderInterval,
 		SkipReminder:       s.skipReminder,
+		ReminderRoute:      s.reminderRoute,
 		EscalationInterval: s.EscalationInterval,
 		Escalate:           s.enqueueEscalations,
 		Fence:              s.leaderFence,
@@ -330,6 +332,18 @@ func (s *Server) escalationPlan(rt *Runtime) store.EscalationPlan {
 		Link:        s.engine.incidentLink,
 		GroupLink:   s.engine.groupLink(),
 	}
+}
+
+func (s *Server) reminderRoute(name string, level check.Status) (alert.Route, bool) {
+	rt := s.runtime()
+	if rt == nil {
+		return alert.Route{}, false
+	}
+	lc, ok := s.engine.lookup(rt, name)
+	if !ok {
+		return alert.Route{}, false
+	}
+	return rt.RouteCheck(lc.check, level), true
 }
 
 // enqueueEscalations is the dispatcher's escalation sweep: it advances the

@@ -84,13 +84,20 @@ func (r *Router) Route(s Subject, extra []string) Route {
 	return rt
 }
 
+// IsSilenceRule reports whether r replaces matched rules with no channels.
+func IsSilenceRule(r config.AlertRule) bool {
+	return r.Replace && len(r.Channels) == 0
+}
+
 // Explain is Route plus the names of the counted rules (after replace
 // filtering), in config order.
 func (r *Router) Explain(s Subject, extra []string) (rules []string, route Route) {
 	var counted []config.AlertRule
 	if s.Type == "internal" {
 		for _, rule := range r.rules {
-			if rule.Match.IsEmpty() {
+			// Silence rules (replace: true with no channels) never silence uptight's
+			// own internal alerts.
+			if rule.Match.IsEmpty() && !IsSilenceRule(rule) {
 				counted = append(counted, rule)
 			}
 		}
@@ -123,6 +130,11 @@ func (r *Router) Explain(s Subject, extra []string) (rules []string, route Route
 	}
 	slices.Sort(chans)
 	out.Channels = slices.Compact(chans)
+	if len(out.Channels) == 0 {
+		out.RemindEvery = 0
+		out.Escalations = nil
+		return rules, out
+	}
 	slices.Sort(out.Escalations)
 	out.Escalations = slices.Compact(out.Escalations)
 	return rules, out

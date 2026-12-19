@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"uptight.io/uptight/internal/alert"
@@ -169,6 +170,15 @@ func (s *Store) ResetStaleClaims(ctx context.Context, epoch int64, now time.Time
 // reminder fires once the mute is over. A non-nil f fences the write
 // (ErrNotLeader when stale).
 func (s *Store) EnqueueReminders(ctx context.Context, now time.Time, skip func(check string) bool, f *Fence) (int, error) {
+	return s.EnqueueRemindersRouted(ctx, now, skip, nil, f)
+}
+
+// EnqueueRemindersRouted is EnqueueReminders with an optional live-route
+// callback (nil uses each incident's stored channels and remind_every). When
+// route returns ok=true, reminders follow the live channels and interval,
+// stop when silenced or remind_every is 0, and sync changes back to the row.
+func (s *Store) EnqueueRemindersRouted(ctx context.Context, now time.Time, skip func(check string) bool,
+	route func(check string, level check.Status) (alert.Route, bool), f *Fence) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -178,21 +188,34 @@ func (s *Store) EnqueueReminders(ctx context.Context, now time.Time, skip func(c
 		return 0, err
 	}
 
-	rows, err := tx.Query(ctx, `
-		SELECT i.id, i.check_name, i.level, i.opened_at, i.resolved_at, i.acked_at, i.message, i.channels,
-			i.remind_every, i.last_notified_at, c.type, c.env, c.severity
-		FROM incidents i JOIN checks c ON c.name = i.check_name
-		WHERE i.resolved_at IS NULL AND i.acked_at IS NULL AND i.held_event IS NULL
-			AND i.remind_every > interval '0' AND i.last_notified_at + i.remind_every <= $1
-			AND `+notInActiveGroup+`
-		ORDER BY i.id
-		FOR UPDATE OF i`, now)
+	var rows pgx.Rows
+	if route == nil {
+		rows, err = tx.Query(ctx, `
+			SELECT i.id, i.check_name, i.level, i.opened_at, i.resolved_at, i.acked_at, i.message, i.channels,
+				i.remind_every, i.last_notified_at, c.type, c.env, c.severity
+			FROM incidents i JOIN checks c ON c.name = i.check_name
+			WHERE i.resolved_at IS NULL AND i.acked_at IS NULL AND i.held_event IS NULL
+				AND i.remind_every > interval '0' AND i.last_notified_at + i.remind_every <= $1
+				AND `+notInActiveGroup+`
+			ORDER BY i.id
+			FOR UPDATE OF i`, now)
+	} else {
+		rows, err = tx.Query(ctx, `
+			SELECT i.id, i.check_name, i.level, i.opened_at, i.resolved_at, i.acked_at, i.message, i.channels,
+				i.remind_every, i.last_notified_at, c.type, c.env, c.severity
+			FROM incidents i JOIN checks c ON c.name = i.check_name
+			WHERE i.resolved_at IS NULL AND i.acked_at IS NULL AND i.held_event IS NULL
+				AND `+notInActiveGroup+`
+			ORDER BY i.id
+			FOR UPDATE OF i`)
+	}
 	if err != nil {
 		return 0, err
 	}
 	type due struct {
 		inc                Incident
 		typ, env, severity string
+		routed             bool
 	}
 	var dues []due
 	for rows.Next() {
@@ -208,6 +231,18 @@ func (s *Store) EnqueueReminders(ctx context.Context, now time.Time, skip func(c
 			continue
 		}
 		d.inc.Level = check.Status(level)
+		d.inc.Channels = nonNilStrings(d.inc.Channels)
+		d.inc.RemindEvery = durationOf(remind)
+		if route != nil {
+			if live, ok := route(d.inc.Check, d.inc.Level); ok {
+				d.inc.Channels = nonNilStrings(live.Channels)
+				d.inc.RemindEvery = live.RemindEvery
+				d.routed = true
+			}
+		}
+		if d.inc.RemindEvery <= 0 || len(d.inc.Channels) == 0 || d.inc.LastNotifiedAt.Add(d.inc.RemindEvery).After(now) {
+			continue
+		}
 		dues = append(dues, d)
 	}
 	rows.Close()
@@ -224,8 +259,15 @@ func (s *Store) EnqueueReminders(ctx context.Context, now time.Time, skip func(c
 		if err := insertOutbox(ctx, tx, d.inc, alert.EventReminder, d.inc.Channels, n); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE incidents SET last_notified_at = $2 WHERE id = $1`, d.inc.ID, now); err != nil {
-			return 0, err
+		if d.routed {
+			if _, err := tx.Exec(ctx, `UPDATE incidents SET last_notified_at = $2, channels = $3, remind_every = $4 WHERE id = $1`,
+				d.inc.ID, now, d.inc.Channels, intervalOf(d.inc.RemindEvery)); err != nil {
+				return 0, err
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE incidents SET last_notified_at = $2 WHERE id = $1`, d.inc.ID, now); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

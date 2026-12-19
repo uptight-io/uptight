@@ -177,12 +177,24 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 	for _, r := range cfg.AlertRules {
 		it := item{r.File, "rule", r.Name}
 		checkName(it, r.Name)
-		if r.Match.IsEmpty() {
+		if r.Match.IsEmpty() && len(r.Channels) > 0 {
 			hasCatchAll = true
 		}
 		v.matchValues(matchRules, "match.", r.Match.Type, r.Match.Severity, r.Match.Level, func(field, msg string) { v.warn(it, field+": "+msg) })
 		if len(r.Channels) == 0 {
-			v.problem(it, "", "channels: at least one channel is required")
+			if !r.Replace {
+				v.problem(it, "", "channels: at least one channel is required")
+			} else {
+				if r.Escalation != "" {
+					v.problem(it, "escalation", "cannot set an escalation on a silence rule (channels is empty)")
+				}
+				if r.RemindEvery.Duration > 0 {
+					v.warn(it, "remind_every: ignored on a silence rule (channels is empty)")
+				}
+				if r.Match.IsEmpty() {
+					v.warn(it, "match: empty match silences every non-internal check; internal alerts are never silenced")
+				}
+			}
 		}
 		if !opts.SkipRefs {
 			for _, svc := range r.Match.Service {

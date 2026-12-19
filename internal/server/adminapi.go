@@ -491,7 +491,11 @@ func (s *Server) reportingCounts(ctx context.Context) (map[[2]string]int, error)
 func (s *Server) recomputeAgents(ctx context.Context) {
 	if err := s.manager.RecomputeAll(ctx); err != nil {
 		slog.Error("recompute agents after decision change", "error", err)
+		return
 	}
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	s.syncOpenIncidentRoutes(ctx, s.runtime(), time.Now())
 }
 
 func (s *Server) handlePutDecision(w http.ResponseWriter, r *http.Request) {

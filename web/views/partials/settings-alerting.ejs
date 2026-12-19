@@ -40,7 +40,7 @@
 
 <div id="alerting-rules" class="margin-bottom">
 <h3>Rules</h3>
-<p class="help-text">A check is sent to the channels of every rule it matches, plus its own <code>extra_channels</code>. If a matching rule is marked replace, only replace rules count.</p>
+<p class="help-text">A check is sent to the channels of every rule it matches, plus its own <code>extra_channels</code>. If a matching rule is marked replace, only replace rules count (leave channels empty to silence matching checks).</p>
 <%- ui.table(rulesTable()) %>
 </div>
 
@@ -71,7 +71,7 @@
 <dt>Matched rules</dt>
 <dd><% if ((e.rules || []).length) { %><%= e.rules.join(' → ') %><% } else { %><span class="help-text">none</span><% } %></dd>
 <dt>Notifies</dt>
-<dd><% if ((e.channels || []).length) { e.channels.forEach(c => { %><span class="badge actionable"><%= c %></span> <% }) } else { %><strong class="uptight-failed">nobody</strong><% } %></dd>
+<dd><% if ((e.channels || []).length) { e.channels.forEach(c => { %><span class="badge actionable"><%= c %></span> <% }) } else if ((e.rules || []).length) { %><span class="badge">silenced</span><% } else { %><strong class="uptight-failed">nobody</strong><% } %></dd>
 <dt>Reminder</dt>
 <dd><% if (Number(e.remind_every_ms) > 0) { %>every <%= view.duration(e.remind_every_ms) %> until acknowledged or resolved<% } else { %><span class="help-text">none</span><% } %></dd>
 <dt>Escalation</dt>
@@ -197,7 +197,7 @@
 </div>
 <div class="margin-bottom">
 <label class="no-padding-left block"><input type="checkbox" name="d_replace" value="1"<% if (d.replace) { %> checked<% } %>> Replace other rules' channels</label>
-<span class="help-text block margin-top-compact">Checks matching this rule are then sent only to replace rules' channels.</span>
+<span class="help-text block margin-top-compact">Checks matching this rule are then sent only to replace rules' channels. Leave <strong>Send to</strong> empty to create a silence rule.</span>
 </div>
 </div>
 <footer class="text-right">

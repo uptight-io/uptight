@@ -648,13 +648,11 @@ func (m *Manager) InvalidateDecisions() {
 	m.decs, m.decsValid = nil, false
 }
 
-// compute runs Compute for a with the given previous checks of a (its
-// Registry entries, or at Load the ones its stored rows describe).
-func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decision, prev map[string]CheckInfo) Output {
-	facts, aws, static := map[string]string{}, map[string]string{}, map[string]string{}
-	for k, v := range a.ReportedTags {
+func splitReportedTags(version string, reported map[string]string) (facts, aws, static map[string]string) {
+	facts, aws, static = map[string]string{}, map[string]string{}, map[string]string{}
+	for k, v := range reported {
 		switch {
-		case isReportedFact(a.Version, k):
+		case isReportedFact(version, k):
 			facts[k] = v
 		case isAWSTag(k):
 			aws[k] = v
@@ -662,6 +660,33 @@ func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decisio
 			static[k] = v
 		}
 	}
+	return facts, aws, static
+}
+
+// AgentTags returns agentID's effective tags from memory when live, else
+// recomputed from the stored agent record (retired agents included).
+func (m *Manager) AgentTags(ctx context.Context, agentID string) map[string]string {
+	if agentID == "" {
+		return nil
+	}
+	if out, ok := m.Output(agentID); ok {
+		return maps.Clone(out.Tags)
+	}
+	a, err := m.st.AgentByID(ctx, agentID)
+	if err != nil {
+		return nil
+	}
+	facts, aws, static := splitReportedTags(a.Version, a.ReportedTags)
+	return computeTags(m.cfg(), AgentInput{
+		ID: a.ID, DisplayHost: a.DisplayHost, Facts: facts,
+		TokenTags: m.tokenTags(a.TokenName), AWSTags: aws, StaticTags: static, Inventory: a.Inventory,
+	})
+}
+
+// compute runs Compute for a with the given previous checks of a (its
+// Registry entries, or at Load the ones its stored rows describe).
+func (m *Manager) compute(cfg *config.Config, a store.Agent, decisions []Decision, prev map[string]CheckInfo) Output {
+	facts, aws, static := splitReportedTags(a.Version, a.ReportedTags)
 	out := Compute(cfg, AgentInput{
 		ID: a.ID, DisplayHost: a.DisplayHost, Facts: facts, TokenTags: m.tokenTags(a.TokenName),
 		AWSTags: aws, StaticTags: static, Inventory: a.Inventory, Previous: previous(prev),

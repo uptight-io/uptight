@@ -302,6 +302,13 @@ func hasDefaultVerdict(kind string) bool {
 	return h.Verdict != nil || len(kindVerdicts[kind]) > 0
 }
 
+// MergeStoredItemTags merges a stored item tag layer over agent tags,
+// respecting kind's AuthoritativeEnv hook. Neither input map is modified.
+func MergeStoredItemTags(agent map[string]string, kind string, item map[string]string) map[string]string {
+	h, _ := hooksFor(kind)
+	return mergeItemTags(agent, item, h.AuthoritativeEnv)
+}
+
 // mergeItemTags returns agent tags with the item tag layer merged over them:
 // host and agent are never replaced, nor env unless authoritative, and an
 // empty item value is skipped. agent is not modified; the result is always a

@@ -325,21 +325,9 @@ func resolveStormMember(ctx context.Context, tx pgx.Tx, gid int64, ev Evaluation
 	if err := stopChains(ctx, tx, 0, gid, stopResolved, "", ev.At); err != nil {
 		return err
 	}
-	used, err := chainChannels(ctx, tx, 0, gid)
-	if err != nil {
-		return err
-	}
-	channels = unionChannels(channels, used)
-	members, err := tx.Query(ctx, `SELECT id FROM incidents WHERE group_id = $1 ORDER BY id`, gid)
-	if err != nil {
-		return err
-	}
-	ids, err := pgx.CollectRows(members, pgx.RowTo[int64])
-	if err != nil {
-		return fmt.Errorf("read members of storm %d: %w", gid, err)
-	}
-	for _, id := range ids {
-		if used, err = chainChannels(ctx, tx, id, 0); err != nil {
+	if len(channels) > 0 {
+		used, err := groupChainChannels(ctx, tx, gid, true)
+		if err != nil {
 			return err
 		}
 		channels = unionChannels(channels, used)
@@ -497,15 +485,12 @@ func flapJoin(ctx context.Context, tx pgx.Tx, inc *Incident, ev Evaluation) (boo
 // reports whether it announced. An announced group is left alone, so the
 // group is announced at most once.
 func announcePendingFlap(ctx context.Context, tx pgx.Tx, gid int64, inc Incident, ev Evaluation) (bool, error) {
-	channels := inc.Channels
-	if channels == nil {
-		channels = []string{}
-	}
+	channels := nonNilStrings(inc.Channels)
 	var id int64
 	err := tx.QueryRow(ctx, `UPDATE alert_groups SET announced = true, level = GREATEST(level, $2),
-		channels = ARRAY(SELECT DISTINCT c FROM unnest(channels || $3::text[]) AS c ORDER BY c)
+		channels = CASE WHEN $4 THEN $3::text[] ELSE ARRAY(SELECT DISTINCT c FROM unnest(channels || $3::text[]) AS c ORDER BY c) END
 		WHERE id = $1 AND kind = 'flapping' AND NOT announced AND resolved_at IS NULL RETURNING id`,
-		gid, int16(inc.Level), channels).Scan(&id)
+		gid, int16(inc.Level), channels, ev.HasRoute).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -523,6 +508,12 @@ func announcePendingFlap(ctx context.Context, tx pgx.Tx, gid int64, inc Incident
 // reports whether it announced, and returns ErrNotLeader when f (non-nil) is
 // stale.
 func (s *Store) AnnounceFlapping(ctx context.Context, check string, at time.Time, groupLink string, f *Fence) (bool, error) {
+	return s.AnnounceFlappingRouted(ctx, check, at, groupLink, nil, f)
+}
+
+// AnnounceFlappingRouted is AnnounceFlapping using route (when non-nil) as the
+// live alert route instead of the channels stored when the incident opened.
+func (s *Store) AnnounceFlappingRouted(ctx context.Context, check string, at time.Time, groupLink string, route *alert.Route, f *Fence) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -540,6 +531,18 @@ func (s *Store) AnnounceFlapping(ctx context.Context, check string, at time.Time
 		return false, err
 	}
 	ev := Evaluation{Subject: alert.Subject{Check: check}, At: at, GroupLink: groupLink}
+	if route != nil {
+		chans := nonNilStrings(route.Channels)
+		escs := nonNilStrings(route.Escalations)
+		if inc, err = scanIncident(tx.QueryRow(ctx, `UPDATE incidents SET channels = $2, remind_every = $3, escalations = $4
+			WHERE id = $1 RETURNING `+incidentCols, inc.ID, chans, intervalOf(route.RemindEvery), escs)); err != nil {
+			return false, err
+		}
+		if err := stopRemovedChains(ctx, tx, inc.ID, escs, at); err != nil {
+			return false, err
+		}
+		ev.HasRoute = true
+	}
 	done, err := announcePendingFlap(ctx, tx, gid, inc, ev)
 	if err != nil || !done {
 		return false, err
@@ -610,7 +613,10 @@ func flapEnd(ctx context.Context, tx pgx.Tx, ev Evaluation) error {
 	switch {
 	case announced && !member:
 		// Good news receivers heard "flapping" about: sent even while muted,
-		// as resolves are.
+		// as resolves are, unless live alert rules silenced the check.
+		if ev.HasRoute && len(ev.Route.Channels) == 0 {
+			channels = nil
+		}
 		level := check.StatusUp
 		if open {
 			level = inc.Level
@@ -634,15 +640,28 @@ func flapEnd(ctx context.Context, tx pgx.Tx, ev Evaluation) error {
 		if err := insertEvent(ctx, tx, inc.ID, ev.At, "stable", inc.Level, inc.Message, ""); err != nil {
 			return err
 		}
-		// Everyone the incident's escalation reached heard "flapping" (the
-		// group adopted those channels), so they hear "stable" too.
-		used, err := chainChannels(ctx, tx, inc.ID, 0)
-		if err != nil {
-			return err
+		live := inc.Channels
+		if ev.HasRoute && ev.Action.Kind == eval.ActNone {
+			live = ev.Route.Channels
 		}
-		return enqueue(ctx, tx, inc, ev, alert.EventStable, unionChannels(inc.Channels, used), inc.Message, nil)
+		// Everyone the incident's escalation reached heard "flapping" (the
+		// group adopted those channels), so they hear "stable" too (unless
+		// live rules silenced the check).
+		var stableChans []string
+		if !ev.HasRoute || len(live) > 0 {
+			used, err := chainChannels(ctx, tx, inc.ID, 0)
+			if err != nil {
+				return err
+			}
+			stableChans = unionChannels(live, used)
+		}
+		return enqueue(ctx, tx, inc, ev, alert.EventStable, stableChans, inc.Message, nil)
 	case member && inc.HeldEvent != "":
-		if err := enqueue(ctx, tx, inc, ev, alert.Event(inc.HeldEvent), inc.Channels, inc.Message, nil); err != nil {
+		live := inc.Channels
+		if ev.HasRoute && ev.Action.Kind == eval.ActNone {
+			live = ev.Route.Channels
+		}
+		if err := enqueue(ctx, tx, inc, ev, alert.Event(inc.HeldEvent), live, inc.Message, nil); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE incidents SET held_event = NULL, last_notified_at = $2,

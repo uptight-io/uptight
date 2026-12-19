@@ -895,8 +895,8 @@ func objectSummary(kind string, obj any) string {
 	return ""
 }
 
-// ruleSummary is `<match> → <channels>[ (replace)]`, the match written as its
-// non-empty keys in a fixed order, or "*".
+// ruleSummary is `<match> → <channels|silence>[ (replace)]`, the match written
+// as its non-empty keys in a fixed order, or "*".
 func ruleSummary(r config.AlertRule) string {
 	var parts []string
 	add := func(key string, vals []string) {
@@ -918,7 +918,11 @@ func ruleSummary(r config.AlertRule) string {
 	if len(parts) > 0 {
 		match = strings.Join(parts, " · ")
 	}
-	out := match + " → " + strings.Join(r.Channels, ", ")
+	targets := strings.Join(r.Channels, ", ")
+	if len(r.Channels) == 0 && r.Replace {
+		targets = "silence"
+	}
+	out := match + " → " + targets
 	if r.Replace {
 		out += " (replace)"
 	}
