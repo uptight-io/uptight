@@ -101,6 +101,9 @@ type Evaluation struct {
 	// escalation, deescalation and resolve preserve the incident's stored
 	// channels as store-only unit tests expect.
 	HasRoute bool
+	// ServiceGroup identifies the group_alerts service this check belongs to
+	// when the service groups its notifications; nil when ungrouped by service.
+	ServiceGroup *ServiceGroupSpec
 }
 
 const incidentCols = `id, check_name, level, opened_at, resolved_at, acked_at, COALESCE(acked_by, '') AS acked_by,
@@ -353,6 +356,19 @@ func (s *Store) SyncIncidentRoutes(ctx context.Context, updates []IncidentRouteU
 			return err
 		}
 	}
+	srows, err := tx.Query(ctx, `SELECT id FROM alert_groups WHERE kind = 'service' AND resolved_at IS NULL ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("list unresolved service groups: %w", err)
+	}
+	sids, err := pgx.CollectRows(srows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("list unresolved service groups: %w", err)
+	}
+	for _, sid := range sids {
+		if err := syncServiceGroupChannels(ctx, tx, sid, nil); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
 
@@ -541,10 +557,8 @@ func lockOpen(ctx context.Context, tx pgx.Tx, name string, resolve bool) (Incide
 	var groupKind string
 	inGroup := false
 	if inc.GroupID != 0 {
-		if resolve {
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups WHERE id = $1 FOR UPDATE`, inc.GroupID); err != nil {
-				return inc, "", false, fmt.Errorf("lock alert group %d: %w", inc.GroupID, err)
-			}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups WHERE id = $1 FOR UPDATE`, inc.GroupID); err != nil {
+			return inc, "", false, fmt.Errorf("lock alert group %d: %w", inc.GroupID, err)
 		}
 		if groupKind, inGroup, err = groupActive(ctx, tx, inc.GroupID); err != nil {
 			return inc, "", false, err
@@ -612,6 +626,15 @@ func openIncident(ctx context.Context, tx pgx.Tx, ev Evaluation) (*Incident, boo
 	if ev.Muted {
 		return &inc, false, nil
 	}
+	if !ev.Intermittent && ev.ServiceGroup != nil {
+		grouped, err := serviceOpen(ctx, tx, &inc, ev)
+		if err != nil {
+			return nil, false, err
+		}
+		if grouped {
+			return &inc, false, nil
+		}
+	}
 	grouped, err := stormOpen(ctx, tx, &inc, ev)
 	if err != nil {
 		return nil, false, err
@@ -676,6 +699,11 @@ func changeIncident(ctx context.Context, tx pgx.Tx, ev Evaluation) (*Incident, e
 			return nil, err
 		}
 	}
+	if inGroup && groupKind == groupService && !ev.Muted && (ev.Action.Kind == eval.ActEscalate || ev.Action.Kind == eval.ActDeescalate) {
+		if err := serviceUpdate(ctx, tx, inc.GroupID, ev); err != nil {
+			return nil, err
+		}
+	}
 	return &inc, nil
 }
 
@@ -728,6 +756,8 @@ func resolveIncident(ctx context.Context, tx pgx.Tx, inc Incident, groupKind str
 	switch {
 	case inGroup && groupKind == groupStorm:
 		err = resolveStormMember(ctx, tx, inc.GroupID, ev)
+	case inGroup && groupKind == groupService:
+		err = resolveServiceMember(ctx, tx, inc.GroupID, ev)
 	case silent:
 	case quiet:
 		return inc, true, nil
@@ -861,7 +891,7 @@ func (s *Store) AckIncident(ctx context.Context, id int64, by string, at time.Ti
 		if err != nil {
 			return Incident{}, false, err
 		}
-		if active && kind == groupStorm {
+		if active && (kind == groupStorm || kind == groupService) {
 			if err := stopChains(ctx, tx, 0, inc.GroupID, stopAcked, by, at); err != nil {
 				return Incident{}, false, err
 			}

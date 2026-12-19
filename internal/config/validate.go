@@ -276,6 +276,7 @@ func Validate(cfg *Config, opts ValidateOptions) (warnings []string, err error) 
 	v.warnMaxMS(cfg)
 	v.warnRetryInterval(cfg)
 	v.warnProcessTagSelectors(cfg)
+	v.warnServiceGroupOverlap(cfg, opts.SkipRefs)
 	if !hasCatchAll {
 		v.warnings = append(v.warnings, "alert_rules: no rule with an empty match; uptight's own alerts will go to every channel")
 	}
@@ -1002,6 +1003,34 @@ func (v *validator) validateService(it item, s Service) {
 	for _, m := range s.CriticalMembers {
 		if !contains(s.Members.Checks, m) {
 			v.problem(it, "critical_members", fmt.Sprintf("%q is not listed in members.checks", m))
+		}
+	}
+}
+
+func (v *validator) warnServiceGroupOverlap(cfg *Config, skipRefs bool) {
+	if skipRefs {
+		return
+	}
+	var grouped []Service
+	for _, svc := range cfg.Services {
+		if svc.GroupAlerts {
+			grouped = append(grouped, svc)
+		}
+	}
+	if len(grouped) < 2 {
+		return
+	}
+	sort.Slice(grouped, func(i, j int) bool { return grouped[i].Name < grouped[j].Name })
+	for _, c := range cfg.Checks {
+		var matches []string
+		for _, svc := range grouped {
+			if svc.HasMember(c) {
+				matches = append(matches, svc.Name)
+			}
+		}
+		if len(matches) > 1 {
+			v.warn(item{c.File, "check", c.Name}, fmt.Sprintf("matches multiple group_alerts services (%s); grouped alerts use %q",
+				strings.Join(matches, ", "), matches[0]))
 		}
 	}
 }

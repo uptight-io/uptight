@@ -11,7 +11,7 @@
 <ul class="list margin-bottom">
 <% escalation.chains.forEach(c => { -%>
 <li>
-<div><strong class="word-break"><%= c.escalation %><% if (c.owner === 'group') { %> (storm group)<% } %></strong> <span class="word-break"><%= escalationText(c) %></span></div>
+<div><strong class="word-break"><%= c.escalation %><% if (c.owner === 'group') { %> (<%= i.group && i.group.kind === 'service' ? 'service group' : 'storm group' %>)<% } %></strong> <span class="word-break"><%= escalationText(c) %></span></div>
 <% if (c.sends.length) { -%>
 <ol class="list word-break">
 <% c.sends.forEach(x => { -%>

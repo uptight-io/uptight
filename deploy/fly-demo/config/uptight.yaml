@@ -42,6 +42,7 @@ checks:
 services:
   - name: public-web
     display: Public website
+    group_alerts: true
     members:
       checks: [wikipedia, github]
   - name: checkout

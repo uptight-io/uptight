@@ -94,3 +94,28 @@ func TestServicesSkipVulnerabilityChecks(t *testing.T) {
 	require.Equal(t, []string{"prod"}, s.Of(config.Check{Name: "web1:node:app", Type: "node",
 		Tags: map[string]string{"env": "prod"}}))
 }
+
+func TestServicesGroupingAndByName(t *testing.T) {
+	s := CompileServices([]config.Service{
+		{Name: "beta", Display: "Beta", GroupAlerts: true, Members: config.ServiceMembers{Checks: config.StringList{"api"}}},
+		{Name: "alpha", Display: "Alpha", GroupAlerts: false, Members: config.ServiceMembers{Checks: config.StringList{"api", "other"}}},
+		{Name: "gamma", Display: "Gamma", GroupAlerts: true, Members: config.ServiceMembers{Checks: config.StringList{"api"}}},
+	})
+	svc, ok := s.ByName("beta")
+	require.True(t, ok)
+	require.Equal(t, "Beta", svc.Display)
+	_, ok = s.ByName("missing")
+	require.False(t, ok)
+
+	// alpha does not group alerts; beta sorts ahead of gamma.
+	got, ok := s.GroupingService(config.Check{Name: "api", Type: "http"})
+	require.True(t, ok)
+	require.Equal(t, "beta", got.Name)
+
+	_, ok = s.GroupingService(config.Check{Name: "other", Type: "http"})
+	require.False(t, ok)
+
+	var nilS *Services
+	_, ok = nilS.GroupingService(config.Check{Name: "api", Type: "http"})
+	require.False(t, ok)
+}

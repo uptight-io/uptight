@@ -259,7 +259,7 @@ const level = l => LEVEL[l] || String(l || '');
 // view). type is the incident's check type: a level reads Critical for a
 // disk, cpu, memory or io check when the entry carries no label (an older
 // central) or an unexpected one.
-function timelineText(e, type) {
+function timelineText(e, type, group) {
   const label = () => level(view.statusLabel(e.level_label, type, e.level));
   switch (e.kind) {
     case 'opened': return `opened at ${label()}: ${e.message || ''}`;
@@ -269,7 +269,12 @@ function timelineText(e, type) {
     case 'released': return 'released';
     case 'acked': return `acknowledged by ${e.actor || 'unknown'}`;
     case 'resolved': return `resolved: ${e.message || ''}`;
-    case 'grouped': return 'grouped into a storm';
+    case 'grouped':
+      if (group && group.kind === 'service') {
+        const name = group.display || group.service;
+        return name ? `grouped under service ${name}` : 'grouped under service alert';
+      }
+      return 'grouped into a storm';
     case 'flapping': return 'flapping: notifications paused';
     case 'stable': return 'stable again';
     case 'escalation': return `escalation: ${e.message || ''}`;

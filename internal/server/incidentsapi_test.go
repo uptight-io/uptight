@@ -596,6 +596,21 @@ func TestIncidentViewGroup(t *testing.T) {
 	code, body = admin(t, http.MethodGet, fmt.Sprintf("%s/api/v1/incidents/%d", e.url, other.ID), "")
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, `"group":null`)
+
+	var sgid int64
+	require.NoError(t, e.st.Pool().QueryRow(ctx, `INSERT INTO alert_groups
+		(kind, service_name, service_display, service_status, service_total, level, channels, opened_at, last_member_at, announced)
+		VALUES ('service', 'portal', 'Customer Portal', 'down', 2, 2, '{hook}', now(), now(), true) RETURNING id`).Scan(&sgid))
+	_, err = e.st.Pool().Exec(ctx, `UPDATE incidents SET group_id = $1 WHERE id = $2`, sgid, other.ID)
+	require.NoError(t, err)
+	code, body = admin(t, http.MethodGet, fmt.Sprintf("%s/api/v1/incidents/%d", e.url, other.ID), "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	require.NotNil(t, got.Incident.Group)
+	require.Equal(t, sgid, got.Incident.Group.ID)
+	require.Equal(t, "service", got.Incident.Group.Kind)
+	require.Equal(t, "portal", got.Incident.Group.Service)
+	require.Equal(t, "Customer Portal", got.Incident.Group.Display)
 }
 
 func TestIncidentLevelLabel(t *testing.T) {

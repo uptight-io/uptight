@@ -28,15 +28,19 @@ func (s *webhookSender) Send(ctx context.Context, n Notification) error {
 
 // withLevelLabels returns a copy of n with LevelLabel set to
 // LevelLabel(n.Type, n.Level) and, when n.Group is set, a copied Group whose
-// copied Members each have LevelLabel(n.Type, m.Level). n and its Group and
-// Members are not modified.
+// copied Members each have LevelLabel for m.Type (falling back to n.Type). n
+// and its Group and Members are not modified.
 func withLevelLabels(n Notification) Notification {
 	n.LevelLabel = LevelLabel(n.Type, n.Level)
 	if n.Group != nil {
 		g := *n.Group
 		g.Members = slices.Clone(g.Members)
 		for i := range g.Members {
-			g.Members[i].LevelLabel = LevelLabel(n.Type, g.Members[i].Level)
+			typ := g.Members[i].Type
+			if typ == "" {
+				typ = n.Type
+			}
+			g.Members[i].LevelLabel = LevelLabel(typ, g.Members[i].Level)
 		}
 		n.Group = &g
 	}

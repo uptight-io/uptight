@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
 )
 
@@ -40,6 +41,10 @@ func hostileNotifications() map[string]Notification {
 	storm.Group.Value = "<!channel>"
 	storm.Group.Members[0].Check = "app-01:container:<https://evil.example|ok>"
 
+	svc := serviceNote(EventGrouped, "down", 2, 2, check.StatusDown)
+	svc.Group.Display = "DSA <!channel>"
+	svc.Group.Members[0].Check = "dsa-check:<https://evil.example|ok>"
+
 	flap := opened
 	flap.Event = EventFlapping
 
@@ -47,7 +52,7 @@ func hostileNotifications() map[string]Notification {
 	test.Event, test.Message = EventTest, hostile
 
 	return map[string]Notification{"opened": opened, "resolved": resolved, "escalation": esc,
-		"storm": storm, "flapping": flap, "test": test}
+		"storm": storm, "service": svc, "flapping": flap, "test": test}
 }
 
 // slackUnescape reverses slackEscape.
@@ -122,6 +127,7 @@ func TestWebhookSendsAlertTextExactly(t *testing.T) {
 			require.Equal(t, n.Link, got.Link)
 			if n.Group != nil {
 				require.Equal(t, n.Group.Value, got.Group.Value)
+				require.Equal(t, n.Group.Display, got.Group.Display)
 				require.Equal(t, n.Group.Members[0].Check, got.Group.Members[0].Check)
 			}
 			if len(n.Steps) > 0 {

@@ -18,9 +18,11 @@ const (
 	EventResolved  Event = "resolved"
 	EventReminder  Event = "reminder"
 	EventTest      Event = "test"
-	// EventGrouped announces a storm group; EventFlapping and EventStable
-	// announce the start and end of a check's flapping.
+	// EventGrouped announces a storm or service alert group; EventUpdated
+	// updates a service alert group as checks fail or recover; EventFlapping
+	// and EventStable announce the start and end of a check's flapping.
 	EventGrouped  Event = "grouped"
+	EventUpdated  Event = "updated"
 	EventFlapping Event = "flapping"
 	EventStable   Event = "stable"
 	// EventEscalation is an escalation chain step: an extra notification
@@ -44,14 +46,19 @@ type EscalationInfo struct {
 // MaxGroupMembers is how many members a group notification lists.
 const MaxGroupMembers = 50
 
-// GroupInfo describes the alert group (storm or flapping) a notification is
-// about: Count is the full member count, Members at most MaxGroupMembers of
-// them, oldest first.
+// GroupInfo describes an alert group (storm, flapping or service) a
+// notification is about: Count is the failing member count (Total for service
+// groups is every member check in the service), and Members holds at most
+// MaxGroupMembers of them, oldest first.
 type GroupInfo struct {
 	ID      int64         `json:"id"`
 	Kind    string        `json:"kind"`
 	Key     string        `json:"key,omitempty"`
 	Value   string        `json:"value,omitempty"`
+	Service string        `json:"service,omitempty"`
+	Display string        `json:"display,omitempty"`
+	Status  string        `json:"status,omitempty"`
+	Total   int           `json:"total,omitempty"`
 	Count   int           `json:"count"`
 	Members []GroupMember `json:"members"`
 }
@@ -61,11 +68,12 @@ type GroupInfo struct {
 type GroupMember struct {
 	IncidentID int64        `json:"incident_id"`
 	Check      string       `json:"check"`
+	Type       string       `json:"type,omitempty"`
 	Env        string       `json:"env"`
 	Severity   string       `json:"severity"`
 	Level      check.Status `json:"level"`
-	// LevelLabel is LevelLabel(<group check type>, Level); webhook payload
-	// only (filled at send time).
+	// LevelLabel is LevelLabel(Type or group check type, Level); webhook
+	// payload only (filled at send time).
 	LevelLabel string    `json:"level_label,omitempty"`
 	OpenedAt   time.Time `json:"opened_at"`
 }
@@ -146,15 +154,32 @@ func stateWord(checkType string, l check.Status) string {
 // isStorm reports whether n is about a storm group.
 func isStorm(n Notification) bool { return n.Group != nil && n.Group.Kind == "storm" }
 
+// isServiceGroup reports whether n is about a service alert group.
+func isServiceGroup(n Notification) bool { return n.Group != nil && n.Group.Kind == "service" }
+
+func serviceGroupLabel(g *GroupInfo) string {
+	if g.Display != "" {
+		return g.Display
+	}
+	return g.Service
+}
+
+func checkNoun(n int) string {
+	if n == 1 {
+		return "check"
+	}
+	return "checks"
+}
+
 // groupCount is how many members n's group has, at least as many as it lists.
 func groupCount(g *GroupInfo) int { return max(g.Count, len(g.Members)) }
 
 // escalationBase is n rendered as the event an escalation step repeats:
-// "grouped" for a storm, else "opened".
+// "grouped" for a storm or service group, else "opened".
 func escalationBase(n Notification) Notification {
 	n.Escalation = nil
 	n.Event = EventOpened
-	if isStorm(n) {
+	if isStorm(n) || isServiceGroup(n) {
 		n.Event = EventGrouped
 	}
 	return n
@@ -185,6 +210,25 @@ func Title(n Notification) string {
 			return fmt.Sprintf("STORM: %d %s checks %s in %s=%s", groupCount(g), n.Type, levelWord(n.Type, n.Level), g.Key, g.Value)
 		case EventResolved:
 			return fmt.Sprintf("RESOLVED after %s: storm of %d %s checks, %s=%s", dur, groupCount(g), n.Type, g.Key, g.Value)
+		}
+	}
+	if isServiceGroup(n) {
+		g := n.Group
+		label := serviceGroupLabel(g)
+		switch n.Event {
+		case EventGrouped, EventUpdated:
+			state := strings.ToUpper(g.Status)
+			if state == "" {
+				state = levelWord(n.Type, n.Level)
+			}
+			failing := groupCount(g)
+			total := max(g.Total, failing)
+			return fmt.Sprintf("%s %s: %d of %d %s failing", label, state, failing, total, checkNoun(total))
+		case EventResolved:
+			if g.Total > 0 {
+				return fmt.Sprintf("RESOLVED after %s: %s (%d %s)", dur, label, g.Total, checkNoun(g.Total))
+			}
+			return fmt.Sprintf("RESOLVED after %s: %s", dur, label)
 		}
 	}
 	switch n.Event {
@@ -232,6 +276,18 @@ func Body(n Notification) string {
 	case isStorm(n) && n.Event == EventResolved:
 		return withLink(fmt.Sprintf("%d %s checks recovered; storm lasted %s", groupCount(n.Group), n.Type,
 			FormatDuration(n.At.Sub(n.OpenedAt))), n.Link)
+	case isServiceGroup(n) && (n.Event == EventGrouped || n.Event == EventUpdated):
+		return withLink(groupMemberLines(n.Group, n.Type), n.Link)
+	case isServiceGroup(n) && n.Event == EventResolved:
+		dur := FormatDuration(n.At.Sub(n.OpenedAt))
+		msg := fmt.Sprintf("Checks recovered; outage lasted %s", dur)
+		switch total := n.Group.Total; {
+		case total == 1:
+			msg = fmt.Sprintf("Check recovered; outage lasted %s", dur)
+		case total > 1:
+			msg = fmt.Sprintf("All %d checks recovered; outage lasted %s", total, dur)
+		}
+		return withLink(msg, n.Link)
 	case n.Event == EventFlapping, n.Event == EventStable:
 		return withLink(n.Message, n.Link)
 	}
@@ -267,13 +323,17 @@ func Body(n Notification) string {
 }
 
 // groupMemberLines lists up to MaxGroupMembers of g's members, one per line,
-// then "+N more" for the members not listed. checkType is the group's check
-// type (a storm groups one type), which picks each member's level word.
+// then "+N more" for the members not listed. checkType is the fallback check
+// type when a member does not carry its own Type.
 func groupMemberLines(g *GroupInfo, checkType string) string {
 	shown := g.Members[:min(len(g.Members), MaxGroupMembers)]
 	lines := make([]string, 0, len(shown)+1)
 	for _, m := range shown {
-		lines = append(lines, fmt.Sprintf("- %s [%s/%s] %s since %s", m.Check, m.Env, m.Severity, levelWord(checkType, m.Level),
+		typ := m.Type
+		if typ == "" {
+			typ = checkType
+		}
+		lines = append(lines, fmt.Sprintf("- %s [%s/%s] %s since %s", m.Check, m.Env, m.Severity, levelWord(typ, m.Level),
 			m.OpenedAt.UTC().Format("15:04 UTC")))
 	}
 	if more := groupCount(g) - len(shown); more > 0 {

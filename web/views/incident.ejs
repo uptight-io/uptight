@@ -12,6 +12,8 @@
 <% } -%>
 <% if (i.group && i.group.kind === 'storm') { -%>
 <p class="no-margin help-text">Part of a storm: <%= i.group.key %>=<%= i.group.value %></p>
+<% } else if (i.group && i.group.kind === 'service') { -%>
+<p class="no-margin help-text">Grouped under service alert: <%= i.group.display || i.group.service %></p>
 <% } else if (i.group) { -%>
 <p class="no-margin help-text">Part of a flapping group</p>
 <% } -%>
@@ -42,7 +44,7 @@ Opened <%= view.fmtTime(i.opened_at) %><% if (i.resolved_at) { %> · Resolved <%
 <% } else { -%>
 <ol class="list">
 <% timeline.forEach(e => { -%>
-<li><time datetime="<%= e.at %>"><%= clock(e.at) %></time> <%= timelineText(e, i.type) %></li>
+<li><time datetime="<%= e.at %>"><%= clock(e.at) %></time> <%= timelineText(e, i.type, i.group) %></li>
 <% }) -%>
 </ol>
 <% } -%>

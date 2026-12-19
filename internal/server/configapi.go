@@ -889,7 +889,11 @@ func objectSummary(kind string, obj any) string {
 		}
 	case "service":
 		if sv, ok := obj.(config.Service); ok {
-			return fmt.Sprintf("%d members", len(sv.Members.Checks)+len(sv.Members.Match))
+			sum := fmt.Sprintf("%d members", len(sv.Members.Checks)+len(sv.Members.Match))
+			if sv.GroupAlerts {
+				return sum + " · grouped alerts"
+			}
+			return sum
 		}
 	}
 	return ""

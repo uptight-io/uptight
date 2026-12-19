@@ -267,3 +267,77 @@ func TestStormResourceType(t *testing.T) {
 	e.Escalation = &EscalationInfo{Name: "prod-critical", Step: 1, Steps: 3}
 	require.Contains(t, Body(e), "- agent-00 [prod/critical] CRITICAL since 10:00 UTC")
 }
+
+func serviceNote(ev Event, status string, total, count int, lvl check.Status) Notification {
+	t0 := time.Date(2026, 3, 14, 10, 0, 0, 0, time.UTC)
+	members := make([]GroupMember, min(count, MaxGroupMembers))
+	for i := range members {
+		typ := "http"
+		if i == 1 {
+			typ = "disk"
+		}
+		members[i] = GroupMember{
+			IncidentID: int64(i + 1),
+			Check:      fmt.Sprintf("dsa-check-%d", i+1),
+			Type:       typ,
+			Env:        "prod",
+			Severity:   "critical",
+			Level:      check.StatusDown,
+			OpenedAt:   t0.Add(time.Duration(i) * time.Minute),
+		}
+	}
+	if len(members) > 0 && lvl == check.StatusWarning {
+		members[0].Level = check.StatusWarning
+		members[0].Severity = "warning"
+	}
+	return Notification{
+		Event:    ev,
+		Severity: "critical",
+		Level:    lvl,
+		OpenedAt: t0,
+		At:       t0.Add(12 * time.Minute),
+		Link:     "https://uptight.example/incidents",
+		Group: &GroupInfo{
+			ID:      9,
+			Kind:    "service",
+			Service: "dsa",
+			Display: "DSA",
+			Status:  status,
+			Total:   total,
+			Count:   count,
+			Members: members,
+		},
+	}
+}
+
+func TestServiceGroupTitleAndBody(t *testing.T) {
+	n := serviceNote(EventGrouped, "down", 3, 3, check.StatusDown)
+	require.Equal(t, "DSA DOWN: 3 of 3 checks failing", Title(n))
+	body := Body(n)
+	require.Contains(t, body, "- dsa-check-1 [prod/critical] DOWN since 10:00 UTC")
+	require.Contains(t, body, "- dsa-check-2 [prod/critical] CRITICAL since 10:01 UTC")
+	require.True(t, strings.HasSuffix(body, "\nhttps://uptight.example/incidents"), body)
+
+	deg := serviceNote(EventUpdated, "degraded", 3, 1, check.StatusWarning)
+	require.Equal(t, "DSA DEGRADED: 1 of 3 checks failing", Title(deg))
+	require.Contains(t, Body(deg), "- dsa-check-1 [prod/warning] WARNING since 10:00 UTC")
+
+	single := serviceNote(EventGrouped, "down", 1, 1, check.StatusDown)
+	require.Equal(t, "DSA DOWN: 1 of 1 check failing", Title(single))
+
+	esc := serviceNote(EventEscalation, "down", 3, 3, check.StatusDown)
+	esc.Escalation = &EscalationInfo{Name: "primary", Step: 1, Steps: 2, UnackedMS: 12 * 60000}
+	require.Equal(t, "ESCALATION (step 1, not acknowledged after 12m): DSA DOWN: 3 of 3 checks failing", Title(esc))
+
+	res := serviceNote(EventResolved, "up", 3, 0, check.StatusUp)
+	require.Equal(t, "RESOLVED after 12m: DSA (3 checks)", Title(res))
+	require.Equal(t, "All 3 checks recovered; outage lasted 12m\nhttps://uptight.example/incidents", Body(res))
+
+	resOne := serviceNote(EventResolved, "up", 1, 0, check.StatusUp)
+	require.Equal(t, "RESOLVED after 12m: DSA (1 check)", Title(resOne))
+	require.Equal(t, "Check recovered; outage lasted 12m\nhttps://uptight.example/incidents", Body(resOne))
+
+	lbl := withLevelLabels(n)
+	require.Equal(t, "down", lbl.Group.Members[0].LevelLabel)
+	require.Equal(t, "critical", lbl.Group.Members[1].LevelLabel)
+}

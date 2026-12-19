@@ -134,7 +134,7 @@
 <li><b>Value</b> lists the open disk, cpu, memory and io incidents first, highest live used or busy % first, and adds a <b>Now</b> column (<code>93% used</code>, <code>88% busy</code>). The other incidents follow, newest first.</li>
 <li><b>Paging</b>: Newest pages with <b>Older</b> (and <b>Newest</b> to go back). The other sorts page with <b>First</b>, <b>Previous</b> and <b>Next</b>.</li>
 </ul>
-<p>An incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm and flapping groups), its escalation chains, and an <b>Acknowledge</b> button.</p>
+<p>An incident's page shows its timeline (opened, notifications and to whom, acks, resolved, storm, flapping, and service alert groups), its escalation chains, and an <b>Acknowledge</b> button.</p>
 
 <h2 id="servers">Inventory: servers, disks, Java, packages and containers</h2>
 <p><b>Inventory</b> in the menu opens a tab row: <b>Servers | Disks | Java | Packages | Containers</b>. The MCP tools <code>list_servers</code>, <code>get_server</code>, <code>list_disks</code>, <code>find_package</code> and <code>list_containers</code> return the same data.</p>
@@ -256,6 +256,7 @@
 <tbody>
 <tr><td>Alerting</td><td>The live routing: channels with their reach and delivery health, rules in order with how many checks each matches (including silence rules with <code>replace: true</code> and empty channels), the <code>daily_digest</code> schedule and latest run, and "Who gets told?" for one check (showing how fast a failure alerts, including <code>retry_interval</code> for <code>down</code>). Reloading rules updates open incidents' reminders, releases, and resolves too. Its rule draft previews what it would match and gives the YAML; it saves nothing.</td></tr>
 <tr><td>Channels</td><td>Each channel with <b>Send test</b> and its delivery health.</td></tr>
+<tr><td>Services</td><td>Service definitions (named checks and match rules, <code>min_up</code>, <code>critical_members</code>, and <code>group_alerts: true</code> to combine a service's failing checks into one grouped alert stream).</td></tr>
 <tr><td>Maintenance</td><td>Config windows and deploy windows, with <b>End now</b> and a <b>Start maintenance window</b> form.</td></tr>
 <tr><td>Fleet</td><td>Every agent: hostname, OS, platform, tags, version, last seen and actionable vulnerabilities, with Revoke, Retire, Reset key and Upgrade now.</td></tr>
 <tr><td>Data sources</td><td>Each <a href="data-sources.html">data source</a> with its status, hosts, checks and last data, and how to push to it.</td></tr>
