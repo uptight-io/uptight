@@ -252,9 +252,27 @@ test('timeline group kinds', async t => {
   assert.ok(f.body.includes('Part of a flapping group'));
   assert.ok(!f.body.includes('Part of a storm'));
 
+  const svc = await withApp(t, {
+    detail: {
+      incident: inc({ group: { id: 11, kind: 'service', key: '', value: '', service: 'dsa', display: 'DSA <x>' } }),
+      timeline: [{ at: '2026-01-02T03:04:06Z', kind: 'grouped' }],
+    },
+    escalation: {
+      incident_id: 482,
+      acked_by: '',
+      chains: [chain({ escalation: 'g', owner: 'group', group_id: 11, sends: [] })],
+    },
+  });
+  const s = await get(svc.app, '/incidents/482');
+  assert.ok(s.body.includes('Grouped under service alert: DSA &lt;x&gt;'));
+  assert.ok(s.body.includes('grouped under service DSA &lt;x&gt;'));
+  assert.ok(s.body.includes('g (service group)'));
+  assert.ok(!s.body.includes('<x>'));
+
   const none = await withApp(t);
   const n = await get(none.app, '/incidents/482');
   assert.ok(!n.body.includes('Part of a'));
+  assert.ok(!n.body.includes('Grouped under service alert'));
 });
 
 function chain(o = {}) {

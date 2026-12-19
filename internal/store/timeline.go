@@ -62,8 +62,9 @@ type IncidentFilter struct {
 // alert group ("" when none).
 type IncidentSummary struct {
 	Incident
-	Type, Env, Severity, AgentID, DisplayHost string
-	GroupKind, GroupKey, GroupValue           string
+	Type, Env, Severity, AgentID, DisplayHost        string
+	GroupKind, GroupKey, GroupValue                  string
+	GroupService, GroupDisplay                       string
 	// Host is the server the incident is on (incidentHost): the agent's
 	// display host for an agent check, else the host tag the check had when
 	// the incident opened (a data source check's host); "" for neither.
@@ -80,7 +81,8 @@ const incidentHost = `COALESCE(NULLIF(a.display_host, ''), NULLIF(i.tags->>'host
 
 const summarySelect = `
 	SELECT i.*, c.type, c.env, c.severity, COALESCE(c.agent_id, ''), COALESCE(a.display_host, ''),
-		COALESCE(g.kind, ''), COALESCE(g.tag_key, ''), COALESCE(g.tag_value, ''), ` + incidentHost + `
+		COALESCE(g.kind, ''), COALESCE(g.tag_key, ''), COALESCE(g.tag_value, ''),
+		COALESCE(g.service_name, ''), COALESCE(g.service_display, ''), ` + incidentHost + `
 	FROM (SELECT ` + incidentCols + ` FROM incidents) i
 	JOIN checks c ON c.name = i.check_name
 	LEFT JOIN agents a ON a.id = c.agent_id
@@ -89,7 +91,7 @@ const summarySelect = `
 func scanSummary(row pgx.Row) (IncidentSummary, error) {
 	var sum IncidentSummary
 	inc, err := scanIncident(row, &sum.Type, &sum.Env, &sum.Severity, &sum.AgentID, &sum.DisplayHost,
-		&sum.GroupKind, &sum.GroupKey, &sum.GroupValue, &sum.Host)
+		&sum.GroupKind, &sum.GroupKey, &sum.GroupValue, &sum.GroupService, &sum.GroupDisplay, &sum.Host)
 	sum.Incident = inc
 	return sum, err
 }
@@ -352,12 +354,18 @@ func (s *Store) HeldIncidents(ctx context.Context) ([]Incident, error) {
 // maintenance window held back over a whole dc do not page one by one when it
 // ends.
 func (s *Store) ReleaseIncident(ctx context.Context, id int64, at time.Time, link, groupLink string, f *Fence) (bool, error) {
-	return s.ReleaseIncidentRouted(ctx, id, at, link, groupLink, nil, f)
+	return s.ReleaseIncidentServiceRouted(ctx, id, at, link, groupLink, nil, nil, f)
 }
 
 // ReleaseIncidentRouted is ReleaseIncident using route (when non-nil) as the
 // live alert route instead of the channels stored when the incident opened.
 func (s *Store) ReleaseIncidentRouted(ctx context.Context, id int64, at time.Time, link, groupLink string, route *alert.Route, f *Fence) (bool, error) {
+	return s.ReleaseIncidentServiceRouted(ctx, id, at, link, groupLink, route, nil, f)
+}
+
+// ReleaseIncidentServiceRouted is ReleaseIncidentRouted that also attaches
+// an unmuted incident to svcGroup when its service has group_alerts enabled.
+func (s *Store) ReleaseIncidentServiceRouted(ctx context.Context, id int64, at time.Time, link, groupLink string, route *alert.Route, svcGroup *ServiceGroupSpec, f *Fence) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -375,7 +383,7 @@ func (s *Store) ReleaseIncidentRouted(ctx context.Context, id int64, at time.Tim
 	if err != nil {
 		return false, err
 	}
-	ev := Evaluation{Subject: alert.Subject{Check: inc.Check}, At: at, Link: link, GroupLink: groupLink}
+	ev := Evaluation{Subject: alert.Subject{Check: inc.Check}, At: at, Link: link, GroupLink: groupLink, ServiceGroup: svcGroup}
 	held := inc.HeldEvent
 	if route != nil {
 		chans := nonNilStrings(route.Channels)
@@ -396,7 +404,12 @@ func (s *Store) ReleaseIncidentRouted(ctx context.Context, id int64, at time.Tim
 		return false, err
 	}
 	grouped := false
-	if held == string(alert.EventOpened) && inc.GroupID == 0 && inc.Type != "" && len(inc.Tags) > 0 {
+	if held == string(alert.EventOpened) && inc.GroupID == 0 && !inc.Intermittent && svcGroup != nil {
+		if grouped, err = serviceOpen(ctx, tx, &inc, ev); err != nil {
+			return false, err
+		}
+	}
+	if !grouped && held == string(alert.EventOpened) && inc.GroupID == 0 && inc.Type != "" && len(inc.Tags) > 0 {
 		if err := tx.QueryRow(ctx, `SELECT type, env, severity FROM checks WHERE name = $1`, inc.Check).
 			Scan(&ev.Subject.Type, &ev.Subject.Env, &ev.Subject.Severity); err != nil {
 			return false, fmt.Errorf("load check %q: %w", inc.Check, err)

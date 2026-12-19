@@ -808,15 +808,63 @@ type Service struct {
 	Members         ServiceMembers `yaml:"members,omitempty"`
 	MinUp           int            `yaml:"min_up,omitempty"`
 	CriticalMembers StringList     `yaml:"critical_members,omitempty"`
+	GroupAlerts     bool           `yaml:"group_alerts,omitempty"`
 	File            string         `yaml:"-"`
 }
 
 func (s *Service) UnmarshalYAML(n *yaml.Node) error {
-	if err := checkKeys(n, "name", "display", "members", "min_up", "critical_members"); err != nil {
+	if err := checkKeys(n, "name", "display", "members", "min_up", "critical_members", "group_alerts"); err != nil {
 		return err
 	}
 	type plain Service
 	return n.Decode((*plain)(s))
+}
+
+// NameMatches reports whether name equals pattern or matches it as a path glob.
+func NameMatches(pattern, name string) bool {
+	if pattern == name {
+		return true
+	}
+	ok, err := path.Match(pattern, name)
+	return err == nil && ok
+}
+
+func matchServiceCheck(m ServiceMatch, c Check) bool {
+	if len(m.Type) > 0 && !contains(m.Type, c.Type) {
+		return false
+	}
+	if len(m.Check) > 0 && !globAny(m.Check, c.Name) {
+		return false
+	}
+	for k, want := range m.Tags {
+		v, ok := c.Tags[k]
+		if !ok || !contains(want, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// HasMember reports whether c belongs to s. A vulnerability alert check never
+// does: those are per (CVE, env) and would leak fleet CVEs onto service views.
+func (s Service) HasMember(c Check) bool {
+	if c.Type == VulnerabilityCheckType {
+		return false
+	}
+	if contains(c.Services, s.Name) {
+		return true
+	}
+	for _, p := range s.Members.Checks {
+		if NameMatches(p, c.Name) {
+			return true
+		}
+	}
+	for _, m := range s.Members.Match {
+		if matchServiceCheck(m, c) {
+			return true
+		}
+	}
+	return false
 }
 
 // rejectBasicAuth refuses a basic_auth key on a mapping with a specific

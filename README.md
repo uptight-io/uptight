@@ -164,6 +164,7 @@ Central sees the same outage as the `<host>:agent` heartbeat check going down ("
 - **Optional forecast warning (Team).** `forecast_warn_days` in `defaults`, `defaults.by_type.disk` or `defaults.overrides` turns an up disk into a warning when the forecast says critical is that many days away or less. It is unset (off) by default, and needs every central node on 0.14: an older node rejects the key.
 - **API and MCP.** `GET /api/v1/inventory/disks` rows have `forecast` and accept `sort=fill`; `GET /api/v1/checks/{name}` has `disk_forecast`; dashboard and server rows of a filling disk have `disk_forecast` (the summary). An older uptight-web ignores them. No migration.
 - **Daily digest.** Migration `00021` adds `daily_digests` and a nullable `digest_id` column on `outbox`. Commit `daily_digest:` only after every central node runs this version (older nodes reject the key).
+- **Service alert grouping.** Migration `00022` extends `alert_groups` for `kind = 'service'`. Upgrade every central node before setting `group_alerts: true` on a service (older nodes reject the key).
 
 ### Upgrading to 0.13
 
@@ -992,6 +993,23 @@ STORM: 23 agent checks DOWN in dc=east
 How the storm key is chosen: the tags `agent` and `host` are never the key, and `env` is the key only when no other tag reaches the threshold. Otherwise, the tag shared by the most incidents wins, and a tie goes to the alphabetically first tag. The first nine members were already sent individually. Later incidents of the same type and tag value join the group while new ones keep arriving within 2 minutes of the last. Members stay quiet until the group ends: their level changes (warning to down) are held and their resolves send nothing. When the last member resolves, one alert is sent: `RESOLVED after 14m: storm of 23 agent checks, dc=east`. The grouped alert is sent once per channel, so members that join after it are not announced again. A joiner whose rules add a channel the group did not have gets a grouped alert on that channel. Groups have no reminders, and acks stay per incident (but acknowledging any member stops the storm's escalation, see [Escalation and on-call](#escalation-and-on-call)). Webhook payloads carry `group` with each member's `incident_id` and `level_label`, so a bridge that tracks incidents by id can close the members a group alert covers. A muted incident never joins or forms a storm while it is muted, but when a mute or maintenance window ends, the held opens it releases count as opens at that moment: 15 agent checks of one dc still down when a window on that dc ends send the first nine individually and one grouped alert for the rest, not 15 pages. A storm's grouped alert reports the level at the time it was sent; if members later escalate (for example from WARNING to DOWN) or worse joiners arrive, no new grouped alert is sent, so check the incidents page for a storm's current state. On each channel, a group's alerts are never sent before its members' earlier alerts (and the other way round), even while one of them is being retried.
 
 **Flapping.** A check with more than 4 confirmed state changes within 30 minutes is flapping. One `FLAPPING: <check> [<env>/<severity>]` alert is sent, then nothing for that check (its opens are held and its resolves send nothing) until it has gone 30 minutes without a change. Then one `STABLE (UP|WARNING|DOWN|CRITICAL): <check> [<env>/<severity>]` alert reports its current state, and an incident that is still open goes on as a normal incident. A check that starts flapping while muted (or in a maintenance window) sends nothing then; its `FLAPPING` alert goes out once the mute is over, at the first new open or level change, or at the next sweep if the check is still down. If it was quiet again before then, nothing is sent. A `STABLE (UP)` for a flap that was announced is sent even while the check is muted, as resolves are. The UI shows a `flapping` badge on the check and notes it on the incident page; `/api/v1/checks` has `flapping: true` and `/api/v1/summary` counts flapping checks.
+
+### Alert grouping by service
+
+Set `group_alerts: true` on a service under `services:` (`examples/config/agents.yaml`) to roll its failing checks into one incident alert stream instead of one alert per check:
+
+```yaml
+services:
+  - name: dsa
+    display: DSA
+    group_alerts: true
+    members:
+      checks: [dsa-api, dsa-db, dsa-web]
+```
+
+- **Initial and updated alerts.** When unmuted status incidents open (or release from a mute), Uptight sends one grouped alert using the service's `display` name and rolled-up state (`down` or `degraded`, honoring `min_up` and `critical_members`), such as `DSA DOWN: 3 of 3 checks failing` or `DSA DEGRADED: 1 of 3 checks failing`, listing failing members underneath. Openings in the same dispatch sweep or mute release coalesce into that single alert; subsequent check failures, partial recoveries, or level changes send an update with the current failing count and members.
+- **One resolve at the end.** Individual member recoveries update the service alert (unless silenced), and only clearing the last open member sends one `RESOLVED after <dur>: DSA (3 checks)`.
+- **Escalations, flapping, and precedence.** An active service alert group escalates once as a group and stops when any member is acknowledged; reminders are not sent for grouped members. Flapping checks still stay inside their flapping group; unmuted status failures in a `group_alerts: true` service preempt `storm` grouping. If a static check belongs to more than one `group_alerts: true` service, validation warns and groups under the alphabetically first service name.
 
 ### Intermittent failures
 

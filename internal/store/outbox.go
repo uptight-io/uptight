@@ -85,7 +85,7 @@ func (s *Store) ClaimOutbox(ctx context.Context, now time.Time, limit int, f *Fe
 			rows.Close()
 			return nil, fmt.Errorf("decode outbox %d: %w", it.ID, err)
 		}
-		if gid != 0 && event == string(alert.EventGrouped) {
+		if gid != 0 && (event == string(alert.EventGrouped) || event == string(alert.EventUpdated)) {
 			groups[len(items)] = gid
 		}
 		items = append(items, it)
@@ -95,8 +95,15 @@ func (s *Store) ClaimOutbox(ctx context.Context, now time.Time, limit int, f *Fe
 		return nil, err
 	}
 	for i, gid := range groups {
+		var resolved bool
+		if err := tx.QueryRow(ctx, `SELECT resolved_at IS NOT NULL FROM alert_groups WHERE id = $1`, gid).Scan(&resolved); err != nil {
+			return nil, fmt.Errorf("read alert group %d state: %w", gid, err)
+		}
+		if resolved {
+			continue
+		}
 		stored := items[i].Notification
-		n, err := groupNotification(ctx, tx, gid, alert.EventGrouped, stored.At, stored.Link)
+		n, err := groupNotification(ctx, tx, gid, stored.Event, stored.At, stored.Link)
 		if err != nil {
 			return nil, fmt.Errorf("render outbox %d: %w", items[i].ID, err)
 		}

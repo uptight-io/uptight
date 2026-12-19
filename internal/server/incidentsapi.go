@@ -112,10 +112,12 @@ const (
 
 // IncidentGroupView names the alert group of an incident.
 type IncidentGroupView struct {
-	ID    int64  `json:"id"`
-	Kind  string `json:"kind"`
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	ID      int64  `json:"id"`
+	Kind    string `json:"kind"`
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	Service string `json:"service,omitempty"`
+	Display string `json:"display,omitempty"`
 }
 
 // TimelineEntry is one entry of an incident's timeline: an incident event, or
@@ -164,7 +166,14 @@ func (s *Server) incidentViews(sums []store.IncidentSummary, now time.Time) []In
 			v.Channels = []string{}
 		}
 		if sm.GroupID != 0 {
-			v.Group = &IncidentGroupView{ID: sm.GroupID, Kind: sm.GroupKind, Key: sm.GroupKey, Value: sm.GroupValue}
+			v.Group = &IncidentGroupView{
+				ID:      sm.GroupID,
+				Kind:    sm.GroupKind,
+				Key:     sm.GroupKey,
+				Value:   sm.GroupValue,
+				Service: sm.GroupService,
+				Display: sm.GroupDisplay,
+			}
 		}
 		if lc, ok := live[sm.Incident.Check]; ok {
 			v.Muted = s.muted(lc.Name, lc.Check, lc.Services, now)

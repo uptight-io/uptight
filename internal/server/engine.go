@@ -198,6 +198,8 @@ type Engine struct {
 	// agentTags returns the effective tags of agentID for stored-check
 	// fallback routing when a check is no longer in Registry. nil means none.
 	agentTags func(ctx context.Context, agentID string) map[string]string
+	// serviceGroup returns the group_alerts service spec for a check, or nil.
+	serviceGroup func(c config.Check) *store.ServiceGroupSpec
 
 	// forecasts is each disk check's latest fill-time forecast, by check
 	// name (forecast.go); nil until the first refresh. Memory only and
@@ -456,6 +458,43 @@ func (e *Engine) lookup(rt *Runtime, name string) (liveCheck, bool) {
 		return e.central(name)
 	}
 	return liveCheck{}, false
+}
+
+func (e *Engine) serviceGroupSpec(c config.Check) *store.ServiceGroupSpec {
+	if e.serviceGroup != nil {
+		return e.serviceGroup(c)
+	}
+	rt := e.rt()
+	if rt == nil || rt.Services == nil {
+		return nil
+	}
+	svc, ok := rt.Services.GroupingService(c)
+	if !ok {
+		return nil
+	}
+	total := 0
+	for _, mc := range rt.Checks {
+		if svc.HasMember(mc) {
+			total++
+		}
+	}
+	if reg := e.reg(); reg != nil {
+		for _, name := range reg.Names() {
+			if _, ok := rt.Checks[name]; ok {
+				continue
+			}
+			if ci, ok := reg.Get(name); ok && svc.HasMember(ci.Check) {
+				total++
+			}
+		}
+	}
+	return &store.ServiceGroupSpec{
+		Name:            svc.Name,
+		Display:         svc.Display,
+		Total:           max(total, 1),
+		MinUp:           svc.MinUp,
+		CriticalMembers: slices.Clone(svc.CriticalMembers),
+	}
 }
 
 func (e *Engine) liveRoute(name string, level check.Status, fallback *config.Check) *alert.Route {
@@ -858,10 +897,15 @@ func (e *Engine) commit(ctx context.Context, rt *Runtime, name string, c config.
 			hasRoute = true
 		}
 	}
+	var svcGroup *store.ServiceGroupSpec
+	if act.Kind != eval.ActNone && !intermittent {
+		svcGroup = e.serviceGroupSpec(c)
+	}
 	ev := store.Evaluation{
 		Subject: subj, State: state, Action: act, At: er.At, Message: msg,
 		Steps: steps, ResolveReason: reason, Route: route, HasRoute: hasRoute, Link: e.link(name), Muted: muted, Fence: fence,
 		GroupLink: e.groupLink(), Flap: edge, Intermittent: intermittent, Supersede: supersede,
+		ServiceGroup: svcGroup,
 	}
 	apply := func() (inc *store.Incident, err error) {
 		err = withDB(ctx, func(ctx context.Context) error {
@@ -1092,8 +1136,14 @@ func (e *Engine) Release(ctx context.Context, name string, at time.Time) error {
 		return nil
 	}
 	liveRoute := e.liveRoute(name, open.level, nil)
+	var svcGroup *store.ServiceGroupSpec
+	if rt := e.rt(); rt != nil {
+		if lc, ok := e.lookup(rt, name); ok {
+			svcGroup = e.serviceGroupSpec(lc.check)
+		}
+	}
 	return withDB(ctx, func(ctx context.Context) error {
-		_, err := e.st.ReleaseIncidentRouted(ctx, open.id, at, e.link(name), e.groupLink(), liveRoute, fence)
+		_, err := e.st.ReleaseIncidentServiceRouted(ctx, open.id, at, e.link(name), e.groupLink(), liveRoute, svcGroup, fence)
 		return err
 	})
 }
@@ -1160,6 +1210,7 @@ func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time
 	defer cancel()
 	var route alert.Route
 	hasRoute := false
+	var svcGroup *store.ServiceGroupSpec
 	if isOpen {
 		cfgCopy := c
 		if cfgCopy == nil {
@@ -1174,6 +1225,9 @@ func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time
 		if r := e.liveRoute(name, open.level, cfgCopy); r != nil {
 			route, hasRoute = *r, true
 		}
+		if cfgCopy != nil {
+			svcGroup = e.serviceGroupSpec(*cfgCopy)
+		}
 	}
 	// Forgetting the state also ends any flapping: FlapEnd resolves the
 	// check's flapping group and tells receivers that heard "flapping" (it
@@ -1181,7 +1235,7 @@ func (e *Engine) resolveLocked(ctx context.Context, name, reason string, at time
 	if _, err := e.st.ApplyEvaluation(dctx, store.Evaluation{
 		Subject: subj, State: eval.State{}, Action: act, At: at, ResolveReason: reason,
 		Route: route, HasRoute: hasRoute, Fence: fence,
-		GroupLink: e.groupLink(), Flap: eval.FlapEnd,
+		GroupLink: e.groupLink(), Flap: eval.FlapEnd, ServiceGroup: svcGroup,
 	}); err != nil {
 		if !errors.Is(err, store.ErrNotLeader) {
 			e.resync(dctx, name)

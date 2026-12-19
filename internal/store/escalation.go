@@ -267,9 +267,10 @@ type escMember struct {
 	ackedBy     string
 }
 
-// escGroup is an unresolved storm group as the sweep sees it.
+// escGroup is an unresolved storm or service alert group as the sweep sees it.
 type escGroup struct {
 	id       int64
+	kind     string
 	openedAt time.Time
 	channels []string
 	members  []escMember
@@ -283,17 +284,16 @@ type escGroup struct {
 
 func readEscGroup(ctx context.Context, q dbtx, gid int64) (*escGroup, bool, error) {
 	g := &escGroup{id: gid, firstStart: map[string]time.Time{}, sentStep: map[string]int{}, sentAt: map[string]time.Time{}}
-	var kind string
 	var resolved bool
 	err := q.QueryRow(ctx, `SELECT kind, resolved_at IS NOT NULL, opened_at, channels FROM alert_groups WHERE id = $1`, gid).
-		Scan(&kind, &resolved, &g.openedAt, &g.channels)
+		Scan(&g.kind, &resolved, &g.openedAt, &g.channels)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("read alert group %d: %w", gid, err)
 	}
-	if kind != groupStorm || resolved {
+	if (g.kind != groupStorm && g.kind != groupService) || resolved {
 		return nil, false, nil
 	}
 	rows, err := q.Query(ctx, `SELECT id, check_name, level, escalations, acked_at, COALESCE(acked_by, '')
@@ -518,7 +518,9 @@ func (sw *escalationSweep) decideGroup(g *escGroup, chains map[string]*chain) []
 			default:
 				due = g.sentAt[name].Add(esc.RepeatLastEvery.Duration) // the members' repeat schedule
 			}
-			due = laterOf(due, g.openedAt.Add(noise.StormSettle))
+			if g.kind == groupStorm {
+				due = laterOf(due, g.openedAt.Add(noise.StormSettle))
+			}
 			d.c = &chain{groupID: g.id, name: name, startedAt: start, nextStep: step, nextDue: due, channels: []string{}}
 			d.write = true
 		} else {
@@ -870,7 +872,7 @@ func (s *Store) EnqueueEscalations(ctx context.Context, now time.Time, plan Esca
 			lock[inc.id] = true
 		}
 	}
-	grows, err := tx.Query(ctx, `SELECT g.id FROM alert_groups g WHERE g.kind = 'storm' AND g.resolved_at IS NULL
+	grows, err := tx.Query(ctx, `SELECT g.id FROM alert_groups g WHERE g.kind IN ('storm', 'service') AND g.resolved_at IS NULL
 		AND (EXISTS (SELECT 1 FROM incidents i WHERE i.group_id = g.id AND i.resolved_at IS NULL AND i.escalations <> '{}')
 			OR EXISTS (SELECT 1 FROM escalation_chains c WHERE c.group_id = g.id AND c.done_at IS NULL))
 		ORDER BY g.id`)

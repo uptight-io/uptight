@@ -245,6 +245,7 @@ func New(sc *config.ServerConfig, st *store.Store, src configsrc.Source) *Server
 		return liveCheck{check: sc.Check, settings: sc.Settings, id: sc.ID}, ok
 	}
 	s.engine.agentTags = s.manager.AgentTags
+	s.engine.serviceGroup = s.serviceGroupSpec
 	s.sched = scheduler.New(func(name string, r check.Result) {
 		s.engine.HandleResult(context.Background(), name, r)
 	}, sc.Concurrency)
@@ -478,6 +479,61 @@ func (s *Server) syncOpenIncidentRoutes(ctx context.Context, rt *Runtime, now ti
 	if err := s.st.SyncIncidentRoutes(ctx, updates, flapUpdates, now, fence); err != nil && !errors.Is(err, store.ErrNotLeader) {
 		slog.Error("sync open incident routes", "error", err)
 	}
+	specs := s.groupingServiceSpecs(rt)
+	if len(specs) > 0 {
+		if err := s.st.SyncServiceGroups(ctx, specs, fence); err != nil && !errors.Is(err, store.ErrNotLeader) {
+			slog.Error("sync open service groups", "error", err)
+		}
+	}
+}
+
+func buildServiceGroupSpec(svc config.Service, total int) store.ServiceGroupSpec {
+	return store.ServiceGroupSpec{
+		Name:            svc.Name,
+		Display:         svc.Display,
+		Total:           max(total, 1),
+		MinUp:           svc.MinUp,
+		CriticalMembers: slices.Clone(svc.CriticalMembers),
+	}
+}
+
+func (s *Server) groupingServiceSpecs(rt *Runtime) map[string]store.ServiceGroupSpec {
+	if rt == nil || rt.Config == nil || len(rt.Config.Services) == 0 {
+		return nil
+	}
+	counts := map[string]int{}
+	for _, lc := range s.liveChecks() {
+		for _, svc := range lc.Services {
+			counts[svc]++
+		}
+	}
+	out := map[string]store.ServiceGroupSpec{}
+	for _, svc := range rt.Config.Services {
+		if !svc.GroupAlerts {
+			continue
+		}
+		out[svc.Name] = buildServiceGroupSpec(svc, counts[svc.Name])
+	}
+	return out
+}
+
+func (s *Server) serviceGroupSpec(c config.Check) *store.ServiceGroupSpec {
+	rt := s.runtime()
+	if rt == nil || rt.Services == nil {
+		return nil
+	}
+	svc, ok := rt.Services.GroupingService(c)
+	if !ok {
+		return nil
+	}
+	total := 0
+	for _, lc := range s.liveChecks() {
+		if slices.Contains(lc.Services, svc.Name) {
+			total++
+		}
+	}
+	spec := buildServiceGroupSpec(svc, total)
+	return &spec
 }
 
 // resolveRetired resolves the incidents of checks that are not in rt: every

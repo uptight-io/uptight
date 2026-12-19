@@ -272,6 +272,8 @@ func TestObjectSummary(t *testing.T) {
 		{"tag_rule", config.TagRule{Tags: map[string]string{"a": "b"}}, "* → a=b"},
 		{"service", config.Service{Members: config.ServiceMembers{Checks: []string{"a", "b"},
 			Match: []config.ServiceMatch{{Type: []string{"http"}}}}}, "3 members"},
+		{"service", config.Service{GroupAlerts: true, Members: config.ServiceMembers{Checks: []string{"a", "b"},
+			Match: []config.ServiceMatch{{Type: []string{"http"}}}}}, "3 members · grouped alerts"},
 		{"status_page", config.StatusPage{Title: "Acme Status", Services: []config.StatusPageService{{Service: "a"}}}, "Acme Status · 1 service"},
 		{"status_page", config.StatusPage{Title: "Acme Status", Services: []config.StatusPageService{{Service: "a"}, {Service: "b"}}}, "Acme Status · 2 services"},
 		{"escalation", config.Escalation{Steps: []config.EscalationStep{

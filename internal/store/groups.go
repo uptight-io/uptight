@@ -21,6 +21,7 @@ import (
 const (
 	groupStorm    = "storm"
 	groupFlapping = "flapping"
+	groupService  = "service"
 )
 
 // notInActiveGroup is true for an incident (alias i) that is in no unresolved
@@ -49,15 +50,21 @@ func groupNotification(ctx context.Context, q dbtx, id int64, event alert.Event,
 	g := alert.GroupInfo{ID: id, Members: []alert.GroupMember{}}
 	n := alert.Notification{Event: event, At: at, Link: link, Group: &g}
 	var level int16
-	if err := q.QueryRow(ctx, `SELECT kind, check_type, tag_key, tag_value, COALESCE(check_name, ''), level, opened_at
-		FROM alert_groups WHERE id = $1`, id).Scan(&g.Kind, &n.Type, &g.Key, &g.Value, &n.Check, &level, &n.OpenedAt); err != nil {
+	if err := q.QueryRow(ctx, `SELECT kind, check_type, tag_key, tag_value, COALESCE(check_name, ''),
+		service_name, service_display, service_status, service_total, level, opened_at
+		FROM alert_groups WHERE id = $1`, id).Scan(&g.Kind, &n.Type, &g.Key, &g.Value, &n.Check,
+		&g.Service, &g.Display, &g.Status, &g.Total, &level, &n.OpenedAt); err != nil {
 		return n, fmt.Errorf("read alert group %d: %w", id, err)
 	}
 	n.Level = check.Status(level)
+	where := `WHERE i.group_id = $1`
+	if g.Kind == groupService {
+		where = `WHERE i.group_id = $1 AND i.resolved_at IS NULL`
+	}
 	rows, err := q.Query(ctx, `
-		SELECT i.id, i.check_name, c.env, c.severity, i.level, i.opened_at
+		SELECT i.id, i.check_name, i.type, c.env, c.severity, i.level, i.opened_at
 		FROM incidents i JOIN checks c ON c.name = i.check_name
-		WHERE i.group_id = $1 ORDER BY i.opened_at, i.id`, id)
+		`+where+` ORDER BY i.opened_at, i.id`, id)
 	if err != nil {
 		return n, err
 	}
@@ -66,8 +73,12 @@ func groupNotification(ctx context.Context, q dbtx, id int64, event alert.Event,
 	for rows.Next() {
 		var m alert.GroupMember
 		var lvl int16
-		if err := rows.Scan(&m.IncidentID, &m.Check, &m.Env, &m.Severity, &lvl, &m.OpenedAt); err != nil {
+		var mType string
+		if err := rows.Scan(&m.IncidentID, &m.Check, &mType, &m.Env, &m.Severity, &lvl, &m.OpenedAt); err != nil {
 			return n, err
+		}
+		if g.Kind == groupService {
+			m.Type = mType
 		}
 		m.Level = check.Status(lvl)
 		g.Count++

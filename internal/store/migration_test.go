@@ -70,7 +70,7 @@ func requireAllHave(t *testing.T, got map[string][]string, want []string) {
 }
 
 // latestMigration is the version of the newest migration.
-const latestMigration = 21
+const latestMigration = 22
 
 func appliedVersion(t *testing.T, s *store.Store) int64 {
 	t.Helper()
@@ -953,6 +953,94 @@ func TestMigration00021LockTimeout(t *testing.T) {
 	require.ErrorContains(t, err, "lock timeout")
 	require.Less(t, time.Since(start), 20*time.Second)
 	require.EqualValues(t, 20, appliedVersion(t, s))
+
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+}
+
+func TestMigration00022(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+
+	var gid int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `INSERT INTO alert_groups
+		(kind, service_name, service_display, service_status, service_total, level, channels, opened_at, last_member_at, announced)
+		VALUES ('service', 'dsa', 'DSA', 'down', 3, 2, '{slack}', $1, $1, true) RETURNING id`, t0).Scan(&gid))
+	require.Positive(t, gid)
+
+	// One unresolved service group per service_name.
+	_, err := s.Pool().Exec(ctx, `INSERT INTO alert_groups
+		(kind, service_name, service_display, service_status, service_total, level, channels, opened_at, last_member_at, announced)
+		VALUES ('service', 'dsa', 'DSA', 'down', 3, 2, '{slack}', $1, $1, true)`, t0)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "23505", pgErr.Code, pgErr.Message)
+	require.Equal(t, "alert_groups_service_open", pgErr.ConstraintName)
+
+	// Rejects unknown kinds and negative totals.
+	_, err = s.Pool().Exec(ctx, `INSERT INTO alert_groups
+		(kind, level, channels, opened_at, last_member_at) VALUES ('other', 2, '{}', $1, $1)`, t0)
+	requireConstraint(t, err, "alert_groups_kind_check")
+	_, err = s.Pool().Exec(ctx, `INSERT INTO alert_groups
+		(kind, service_name, service_total, level, channels, opened_at, last_member_at)
+		VALUES ('service', 'b', -1, 2, '{}', $1, $1)`, t0)
+	requireConstraint(t, err, "alert_groups_service_total_check")
+}
+
+func TestMigration00022DownUp(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	syncOne(t, s, "a", t0)
+	syncOne(t, s, "b", t0)
+
+	svc := &store.ServiceGroupSpec{Name: "dsa", Display: "DSA", Total: 2}
+	ev := openEv("a", t0, check.StatusDown, "slack")
+	ev.ServiceGroup = svc
+	inc := apply(t, s, ev)
+	require.Positive(t, inc.GroupID)
+
+	// Also verify unrelated incidents and storm groups survive cleanly.
+	apply(t, s, openEv("b", t0, check.StatusDown, "slack"))
+	var bRow int64
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT id FROM outbox WHERE incident_id IS NOT NULL ORDER BY id DESC LIMIT 1`).Scan(&bRow))
+
+	require.NoError(t, store.MigrateDownTo(ctx, s, 21))
+	require.EqualValues(t, 21, appliedVersion(t, s))
+	require.False(t, columnExists(t, s, "alert_groups", "service_name"))
+	require.False(t, columnExists(t, s, "alert_groups", "service_total"))
+	var n int
+	require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM alert_groups WHERE kind = 'service'`).Scan(&n))
+	require.Zero(t, n)
+	st, _ := outboxRowState(t, s, bRow)
+	require.Equal(t, "pending", st)
+
+	require.NoError(t, s.Migrate(ctx))
+	require.EqualValues(t, latestMigration, appliedVersion(t, s))
+	require.True(t, columnExists(t, s, "alert_groups", "service_name"))
+	require.True(t, columnExists(t, s, "alert_groups", "service_total"))
+}
+
+func TestMigration00022LockTimeout(t *testing.T) {
+	ctx := context.Background()
+	url := testutil.NewDB(t)
+	s := openStore(t, url)
+	require.NoError(t, store.MigrateTo(ctx, s, 21))
+
+	holder, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(ctx) })
+	tx, err := holder.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `LOCK TABLE alert_groups IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	start := time.Now()
+	err = s.Migrate(ctx)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 20*time.Second)
+	require.EqualValues(t, 21, appliedVersion(t, s))
 
 	require.NoError(t, tx.Rollback(ctx))
 	require.NoError(t, s.Migrate(ctx))

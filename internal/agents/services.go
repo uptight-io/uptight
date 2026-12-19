@@ -1,12 +1,12 @@
 package agents
 
 import (
-	"path"
 	"slices"
 	"strings"
 
 	"uptight.io/uptight/internal/check"
 	"uptight.io/uptight/internal/config"
+	"uptight.io/uptight/internal/noise"
 )
 
 // Services is the compiled service membership of a config. A nil *Services
@@ -26,45 +26,27 @@ func CompileServices(svcs []config.Service) *Services {
 	return s
 }
 
-// nameMatches reports whether name equals pattern or matches it as a glob.
-func nameMatches(pattern, name string) bool {
-	if pattern == name {
-		return true
+// ByName returns the service config named name, if present.
+func (s *Services) ByName(name string) (config.Service, bool) {
+	if s == nil {
+		return config.Service{}, false
 	}
-	ok, err := path.Match(pattern, name)
-	return err == nil && ok
+	svc, ok := s.byName[name]
+	return svc, ok
 }
 
-func serviceMatchesCheck(m config.ServiceMatch, c config.Check) bool {
-	if len(m.Type) > 0 && !slices.Contains(m.Type, c.Type) {
-		return false
+// GroupingService returns the first service (sorted by name) that has
+// group_alerts enabled and includes c as a member.
+func (s *Services) GroupingService(c config.Check) (config.Service, bool) {
+	if s == nil {
+		return config.Service{}, false
 	}
-	if len(m.Check) > 0 && !globAny(m.Check, c.Name) {
-		return false
-	}
-	for k, want := range m.Tags {
-		v, ok := c.Tags[k]
-		if !ok || !slices.Contains(want, v) {
-			return false
+	for _, svc := range s.list {
+		if svc.GroupAlerts && svc.HasMember(c) {
+			return svc, true
 		}
 	}
-	return true
-}
-
-// isMember reports whether c belongs to svc. A vulnerability alert check
-// never does: those are per (CVE, env) and would make every status page
-// show the fleet's CVEs.
-func isMember(svc config.Service, c config.Check) bool {
-	if c.Type == config.VulnerabilityCheckType {
-		return false
-	}
-	if slices.Contains(c.Services, svc.Name) {
-		return true
-	}
-	if slices.ContainsFunc(svc.Members.Checks, func(p string) bool { return nameMatches(p, c.Name) }) {
-		return true
-	}
-	return slices.ContainsFunc(svc.Members.Match, func(m config.ServiceMatch) bool { return serviceMatchesCheck(m, c) })
+	return config.Service{}, false
 }
 
 // Of returns the sorted names of the services c belongs to.
@@ -74,7 +56,7 @@ func (s *Services) Of(c config.Check) []string {
 	}
 	var out []string
 	for _, svc := range s.list {
-		if isMember(svc, c) {
+		if svc.HasMember(c) {
 			out = append(out, svc.Name)
 		}
 	}
@@ -103,40 +85,17 @@ func (s *Services) Rollup(name string, members []MemberStatus) ServiceStatus {
 	if s != nil {
 		svc = s.byName[name]
 	}
-	out := ServiceStatus{Name: name, Display: svc.Display, Total: len(members), Members: members}
-	down, unknown, criticalDown := 0, 0, false
-	for _, m := range members {
-		switch m.Status {
-		case check.StatusUp:
-			out.Up++
-		case check.StatusUnknown:
-			unknown++
-		case check.StatusDown:
-			down++
-			if slices.ContainsFunc(svc.CriticalMembers, func(p string) bool { return nameMatches(p, m.Check) }) {
-				criticalDown = true
-			}
-		}
+	ms := make([]noise.ServiceMemberStatus, len(members))
+	for i, m := range members {
+		ms[i] = noise.ServiceMemberStatus{Check: m.Check, Status: m.Status}
 	}
-	allUp := out.Up == out.Total
-	switch {
-	case out.Total == 0, unknown == out.Total:
-		out.Status = "unknown" // nothing is known about any member
-	case criticalDown:
-		out.Status = "down"
-	case svc.MinUp > 0 && out.Up < svc.MinUp:
-		out.Status = "down"
-	case svc.MinUp > 0:
-		out.Status = "degraded"
-		if allUp {
-			out.Status = "up"
-		}
-	case allUp:
-		out.Status = "up"
-	case down == out.Total:
-		out.Status = "down"
-	default:
-		out.Status = "degraded"
+	roll := noise.RollupService(svc.MinUp, svc.CriticalMembers, ms)
+	return ServiceStatus{
+		Name:    name,
+		Display: svc.Display,
+		Status:  roll.Status,
+		Up:      roll.Up,
+		Total:   roll.Total,
+		Members: members,
 	}
-	return out
 }

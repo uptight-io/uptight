@@ -20,6 +20,7 @@ const (
           tags: {env: [prod]}
     min_up: 1
     critical_members: [portal-orders]
+    group_alerts: true
 tag_rules:
   - name: prod-hosts
     match: {host: "app-prod-*"}
@@ -66,6 +67,7 @@ func TestLoadAgentKinds(t *testing.T) {
 	require.Equal(t, StringList{"prod"}, svc.Members.Match[0].Tags["env"])
 	require.Equal(t, 1, svc.MinUp)
 	require.Equal(t, StringList{"portal-orders"}, svc.CriticalMembers)
+	require.True(t, svc.GroupAlerts)
 
 	require.Len(t, cfg.TagRules, 1)
 	require.Equal(t, "a.yaml", cfg.TagRules[0].File)
@@ -329,4 +331,32 @@ func TestAgentKindsRejectBasicAuth(t *testing.T) {
 	_, _, _, err = LoadBytes([]byte("discovery:\n  rules:\n    - name: r\n      action: watch\n      kind: pm2\n"+
 		"      health_url: http://127.0.0.1/h\n      basic_auth: { username: u, password: \"\" }\n"), "a.yaml")
 	require.ErrorContains(t, err, "basic_auth is not supported on discovery rules")
+}
+
+func TestValidateWarnsOverlappingGroupAlertsServices(t *testing.T) {
+	y := okChannel + okRule + `
+checks:
+  - name: api
+    type: http
+    env: prod
+    severity: critical
+    url: http://127.0.0.1/
+services:
+  - name: alpha
+    display: Alpha
+    group_alerts: true
+    members: { checks: [api] }
+  - name: beta
+    display: Beta
+    group_alerts: true
+    members: { checks: [api] }
+`
+	cfg, err := LoadDir(writeDir(t, map[string]string{"a.yaml": y}))
+	require.NoError(t, err)
+	res, err := secrets.NewResolver("")
+	require.NoError(t, err)
+	warns, err := Validate(cfg, ValidateOptions{Secrets: res, StrictSecrets: true})
+	require.NoError(t, err)
+	require.NotEmpty(t, warns)
+	require.Contains(t, warns[len(warns)-1], `matches multiple group_alerts services (alpha, beta); grouped alerts use "alpha"`)
 }
