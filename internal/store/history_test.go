@@ -303,3 +303,49 @@ func TestHourlyHistoryMaxValue(t *testing.T) {
 	require.Nil(t, got[1].MaxValue)
 	require.Nil(t, got[1].MaxValue2)
 }
+
+func TestHistoryCarriesHTTPTiming(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	id := int64(42)
+	// 09:00 rolled up with mixed pre-upgrade (nil) and post-upgrade rows.
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{
+		Time: at(9, 10, 0), CheckID: id, Status: check.StatusUp, LatencyMS: 100,
+	}))
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{
+		Time: at(9, 20, 0), CheckID: id, Status: check.StatusUp, LatencyMS: 150,
+		Timing: &check.HTTPTiming{DNSMS: 10, ConnectMS: 20, TLSMS: 30, WaitMS: 70, DownloadMS: 20, Bytes: 2048},
+	}))
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{
+		Time: at(9, 30, 0), CheckID: id, Status: check.StatusUp, LatencyMS: 190,
+		Timing: &check.HTTPTiming{DNSMS: 20, ConnectMS: 30, TLSMS: 50, WaitMS: 80, DownloadMS: 10, Bytes: 4096},
+	}))
+	require.NoError(t, s.Maintain(ctx, histNow, store.Retention{Raw: 720 * time.Hour, Hourly: 9600 * time.Hour}))
+
+	// 12:00 raw current hour.
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{
+		Time: at(12, 5, 0), CheckID: id, Status: check.StatusUp, LatencyMS: 60,
+		Timing: &check.HTTPTiming{DNSMS: 5, ConnectMS: 10, TLSMS: 15, WaitMS: 25, DownloadMS: 5, Bytes: 1024},
+	}))
+
+	bars, err := s.HistoryBars(ctx, []int64{id}, histNow)
+	require.NoError(t, err)
+	require.Len(t, bars[id], 2)
+	b9 := bars[id][0]
+	require.Equal(t, new(15), b9.AvgDNSMS)
+	require.Equal(t, new(25), b9.AvgConnectMS)
+	require.Equal(t, new(40), b9.AvgTLSMS)
+	require.Equal(t, new(75), b9.AvgWaitMS)
+	require.Equal(t, new(15), b9.AvgDownloadMS)
+	require.Equal(t, new(int64(3072)), b9.AvgBytes)
+
+	b12 := bars[id][1]
+	require.Equal(t, new(5), b12.AvgDNSMS)
+	require.Equal(t, new(int64(1024)), b12.AvgBytes)
+
+	recs, err := s.QueryResults(ctx, id, store.ResultQuery{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, recs, 4)
+	require.Equal(t, &check.HTTPTiming{DNSMS: 5, ConnectMS: 10, TLSMS: 15, WaitMS: 25, DownloadMS: 5, Bytes: 1024}, recs[0].Timing)
+	require.Nil(t, recs[3].Timing)
+}

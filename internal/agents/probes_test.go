@@ -554,3 +554,24 @@ func TestProbeSpecForWithoutMaxMSUnchanged(t *testing.T) {
 	require.NoError(t, json.Unmarshal(zspec.Probe.Check, &got))
 	require.True(t, got.Expect.Zip)
 }
+
+func TestProbeResultCarriesAndSanitizesHTTPTiming(t *testing.T) {
+	st := openTestStore(t)
+	clk := newFakeClock()
+	cfg := &config.Config{Checks: []config.Check{billingCheck(qaHostsRunFrom())}}
+	m, sink := loadTestManagerCfg(t, st, cfg, clk.Now)
+	qa := enrollProbeAgent(t, m, clk, 1, "app-qa-01", "0.5.0")
+
+	qa.push(t, m, clk, nil, []agentproto.ResultMsg{{
+		Check: "billing-internal", Status: check.StatusUp, Message: "200 · 40ms", LatencyMS: 40, At: clk.Now(),
+		Timing: &check.HTTPTiming{DNSMS: -1, ConnectMS: 8, TLSMS: 12, WaitMS: 16, DownloadMS: 4, Bytes: 512},
+		Steps: []check.StepResult{{
+			Index: 1, Method: "GET", URL: "https://a/", HTTPStatus: 200, Status: check.StatusUp, Latency: 40 * time.Millisecond,
+			Timing: &check.HTTPTiming{DNSMS: 2, ConnectMS: 8, TLSMS: 12, WaitMS: 16, DownloadMS: -3, Bytes: 512},
+		}},
+	}})
+	calls := callsOf(sink, "probe")
+	require.Len(t, calls, 1)
+	require.Equal(t, &check.HTTPTiming{DNSMS: 0, ConnectMS: 8, TLSMS: 12, WaitMS: 16, DownloadMS: 4, Bytes: 512}, calls[0].Result.Timing)
+	require.Equal(t, &check.HTTPTiming{DNSMS: 2, ConnectMS: 8, TLSMS: 12, WaitMS: 16, DownloadMS: 0, Bytes: 512}, calls[0].Result.Steps[0].Timing)
+}

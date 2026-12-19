@@ -29,7 +29,7 @@ type ResultQuery struct {
 // (inclusive); with no From but an upper bound, it is upper - 31 days so
 // Postgres can prune partitions.
 func (s *Store) QueryResults(ctx context.Context, id int64, q ResultQuery) ([]ResultRecord, error) {
-	sql := `SELECT time, status, latency_ms, COALESCE(message, ''), detail FROM results WHERE check_id = $1`
+	sql := `SELECT time, status, latency_ms, COALESCE(message, ''), detail, dns_ms, connect_ms, tls_ms, wait_ms, download_ms, body_bytes FROM results WHERE check_id = $1`
 	args := []any{id}
 	arg := func(v any) string {
 		args = append(args, v)
@@ -64,7 +64,9 @@ func (s *Store) QueryResults(ctx context.Context, id int64, q ResultQuery) ([]Re
 		var r ResultRecord
 		var st int16
 		var detail []byte
-		if err := rs.Scan(&r.Time, &st, &r.LatencyMS, &r.Message, &detail); err != nil {
+		var dns, conn, tls, wait, dl *int
+		var bodyBytes *int64
+		if err := rs.Scan(&r.Time, &st, &r.LatencyMS, &r.Message, &detail, &dns, &conn, &tls, &wait, &dl, &bodyBytes); err != nil {
 			return nil, err
 		}
 		r.Time = r.Time.UTC()
@@ -72,9 +74,30 @@ func (s *Store) QueryResults(ctx context.Context, id int64, q ResultQuery) ([]Re
 		if len(detail) > 0 {
 			r.Detail = json.RawMessage(detail)
 		}
+		r.Timing = timingFromCols(dns, conn, tls, wait, dl, bodyBytes)
 		out = append(out, r)
 	}
 	return out, rs.Err()
+}
+
+func timingFromCols(dns, conn, tls, wait, dl *int, bodyBytes *int64) *check.HTTPTiming {
+	if dns == nil && conn == nil && tls == nil && wait == nil && dl == nil && bodyBytes == nil {
+		return nil
+	}
+	val := func(p *int) int {
+		if p == nil {
+			return 0
+		}
+		return max(0, *p)
+	}
+	var bytes int64
+	if bodyBytes != nil {
+		bytes = max(0, *bodyBytes)
+	}
+	return &check.HTTPTiming{
+		DNSMS: val(dns), ConnectMS: val(conn), TLSMS: val(tls),
+		WaitMS: val(wait), DownloadMS: val(dl), Bytes: bytes,
+	}
 }
 
 // LatencyP95 is the 95th percentile (percentile_disc, so an observed value)

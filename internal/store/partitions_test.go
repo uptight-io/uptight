@@ -128,3 +128,32 @@ func TestMaintainRollsUpMaxValue(t *testing.T) {
 	require.Equal(t, new(80), v, "the conflict path updates max_value")
 	require.Equal(t, new(12), v2)
 }
+
+func TestMaintainRollsUpHTTPTiming(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	now := time.Date(2026, 11, 6, 12, 30, 0, 0, time.UTC)
+	ret := store.Retention{Raw: 720 * time.Hour, Hourly: 9600 * time.Hour}
+	require.NoError(t, s.Maintain(ctx, now, ret))
+	hour := now.Truncate(time.Hour).Add(-2 * time.Hour)
+
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{Time: hour.Add(time.Minute), CheckID: 7,
+		Status: check.StatusUp, LatencyMS: 40,
+		Timing: &check.HTTPTiming{DNSMS: 4, ConnectMS: 8, TLSMS: 10, WaitMS: 12, DownloadMS: 6, Bytes: 1000}}))
+	require.NoError(t, s.InsertResult(ctx, store.ResultRow{Time: hour.Add(2 * time.Minute), CheckID: 7,
+		Status: check.StatusUp, LatencyMS: 80,
+		Timing: &check.HTTPTiming{DNSMS: 6, ConnectMS: 12, TLSMS: 20, WaitMS: 28, DownloadMS: 14, Bytes: 3000}}))
+
+	require.NoError(t, s.Maintain(ctx, now, ret))
+	var dns, conn, tls, wait, dl *int
+	var bytes *int64
+	require.NoError(t, s.Pool().QueryRow(ctx,
+		`SELECT avg_dns_ms, avg_connect_ms, avg_tls_ms, avg_wait_ms, avg_download_ms, avg_body_bytes
+		 FROM results_hourly WHERE check_id=$1 AND bucket=$2`, 7, hour).Scan(&dns, &conn, &tls, &wait, &dl, &bytes))
+	require.Equal(t, new(5), dns)
+	require.Equal(t, new(10), conn)
+	require.Equal(t, new(15), tls)
+	require.Equal(t, new(20), wait)
+	require.Equal(t, new(10), dl)
+	require.Equal(t, new(int64(2000)), bytes)
+}

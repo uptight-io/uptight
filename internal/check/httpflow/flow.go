@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"sort"
@@ -116,6 +117,12 @@ func (f *Flow) run(ctx context.Context, vars map[string]string) check.Result {
 		sr, stalled, zipInfo := f.runStep(ctx, jar, vars, certs, i+1, st)
 		res.Steps = append(res.Steps, sr)
 		res.Latency += sr.Latency
+		if sr.Timing != nil {
+			if res.Timing == nil {
+				res.Timing = &check.HTTPTiming{}
+			}
+			res.Timing.Add(sr.Timing)
+		}
 		res.Status = check.Worst(res.Status, sr.Status)
 		if sr.HTTPStatus != 0 {
 			lastHTTP = sr.HTTPStatus
@@ -219,18 +226,23 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 	if err != nil {
 		return fail(fmt.Sprintf("%s failed: %v", label, err))
 	}
+	tracer := &stepTracer{}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), tracer.clientTrace()))
 
 	start := time.Now()
 	resp, err := client.Do(req)
 	var body []byte
 	isZipCap := false
+	readBody := false
 	if err == nil {
 		limit := f.opts.MaxBody
 		if st.Expect.Zip && st.Expect.Status.Contains(resp.StatusCode) {
 			if resp.ContentLength > f.opts.ZipMaxBytes {
 				_ = resp.Body.Close()
-				sr.Latency = time.Since(start)
+				doneAt := time.Now()
+				sr.Latency = doneAt.Sub(start)
 				sr.HTTPStatus = resp.StatusCode
+				sr.Timing = tracer.finish(doneAt, 0, false)
 				certs.add(resp.Request.URL.Host, resp.TLS)
 				return fail(fmt.Sprintf("%s zip download is %s (limit %s)",
 					label, formatBytes(resp.ContentLength), formatBytes(f.opts.ZipMaxBytes)))
@@ -240,6 +252,7 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 		}
 		body, err = io.ReadAll(io.LimitReader(resp.Body, limit))
 		_ = resp.Body.Close()
+		readBody = true
 		// A deadline (the step's timeout, or the caller's budget running out
 		// first) ended a body that had started: slow, not down. A caller that
 		// stopped (Canceled) is not a result, and headers followed by nothing
@@ -249,7 +262,9 @@ func (f *Flow) runStep(ctx context.Context, jar http.CookieJar, vars map[string]
 			err, stalled = nil, true
 		}
 	}
-	sr.Latency = time.Since(start)
+	doneAt := time.Now()
+	sr.Latency = doneAt.Sub(start)
+	sr.Timing = tracer.finish(doneAt, int64(len(body)), readBody && err == nil)
 	if err != nil {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):

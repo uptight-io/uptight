@@ -1476,3 +1476,85 @@ checks:
 	require.NoError(t, json.Unmarshal([]byte(body), &d))
 	require.Zero(t, d.Settings.RetryIntervalMS, "internal check omits retry_interval_ms")
 }
+
+func TestCheckResultsHistoryAndTestNowHTTPTiming(t *testing.T) {
+	st := openStore(t, testutil.NewDB(t))
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(15 * time.Millisecond)
+		_, _ = w.Write([]byte("hello world!"))
+	}))
+	t.Cleanup(tg.Close)
+	s := newTestServer(t, st, configsrc.Dir{Path: t.TempDir()})
+	ctx := context.Background()
+	raw := `channels:
+  - name: hook
+    type: webhook
+    url: http://127.0.0.1:1
+alert_rules:
+  - name: all
+    channels: [hook]
+checks:
+  - name: site
+    type: http
+    env: prod
+    severity: info
+    url: ` + tg.URL + `
+`
+	require.NoError(t, s.Apply(ctx, loadConfig(t, raw), "rev1"))
+	hs := httptest.NewServer(s.Handler())
+	t.Cleanup(hs.Close)
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	s.engine.HandleResult(ctx, "site", check.Result{
+		Status: check.StatusUp, Message: "200 · 55ms", Latency: 55 * time.Millisecond, At: now,
+		Timing: &check.HTTPTiming{DNSMS: 5, ConnectMS: 8, TLSMS: 12, WaitMS: 24, DownloadMS: 6, Bytes: 4096},
+	})
+
+	code, body := get(t, hs.URL+"/api/v1/checks/site/results", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	var rv struct {
+		Items []ResultView `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &rv))
+	require.Len(t, rv.Items, 1)
+	require.Equal(t, &check.HTTPTiming{DNSMS: 5, ConnectMS: 8, TLSMS: 12, WaitMS: 24, DownloadMS: 6, Bytes: 4096}, rv.Items[0].Timing)
+
+	code, body = get(t, hs.URL+"/api/v1/checks/site/history?range=24h", testToken)
+	require.Equal(t, http.StatusOK, code, body)
+	var hv HistoryView
+	require.NoError(t, json.Unmarshal([]byte(body), &hv))
+	require.NotEmpty(t, hv.Buckets)
+	last := hv.Buckets[len(hv.Buckets)-1]
+	require.Equal(t, new(5), last.AvgDNSMS)
+	require.Equal(t, new(8), last.AvgConnectMS)
+	require.Equal(t, new(12), last.AvgTLSMS)
+	require.Equal(t, new(24), last.AvgWaitMS)
+	require.Equal(t, new(6), last.AvgDownloadMS)
+	require.Equal(t, new(int64(4096)), last.AvgBytes)
+
+	code, body = admin(t, http.MethodPost, hs.URL+"/api/v1/checks/site/test", "")
+	require.Equal(t, http.StatusOK, code, body)
+	var tv TestResultView
+	require.NoError(t, json.Unmarshal([]byte(body), &tv))
+	require.NotNil(t, tv.Timing)
+	require.EqualValues(t, 12, tv.Timing.Bytes)
+	require.GreaterOrEqual(t, tv.Timing.WaitMS, 10)
+
+	// dailyBuckets weights phase averages across hours that measured them,
+	// ignoring earlier hours without timing.
+	day := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	daily := dailyBuckets([]store.Bucket{
+		{Start: day, Total: 100, Up: 100, AvgMS: 20, MinMS: 10, MaxMS: 30},
+		{Start: day.Add(time.Hour), Total: 10, Up: 10, AvgMS: 40, MinMS: 30, MaxMS: 50,
+			AvgDNSMS: new(10), AvgConnectMS: new(20), AvgTLSMS: new(0), AvgWaitMS: new(8), AvgDownloadMS: new(2), AvgBytes: new(int64(1000))},
+		{Start: day.Add(2 * time.Hour), Total: 30, Up: 30, AvgMS: 80, MinMS: 60, MaxMS: 90,
+			AvgDNSMS: new(30), AvgConnectMS: new(40), AvgTLSMS: new(0), AvgWaitMS: new(20), AvgDownloadMS: new(6), AvgBytes: new(int64(3000))},
+	})
+	require.Len(t, daily, 1)
+	require.Equal(t, new(25), daily[0].AvgDNSMS)
+	require.Equal(t, new(35), daily[0].AvgConnectMS)
+	require.Equal(t, new(0), daily[0].AvgTLSMS)
+	require.Equal(t, new(17), daily[0].AvgWaitMS)
+	require.Equal(t, new(5), daily[0].AvgDownloadMS)
+	require.Equal(t, new(int64(2500)), daily[0].AvgBytes)
+}

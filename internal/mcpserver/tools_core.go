@@ -51,7 +51,7 @@ var fleetTools = []Tool{
 	},
 	{
 		Name: "check_results", Title: "Check results", Route: "/api/v1/checks/{name}/results",
-		Description: "A check's stored results, newest first: time, status, status_label, latency, message (up results omit message unless the check validates a zip download, where message keeps the file count and size), and for failures the HTTP steps, certificates, or disk or host measurement. problems=true returns only non-up results. Paged: pass next_cursor back as before. from and to limit the results to a time window (to is exclusive); before pages inside it. Use it to see when and how a check started failing.",
+		Description: "A check's stored results, newest first: time, status, status_label, latency, timing (for HTTP checks: dns_ms, connect_ms, tls_ms, wait_ms, download_ms and bytes), message (up results omit message unless the check validates a zip download, where message keeps the file count and size), and for failures the HTTP steps, certificates, or disk or host measurement. problems=true returns only non-up results. Paged: pass next_cursor back as before. from and to limit the results to a time window (to is exclusive); before pages inside it. Use it to see when and how a check started failing.",
 		Params: []Param{
 			pathStr("name", descCheckName),
 			limit(),
@@ -64,7 +64,7 @@ var fleetTools = []Tool{
 	},
 	{
 		Name: "check_history", Title: "Check history", Route: "/api/v1/checks/{name}/history",
-		Description: `A check's history for range 24h (default; hourly, the last 24 clock hours), 7d (hourly), 30d or 90d (UTC days): buckets with total, up, warning and down counts, average, minimum and maximum latency, for disk checks max_value and max_value2 (peak used and inode %), and for cpu, memory and io checks max_value (peak busy or used %) and max_value2 (peak pressure %); a summary (counts, avg_ms, max_ms, p95_ms over raw results when within raw retention, incidents_opened); latency (whether latency is a response time for this check: when false the latency figures mean nothing); monitored_since; and the incidents overlapping the range (at most 50, newest first, each with its current level and peak_level, and their level_label and peak_level_label). Use it for trends, "how long has this been flaky", "how slow is it" and "how full did this disk get".`,
+		Description: `A check's history for range 24h (default; hourly, the last 24 clock hours), 7d (hourly), 30d or 90d (UTC days): buckets with total, up, warning and down counts, average, minimum and maximum latency, for HTTP checks avg_dns_ms, avg_connect_ms, avg_tls_ms, avg_wait_ms, avg_download_ms and avg_bytes (download size), for disk checks max_value and max_value2 (peak used and inode %), and for cpu, memory and io checks max_value (peak busy or used %) and max_value2 (peak pressure %); a summary (counts, avg_ms, max_ms, p95_ms over raw results when within raw retention, incidents_opened); latency (whether latency is a response time for this check: when false the latency figures mean nothing); monitored_since; and the incidents overlapping the range (at most 50, newest first, each with its current level and peak_level, and their level_label and peak_level_label). Use it for trends, "how long has this been flaky", "how slow is it" and "how full did this disk get".`,
 		Params: []Param{
 			pathStr("name", descCheckName),
 			enum("range", "time range: 24h (default), 7d, 30d or 90d", "24h", "7d", "30d", "90d"),

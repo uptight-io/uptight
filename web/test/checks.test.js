@@ -2290,3 +2290,29 @@ test('zip download check keeps file count and size on up runs and shows setting'
   const cfg = section(body, 'tab-config');
   assert.ok(cfg.includes('<li>Zip download: verified (must open)</li>'));
 });
+
+test('HTTP phase timings and download size render across latest, results, steps, test now, and run now', async t => {
+  const timing = { dns_ms: 5, connect_ms: 8, tls_ms: 12, wait_ms: 24, download_ms: 6, bytes: 4096 };
+  const steps = [{ index: 1, name: 'fetch', method: 'GET', url: 'https://example.test/', http_status: 200, status: 'up', latency_ms: 55, message: 'ok', timing }];
+  const { app } = await withApp(t, {
+    detail: detail({ check: { type: 'http', status: 'up' } }),
+    results: [result({ status: 'up', latency_ms: 55, steps, timing })],
+  }, {
+    'POST /api/v1/checks/portal/test': () => [200, { status: 'up', message: '200 · 55ms', latency_ms: 55, at: MIN_AGO, timing, steps, certs: [] }],
+  });
+
+  const { body } = await get(app, '/checks/portal');
+  const wantText = 'DNS 5 ms · connect 8 ms · TLS 12 ms · wait 24 ms · download 6 ms · size 4.0 KiB';
+  assert.ok(section(body, 'tab-latest').includes(wantText));
+  const recent = section(body, 'tab-results');
+  assert.ok(recent.includes(wantText));
+  assert.equal((recent.match(/data-http-timing/g) || []).length, 2, 'result row and its step row both display timing');
+
+  const partial = await postPartial(app, '/checks/portal/test');
+  assert.equal(partial.status, 200);
+  assert.ok(partial.body.includes(wantText));
+
+  const runNow = await get(app, `/checks/portal/latest-result?after=${encodeURIComponent(new Date(NOW - 3600000).toISOString())}`);
+  assert.equal(runNow.status, 200);
+  assert.ok(runNow.body.includes(wantText));
+});

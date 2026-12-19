@@ -13,7 +13,7 @@
 <td><% if (s.method) { %><code><%= s.method %></code> <% } %><span class="word-break"><%= s.url || '' %></span></td>
 <td><%= s.http_status ? s.http_status : '–' %></td>
 <td><%= s.latency_ms !== undefined ? `${s.latency_ms} ms` : '–' %></td>
-<td><%- view.statusBadge(s.status) %> <%= s.message || '' %></td>
+<td><%- view.statusBadge(s.status) %> <%= s.message || '' %><% const stepTiming = view.httpTimingLine(s.timing); if (stepTiming) { %><div class="help-text small" data-http-timing><%= stepTiming %></div><% } %></td>
 </tr>
 <% }) -%>
 </tbody>

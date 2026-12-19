@@ -153,6 +153,9 @@ Vulnerability alert · owned by central
 <% d.locations.filter(l => l && typeof l === 'object').forEach(l => { -%>
 <h3><%= l.name %></h3>
 <p><%- view.statusBadge(l.status) %> <%= l.last_result_at ? fmtTime(l.last_result_at) || '—' : '—' %> · <%= l.message %></p>
+<% const locTiming = view.httpTimingLine(l.timing); if (locTiming) { -%>
+<p class="help-text uptight-timing-line" data-http-timing><%= locTiming %></p>
+<% } -%>
 <% if (Array.isArray(l.steps) && l.steps.length) { -%>
 <%- include('partials/steps', { steps: l.steps }) %>
 <% } -%>
@@ -161,8 +164,14 @@ Vulnerability alert · owned by central
 <p>No results yet.</p>
 <% } else if (latest.status === 'up') { -%>
 <p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <% if (c.type === 'disk' || hostTypes.includes(c.type) || checkKinds.upShowsMessage(c.type)) { %><%= c.message %><% } else if (d.settings && d.settings.zip && (latest.message || c.message)) { %><%= latest.message || c.message %><% } else { %>All steps passed<% } %> · <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms</p>
+<% const latestTiming = view.httpTimingLine(latest.timing); if (latestTiming) { -%>
+<p class="help-text uptight-timing-line" data-http-timing><%= latestTiming %></p>
+<% } -%>
 <% } else { -%>
 <p><%- view.statusBadge(view.statusLabel(latest.status_label, c.type, latest.status)) %> <%= fmtTime(latest.time) %> · <%= latest.latency_ms %> ms · <%= latest.message %></p>
+<% const latestTiming = view.httpTimingLine(latest.timing); if (latestTiming) { -%>
+<p class="help-text uptight-timing-line" data-http-timing><%= latestTiming %></p>
+<% } -%>
 <% if (Array.isArray(latest.steps) && latest.steps.length) { -%>
 <%- include('partials/steps', { steps: latest.steps }) %>
 <% } -%>
@@ -196,6 +205,9 @@ Vulnerability alert · owned by central
 <% if (latencyChart) { -%>
 <%- include('partials/latency-chart', { chart: latencyChart }) %>
 <% } -%>
+<% if (httpTimingChart) { -%>
+<%- include('partials/http-timing-chart', { chart: httpTimingChart }) %>
+<% } -%>
 <%- include('partials/history-bar', { bar, markers, range }) %>
 <p data-history-summary><%= historySummary %> · last <%= range %></p>
 </div>
@@ -215,12 +227,12 @@ Vulnerability alert · owned by central
 <table>
 <thead><tr><th>Time</th><th>Status</th><th>Latency</th><th>Message</th><th></th></tr></thead>
 <tbody>
-<% recent.forEach((r, i) => { const hasSteps = Array.isArray(r.steps) && r.steps.length > 0; -%>
+<% recent.forEach((r, i) => { const hasSteps = Array.isArray(r.steps) && r.steps.length > 0; const rowTiming = view.httpTimingLine(r.timing); -%>
 <tr>
 <td class="nowrap"><%= fmtTime(r.time) %></td>
 <td><%- view.statusBadge(view.statusLabel(r.status_label, c.type, r.status)) %></td>
 <td class="nowrap"><%= r.latency_ms %> ms</td>
-<td class="word-break"><%= r.message %></td>
+<td class="word-break"><%= r.message %><% if (rowTiming) { %><div class="help-text small" data-http-timing><%= rowTiming %></div><% } %></td>
 <td><% if (hasSteps) { %><button type="button" class="button link small" data-collapse="result-steps-<%= i %>" data-default="hide" data-show="Steps" data-show-icon="icon-expand-down" data-hide="Hide steps" data-hide-icon="icon-expand-up">Steps</button><% } %></td>
 </tr>
 <% if (hasSteps) { -%>

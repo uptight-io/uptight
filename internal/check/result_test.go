@@ -40,6 +40,19 @@ func TestStepResultJSON(t *testing.T) {
 	b, _ = json.Marshal(in)
 	require.Contains(t, string(b), `"name":"login"`)
 	require.Contains(t, string(b), `"body":"oops"`)
+	require.NotContains(t, string(b), `"timing"`)
+
+	in.Timing = &HTTPTiming{DNSMS: 5, ConnectMS: 8, TLSMS: 12, WaitMS: 15, DownloadMS: 4, Bytes: 2048}
+	b, err = json.Marshal(in)
+	require.NoError(t, err)
+	var withTiming StepResult
+	require.NoError(t, json.Unmarshal(b, &withTiming))
+	require.Equal(t, in, withTiming)
+
+	var neg *HTTPTiming
+	require.Nil(t, neg.Sanitized())
+	san := (&HTTPTiming{DNSMS: -1, ConnectMS: 2, TLSMS: -3, WaitMS: 4, DownloadMS: -5, Bytes: -10}).Sanitized()
+	require.Equal(t, &HTTPTiming{ConnectMS: 2, WaitMS: 4}, san)
 }
 
 func TestCleanText(t *testing.T) {

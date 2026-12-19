@@ -28,5 +28,10 @@
      the opaque tint behind it, so its text keeps AA on any surface. */
   --pending: #A371F7;
   --pending-soft: #221E36;
+  --phase-dns: #39C5CF;
+  --phase-connect: #A371F7;
+  --phase-tls: #2DD4BF;
+  --phase-wait: #4493F8;
+  --phase-download: #E3B341;
   --shadow: rgba(0, 0, 0, .5);
 }

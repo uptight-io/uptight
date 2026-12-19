@@ -129,6 +129,9 @@ type ResultMsg struct {
 	// Container is a container or container-runtime check's detail.
 	// Agents before containers shipped never set it.
 	Container *check.ContainerInfo `json:"container,omitempty"`
+	// Timing is the HTTP phase durations and download size when measured.
+	// Older centrals ignore it; older agents omit it.
+	Timing *check.HTTPTiming `json:"timing,omitempty"`
 }
 
 type PushRequest struct {

@@ -1197,6 +1197,17 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
+// sanitizeHTTPTiming returns a non-negative copy of t for HTTP-capable kinds,
+// or nil for non-HTTP checks and nil inputs.
+func sanitizeHTTPTiming(kind string, t *check.HTTPTiming) *check.HTTPTiming {
+	switch kind {
+	case probeKind, "http", "pm2", "java", "node", "systemd":
+		return t.Sanitized()
+	default:
+		return nil
+	}
+}
+
 // sanitizeDisk returns a copy of d with its text fields cut to their limits;
 // nil stays nil.
 func sanitizeDisk(d *check.DiskInfo) *check.DiskInfo {
@@ -1574,6 +1585,7 @@ func (m *Manager) ingest(ctx context.Context, a store.Agent, entries map[string]
 		steps := slices.Clone(t.r.Steps)
 		for i := range steps {
 			steps[i].Body = truncate(steps[i].Body, maxResultText)
+			steps[i].Timing = sanitizeHTTPTiming(t.kind, steps[i].Timing)
 		}
 		var disk *check.DiskInfo
 		if t.kind == "disk" { // only a disk check carries a disk measurement
@@ -1583,7 +1595,8 @@ func (m *Manager) ingest(ctx context.Context, a store.Agent, entries map[string]
 		// own kind: sanitizeHost returns nil for any other.
 		res := check.Result{Status: t.r.Status, Message: truncate(t.r.Message, maxResultText),
 			Latency: time.Duration(t.r.LatencyMS) * time.Millisecond, Steps: steps,
-			Disk: disk, Host: sanitizeHost(t.kind, t.r.Host), At: t.at}
+			Disk: disk, Host: sanitizeHost(t.kind, t.r.Host),
+			Timing: sanitizeHTTPTiming(t.kind, t.r.Timing), At: t.at}
 		// A hooked kind copies its own payload, sanitised; only its own
 		// checks' results carry one.
 		if h, _ := hooksFor(t.kind); h.Result != nil {

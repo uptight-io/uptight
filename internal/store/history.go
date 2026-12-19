@@ -21,6 +21,10 @@ type Bucket struct {
 	// MaxValue and MaxValue2 are the hour's highest result Value and
 	// Value2 (a disk's used % and inode %); nil when no result had one.
 	MaxValue, MaxValue2 *int
+	// AvgDNSMS..AvgDownloadMS and AvgBytes are the hour's mean HTTP phase
+	// timings and download size; nil when no result had HTTP timings.
+	AvgDNSMS, AvgConnectMS, AvgTLSMS, AvgWaitMS, AvgDownloadMS *int
+	AvgBytes                                                   *int64
 }
 
 // Worst is the worst status seen in the bucket.
@@ -107,12 +111,16 @@ func (s *Store) hourBuckets(ctx context.Context, out map[int64][]Bucket, ids []i
 	now = now.UTC()
 	last := now.Truncate(time.Hour).Add(-time.Hour)
 	rs, err := s.pool.Query(ctx, `
-		SELECT check_id, bucket, total, up, warning, down, avg_ms, min_ms, max_ms, max_value, max_value2 FROM results_hourly
+		SELECT check_id, bucket, total, up, warning, down, avg_ms, min_ms, max_ms, max_value, max_value2,
+			avg_dns_ms, avg_connect_ms, avg_tls_ms, avg_wait_ms, avg_download_ms, avg_body_bytes
+		FROM results_hourly
 		WHERE check_id = ANY($1) AND bucket >= $2 AND bucket < $3
 		UNION ALL
 		SELECT check_id, date_trunc('hour', time), count(*),
 			count(*) FILTER (WHERE status = 1), count(*) FILTER (WHERE status = 2), count(*) FILTER (WHERE status = 3),
-			round(avg(latency_ms))::int, min(latency_ms), max(latency_ms), max(value), max(value2)
+			round(avg(latency_ms))::int, min(latency_ms), max(latency_ms), max(value), max(value2),
+			round(avg(dns_ms))::int, round(avg(connect_ms))::int, round(avg(tls_ms))::int,
+			round(avg(wait_ms))::int, round(avg(download_ms))::int, round(avg(body_bytes))::bigint
 		FROM results WHERE check_id = ANY($1) AND time >= $3 AND time <= $4
 		GROUP BY check_id, date_trunc('hour', time)`,
 		ids, from.UTC(), last, now)
@@ -123,11 +131,10 @@ func (s *Store) hourBuckets(ctx context.Context, out map[int64][]Bucket, ids []i
 	touched := map[int64]bool{}
 	for rs.Next() {
 		var id int64
-		var b Bucket
-		if err := rs.Scan(&id, &b.Start, &b.Total, &b.Up, &b.Warning, &b.Down, &b.AvgMS, &b.MinMS, &b.MaxMS, &b.MaxValue, &b.MaxValue2); err != nil {
+		b, err := scanBucketID(rs, &id)
+		if err != nil {
 			return err
 		}
-		b.Start = b.Start.UTC()
 		out[id] = append(out[id], b)
 		touched[id] = true
 	}
@@ -141,10 +148,27 @@ func (s *Store) hourBuckets(ctx context.Context, out map[int64][]Bucket, ids []i
 	return nil
 }
 
+func scanBucketID(rs pgx.Rows, id *int64) (Bucket, error) {
+	var b Bucket
+	dest := []any{}
+	if id != nil {
+		dest = append(dest, id)
+	}
+	dest = append(dest, &b.Start, &b.Total, &b.Up, &b.Warning, &b.Down, &b.AvgMS, &b.MinMS, &b.MaxMS,
+		&b.MaxValue, &b.MaxValue2, &b.AvgDNSMS, &b.AvgConnectMS, &b.AvgTLSMS, &b.AvgWaitMS, &b.AvgDownloadMS, &b.AvgBytes)
+	if err := rs.Scan(dest...); err != nil {
+		return Bucket{}, err
+	}
+	b.Start = b.Start.UTC()
+	return b, nil
+}
+
 // HourlyHistory returns the rolled-up hours of one check in [from, to), ascending.
 func (s *Store) HourlyHistory(ctx context.Context, id int64, from, to time.Time) ([]Bucket, error) {
 	rs, err := s.pool.Query(ctx, `
-		SELECT bucket, total, up, warning, down, avg_ms, min_ms, max_ms, max_value, max_value2 FROM results_hourly
+		SELECT bucket, total, up, warning, down, avg_ms, min_ms, max_ms, max_value, max_value2,
+			avg_dns_ms, avg_connect_ms, avg_tls_ms, avg_wait_ms, avg_download_ms, avg_body_bytes
+		FROM results_hourly
 		WHERE check_id = $1 AND bucket >= $2 AND bucket < $3 ORDER BY bucket`, id, from, to)
 	if err != nil {
 		return nil, err
@@ -152,11 +176,10 @@ func (s *Store) HourlyHistory(ctx context.Context, id int64, from, to time.Time)
 	defer rs.Close()
 	out := []Bucket{}
 	for rs.Next() {
-		var b Bucket
-		if err := rs.Scan(&b.Start, &b.Total, &b.Up, &b.Warning, &b.Down, &b.AvgMS, &b.MinMS, &b.MaxMS, &b.MaxValue, &b.MaxValue2); err != nil {
+		b, err := scanBucketID(rs, nil)
+		if err != nil {
 			return nil, err
 		}
-		b.Start = b.Start.UTC()
 		out = append(out, b)
 	}
 	return out, rs.Err()
@@ -169,6 +192,7 @@ type ResultRecord struct {
 	LatencyMS int
 	Message   string
 	Detail    json.RawMessage
+	Timing    *check.HTTPTiming
 }
 
 // RecentResults returns results newest first with time < before (a zero

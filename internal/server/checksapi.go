@@ -614,8 +614,9 @@ type ResultView struct {
 	Status check.Status `json:"status"`
 	// StatusLabel is alert.LevelLabel of the check's type and Status.
 	StatusLabel string          `json:"status_label"`
-	LatencyMS   int             `json:"latency_ms"`
-	Message     string          `json:"message"`
+	LatencyMS   int               `json:"latency_ms"`
+	Timing      *check.HTTPTiming `json:"timing,omitempty"`
+	Message     string            `json:"message"`
 	Steps       json.RawMessage `json:"steps"`
 	Certs       json.RawMessage `json:"certs"`
 	// Disk is a disk check's measurement (stored with non-up results only).
@@ -633,7 +634,8 @@ var (
 // resultView is the view of rec, a result of a check of checkType; steps,
 // certs, disk and host come from its detail.
 func resultView(rec store.ResultRecord, checkType string) ResultView {
-	v := ResultView{Time: rec.Time.UTC(), Status: rec.Status, StatusLabel: alert.LevelLabel(checkType, rec.Status), LatencyMS: rec.LatencyMS, Message: rec.Message,
+	v := ResultView{Time: rec.Time.UTC(), Status: rec.Status, StatusLabel: alert.LevelLabel(checkType, rec.Status), LatencyMS: rec.LatencyMS,
+		Timing: rec.Timing.Sanitized(), Message: rec.Message,
 		Steps: emptyJSONList, Certs: emptyJSONList, Disk: jsonNull, Host: jsonNull}
 	var d struct {
 		Steps json.RawMessage `json:"steps"`
@@ -724,6 +726,14 @@ type HistoryBucket struct {
 	// the bucket; null when no result in it had one.
 	MaxValue  *int `json:"max_value"`
 	MaxValue2 *int `json:"max_value2"`
+	// AvgDNSMS..AvgDownloadMS and AvgBytes are the bucket's mean HTTP phase
+	// durations (ms) and download size (bytes); omitted when unmeasured.
+	AvgDNSMS      *int   `json:"avg_dns_ms,omitempty"`
+	AvgConnectMS  *int   `json:"avg_connect_ms,omitempty"`
+	AvgTLSMS      *int   `json:"avg_tls_ms,omitempty"`
+	AvgWaitMS     *int   `json:"avg_wait_ms,omitempty"`
+	AvgDownloadMS *int   `json:"avg_download_ms,omitempty"`
+	AvgBytes      *int64 `json:"avg_bytes,omitempty"`
 }
 
 // HistoryView is the GET /api/v1/checks/{name}/history response.
@@ -853,7 +863,9 @@ func latencyFor(typ, name string, out agents.Output, haveOut bool) bool {
 
 func historyBucket(b store.Bucket) HistoryBucket {
 	return HistoryBucket{T: b.Start.UTC(), Total: b.Total, Up: b.Up, Warning: b.Warning, Down: b.Down,
-		AvgMS: b.AvgMS, MinMS: b.MinMS, MaxMS: b.MaxMS, MaxValue: b.MaxValue, MaxValue2: b.MaxValue2}
+		AvgMS: b.AvgMS, MinMS: b.MinMS, MaxMS: b.MaxMS, MaxValue: b.MaxValue, MaxValue2: b.MaxValue2,
+		AvgDNSMS: b.AvgDNSMS, AvgConnectMS: b.AvgConnectMS, AvgTLSMS: b.AvgTLSMS,
+		AvgWaitMS: b.AvgWaitMS, AvgDownloadMS: b.AvgDownloadMS, AvgBytes: b.AvgBytes}
 }
 
 // maxOf is a fresh pointer to the larger of a and b; nil only when both are
@@ -870,15 +882,47 @@ func maxOf(a, b *int) *int {
 	return new(max(*a, *b))
 }
 
+type weightedAvgInt struct {
+	sum   float64
+	count int
+}
+
+func (w *weightedAvgInt) add(v *int, n int) {
+	if v != nil && n > 0 {
+		w.sum += float64(*v) * float64(n)
+		w.count += n
+	}
+}
+
+func (w weightedAvgInt) avg() *int {
+	if w.count == 0 {
+		return nil
+	}
+	return new(int(math.Round(w.sum / float64(w.count))))
+}
+
 // dailyBuckets sums ascending hourly buckets per UTC day: counts add up, the
-// average is weighted by total, min and max span the day, and MaxValue and
-// MaxValue2 are the day's max of the hourly maxima (nil when every hour's is).
+// average is weighted by total, min and max span the day, MaxValue and
+// MaxValue2 are the day's max of the hourly maxima (nil when every hour's is),
+// and HTTP phase timings and download size are total-weighted across hours
+// that measured them.
 func dailyBuckets(hours []store.Bucket) []HistoryBucket {
 	out := []HistoryBucket{}
 	latency := 0 // the current day's sum of AvgMS * Total
+	var dns, conn, tlsW, wait, dl weightedAvgInt
+	var bytesSum float64
+	var bytesN int
 	flush := func() {
-		if n := len(out); n > 0 && out[n-1].Total > 0 {
-			out[n-1].AvgMS = int(math.Round(float64(latency) / float64(out[n-1].Total)))
+		if n := len(out); n > 0 {
+			b := &out[n-1]
+			if b.Total > 0 {
+				b.AvgMS = int(math.Round(float64(latency) / float64(b.Total)))
+			}
+			b.AvgDNSMS, b.AvgConnectMS, b.AvgTLSMS, b.AvgWaitMS, b.AvgDownloadMS =
+				dns.avg(), conn.avg(), tlsW.avg(), wait.avg(), dl.avg()
+			if bytesN > 0 {
+				b.AvgBytes = new(int64(math.Round(bytesSum / float64(bytesN))))
+			}
 		}
 	}
 	for _, h := range hours {
@@ -888,6 +932,8 @@ func dailyBuckets(hours []store.Bucket) []HistoryBucket {
 			out = append(out, HistoryBucket{T: day, MinMS: h.MinMS, MaxMS: h.MaxMS,
 				MaxValue: maxOf(h.MaxValue, nil), MaxValue2: maxOf(h.MaxValue2, nil)})
 			latency = 0
+			dns, conn, tlsW, wait, dl = weightedAvgInt{}, weightedAvgInt{}, weightedAvgInt{}, weightedAvgInt{}, weightedAvgInt{}
+			bytesSum, bytesN = 0, 0
 		}
 		d := &out[len(out)-1]
 		d.Total += h.Total
@@ -897,6 +943,15 @@ func dailyBuckets(hours []store.Bucket) []HistoryBucket {
 		d.MinMS, d.MaxMS = min(d.MinMS, h.MinMS), max(d.MaxMS, h.MaxMS)
 		d.MaxValue, d.MaxValue2 = maxOf(d.MaxValue, h.MaxValue), maxOf(d.MaxValue2, h.MaxValue2)
 		latency += h.AvgMS * h.Total
+		dns.add(h.AvgDNSMS, h.Total)
+		conn.add(h.AvgConnectMS, h.Total)
+		tlsW.add(h.AvgTLSMS, h.Total)
+		wait.add(h.AvgWaitMS, h.Total)
+		dl.add(h.AvgDownloadMS, h.Total)
+		if h.AvgBytes != nil && h.Total > 0 {
+			bytesSum += float64(*h.AvgBytes) * float64(h.Total)
+			bytesN += h.Total
+		}
 	}
 	flush()
 	return out
